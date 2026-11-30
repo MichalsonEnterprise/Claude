@@ -244,6 +244,7 @@ export function FortuneRingGame() {
         segment: o.segment,
         multiplier: o.multiplier,
         payout: bet.payout,
+        net: bet.net,
         state: reduced ? 'landed' : 'spinning',
       };
       setSpin(view);

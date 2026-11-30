@@ -59,6 +59,7 @@ import {
   routePoints,
   rowDecisions,
   rowLabel,
+  edgeLabel,
   rtpLabel,
   tableMultiplier,
   tableOf,
@@ -715,9 +716,9 @@ describe('shared history helpers', () => {
 const NEVER_USDT = /USDT/;
 
 describe.each([
-  { name: 'Pinfall', Game: PinfallGame, cta: 'Drop ball · 1.00 DEMO', before: 'Before you drop', stake: '1.00' },
-  { name: 'Skyline', Game: SkylineGame, cta: 'Bet 10.00 DEMO', before: 'Before you bet', stake: '10.00' },
-])('$name page states', ({ name, Game, cta, before }) => {
+  { name: 'Pinfall', Game: PinfallGame, cta: 'Drop ball · 1.00 DEMO', before: 'Before you drop', stake: '1.00', edge: 'House edge 0.984%' },
+  { name: 'Skyline', Game: SkylineGame, cta: 'Bet 10.00 DEMO', before: 'Before you bet', stake: '10.00', edge: 'House edge 1.00%' },
+])('$name page states', ({ name, Game, cta, before, edge }) => {
   for (const wide of [true, false]) {
     describe(wide ? '1440' : '390', () => {
       beforeEach(() => {
@@ -734,7 +735,7 @@ describe.each([
         expect(html).toContain('0.00 DEMO');
         expect(html).toContain('You can lose your stake.');
         expect(html).toContain('Provably fair');
-        expect(html).toContain('House edge 1.00%');
+        expect(html).toContain(edge);
         expect(html).not.toMatch(NEVER_USDT);
         expect(html).not.toMatch(/real money|cash out|withdraw/i);
       });
@@ -1190,7 +1191,7 @@ describe('details page content is computed, not typed', () => {
     expect(rows).toHaveLength(9);
     expect(rows[0]).toEqual(['Buckets 1 and 17', '0.0031%', '100×', '1,000.00 DEMO']);
     expect(rows[8]).toEqual(['Bucket 9 (centre)', '19.64%', '0.3×', '3.00 DEMO']);
-    expect(PINFALL_CONTENT.heroFacts.join(' ')).toContain('House edge 1.00%');
+    expect(PINFALL_CONTENT.heroFacts.join(' ')).toContain('House edge 0.98–1.02%');
     expect(PINFALL_CONTENT.rules.join(' ')).toContain('99.016%');
     expect(JSON.stringify(PINFALL_CONTENT)).not.toMatch(/USDT/);
   });
@@ -1204,5 +1205,20 @@ describe('details page content is computed, not typed', () => {
     expect(GAME_CONTENT.pinfall).toBe(PINFALL_CONTENT);
     expect(GAME_CONTENT.skyline).toBe(SKYLINE_CONTENT);
     expect(contentFor('pinfall', 'Plinko', '1.00%').payouts).toBeDefined();
+  });
+});
+
+
+describe('Pinfall: the edge printed next to the RTP is the same board\'s edge', () => {
+  it('edgeLabel = 100 − the printed RTP, for every board (16·Medium is 0.984%, never a flat 1.00%)', () => {
+    expect(edgeLabel({ rows: 16, risk: 'medium' })).toBe('0.984');
+    for (const rows of [8, 10, 12, 14, 16]) {
+      for (const risk of ['low', 'medium', 'high'] as const) {
+        const rtp = rtpLabel({ rows, risk });
+        expect(money(edgeLabel({ rows, risk })).plus(rtp).toFixed(3)).toBe('100.000');
+        const e = money(edgeLabel({ rows, risk }));
+        expect(e.gte('0.98') && e.lte('1.02')).toBe(true);
+      }
+    }
   });
 });

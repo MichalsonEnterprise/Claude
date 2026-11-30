@@ -26,9 +26,9 @@ function boardRows(rows = 16, risk: 'low' | 'medium' | 'high' = 'medium'): strin
 export const PINFALL_CONTENT: GameContent = {
   tagline:
     'Drop a ball through 8–16 rows of pegs. At every peg it bounces left or right with equal chance and lands in a bucket — the multiplier printed in it is your payout.',
-  heroFacts: ['House edge 1.00%', 'RTP 98.98–99.02% per board', '8–16 rows · low, medium, high'],
+  heroFacts: ['House edge 0.98–1.02% per board', 'RTP 98.98–99.02% per board', '8–16 rows · low, medium, high'],
   facts: [
-    ['House edge', '1.00%', 'published for every board'],
+    ['House edge', '0.98–1.02%', 'exact per board — shown on the game'],
     ['Return to player', '98.98–99.02%', 'exact per board — shown on the game'],
     ['Rows', '8–16', 'one left / right decision per row'],
     ['Risk', 'Low · Medium · High', 'changes the multipliers, not the chances'],

@@ -33,6 +33,7 @@ import * as hl from '@/components/games/high-card/hilo-math';
 import { HiloCardStage, RunStrip } from '@/components/games/high-card/hilo-table';
 import { HiloStageSkeleton } from '@/components/games/high-card/hilo-game';
 import { PLAY_SCREENS, StatTiles, playStateOf, verifyInBrowser } from '@/components/games/kit';
+import { returnWords } from '@/components/games/kit/amount';
 import { SweeperBoard, SweeperMiniBoard } from '@/components/games/vault-sweeper/sweeper-board';
 import { SWEEPER_CONTENT } from '@/components/games/vault-sweeper/sweeper-content';
 import { SweeperStageSkeleton, VaultSweeperGame } from '@/components/games/vault-sweeper/sweeper-game';
@@ -1248,5 +1249,91 @@ describe('API wrappers: DEMO credits only, one idempotency key per request', () 
   it('current() unwraps { active } and tolerates a bare round or null', async () => {
     expect(await vaultSweeperApi.current()).toBeNull();
     expect(await highCardApi.current()).toBeNull();
+  });
+});
+
+
+// ── a round finished in another tab / device: the by-id bet carries no `round` (verifier finding) ─────────────────────
+
+describe('withSettledRound: the table tells the same story as the banner', () => {
+  const stripRound = <T extends { round?: unknown }>(b: T): T => {
+    const { round: _round, ...rest } = b;
+    return rest as T;
+  };
+
+  it('Vault Sweeper: a cashed-out round read back by id gets its board, gems and multiplier from the stored outcome', () => {
+    const bet = stripRound(CASHED);
+    expect(bet.round).toBeUndefined();
+    const out = sw.withSettledRound(bet);
+    expect(out.round).toMatchObject({
+      status: 'cashed_out',
+      mines: 3,
+      gems: 4,
+      revealed: [1, 8, 12, 15],
+      hitMine: null,
+      multiplier: '1.71',
+      cashOutValue: null,
+      next: null,
+      board: [3, 13, 20],
+    });
+    // the stat tiles and the banner now agree (no "1.00x" under a "Cashed out at 1.71x" banner)
+    expect(sw.resultCopy(out).headline).toBe('Cashed out at 1.71× — you won 17.10 DEMO');
+  });
+
+  it('Vault Sweeper: a hit round keeps the hit tile and the mine layout; nothing to hydrate leaves the bet unchanged', () => {
+    const out = sw.withSettledRound(stripRound(HIT));
+    expect(out.round).toMatchObject({ status: 'lost', gems: 2, hitMine: 13, multiplier: '0.00', board: [3, 13, 20] });
+    expect(sw.withSettledRound(HIT)).toBe(HIT); // already has a round
+    expect(sw.withSettledRound(OPEN_4_GEMS)).toBe(OPEN_4_GEMS); // open rounds are never rebuilt
+    const unknown = { ...stripRound(HIT), outcome: { status: 'weird' } } as unknown as MinesBetView;
+    expect(sw.withSettledRound(unknown)).toBe(unknown); // an unexpected outcome is not guessed at
+  });
+
+  it('High Card: the card, the steps and the right calls come from the stored outcome', () => {
+    const settled = hiloBet({ status: 'cashed_out', offer: null, cashOutValue: null });
+    const bet = stripRound(settled);
+    const out = hl.withSettledRound(bet);
+    expect(out.round).toMatchObject({
+      status: 'cashed_out',
+      start: '7C',
+      current: '4S',
+      rightCalls: 2,
+      multiplier: '2.15',
+      offer: null,
+      cashOutValue: null,
+    });
+    expect(out.round?.steps).toHaveLength(2);
+    expect(hl.resultCopy(out).headline).toBe('Cashed out at 2.15× — you won 10.75 DEMO');
+    // with no round the banner could only say "Run settled" — the finding
+    expect(hl.resultCopy(bet).headline).toBe('Run settled');
+  });
+
+  it('High Card: a lost run explains the wrong call; open or unexpected bets are left alone', () => {
+    const lost = hiloBet({
+      status: 'lost',
+      steps: [{ action: 'higher_or_same', card: '3D', win: false, stepMultiplier: null }],
+      multiplier: '0.00',
+      rightCalls: 0,
+      offer: null,
+      cashOutValue: null,
+    });
+    const out = hl.withSettledRound(stripRound(lost));
+    expect(out.round?.status).toBe('lost');
+    expect(out.round?.current).toBe('3D');
+    expect(hl.resultCopy(out).headline).toMatch(/^Wrong call/);
+    const open = hiloBet({});
+    expect(hl.withSettledRound(open)).toBe(open);
+    const odd = { ...stripRound(lost), outcome: {} } as HiloBetView;
+    expect(hl.withSettledRound(odd)).toBe(odd);
+  });
+});
+
+describe('returnWords: a partial return is never called a win', () => {
+  it('net > 0 won · net = 0 bet back · net < 0 less than your bet (decimal strings, no floats)', () => {
+    expect(returnWords('17.10', '7.10')).toBe('you won 17.10 DEMO');
+    expect(returnWords('10.00', '0.00')).toBe('your bet back — 10.00 DEMO');
+    expect(returnWords('9.50', '-0.50')).toBe('9.50 DEMO back — less than your bet');
+    expect(returnWords('0.00', '-10.00')).toBe('0.00 DEMO back — less than your bet');
+    expect(returnWords('10.00', 'not-a-number')).toBe('10.00 DEMO back');
   });
 });

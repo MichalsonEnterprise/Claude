@@ -6,6 +6,7 @@ import { CircleCheck, Loader2 } from 'lucide-react';
 import * as React from 'react';
 
 import { CreditsAmount } from '@/components/games/kit';
+import { netClassOf } from '@/components/games/kit/instant-stage';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
@@ -35,6 +36,8 @@ export interface SpinView {
   multiplier: string;
   /** Payout of the spin in DEMO credits (shown in the centre once landed). */
   payout: string;
+  /** Net result (payout − stake): only a positive net is a win. */
+  net: string;
   state: 'spinning' | 'landed';
 }
 
@@ -149,7 +152,7 @@ export function FortuneWheel({
   }
 
   const landed = spin?.state === 'landed' ? spin : null;
-  const win = landed ? money(landed.payout).gt(0) : false;
+  const win = landed ? netClassOf(landed.net) === 'profit' : false;
   const ringLabel = ringName(risk, segments);
   const label = landed
     ? `Fortune Ring, ${ringLabel}: the pointer landed on segment ${landed.segment + 1}, ${fmtMult(landed.multiplier)}`
@@ -260,8 +263,12 @@ export function FortuneWheel({
                     <>
                       You won <CreditsAmount value={landed.payout} />
                     </>
-                  ) : (
+                  ) : money(landed.payout).isZero() ? (
                     'No win this spin'
+                  ) : (
+                    <>
+                      <CreditsAmount value={landed.payout} /> back
+                    </>
                   )}
                 </span>
               </>

@@ -765,7 +765,9 @@ cards with `verifyBet()` from `@gp/shared/fair` (kit `verifyInBrowser()`) — no
 
 **Recovery** (`useStatefulRound`): an open round from `GET …/rounds/current` is restored after a reload / reconnect / in another tab
 ("Reconnected — round VS-… restored", the stake stays locked, the board shows exactly what the server holds); a round finished in
-another tab is loaded as settled; back online with an open round resyncs; **Connection lost — your round is safe** (attempt n of 5,
+another tab is loaded as settled (`GET /games/bets/:id` carries no `round` view, so the hook's `hydrateSettled` option rebuilds it
+from the stored outcome — `withSettledRound` in `sweeper-math.ts` / `hilo-math.ts` — and the refused move shows "That round is
+already over", never a raw id; `e2e/games-stale-tab.spec.ts`); back online with an open round resyncs; **Connection lost — your round is safe** (attempt n of 5,
 Retry now) while the same key is retried, or "Reload round" when an answer never arrived (the server may already have applied it —
 a move is never applied twice). A round that is open is never covered by a gate notice: self-exclusion, a limit or a region block
 only refuse NEW rounds ("New rounds are paused"), guest / onboarding still block. **No early reveal** (same contract as Twenty-One):

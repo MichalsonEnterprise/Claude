@@ -972,6 +972,7 @@ describe('Fortune Ring wheel: idle · spinning · landed', () => {
     segment,
     multiplier: layoutOf('medium', 30)[segment]!,
     payout: money(layoutOf('medium', 30)[segment]!).times(10).toFixed(2),
+    net: money(layoutOf('medium', 30)[segment]!).times(10).minus(10).toFixed(2),
     state,
   });
   const wheelHtml = (spin: SpinView | null, durationMs = 4500) =>

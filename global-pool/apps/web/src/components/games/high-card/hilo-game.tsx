@@ -69,6 +69,7 @@ import {
   statTiles,
   statusLine,
   type Call,
+  withSettledRound,
 } from './hilo-math';
 import { HiloCardStage, RunStrip } from './hilo-table';
 
@@ -151,6 +152,7 @@ export function HighCardGame() {
     current,
     currentKey: highCardKeys.current,
     landMs: () => LAND_MS,
+    hydrateSettled: withSettledRound,
   });
   const { bet, shown } = r;
   const round: HiloRoundView | null = bet?.round ?? null;
@@ -332,6 +334,11 @@ export function HighCardGame() {
         }
       >
         The server may have received it. Reload the run to see exactly where it stands — a move is never applied twice.
+      </PanelNotice>
+    ) : e.kind === 'conflict' ? (
+      <PanelNotice title="That run is already over">
+        The server no longer has this run open — it may have been finished in another tab or on another device, so that
+        move was not made and nothing was charged. The table shows how the run ended.
       </PanelNotice>
     ) : (
       <RefusalNotice

@@ -8,7 +8,7 @@ import { fairGame, hilo, type FairGameInfo, type HiloStep } from '@gp/shared/fai
 import { formatAmount, money, type Money } from '@gp/shared/money';
 
 import { cardFace } from '@/components/games/blackjack/bj-math';
-import { payoutPreview } from '@/components/games/kit/amount';
+import { payoutPreview, returnWords } from '@/components/games/kit/amount';
 import type { HiloAction, HiloBetView, HiloOffer, HiloRoundView } from '@/lib/api/high-card';
 
 export const SLUG = 'high-card';
@@ -305,6 +305,31 @@ export function lostStep(round: Pick<HiloRoundView, 'start' | 'steps'>): { call:
   return null;
 }
 
+/**
+ * A settled run read back by id (`GET /games/bets/:id`, e.g. after it was finished in another tab or on another device)
+ * has no `round` view. Rebuild it from the stored outcome (start card, steps, status, multiplier) so the card, the stat
+ * tiles and the "This run" strip match the banner. Anything missing or unexpected returns the bet unchanged.
+ */
+export function withSettledRound(bet: HiloBetView): HiloBetView {
+  if (bet.round || bet.status !== 'settled') return bet;
+  const o = bet.outcome ?? {};
+  const status = o.status;
+  if ((status !== 'lost' && status !== 'cashed_out') || typeof o.start !== 'string' || !Array.isArray(o.steps)) return bet;
+  const last = o.steps[o.steps.length - 1];
+  const round: HiloRoundView = {
+    status,
+    start: o.start,
+    current: last ? last.card : o.start,
+    steps: o.steps,
+    multiplier: o.multiplier ?? bet.multiplier ?? '0.00',
+    rightCalls: o.steps.filter((s) => s.win === true).length,
+    offer: null,
+    cashOutValue: null,
+    maxPayout: hilo.HILO_RULES.maxPayout,
+  };
+  return { ...bet, round };
+}
+
 /** Copy of the result banner (real settled run only). */
 export function resultCopy(bet: HiloBetView): { headline: string; detail: string } {
   const round = bet.round;
@@ -322,7 +347,7 @@ export function resultCopy(bet: HiloBetView): { headline: string; detail: string
     };
   }
   return {
-    headline: `Cashed out at ${x(round.multiplier)} — you won ${formatAmount(bet.payout)} DEMO`,
+    headline: `Cashed out at ${x(round.multiplier)} — ${returnWords(bet.payout, bet.net)}`,
     detail: `High Card · ${round.rightCalls} right call${round.rightCalls === 1 ? '' : 's'} in a row`,
   };
 }

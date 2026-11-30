@@ -188,7 +188,7 @@ export function RoundConnectionCard({
       </div>
       <p className="text-body-s text-text-secondary">
         {refText
-          ? `${noun === 'run' ? 'Run' : 'Round'} ${refText} is held on our server exactly as you left it${what ? `: ${what}` : ''}. Nothing is decided while you are offline.`
+          ? `${noun === 'run' ? 'Run' : 'Round'} ${refText} is held on our server as of your last confirmed move${what ? `: ${what}` : ''}. Your latest request is sent again with the same key, so it is applied at most once.`
           : 'Your request is sent again with the same request key, so it is applied at most once whatever happens to your connection.'}
       </p>
       <dl className="flex flex-col gap-2 rounded-lg bg-bg-secondary p-3 text-body-s">

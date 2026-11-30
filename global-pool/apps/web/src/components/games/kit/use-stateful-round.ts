@@ -38,6 +38,11 @@ export interface StatefulRoundOptions<B extends StatefulBet> {
    * always shows it at once. Nothing that states the result (balance, history, session bar, result card) moves before.
    */
   landMs: (prev: B | null, next: B) => number;
+  /**
+   * `GET /games/bets/:id` (used when a round was finished in another tab / device) carries no `round` view. Rebuild it
+   * from the stored settled outcome so the table, the stat tiles and the history strip tell the same story as the banner.
+   */
+  hydrateSettled?: (bet: B) => B;
 }
 
 export interface StatefulRound<B extends StatefulBet> {
@@ -85,7 +90,7 @@ export interface StatefulRound<B extends StatefulBet> {
  *   as settled; coming back online re-syncs; reality checks are held from the start to the landed result.
  */
 export function useStatefulRound<B extends StatefulBet>(opts: StatefulRoundOptions<B>): StatefulRound<B> {
-  const { slug, gate, current, currentKey, landMs } = opts;
+  const { slug, gate, current, currentKey, landMs, hydrateSettled } = opts;
   const qc = useQueryClient();
   const reduced = useReducedMotion();
 
@@ -185,7 +190,9 @@ export function useStatefulRound<B extends StatefulBet>(opts: StatefulRoundOptio
       const id = shownNow.id;
       void gamesApi.bet(id).then(
         (b) => {
-          if (b.status === 'settled') apply({ ...(b as unknown as B) }, shownNow);
+          if (b.status !== 'settled') return;
+          const settled = { ...(b as unknown as B) };
+          apply(hydrateSettled && !settled.round ? hydrateSettled(settled) : settled, shownNow);
         },
         () => undefined,
       );

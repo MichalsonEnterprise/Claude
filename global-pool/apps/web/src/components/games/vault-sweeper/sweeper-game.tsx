@@ -76,6 +76,7 @@ import {
   statTiles,
   statusLine,
   visibleRound,
+  withSettledRound,
 } from './sweeper-math';
 
 /** A tile flips for fast + base (390 ms) before the balance, history or result card may move. */
@@ -155,6 +156,7 @@ export function VaultSweeperGame() {
     current,
     currentKey: vaultSweeperKeys.current,
     landMs: () => LAND_MS,
+    hydrateSettled: withSettledRound,
   });
   const { bet, shown } = r;
   const round: MinesRoundView | null = bet?.round ?? null;
@@ -332,6 +334,11 @@ export function VaultSweeperGame() {
         }
       >
         The server may have received it. Reload the round to see exactly where it stands — a move is never applied twice.
+      </PanelNotice>
+    ) : e.kind === 'conflict' ? (
+      <PanelNotice title="That round is already over">
+        The server no longer has this round open — it may have been finished in another tab or on another device, so that
+        move was not made and nothing was charged. The table shows how the round ended.
       </PanelNotice>
     ) : (
       <RefusalNotice

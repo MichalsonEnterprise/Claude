@@ -62,6 +62,7 @@ import {
   isPinfallOutcome,
   mostLikely,
   mult,
+  edgeLabel,
   rtpLabel,
   tableOf,
   topMultiplier,
@@ -138,6 +139,7 @@ export function PinfallGame() {
   const top = React.useMemo(() => topMultiplier(rows, table), [rows, table]);
   const likely = React.useMemo(() => mostLikely(rows, table), [rows, table]);
   const rtp = React.useMemo(() => rtpLabel({ rows, risk }), [rows, risk]);
+  const edge = React.useMemo(() => edgeLabel({ rows, risk }), [rows, risk]);
   const stakeOk = parseStake(stake);
 
   const animateTo = React.useCallback(
@@ -430,7 +432,7 @@ export function PinfallGame() {
       )}
       <BeforeYouBet
         title="Before you drop"
-        houseEdge={INFO.houseEdgePercent}
+        houseEdge={edge}
         rows={[
           { label: 'Board RTP', value: `${rtp}%` },
           { label: 'Top bucket', value: `${mult(top.multiplier)} · ${top.chance}% per ball` },
@@ -522,6 +524,7 @@ export function PinfallGame() {
         slug={SLUG}
         title="Pinfall"
         mechanic="Plinko · 8–16 rows"
+        edgeLabel={`${edge}%`}
         icon={Activity}
         gate={shownGate}
         busy={busy || auto.running}

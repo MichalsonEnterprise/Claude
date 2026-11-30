@@ -7,7 +7,7 @@
 import { fairGame, mines, type FairGameInfo } from '@gp/shared/fair';
 import { formatAmount, money } from '@gp/shared/money';
 
-import { payoutPreview } from '@/components/games/kit/amount';
+import { payoutPreview, returnWords } from '@/components/games/kit/amount';
 import type { MinesBetView, MinesRoundView } from '@/lib/api/vault-sweeper';
 
 export const SLUG = 'vault-sweeper';
@@ -224,6 +224,32 @@ export function statusLine(input: {
 
 // ── results & history ─────────────────────────────────────────────────────────────────────────
 
+/**
+ * A settled round read back by id (`GET /games/bets/:id`, e.g. after it was finished in another tab or on another device)
+ * has no `round` view. Rebuild it from the stored outcome — the same fields the server's round view carries once settled —
+ * so the board, the stat tiles and the banner tell one story. Anything missing or unexpected returns the bet unchanged.
+ */
+export function withSettledRound(bet: MinesBetView): MinesBetView {
+  if (bet.round || bet.status !== 'settled') return bet;
+  const o = bet.outcome ?? {};
+  const status = o.status;
+  const mineCount = typeof o.mines === 'number' ? o.mines : Number(bet.params?.mines);
+  if ((status !== 'lost' && status !== 'cashed_out') || !Number.isInteger(mineCount) || mineCount < 1 || !Array.isArray(o.revealed)) return bet;
+  const round: MinesRoundView = {
+    status,
+    mines: mineCount,
+    gems: o.revealed.length,
+    revealed: o.revealed,
+    hitMine: typeof o.hitMine === 'number' ? o.hitMine : null,
+    multiplier: o.multiplier ?? bet.multiplier ?? '0.00',
+    cashOutValue: null,
+    next: null,
+    board: Array.isArray(o.board) ? o.board : null,
+    maxPayout: mines.MINES_RULES.maxPayout,
+  };
+  return { ...bet, round };
+}
+
 /** Copy of the result banner (real settled round only). */
 export function resultCopy(bet: MinesBetView): { headline: string; detail: string } {
   const round = bet.round;
@@ -242,7 +268,7 @@ export function resultCopy(bet: MinesBetView): { headline: string; detail: strin
   }
   const board = gems === gemsTotal(Number(mineCount));
   return {
-    headline: `${board ? 'Board cleared' : 'Cashed out'} at ${x(m)} — you won ${formatAmount(bet.payout)} DEMO`,
+    headline: `${board ? 'Board cleared' : 'Cashed out'} at ${x(m)} — ${returnWords(bet.payout, bet.net)}`,
     detail: `Vault Sweeper · ${mineCount} mines · ${gems} gem${gems === 1 ? '' : 's'}${board ? ' — every gem found' : ''}`,
   };
 }

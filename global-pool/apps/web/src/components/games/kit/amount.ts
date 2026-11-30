@@ -106,6 +106,22 @@ export function stakeProblemMessage(p: StakeProblem, unit = 'DEMO credits'): str
   }
 }
 
+/**
+ * What came back from a settled bet, in words that never call a partial return a win: "you won 12.00 DEMO" (net > 0) ·
+ * "your bet back — 10.00 DEMO" (net = 0) · "10.00 DEMO back — less than your bet" (net < 0). Amounts: decimal.js.
+ */
+export function returnWords(payout: string, net: string | null): string {
+  let n: Money;
+  try {
+    n = money(net ?? '');
+  } catch {
+    return `${formatAmount(payout)} DEMO back`;
+  }
+  if (n.gt(0)) return `you won ${formatAmount(payout)} DEMO`;
+  if (n.isZero()) return `your bet back — ${formatAmount(payout)} DEMO`;
+  return `${formatAmount(payout)} DEMO back — less than your bet`;
+}
+
 /** stake × multiplier truncated to 2 dp for display ("You receive on win"). */
 export function payoutPreview(stake: MoneyInput, multiplier: MoneyInput): string {
   return roundDown(money(stake).times(money(multiplier)), 2).toFixed(2);

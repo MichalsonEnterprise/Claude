@@ -104,6 +104,11 @@ export function rtpLabel(params: PlinkoParams): string {
   return plinko.plinkoRtp(params).times(100).toDecimalPlaces(3, MoneyDecimal.ROUND_DOWN).toFixed(3);
 }
 
+/** House edge of the board in percent, exact to 3 dp (100 − the printed RTP): 16·Medium → '0.984'. */
+export function edgeLabel(params: PlinkoParams): string {
+  return money('100').minus(rtpLabel(params)).toFixed(3);
+}
+
 /** Display form of a table multiplier: '0.3' → '0.3×', '100' → '100×'. */
 export const mult = (m: string): string => `${m}×`;
 /** Display form of a bet's effective multiplier: '1.4000' → '1.40×'. */

@@ -545,7 +545,12 @@ export function InstantHistoryPage<B extends GameBetView>({ cfg }: { cfg: Instan
       crumb={`My ${game.nounPlural}`}
       title={`My ${game.nounPlural}`}
       tab="my-bets"
-      chips={<DemoBadge size="m" />}
+      chips={
+        <>
+          <KitChip>DEMO credits · no cash value</KitChip>
+          <DemoBadge size="m" />
+        </>
+      }
       actions={
         <Button variant="secondary" className="min-h-11 tablet:min-h-10" onClick={() => void exportCsv()} loading={exporting} leadingIcon={<Download aria-hidden />}>
           Export CSV
@@ -1272,6 +1277,7 @@ export function InstantFairnessPage<B extends GameBetView>({ cfg }: { cfg: Insta
               Seed pair rotated {formatDateTimeUTC(prev.endedAt)}
             </KitChip>
           )}
+          <KitChip>DEMO credits · no cash value</KitChip>
           <DemoBadge size="m" />
         </>
       }
