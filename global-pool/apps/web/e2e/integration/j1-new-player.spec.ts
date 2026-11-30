@@ -248,7 +248,9 @@ test.describe('J1 — new player: sign-up → onboarding → KYC L1 → deposit 
         await page.goto('/history/transactions');
         await expect(page.getByRole('heading', { name: 'Transaction history', level: 1 })).toBeVisible();
         // table ≥ 1024, cards below — assert on whatever is visible
-        await expect(page.getByText('Entries 30.00 + fee 0.15').filter({ visible: true }).first()).toBeVisible();
+        // Q26: the stake line and the platform fee as its own line under it (they add up to 30.15).
+        await expect(page.getByText(/^Entries 30\.00 · 30\.15 paid with the platform fee below$/).filter({ visible: true }).first()).toBeVisible();
+        await expect(page.getByTestId('tx-fee-line').filter({ visible: true }).first()).toContainText('−0.15');
         await shot(page, J, '08_history_transactions');
         await page.goto('/history/fees');
         await expect(page.getByText('Platform fee · 3 × 0.05', { exact: false }).filter({ visible: true }).first()).toBeVisible();

@@ -31,7 +31,8 @@ const BLOCKED_BY: Record<PauseAction, RestrictionType[]> = {
 };
 
 export function accountPause(
-  status: Pick<AccountStatus, 'paused' | 'restrictions' | 'selfExclusion' | 'region'> | null | undefined,
+  status:
+    Pick<AccountStatus, 'paused' | 'restrictions' | 'selfExclusion' | 'region'> | null | undefined,
   action: PauseAction,
 ): AccountPause | null {
   if (!status || !status.paused[action]) return null;
@@ -97,11 +98,17 @@ export function AccountPauseNotice({
   className?: string;
 }) {
   if (pause.kind === 'cooling_off' || pause.kind === 'self_excluded') {
-    return <RegulatoryNotice kind={pause.kind} ctx={{ endsAt: pause.endsAt }} className={className} />;
+    return (
+      <RegulatoryNotice kind={pause.kind} ctx={{ endsAt: pause.endsAt }} className={className} />
+    );
   }
   if (pause.kind === 'region') {
     return (
-      <RegulatoryNotice kind="region" ctx={{ countryName: pause.countryName }} className={className} />
+      <RegulatoryNotice
+        kind="region"
+        ctx={{ countryName: pause.countryName }}
+        className={className}
+      />
     );
   }
   const copy = restrictionCopy(pause, action);

@@ -215,6 +215,11 @@ export interface BetVerification {
   commitmentValid: boolean | null;
   recomputed: Record<string, unknown> | null;
   matches: boolean | null;
+  /**
+   * `false` = the revealed seed is known but the recorded inputs can't be replayed with the published rules, so the
+   * bet does NOT verify (`message` says why). `true` = re-derived; `null` = not checked yet (seed still secret).
+   */
+  replayable?: boolean | null;
   message: string;
   isDemo: true;
 }

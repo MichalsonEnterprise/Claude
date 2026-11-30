@@ -290,6 +290,7 @@ export function GameLayout({
                 gameName={title}
                 regionName={gate.regionName}
                 exclusionEndsAt={gate.exclusionEndsAt}
+                exclusionKind={gate.exclusionKind}
                 lossLimit={gate.lossLimit}
                 onRetry={gate.refetch}
                 {...notice}

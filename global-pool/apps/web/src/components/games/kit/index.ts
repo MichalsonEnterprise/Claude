@@ -17,5 +17,6 @@ export * from './states';
 export * from './use-auto-play';
 export * from './use-bet-runner';
 export * from './use-game-gate';
+export * from './use-member-phase';
 export * from './verify';
 export * from './use-reduced-motion';

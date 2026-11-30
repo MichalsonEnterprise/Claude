@@ -51,6 +51,7 @@ import {
   HOUSE_EDGE,
   MULTIPLIER,
   SLUG,
+  isCoinflipOutcome,
   normaliseFlipSearch,
   payoutOnWin,
   sideLabel,
@@ -105,8 +106,17 @@ function safeSha(s: string): string {
 }
 
 /** "Verify a result" — commitment → revealed seed → inputs → result recomputed IN THE BROWSER (@gp/shared/fair). */
+/** "Heads · Win" for a recorded Double Side outcome; rows in another shape are never shown as a side. */
+function recordedLabel(bet: CoinflipBet): string {
+  return isCoinflipOutcome(bet.outcome)
+    ? `${sideLabel(bet.outcome.side)} · ${bet.win ? 'Win' : 'Lose'}`
+    : 'no Double Side result recorded';
+}
+
 function Verifier({ v, onRevealed }: { v: BetVerification; onRevealed: () => void }) {
   const bet = v.bet as unknown as CoinflipBet;
+  /** The server could not replay the recorded inputs with the published rules: the flip does NOT verify. */
+  const unreplayable = v.replayable === false || !isCoinflipOutcome(bet.outcome);
   const rotate = useRotateSeed(SLUG);
   const [edit, setEdit] = React.useState<{
     serverSeed: string;
@@ -220,7 +230,7 @@ function Verifier({ v, onRevealed }: { v: BetVerification; onRevealed: () => voi
             <SeedLine label="Nonce" value={String(v.verify.nonce)} />
           </div>
           <p className="text-body-s text-text-secondary">
-            Recorded for {bet.ref}: {sideLabel(bet.outcome.side)} · {bet.win ? 'Win' : 'Lose'}
+            Recorded for {bet.ref}: {recordedLabel(bet)}
           </p>
         </>
       ) : (
@@ -301,14 +311,30 @@ function Verifier({ v, onRevealed }: { v: BetVerification; onRevealed: () => voi
               </div>
               <div className="flex flex-col items-end text-right">
                 <span className="text-caption text-text-tertiary">Recorded for {bet.ref}</span>
-                <span className="text-body-m-strong text-text-primary">
-                  {sideLabel(bet.outcome.side)} · {bet.win ? 'Win' : 'Lose'}
-                </span>
+                <span className="text-body-m-strong text-text-primary">{recordedLabel(bet)}</span>
               </div>
             </div>
           </div>
 
-          {check?.matches ? (
+          {unreplayable && !edited ? (
+            <div
+              role="alert"
+              className="flex items-start gap-3 rounded-lg border border-border-danger bg-status-danger-tint p-4"
+              data-testid="verify-unreplayable"
+            >
+              <CircleX aria-hidden className="mt-0.5 size-5 shrink-0 text-text-danger" />
+              <div className="flex flex-col gap-1">
+                <p className="text-body-s-strong text-text-primary">
+                  {bet.ref} can’t be re-derived — it does not verify
+                </p>
+                <p className="text-body-s text-text-secondary">
+                  {v.replayable === false
+                    ? v.message
+                    : `The recorded result of ${bet.ref} isn’t in the published Double Side format, so it can’t be checked against the seeds.`}
+                </p>
+              </div>
+            </div>
+          ) : check?.matches ? (
             <div
               role="status"
               className="flex items-start gap-3 rounded-lg border border-border-brand bg-brand-tint-subtle p-4"
@@ -322,7 +348,8 @@ function Verifier({ v, onRevealed }: { v: BetVerification; onRevealed: () => voi
                 <p className="text-body-s text-text-secondary">
                   The revealed seed hashes to the commitment shown before flip {bet.ref}, and
                   HMAC-SHA256(server seed, client seed:nonce:0) reproduces{' '}
-                  {sideLabel(bet.outcome.side)} — the recorded result.
+                  {isCoinflipOutcome(bet.outcome) ? sideLabel(bet.outcome.side) : '—'} — the
+                  recorded result.
                 </p>
               </div>
             </div>
@@ -381,7 +408,7 @@ function Verifier({ v, onRevealed }: { v: BetVerification; onRevealed: () => voi
 }
 
 /** "Verify with your own tools" — the published procedure with this flip's real values. */
-function OwnTools({ v }: { v: BetVerification }) {
+export function OwnTools({ v }: { v: BetVerification }) {
   const bet = v.bet as unknown as CoinflipBet;
   const seed = v.verify.serverSeed;
   const check = React.useMemo(
@@ -395,7 +422,9 @@ function OwnTools({ v }: { v: BetVerification }) {
         : null,
     [v, seed],
   );
-  const u32 = u32OfBlock(check?.firstBlock ?? null) ?? bet.outcome.u32;
+  const u32 =
+    u32OfBlock(check?.firstBlock ?? null) ??
+    (isCoinflipOutcome(bet.outcome) ? bet.outcome.u32 : null);
   const lines: [string, string][] = [
     [
       `server_seed = "${seed ? shortHash(seed, 8, 7) : '(secret until you rotate)'}"`,
@@ -406,8 +435,11 @@ function OwnTools({ v }: { v: BetVerification }) {
       seed && check?.commitmentValid ? '# ✓ matches commitment' : '# commitment',
     ],
     [`h = HMAC_SHA256(key=server_seed, msg="${v.verify.clientSeed}:${v.verify.nonce}:0")`, ''],
-    ['x = int(h[0:8], 16) / 2**32', `# ${u32Hex(u32)} → ${u32Fraction(u32)}`],
-    ['side = "Heads" if x < 0.5 else "Tails"', `# → ${sideLabel(sideOfU32(u32))}`],
+    ['x = int(h[0:8], 16) / 2**32', u32 === null ? '' : `# ${u32Hex(u32)} → ${u32Fraction(u32)}`],
+    [
+      'side = "Heads" if x < 0.5 else "Tails"',
+      u32 === null ? '' : `# → ${sideLabel(sideOfU32(u32))}`,
+    ],
   ];
   return (
     <section aria-labelledby="own-tools" className={CARD}>
@@ -597,8 +629,8 @@ function YourSeeds() {
 }
 
 /** "How a flip is decided" — the five published steps with this flip's numbers. */
-function HowDecided({ bet }: { bet: CoinflipBet | null }) {
-  const o = bet?.outcome;
+export function HowDecided({ bet }: { bet: CoinflipBet | null }) {
+  const o = bet && isCoinflipOutcome(bet.outcome) ? bet.outcome : undefined;
   const steps: [string, string][] = [
     ['Commit', 'Before you flip, we show SHA-256 of the server seed. It can’t change afterwards.'],
     [

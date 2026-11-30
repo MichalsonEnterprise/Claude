@@ -3,6 +3,7 @@
  * hands, Vault Sweeper / High Card rounds, Orbit Rush rounds with manual ticks (auto cash-out, disconnect),
  * RG enforcement, the REAL_MONEY guard, idempotency and read-only admin monitoring.
  */
+import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 
 import { DEMO } from '@gp/shared/demo';
@@ -336,6 +337,56 @@ describe('instant games: bet → rotate → verify round trip', () => {
       idempotencyKey: key(),
     }).expect(403);
     expect(usdt.body.error.code).toBe('REAL_MONEY_DISABLED');
+  });
+
+  it('G01: verify of a stored bet the rules cannot replay is a failed verification (200), never a 400', async () => {
+    // Shape of the DEMO history rows (prisma/seed-history-demo.ts): no params, a dice-shaped outcome, revealed pair.
+    const p = await newPlayer(t);
+    const game = await t.prisma.game.findUniqueOrThrow({ where: { slug: 'double-side' } });
+    const serverSeed = createHash('sha256').update(`g01-${uid()}`).digest('hex');
+    const session = await t.prisma.gameSession.create({
+      data: {
+        userId: p.userId,
+        gameId: game.id,
+        status: 'finished',
+        serverSeed,
+        serverSeedHash: createHash('sha256').update(serverSeed).digest('hex'),
+        clientSeed: 'demo-history-v1-g01',
+        nonce: 1,
+        isSimulation: true,
+        endedAt: new Date(),
+      },
+    });
+    const row = await t.prisma.gameResult.create({
+      data: {
+        sessionId: session.id,
+        userId: p.userId,
+        gameId: game.id,
+        nonce: 1,
+        stake: '2.50',
+        payout: '0.00',
+        outcome: { roll: '23.13', target: '49.00', condition: 'over', won: false, multiplier: '1.96' },
+      },
+    });
+    const v = await get(p, `/games/bets/${row.id}/verify`).expect(200);
+    expect(v.body).toMatchObject({
+      revealed: true,
+      commitmentValid: true,
+      recomputed: null,
+      matches: false,
+      replayable: false,
+      verify: { game: 'double-side', serverSeed, params: {} },
+    });
+    expect(v.body.message).toMatch(/can.t be re-derived.*Pick heads or tails.*does not verify/);
+    // a real flip still verifies (replayable: true)
+    const flip = await post(p, '/games/double-side/bets', {
+      stake: '1.00',
+      params: { pick: 'tails' },
+      idempotencyKey: key(),
+    }).expect(201);
+    await post(p, '/games/double-side/seeds/rotate', {}).expect(200);
+    const ok = await get(p, `/games/bets/${flip.body.id}/verify`).expect(200);
+    expect(ok.body).toMatchObject({ matches: true, replayable: true, commitmentValid: true });
   });
 });
 

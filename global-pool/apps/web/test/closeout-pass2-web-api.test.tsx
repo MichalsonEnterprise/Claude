@@ -161,7 +161,7 @@ describe('mock-only member figures are never a real member’s own (R37b · Q02)
     expect(html).toContain('@nova.k'); // the public feed row is still listed …
     expect(html).not.toMatch(/>You</); // … but never tagged as the viewer's
     expect(html).not.toContain('3.42 USDT claimable now');
-    expect(html).toContain('Rakeback isn’t live in this build yet');
+    expect(html).toContain('Not live in this build yet');
     expect(html).not.toContain('You’re here');
   });
 });

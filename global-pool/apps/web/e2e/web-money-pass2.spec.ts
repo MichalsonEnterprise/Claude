@@ -101,7 +101,9 @@ test.describe('web-money close-out pass 2', () => {
     await startBreak(request, p);
     await signIn(page, p);
     await page.goto('/pool');
-    await expect(page.getByText(/You’re on a break until/).first()).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText(/You’re on a break until/).first()).toBeVisible({
+      timeout: 60_000,
+    });
     const strip = page.getByRole('region', { name: 'Responsible gaming' });
     await expect(strip.getByText(/On a break until/)).toBeVisible();
     await expect(strip.getByRole('link', { name: 'Take a break' })).toHaveCount(0);
@@ -129,7 +131,9 @@ test.describe('web-money close-out pass 2', () => {
     await expect(page.getByRole('heading', { name: 'Choose a network' })).toBeVisible({
       timeout: 60_000,
     });
-    await expect(page.getByText(/You’re on a break until/).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/You’re on a break until/).first()).toBeVisible({
+      timeout: 30_000,
+    });
     await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled();
     // A deep link to the address step never requests (or shows) a deposit address.
     await page.goto('/wallet/deposit?step=address');
@@ -169,7 +173,11 @@ test.describe('web-money close-out pass 2', () => {
           ...body,
           gate: 'under_review',
           restrictions: [
-            { type: 'withdrawals_frozen', since: new Date().toISOString(), reference: 'FRZ-E2E001' },
+            {
+              type: 'withdrawals_frozen',
+              since: new Date().toISOString(),
+              reference: 'FRZ-E2E001',
+            },
           ],
           paused: { gaming: false, deposits: false, withdrawals: true },
         },
@@ -214,7 +222,8 @@ test.describe('web-money close-out pass 2', () => {
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('button', { name: 'Continue' }).click();
     const fresh = page.getByRole('radio', { name: /Use a new address/ });
-    if (!(await fresh.isChecked())) await page.getByText('Use a new address', { exact: true }).click();
+    if (!(await fresh.isChecked()))
+      await page.getByText('Use a new address', { exact: true }).click();
     await page.getByLabel('Withdrawal address').fill(`0x${'7c4e'.padEnd(36, '0')}a21d`);
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByLabel('Amount to withdraw').fill('60.00');
@@ -305,7 +314,10 @@ test.describe('web-money close-out pass 2', () => {
     expect(balanceCalls - settled).toBeLessThanOrEqual(1);
     // The player's Try again still works once the API is back.
     fail = false;
-    await page.getByRole('button', { name: /Try again/ }).first().click();
+    await page
+      .getByRole('button', { name: /Try again/ })
+      .first()
+      .click();
     await expect(page.getByRole('heading', { name: 'Deposit credited' })).toBeVisible({
       timeout: 30_000,
     });

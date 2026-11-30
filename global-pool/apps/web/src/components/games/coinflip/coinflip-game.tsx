@@ -29,6 +29,7 @@ import {
   MobileBetBar,
   MoreGamesRail,
   PanelNotice,
+  RefusalNotice,
   ResultBanner,
   SeedDisplay,
   StakeRiskNote,
@@ -41,6 +42,7 @@ import {
   useAutoPlay,
   useBetRunner,
   useGameGate,
+  useMemberPhase,
   useReducedMotion,
   type AutoPlayDraft,
 } from '@/components/games/kit';
@@ -100,6 +102,7 @@ function isTyping(el: EventTarget | null): boolean {
 /** "Recent results · Last 12 flips" (landed sides, newest outlined) + counts; each disc opens the verifier. */
 function RecentFlips({ onVerify }: { onVerify: (b: CoinflipBet) => void }) {
   const q = useGameBets<CoinflipBet>(SLUG, 1, 12);
+  const phase = useMemberPhase(q);
   const items = q.data?.items ?? [];
   const counts = landedCounts(items.map((b) => b.outcome.side));
   return (
@@ -126,7 +129,9 @@ function RecentFlips({ onVerify }: { onVerify: (b: CoinflipBet) => void }) {
           View all <ChevronRight aria-hidden className="size-4" />
         </Link>
       </div>
-      {q.isPending ? (
+      {phase === 'guest' ? (
+        <p className="text-body-s text-text-tertiary">Sign in to see your flips.</p>
+      ) : phase === 'loading' ? (
         <Skeleton className="h-9 w-full" />
       ) : items.length ? (
         <ul
@@ -489,13 +494,7 @@ export function CoinflipGame() {
         Answer the reminder to keep playing — it only appears between flips.
       </PanelNotice>
     ) : (
-      <PanelNotice
-        tone={e.kind === 'loss_limit' || e.kind === 'self_excluded' ? 'warning' : 'danger'}
-        title="This flip wasn’t placed"
-      >
-        {e.message}
-        {e.requestId ? ` · ref ${e.requestId}` : ''}
-      </PanelNotice>
+      <RefusalNotice error={e} title="This flip wasn’t placed" />
     ));
 
   const stakeNotice =

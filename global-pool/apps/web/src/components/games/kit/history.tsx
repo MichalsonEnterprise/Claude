@@ -22,6 +22,7 @@ import { MQ, useMediaQuery } from '@/lib/hooks/use-media-query';
 import { cn } from '@/lib/utils';
 
 import { CreditsAmount, toneOfNet } from './parts';
+import { useMemberPhase } from './use-member-phase';
 
 export interface HistoryColumn<B> {
   id: string;
@@ -67,6 +68,7 @@ export function BetHistory<B extends GameBetView>({
   const [page, setPage] = React.useState(1);
   const [filter, setFilter] = React.useState<ResultFilter>('all');
   const q = useGameBets<B>(slug, page, pageSize);
+  const phase = useMemberPhase(q);
   const wide = useMediaQuery(MQ.lg, true);
   const items = (q.data?.items ?? []).filter((b) =>
     filter === 'all' ? true : filter === 'wins' ? won(b) : !won(b),
@@ -122,7 +124,9 @@ export function BetHistory<B extends GameBetView>({
         </dl>
       )}
 
-      {q.isPending ? (
+      {phase === 'guest' ? (
+        <p className="text-body-s text-text-tertiary">Sign in to see your {noun}s.</p>
+      ) : phase === 'loading' ? (
         <div className="flex flex-col gap-2">
           {Array.from({ length: 4 }, (_, i) => (
             <Skeleton key={i} className="h-12 w-full" />
@@ -276,6 +280,7 @@ export function RecentResults<B extends GameBetView>({
   className?: string;
 }) {
   const q = useGameBets<B>(slug, 1, 10);
+  const phase = useMemberPhase(q);
   const items = q.data?.items ?? [];
   return (
     <div className={cn('flex min-w-0 flex-col gap-2', className)}>
@@ -283,7 +288,9 @@ export function RecentResults<B extends GameBetView>({
         <p className="text-label-m text-text-secondary">Your last results</p>
         <DemoBadge size="xs" />
       </div>
-      {q.isPending ? (
+      {phase === 'guest' ? (
+        <p className="text-body-s text-text-tertiary">Sign in to see your results.</p>
+      ) : phase === 'loading' ? (
         <Skeleton className="h-8 w-full" />
       ) : items.length ? (
         <ul className="no-scrollbar flex gap-1.5 overflow-x-auto" aria-label="Your last results, newest first">

@@ -115,3 +115,16 @@ export function payoutPreview(stake: MoneyInput, multiplier: MoneyInput): string
 export function profitPreview(stake: MoneyInput, multiplier: MoneyInput): string {
   return roundDown(money(stake).times(money(multiplier)).minus(money(stake)), 2).toFixed(2);
 }
+
+/**
+ * What the balance chip / session bar show while a bet is in flight (no early reveal): the pre-bet balance — or `base`,
+ * the balance after a previous bet whose reveal never finished — minus the locked stake. Other fields are unchanged.
+ */
+export function lockStake<C extends { balance: string }>(
+  credits: C | undefined,
+  stake: string | null,
+  base?: string,
+): C | undefined {
+  if (!credits || !stake) return credits;
+  return { ...credits, balance: money(base ?? credits.balance).minus(money(stake)).toFixed() };
+}

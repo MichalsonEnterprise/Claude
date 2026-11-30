@@ -32,6 +32,7 @@ import {
   KitChip,
   LicenceLine,
   PanelNotice,
+  RefusalNotice,
   StakeRiskNote,
   autoStopMessage,
   insufficientCopy,
@@ -435,10 +436,7 @@ export function CrashGame() {
     e.kind === 'insufficient' ? null : e.kind === 'reality_check' ? (
       <PanelNotice title="Time for your reality check">Answer the reminder to keep playing — it only appears between rounds.</PanelNotice>
     ) : (
-      <PanelNotice tone={e.kind === 'loss_limit' || e.kind === 'self_excluded' ? 'warning' : 'danger'} title="This bet wasn’t placed">
-        {e.message}
-        {e.requestId ? ` · ref ${e.requestId}` : ''}
-      </PanelNotice>
+      <RefusalNotice error={e} title="This bet wasn’t placed" />
     )
   ) : null;
   const insufficient =
@@ -952,6 +950,7 @@ export function CrashGame() {
                   gameName="Orbit Rush"
                   regionName={gate.regionName}
                   exclusionEndsAt={gate.exclusionEndsAt}
+                  exclusionKind={gate.exclusionKind}
                   lossLimit={gate.lossLimit}
                   onRetry={gate.refetch}
                 />

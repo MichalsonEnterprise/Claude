@@ -17,6 +17,7 @@ import {
   LicenceLine,
   MoreGamesRail,
   PanelNotice,
+  RefusalNotice,
   SeedDisplay,
   VerifyDrawer,
   insufficientCopy,
@@ -446,10 +447,7 @@ export function RouletteGame() {
       ) : e.kind === 'reality_check' ? (
         <PanelNotice title="Time for your reality check">Answer the reminder to keep playing — it only appears between spins.</PanelNotice>
       ) : (
-        <PanelNotice tone={e.kind === 'loss_limit' || e.kind === 'self_excluded' ? 'warning' : 'danger'} title="This spin wasn’t placed">
-          {e.message}
-          {e.requestId ? ` · ref ${e.requestId}` : ''} Nothing has been charged.
-        </PanelNotice>
+        <RefusalNotice error={e} title="This spin wasn’t placed" note="Nothing has been charged." />
       )
     ) : tableNote ? (
       <PanelNotice tone="warning" title="Too many bets">
@@ -838,6 +836,7 @@ export function RouletteGame() {
                   gameName="Pool Roulette"
                   regionName={gate.regionName}
                   exclusionEndsAt={gate.exclusionEndsAt}
+                  exclusionKind={gate.exclusionKind}
                   lossLimit={gate.lossLimit}
                   onRetry={gate.refetch}
                   reconnect={

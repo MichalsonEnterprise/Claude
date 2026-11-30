@@ -96,6 +96,20 @@ export function payoutOnWin(stake: string): string {
     .toFixed(2);
 }
 
+/**
+ * A recorded outcome in the published Double Side shape (side + u32). Rows that are not (e.g. DEMO history written
+ * before the engine) are never shown as a side: the verifier reports that they can't be re-derived instead.
+ */
+export function isCoinflipOutcome(o: unknown): o is CoinflipOutcome {
+  if (!o || typeof o !== 'object') return false;
+  const c = o as Partial<CoinflipOutcome>;
+  return (
+    (c.side === 'heads' || c.side === 'tails') &&
+    typeof c.u32 === 'number' &&
+    Number.isSafeInteger(c.u32)
+  );
+}
+
 /** Short summary of a settled flip: "Picked Heads · landed Tails". */
 export function flipSummary(o: Pick<CoinflipOutcome, 'pick' | 'side'>): string {
   return `Picked ${sideLabel(o.pick)} · landed ${sideLabel(o.side)}`;

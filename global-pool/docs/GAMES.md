@@ -60,7 +60,10 @@ with the HMAC blocks computed independently by node:crypto) are published in
 
 **Verify a bet:** `GET /games/bets/:id/verify` returns seeds, nonce, params / recorded actions and — once the pair is
 rotated — the API's own re-derivation (`recomputed`, `commitmentValid`, `matches`). The browser verifier calls
-`verifyBet()` from `@gp/shared/fair` with the same inputs (no duplicated maths).
+`verifyBet()` from `@gp/shared/fair` with the same inputs (no duplicated maths). A stored bet whose recorded params the
+published rules reject (e.g. a DEMO history row written before the engine) is a **failed verification**, not a client
+error: 200 with `replayable: false`, `matches: false`, `recomputed: null` and a `message` saying why (`replayable` is
+`true` once re-derived, `null` while the seed is secret).
 
 ## 3. Games: rules, formulas, edges, limits
 

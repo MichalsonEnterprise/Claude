@@ -6,6 +6,7 @@ import {
   isFairGameSlug,
   sha256Hex,
   verifyBet,
+  verifyServerSeed,
   type VerifyResult,
 } from '@gp/shared/fair';
 import { money } from '@gp/shared/money';
@@ -93,14 +94,29 @@ export function verifyInBrowser(
       error: null,
     };
   } catch (err) {
+    let firstBlock: string | null = null;
+    try {
+      // block 0 only depends on the seeds — still shown when the recorded params can't be replayed
+      firstBlock = hmacSha256Hex(input.serverSeed, blockMessage(input.clientSeed, input.nonce, 0));
+    } catch {
+      firstBlock = null;
+    }
     return {
       ok: false,
-      commitmentValid: false,
+      commitmentValid: verifyServerSeedSafe(input.serverSeed, v.verify.serverSeedHash),
       result: null,
       matches: false,
-      firstBlock: null,
+      firstBlock,
       error: err instanceof Error ? err.message : 'Could not recompute this bet',
     };
+  }
+}
+
+function verifyServerSeedSafe(serverSeed: string, commitment: string): boolean {
+  try {
+    return verifyServerSeed(serverSeed, commitment);
+  } catch {
+    return false;
   }
 }
 

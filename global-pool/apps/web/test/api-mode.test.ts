@@ -75,7 +75,11 @@ describe('homepage snapshot between rounds (R30)', () => {
   });
 
   it('does not fetch history while a round is open', async () => {
-    const calls = stubApi({ '/pool/rounds/current': round({ status: 'open' }) });
+    // An open round whose window has started (an `open` status with a future opensAt is still the next round — Q03).
+    const startedAt = new Date(Date.now() - 3600_000).toISOString();
+    const calls = stubApi({
+      '/pool/rounds/current': round({ status: 'open', opensAt: startedAt, openedAt: startedAt }),
+    });
     const snap = await new QueryClient().fetchQuery(q.poolSnapshotQuery(scenario));
     expect(snap.current?.number).toBe(1249);
     expect(calls).toEqual(['/pool/rounds/current']);

@@ -3,12 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
   FAIR_GAMES,
+  FairError,
   blackjack,
   type BjState,
   GAME_BET_FEE,
   isFairGameSlug,
   playInstant,
   verifyBet,
+  verifyServerSeed,
   type BetOutcomeFilter,
   type FairGameSlug,
   type GameBetsQuery,
@@ -23,7 +25,7 @@ import { toJson } from '../../../common/money';
 import { PrismaService } from '../../../infra/prisma/prisma.service';
 import { IdempotencyService } from '../../idempotency/idempotency.service';
 import { CreditsService } from './credits.service';
-import { DEMO, GameClock, assertDemoOnly, credits, gameInfo, refOf, rules } from './games-common';
+import { DEMO, GameClock, assertDemoOnly, credits, fairToAppError, gameInfo, refOf, rules } from './games-common';
 import { GamesPolicyService } from './policy.service';
 import { SeedsService } from './seeds.service';
 
@@ -275,9 +277,12 @@ export class BetsService {
     let recomputed: Record<string, unknown> | null = null;
     let matches: boolean | null = null;
     let commitmentValid: boolean | null = null;
+    /** false = the recorded inputs can't be replayed with the published rules (the bet does NOT verify). */
+    let replayable: boolean | null = null;
+    let problem: string | null = null;
     if (revealed && r.status === 'settled') {
-      const v = rules(() =>
-        verifyBet({
+      try {
+        const v = verifyBet({
           slug,
           serverSeed: r.session.serverSeed!,
           serverSeedHash: r.session.serverSeedHash,
@@ -285,11 +290,20 @@ export class BetsService {
           nonce: r.nonce,
           stake: credits(this.baseStake(slug, r)),
           params,
-        }),
-      );
-      recomputed = v.outcome;
-      commitmentValid = v.commitmentValid;
-      matches = money(v.payout).eq(money(r.payout.toFixed()));
+        });
+        recomputed = v.outcome;
+        commitmentValid = v.commitmentValid;
+        matches = money(v.payout).eq(money(r.payout.toFixed()));
+        replayable = true;
+      } catch (err) {
+        // A stored bet whose recorded params the published rules reject (e.g. a DEMO history row written before the
+        // engine) is a FAILED verification of that bet, not a bad request: the caller sent no params. Report it.
+        if (!(err instanceof FairError) || err.code === 'INTERNAL') throw fairToAppError(err);
+        commitmentValid = verifyServerSeed(r.session.serverSeed!, r.session.serverSeedHash);
+        matches = false;
+        replayable = false;
+        problem = err.message;
+      }
     }
     return {
       bet: this.view(r),
@@ -310,9 +324,12 @@ export class BetsService {
       commitmentValid,
       recomputed,
       matches,
-      message: revealed
-        ? 'Re-derived from the revealed server seed.'
-        : 'The server seed of this pair is still secret. Rotate your seed pair to reveal it, then verify.',
+      replayable,
+      message: !revealed
+        ? 'The server seed of this pair is still secret. Rotate your seed pair to reveal it, then verify.'
+        : replayable === false
+          ? `This bet can't be re-derived: its recorded inputs don't follow the published ${FAIR_GAMES[slug].name} rules (${problem}). It does not verify.`
+          : 'Re-derived from the revealed server seed.',
       isDemo: true,
     };
   }

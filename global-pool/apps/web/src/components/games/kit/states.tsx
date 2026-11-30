@@ -2,13 +2,10 @@
 
 import { formatDateTimeUTC, formatTimeUTC } from '@gp/shared/format';
 import {
-  ArrowDownToLine,
   Ban,
   CircleAlert,
   Clock,
-  Globe2,
   History,
-  LifeBuoy,
   LogIn,
   PauseCircle,
   RefreshCw,
@@ -21,9 +18,13 @@ import {
 import Link from 'next/link';
 import * as React from 'react';
 
+import { countryName } from '@/components/auth/countries';
+import type { RegulatoryContext, RegulatoryKind } from '@/components/compliance/regulatory-copy';
+import { RegulatoryNotice, RegulatoryState } from '@/components/compliance/regulatory-state';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import type { GameError } from '@/lib/api/games';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
@@ -117,6 +118,8 @@ export interface GameNoticeProps {
   gameName: string;
   regionName?: string | null;
   exclusionEndsAt?: string | null;
+  /** From the gate: a cooling-off break or a self-exclusion (ERR-05 copy for each). */
+  exclusionKind?: 'cooling_off' | 'self_exclusion' | null;
   lossLimit?: DemoLossLimit | null;
   /** reconnecting: attempt n of max, bet ref / stake, retry handler. */
   reconnect?: { attempt: number; max: number; stake?: string; sentAt?: string | null; onRetry: () => void };
@@ -126,12 +129,68 @@ export interface GameNoticeProps {
 
 const ACTION = 'min-h-11 tablet:min-h-10';
 
+/** ERR-05 card over the dimmed stage (same frame as {@link PromptCard}). */
+const REGULATORY_CARD = 'w-full max-w-[520px] border-border-subtle bg-surface-overlay shadow-elevation-4 tablet:p-6';
+
+/**
+ * ERR-05 kind + context for a refused bet (451 region · SELF_EXCLUDED break / self-exclusion · REAL_MONEY_DISABLED
+ * licence), else null. The copy then comes from the shared compliance set — never a bypass hint.
+ */
+export function regulatoryOfGameError(e: GameError): { kind: RegulatoryKind; ctx: RegulatoryContext } | null {
+  const str = (v: unknown) => (typeof v === 'string' ? v : null);
+  if (e.kind === 'region') {
+    // the API sends the ISO code (`details.country`): show the country's name, never a reason or a workaround
+    const code = str(e.details.country);
+    const name = str(e.details.countryName) ?? (code && /^[A-Z]{2}$/.test(code) ? countryName(code) : null);
+    return { kind: 'region', ctx: { countryName: name } };
+  }
+  if (e.kind === 'self_excluded')
+    return {
+      kind: e.details.kind === 'cooling_off' ? 'cooling_off' : 'self_excluded',
+      ctx: { endsAt: str(e.details.endsAt) },
+    };
+  if (e.kind === 'real_money') return { kind: 'licence', ctx: { product: 'Real-money play' } };
+  return null;
+}
+
+/**
+ * Bet-panel notice for a refused bet: the ERR-05 regulatory notice for region / self-exclusion / licence refusals,
+ * otherwise the kit's panel notice with the server's message and request reference.
+ */
+export function RefusalNotice({
+  error,
+  title,
+  tone,
+  note,
+}: {
+  error: GameError;
+  /** e.g. "This roll wasn’t placed". */
+  title: string;
+  tone?: Tone;
+  /** Appended after the message (e.g. "Nothing has been charged."). */
+  note?: string;
+}) {
+  const reg = regulatoryOfGameError(error);
+  if (reg) return <RegulatoryNotice kind={reg.kind} ctx={reg.ctx} />;
+  return (
+    <PanelNotice
+      tone={tone ?? (error.kind === 'loss_limit' || error.kind === 'self_excluded' ? 'warning' : 'danger')}
+      title={title}
+    >
+      {error.message}
+      {error.requestId ? ` · ref ${error.requestId}` : ''}
+      {note ? ` ${note}` : ''}
+    </PanelNotice>
+  );
+}
+
 /** The blocking states every game shows over its stage (guest, region, self-exclusion, limits, connection). */
 export function GameNotice({
   kind,
   gameName,
   regionName,
   exclusionEndsAt,
+  exclusionKind,
   lossLimit,
   reconnect,
   onRetry,
@@ -175,63 +234,23 @@ export function GameNotice({
         />
       );
     case 'region':
+      // ERR-05 regional restriction (shared compliance copy: withdraw first, no bypass hints)
       return (
-        <PromptCard
-          className={className}
-          icon={Globe2}
-          tone="warning"
-          live="assertive"
-          title={`${gameName} isn’t available in your region`}
-          body={`You appear to be in ${regionName ?? 'a restricted region'}, where GLOBAL POOL games aren’t offered. You can still sign in, see your history and withdraw your balance.`}
-          facts={[{ label: 'Detected region', value: regionName ?? 'Restricted' }]}
-          note="Please don’t use a VPN or proxy to get around this — it breaks our licence terms. If you think the region is wrong, contact support."
-          actions={
-            <>
-              <Button asChild className={ACTION}>
-                <Link href={GAMES_ROUTES.wallet}>
-                  <ArrowDownToLine aria-hidden />
-                  Withdraw funds
-                </Link>
-              </Button>
-              <Button variant="ghost" asChild className={ACTION}>
-                <Link href={GAMES_ROUTES.restrictedCountries}>
-                  <Globe2 aria-hidden />
-                  Restricted countries
-                </Link>
-              </Button>
-              <Button variant="ghost" asChild className={ACTION}>
-                <Link href={GAMES_ROUTES.support}>
-                  <LifeBuoy aria-hidden />
-                  Contact support
-                </Link>
-              </Button>
-            </>
-          }
+        <RegulatoryState
+          kind="region"
+          ctx={{ countryName: regionName ?? null }}
+          layout="card"
+          className={cn(REGULATORY_CARD, className)}
         />
       );
     case 'self_excluded':
+      // ERR-05 self-exclusion / cooling-off break (the server refuses every new bet; withdrawals stay open)
       return (
-        <PromptCard
-          className={className}
-          icon={ShieldCheck}
-          live="assertive"
-          title="You’re on a break from play"
-          body={
-            exclusionEndsAt
-              ? `New bets are blocked in every game until ${formatDateTimeUTC(exclusionEndsAt)}. The break can’t be shortened.`
-              : 'New bets are blocked in every game. Your history and withdrawals stay available.'
-          }
-          note="Free, confidential help is available any time in Responsible gaming."
-          actions={
-            <>
-              <Button variant="secondary" asChild className={ACTION}>
-                <Link href={GAMES_ROUTES.responsibleGaming}>Responsible gaming</Link>
-              </Button>
-              <Button variant="ghost" asChild className={ACTION}>
-                <Link href={GAMES_ROUTES.wallet}>Wallet & withdrawals</Link>
-              </Button>
-            </>
-          }
+        <RegulatoryState
+          kind={exclusionKind === 'cooling_off' ? 'cooling_off' : 'self_excluded'}
+          ctx={{ endsAt: exclusionEndsAt ?? null }}
+          layout="card"
+          className={cn(REGULATORY_CARD, className)}
         />
       );
     case 'blocked':

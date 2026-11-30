@@ -321,7 +321,9 @@ test.describe('Double Side — responsible gaming and error states', () => {
 
     await signIn(page, player);
     await page.goto('/games/double-side');
-    await expect(page.getByText('You’re on a break from play').first()).toBeVisible();
+    // ERR-05 cooling-off state from the shared compliance set (G04)
+    await expect(page.getByRole('heading', { name: /^You’re on a break until / })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Withdraw your balance' }).first()).toBeVisible();
     await expect(page.getByTestId('coinflip-flip').locator('visible=true').first()).toBeDisabled();
     await page.goto('/games/double-side/my-flips');
     await expect(page.getByRole('button', { name: `Verify ${ref}` })).toBeVisible();

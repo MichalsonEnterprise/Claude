@@ -21,6 +21,7 @@ import {
   MoreGamesRail,
   PanelNotice,
   RecentResults,
+  RefusalNotice,
   ResultBanner,
   SeedDisplay,
   VerifyDrawer,
@@ -32,15 +33,25 @@ import {
   stakeProblemMessage,
   useAutoPlay,
   useBetRunner,
+  lockStake,
   useGameGate,
   useReducedMotion,
   type AutoPlayDraft,
+  type GameGateState,
   type HistoryColumn,
 } from '@/components/games/kit';
 import { Button } from '@/components/ui/button';
 import { Field, InputControl, InputGroup } from '@/components/ui/input';
 import { authKeys } from '@/lib/api/auth';
-import { classifyGameError, gameKeys, useResetCredits, usePlaceBet, useSeeds, type GameBetView } from '@/lib/api/games';
+import {
+  applySettledBet,
+  classifyGameError,
+  gameKeys,
+  gamesApi,
+  useResetCredits,
+  useSeeds,
+  type GameBetView,
+} from '@/lib/api/games';
 import { toast } from '@/components/ui/sonner';
 import { historyApi, rgKeys, saveCsv } from '@/lib/api/rg-history';
 import { useAuth } from '@/lib/auth';
@@ -151,7 +162,6 @@ export function DiceGame() {
   const qc = useQueryClient();
   const gate = useGameGate();
   const seeds = useSeeds(SLUG);
-  const place = usePlaceBet<DiceBet>(SLUG);
   const reset = useResetCredits();
   const reduced = useReducedMotion();
 
@@ -169,6 +179,26 @@ export function DiceGame() {
   const [verifyId, setVerifyId] = React.useState<string | null>(null);
   const [seedsOpen, setSeedsOpen] = React.useState(false);
   const raf = React.useRef<number | null>(null);
+  /**
+   * Q28 — the settled roll whose balance / history / nonce update waits until the marker lands, so the outcome is never
+   * revealed early by the balance chip, the session bar or the history (same pattern as Double Side / Pool Roulette).
+   */
+  const pending = React.useRef<DiceBet | null>(null);
+  /** Shown while a roll is in flight: the pre-roll credits minus the locked stake, loss-limit meter and gate. */
+  const [locked, setLocked] = React.useState<Pick<GameGateState, 'gate' | 'credits' | 'lossLimit'> | null>(null);
+  const syncSettled = React.useCallback(() => {
+    const bet = pending.current;
+    pending.current = null;
+    if (bet) applySettledBet(qc, SLUG, bet);
+    setLocked(null);
+  }, [qc]);
+  React.useEffect(
+    () => () => {
+      // left the page mid-roll: the roll is settled on the server — sync balance + history now
+      if (pending.current) applySettledBet(qc, SLUG, pending.current);
+    },
+    [qc],
+  );
 
   // ── derived odds ───────────────────────────────────────────────────────────────────────────
   const typedTargetH = targetText !== null ? toHundredths(targetText) : targetH;
@@ -176,7 +206,7 @@ export function DiceGame() {
   const valid = tProblem === null;
   const chance = valid ? chanceString(targetH, condition) : '—';
   const multiplier = valid ? multiplierOf(targetH, condition) : '—';
-  const balance = gate.credits?.balance ?? null;
+  const balance = (locked?.credits ?? gate.credits)?.balance ?? null;
   const limits = { min: INFO.minBet, max: INFO.maxBet, balance };
   const sProblem = stakeProblem(stake, limits);
   const stakeOk = parseStake(stake);
@@ -191,8 +221,10 @@ export function DiceGame() {
       const state: RollMarker['state'] = bet.win ? 'win' : 'lose';
       if (raf.current) cancelAnimationFrame(raf.current);
       if (reduced) {
+        // instant result: nothing to hide
         setMarker({ valueH: final, state });
         setAnimating(false);
+        syncSettled();
         return;
       }
       const from = marker?.valueH ?? targetH;
@@ -207,38 +239,57 @@ export function DiceGame() {
         else {
           raf.current = null;
           setAnimating(false);
+          syncSettled(); // landed: now the balance, session bar, history and nonce may move
         }
       };
       raf.current = requestAnimationFrame(tick);
     },
-    [reduced, marker?.valueH, targetH],
+    [reduced, marker?.valueH, targetH, syncSettled],
   );
   React.useEffect(() => () => void (raf.current && cancelAnimationFrame(raf.current)), []);
 
   const params: DiceParams = { target: fromHundredths(targetH), condition };
   const runner = useBetRunner<DiceBet>(
-    (idempotencyKey) => place.mutateAsync({ stake: stakeOk ?? stake, params: { ...params }, idempotencyKey }),
+    (idempotencyKey) =>
+      gamesApi.placeBet<DiceBet>(SLUG, { stake: stakeOk ?? stake, params: { ...params }, idempotencyKey }),
     {
       onSettled: (bet) => {
+        pending.current = bet; // applied when the marker lands (animateTo), never before
         setLastBet(bet);
         animateTo(bet);
       },
       onError: (e) => {
+        setLocked(null);
         if (['loss_limit', 'time_limit', 'self_excluded', 'region', 'blocked'].includes(e.kind)) {
           void qc.invalidateQueries({ queryKey: rgKeys.all });
           void qc.invalidateQueries({ queryKey: authKeys.accountStatus });
-          void qc.invalidateQueries({ queryKey: gameKeys.credits });
         }
+        // a refused roll may still have changed state elsewhere (another tab): resync the balance
+        if (e.kind !== 'unauthenticated') void qc.invalidateQueries({ queryKey: gameKeys.credits });
       },
     },
   );
 
   const busy = runner.busy || animating;
   const canBet = gate.gate === 'ok' && valid && sProblem === null && !busy;
+  /** What the balance chip, session bar and notices show: the frozen pre-roll snapshot while a roll is in flight. */
+  const shownGate: GameGateState = busy && locked ? { ...gate, ...locked } : gate;
+
+  /** Lock the stake on screen and place ONE roll (manual or auto-play). */
+  const startRoll = React.useCallback(() => {
+    const prev = pending.current;
+    if (prev) syncSettled(); // a previous reveal never finished (throttled tab): apply it first
+    setLocked({
+      gate: gate.gate,
+      credits: lockStake(gate.credits, stakeOk, prev?.balance),
+      lossLimit: gate.lossLimit,
+    });
+    return runner.run();
+  }, [gate.gate, gate.credits, gate.lossLimit, stakeOk, runner, syncSettled]);
 
   const auto = useAutoPlay(
     async () => {
-      const bet = await runner.run();
+      const bet = await startRoll();
       if (bet) return { net: bet.net };
       return runner.lastError()?.kind === 'reality_check' ? { stop: 'reality_check' as const } : null;
     },
@@ -248,8 +299,8 @@ export function DiceGame() {
   const roll = React.useCallback(() => {
     if (!canBet || auto.running) return;
     setMarker((m) => (m ? { ...m, state: 'rolling' } : m));
-    void runner.run();
-  }, [canBet, auto.running, runner]);
+    void startRoll();
+  }, [canBet, auto.running, startRoll]);
 
   // Space to roll (not while typing / in a dialog); the slider handles its own arrows.
   React.useEffect(() => {
@@ -340,10 +391,7 @@ export function DiceGame() {
         Answer the reminder to keep playing — it only appears between rolls.
       </PanelNotice>
     ) : (
-      <PanelNotice tone={e.kind === 'loss_limit' || e.kind === 'self_excluded' ? 'warning' : 'danger'} title="This roll wasn’t placed">
-        {e.message}
-        {e.requestId ? ` · ref ${e.requestId}` : ''}
-      </PanelNotice>
+      <RefusalNotice error={e} title="This roll wasn’t placed" />
     ));
 
   function resetActions() {
@@ -601,7 +649,7 @@ export function DiceGame() {
         title="Pool Dice"
         mechanic="Dice · roll over / under"
         icon={Dice5}
-        gate={gate}
+        gate={shownGate}
         busy={busy || auto.running}
         onFairness={() => setSeedsOpen(true)}
         notice={

@@ -28,6 +28,7 @@ import {
   LicenceLine,
   MobileBetBar,
   PanelNotice,
+  RefusalNotice,
   SeedDisplay,
   StakeRiskNote,
   VerifyDrawer,
@@ -467,6 +468,7 @@ export function TwentyOneGame() {
       gameName="Twenty-One"
       regionName={gate.regionName}
       exclusionEndsAt={gate.exclusionEndsAt}
+      exclusionKind={gate.exclusionKind}
       lossLimit={gate.lossLimit}
       onRetry={gate.refetch}
     />
@@ -539,11 +541,14 @@ export function TwentyOneGame() {
         The server may have received it. Reload the hand to see exactly where it stands — a decision is never applied
         twice.
       </PanelNotice>
-    ) : (
-      <PanelNotice tone={PAUSED_KINDS.includes(e.kind) ? 'warning' : 'danger'} title={handOpen ? 'That move wasn’t made' : 'This hand wasn’t dealt'}>
+    ) : handOpen ? (
+      // an open hand can always be finished: keep the server's exact reason for the refused move
+      <PanelNotice tone={PAUSED_KINDS.includes(e.kind) ? 'warning' : 'danger'} title="That move wasn’t made">
         {e.message}
         {e.requestId ? ` · ref ${e.requestId}` : ''}
       </PanelNotice>
+    ) : (
+      <RefusalNotice error={e} title="This hand wasn’t dealt" tone={PAUSED_KINDS.includes(e.kind) ? 'warning' : 'danger'} />
     ));
 
   const stakeNotice =

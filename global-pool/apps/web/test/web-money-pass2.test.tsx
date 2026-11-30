@@ -63,7 +63,10 @@ describe('Q12 · player data waits for the profile and never fires before the on
       false,
     );
     expect(
-      playerDataReady({ status: 'member', syncing: false, profile: profile(true) }, '/history/fees'),
+      playerDataReady(
+        { status: 'member', syncing: false, profile: profile(true) },
+        '/history/fees',
+      ),
     ).toBe(false);
     expect(
       playerDataReady({ status: 'member', syncing: false, profile: profile(true) }, '/pool'),
@@ -122,7 +125,9 @@ describe('Q16 · Q17 · Q19 · what the account gate pauses, per action', () => 
       countryName: 'United States',
     });
     const blocked = status({
-      restrictions: [{ type: 'deposits_blocked', since: '2026-11-28T09:00:00.000Z', reference: 'REV-9' }],
+      restrictions: [
+        { type: 'deposits_blocked', since: '2026-11-28T09:00:00.000Z', reference: 'REV-9' },
+      ],
       paused: { gaming: false, deposits: true, withdrawals: false },
     });
     expect(accountPause(blocked, 'deposits')).toEqual({
@@ -191,7 +196,7 @@ describe('Q26 · the platform fee is its own line in All activity', () => {
     createdAt: '2026-11-28T18:40:12.000Z',
     completedAt: '2026-11-28T18:40:12.000Z',
     isDemo: true,
-  } as TxView;
+  };
   it('splits stake and fee into two lines that add up to what Available moved by', () => {
     expect(txAmount(entry).text).toBe('−30.00');
     expect(txFeeLine(entry)).toEqual({
@@ -200,9 +205,9 @@ describe('Q26 · the platform fee is its own line in All activity', () => {
       text: '−0.15',
       tone: 'text-text-danger',
     });
-    expect(txFeeLine({ ...entry, description: '1 entry · Round #1,248', platformFee: '0.05' })?.sub).toBe(
-      '1 qualifying entry × 0.05 USDT · not added to the prize pool',
-    );
+    expect(
+      txFeeLine({ ...entry, description: '1 entry · Round #1,248', platformFee: '0.05' })?.sub,
+    ).toBe('1 qualifying entry × 0.05 USDT · not added to the prize pool');
   });
   it('has no fee line for deposits or fee-free rows', () => {
     expect(txFeeLine({ ...entry, type: 'deposit', platformFee: '0.00' })).toBeNull();

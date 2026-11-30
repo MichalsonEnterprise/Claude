@@ -16,7 +16,7 @@ import {
 import Link from 'next/link';
 import * as React from 'react';
 
-import { CreditsAmount, KitChip, toneOfNet } from '@/components/games/kit';
+import { CreditsAmount, KitChip, toneOfNet, useMemberPhase } from '@/components/games/kit';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -289,6 +289,7 @@ export function ResultChip({ bet }: { bet: BjBetView }) {
 /** "Your recent hands" (BJ-01 lower left): last hands with cards, dealer total, result and net; each row verifies. */
 export function RecentHands({ onVerify }: { onVerify: (b: BjBetView) => void }) {
   const q = useBjHands(1, 5);
+  const phase = useMemberPhase(q);
   const items = q.data?.items ?? [];
   return (
     <section
@@ -308,7 +309,9 @@ export function RecentHands({ onVerify }: { onVerify: (b: BjBetView) => void }) 
           View all <ChevronRight aria-hidden className="size-4" />
         </Link>
       </div>
-      {q.isPending ? (
+      {phase === 'guest' ? (
+        <p className="text-body-s text-text-tertiary">Sign in to see your hands.</p>
+      ) : phase === 'loading' ? (
         <div className="flex flex-col gap-2">
           {Array.from({ length: 3 }, (_, i) => (
             <Skeleton key={i} className="h-10 w-full" />

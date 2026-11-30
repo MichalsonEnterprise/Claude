@@ -7,12 +7,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { CoinFace, SideDisc } from '@/components/games/coinflip/coin';
+import { HowDecided, OwnTools } from '@/components/games/coinflip/fairness';
 import {
   HOUSE_EDGE,
   INFO,
   MULTIPLIER,
   describeFlipOutcome,
   faceAngle,
+  isCoinflipOutcome,
   landedCounts,
   landingAngle,
   mappingLine,
@@ -186,6 +188,54 @@ describe('browser verification of a Double Side flip (@gp/shared/fair)', () => {
     const tails = playInstant('double-side', seed, { pick: 'tails' }, '10.00');
     expect((tails.outcome as unknown as CoinflipOutcome).side).toBe(o.side);
     expect(tails.win).toBe(!settled.win);
+  });
+
+  // G01: a stored row the published rules can't replay (DEMO history written before the engine: no params, a
+  // dice-shaped outcome). The API answers 200 { replayable: false, matches: false }; the page must say it does not
+  // verify — never crash, never show a side the engine did not produce.
+  const legacy: BetVerification = {
+    ...v,
+    bet: {
+      ...v.bet,
+      ref: 'CF-7',
+      params: null,
+      win: false,
+      payout: '0.00',
+      outcome: {
+        roll: '23.13',
+        target: '49.00',
+        condition: 'over',
+        won: false,
+        multiplier: '1.96',
+      },
+    },
+    verify: { ...v.verify, params: {} },
+    recomputed: null,
+    matches: false,
+    replayable: false,
+    message:
+      'This bet can’t be re-derived: its recorded inputs don’t follow the published Double Side rules (Pick heads or tails). It does not verify.',
+  };
+  it('G01: a non-replayable stored row fails verification without throwing (seeds still checked)', () => {
+    expect(isCoinflipOutcome(v.bet.outcome)).toBe(true);
+    expect(isCoinflipOutcome(legacy.bet.outcome)).toBe(false);
+    const r = verifyInBrowser(legacy, seed);
+    expect(r).toMatchObject({
+      ok: false,
+      matches: false,
+      commitmentValid: true,
+      error: 'Pick heads or tails',
+    });
+    // block 0 only depends on the seeds: the published scale + map steps can still be shown
+    expect(Number.parseInt(r.firstBlock!.slice(0, 8), 16)).toBe(o.u32);
+  });
+  it('G01: "Verify with your own tools" and "How a flip is decided" render for such a row', () => {
+    const tools = renderToStaticMarkup(<OwnTools v={legacy} />);
+    expect(tools).toContain(u32Hex(o.u32));
+    const how = renderToStaticMarkup(<HowDecided bet={legacy.bet as never} />);
+    expect(how).toContain('First 4 bytes ÷ 4,294,967,296 = x');
+    expect(how).not.toMatch(/Here: (Heads|Tails)/);
+    expect(how).not.toContain('Flip CF-7');
   });
 });
 

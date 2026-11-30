@@ -1,0 +1,929 @@
+{
+ "fixed": [
+  {
+   "key": "api-a",
+   "report": "api-a pass 2 (key api-a, ports 4311 API; web built with NEXT_DIST_DIR=.next-co-api-a). Results: 6 items FIXED, 1 PARTIAL, 2 NOT_FIXED/decision-bound (Q07 not fixed; Q25 fixed by applying the four-eyes option the guidance allows, with the 24 h-hold alternative left for the owner).\n\nR15b FIXED: in DepositChainWatcherService.recordTransfers, deposit rows are now re-read after every reopen, park or create inside a transfer group. A batch of identical reversed deposits that comes back at shifted log indices is now fully reopened in one pass, even when the next poll arrives more than N blocks later.\n\nR35b FIXED: reindex() now also parks an open sibling whose transfer is gone from the receipt (result null) when its index is a move target. The move therefore never hits P2002; reconcileTx then reverses that sibling and credits the shifted deposit.\n\nR16b FIXED: the web MineCell (pool/history-page.tsx) now uses a new exported roundResultOf(rows). It sums the prizes and refunds of all purchases in the round, and the round counts as \"won\" if any purchase won.\n\nR48b FIXED: I added a shared displayOddsPercent() in @gp/shared/pool (additive). It rounds down, with 2/3/4 decimals for values ≥1%, ≥0.1% and below. The account dashboard approxPercent and both hero odds lines now use it, and the web mock getMyRoundEntries asks for 6 decimals.\n\nQ20 FIXED (root cause in seed): the shift now picks the latest daily window that has already opened (demoSeedShiftDays). Seeded between 08:00 and 20:00 UTC, #1,248 is open. Seeded between rounds, #1,248 is the round that closed at the last 20:00 (status closed, thresholds frozen) and an empty DEMO #1,249 is scheduled for the next 08:00, which the tick opens. A round is never open while it refuses entries, and no round holds stakes before it opens. That matters because the ledger and admin views count stakes only for open, closed and drawing rounds: seeding a scheduled round with stakes made the seed fail its 12,480.50 check. An explicit DEMO_SEED_SHIFT_DAYS that puts the opening in the future now fails fast. Seeded purchase times are compressed so none lies in the future, which also covers the future-dated part of Q07.\n\nQ23 FIXED: new DEMO-only POST /dev/pool/rounds/{number}/close, /draw and /settle (DevRoundsController and DevRoundsService). They go through the DemoOnly guard and the service re-checks demoEndpointsEnabled (404 in production or with real money). They work on DEMO rounds only (403 otherwise), never on rounds mirrored on-chain (409), and need the mock provider (409 otherwise). Each call runs the same RoundLifecycleService method the tick uses and writes an audit row (dev.round.*). They take no input that could affect winners or amounts.\n\nQ25 FIXED with the four-eyes option the guidance offers: a platform rule in WithdrawalsService.runRiskCheck now sends any destination that is not a whitelisted address already used for a confirmed withdrawal to under_review with four-eyes, even if the AML provider approves it. Before this, only the mock provider's behaviour guaranteed it. A cooling whitelisted address is still refused with 422. Documented in API.md. The stricter \"24 h hold on new destinations\" was not chosen: it contradicts the shipped WAL-12 copy (\"usually under 4 h\") and would need changes in the admin approval module and the web withdraw flow, which belong to other agents. Flagged for the owner.\n\nQ06 PARTIAL: the shared DEMO settled snapshots (#1,247, #1,246, #1,244) now carry all 13 prizes of the split (sum = pool; the 1st prize handle and nova's #1,244 runner-up as in demo-data, other handles fictional) and a DEMO participant count derived at #1,248's ratio (3,166 / 3,083 / 3,314, all at or above 500). So \"Participants 0 · met\", \"paid to 1 winner — 100%\" and a table totalling 50% are fixed in both the API seed and the web mock. Not fixed: history snapshots have no entry list or VRF word, so /verify cannot recompute them. A verifiable settled round is now available via the Q23 helper on #1,248 (checked: settles in 0.63 s, matchesStoredWinners true). The hub copy that offers \"Verify this draw\" for snapshot rounds and the hard-coded \"13 winning entries\" are web-owned.\n\nQ07 NOT_FIXED (owner/compliance decision needed): the API defines loss as stakes minus prizes in the period, counting stakes at purchase. With that rule nova's 351.75 purchase today is always 351.75 of loss against a 200.00 daily limit, so demo-data's \"loss used 24.60 with participation 351.75\" cannot both hold without either a 327.15 prize today that does not exist in demo-data, or a change to the loss definition (for example counting only settled results, which is less protective and sits in api-b's RG service). Reproduced on my scratch API: 422 RG_LIMIT_EXCEEDED, used 351.75. The future-dated entries mentioned in Q07 are fixed by the Q20 work.\n\nProcess notes: (1) while rebuilding @gp/shared, a TS error of mine made the DTS step fail after tsup had cleaned dist. For about a minute the shared .d.ts files were missing, which could have broken a parallel typecheck. I fixed it and rebuilt within that minute (12 d.ts present). (2) The orchestrator commit d8ca8a3 swept in some of my in-progress files; I made no commits. (3) The seed was tested only on the scratch DB globalpool_apia, now dropped. The seed's credential files were redirected to the scratchpad via a preload, and the shared apps/api/.dev/demo-*.json files were left unchanged (md5 verified). The shared dev DB was not reseeded, so QA's DB still holds the old seed until someone runs db:reset. (4) Web follow-ups for the web owners: demo-clock.ts still says it shifts \"exactly like the API seed\" and its default mock still puts #1,248 at the next 20:00; withdraw-flow copy could mention the four-eyes guarantee.\n\nCleanup: own API (PIDs 20432/20434) killed. apps/web/.next-co-api-a and apps/api/.dev/dist-co-api-a removed. My tsconfig include line removed and next-env.d.ts restored; api-b's line was left alone. Scratch DB dropped and 21 Redis keys under gp-apia* deleted.",
+   "items": [
+    {
+     "id": "Q06",
+     "status": "PARTIAL",
+     "files": [
+      "/home/user/Claude/global-pool/packages/shared/src/demo/rounds.ts",
+      "/home/user/Claude/global-pool/packages/shared/test/demo.test.ts",
+      "/home/user/Claude/global-pool/docs/API.md"
+     ],
+     "note": "Settled DEMO snapshots now have 13 prizes (sum = pool) and DEMO participants derived at #1,248's ratio (3166/3083/3314 vs min 500), so the participants/threshold and winners/prize-split contradictions are gone in the API seed (seed.ts already uses r.participants and r.winners) and the web mock. Not fixed: snapshots have no entries or VRF word, so /verify cannot pass for them; use the Q23 helper on #1,248 for a verifiable round. Hub copy ('Verify this draw' on snapshots) is web-owned.",
+     "test": "packages/shared test/demo.test.ts 'settled history snapshots are internally consistent ... (Q06)'; scratch-DB seed shows 13 winners summing to the pool for 1244/1246/1247 and participants 3314/3083/3166"
+    },
+    {
+     "id": "Q07",
+     "status": "NOT_FIXED",
+     "files": [],
+     "note": "Needs an owner/compliance decision. The RG loss rule (stakes − prizes in the period, stakes counted at purchase; api-b's responsible-gaming.service) makes nova's 351.75 purchase today equal 351.75 of loss, over the 200.00 daily limit. demo-data's 24.60 loss with 351.75 participation is only possible with a 327.15 prize today (not in demo-data) or a less protective loss definition. Reproduced: 422 RG_LIMIT_EXCEEDED used 351.75. The future-dated entries part is fixed by the Q20 work (purchase times are compressed so none lies in the future).",
+     "test": "Reproduction on own API 4311 / scratch DB: POST /pool/rounds/:id/entries as nova → 422 RG_LIMIT_EXCEEDED {limit 200.00, used 351.75}"
+    },
+    {
+     "id": "Q20",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/apps/api/prisma/seed.ts",
+      "/home/user/Claude/global-pool/apps/api/src/modules/pool/demo-round-clock.ts",
+      "/home/user/Claude/global-pool/apps/api/src/modules/pool/demo-round-clock.spec.ts",
+      "/home/user/Claude/global-pool/docs/API.md",
+      "/home/user/Claude/global-pool/docs/WEB_COMPONENTS.md"
+     ],
+     "note": "The seed shifts onto the latest window that has already opened. #1,248 is open during 08:00–20:00 UTC; between rounds it is closed and an empty DEMO #1,249 is scheduled for the next 08:00. It is never 'open' while opensAt is in the future, and stakes never exist before a round opens. No seeded purchase is in the future, and an explicit shift that puts the opening in the future is refused.",
+     "test": "src/modules/pool/demo-round-clock.spec.ts (4 tests: QA 03:55 probe → closed, opensAt ≤ now; window → open; after 20:00 → closed; timeline compression). Scratch-DB seed runs: now → 1248 open; DEMO_SEED_SHIFT_DAYS=0 → 1248 closed + 1249 scheduled, 12,480.50 and reconciliation ok; =2 → refused"
+    },
+    {
+     "id": "Q23",
+     "status": "IMPLEMENTED",
+     "files": [
+      "/home/user/Claude/global-pool/apps/api/src/modules/pool/dev-rounds.controller.ts",
+      "/home/user/Claude/global-pool/apps/api/src/modules/pool/pool.module.ts",
+      "/home/user/Claude/global-pool/apps/api/test/dev-rounds.e2e-spec.ts",
+      "/home/user/Claude/global-pool/docs/API.md"
+     ],
+     "note": "POST /dev/pool/rounds/{number}/close|draw|settle: DEMO-only (DemoOnly guard plus a service re-check), DEMO rounds only (403), not for chain-mirrored rounds or a non-mock provider (409). Each step runs the real lifecycle method and writes an audit row dev.round.*.",
+     "test": "test/dev-rounds.e2e-spec.ts (3 tests: close→draw→settle with 13 winners, verify matches, Owed credited, audit rows; below threshold → cancelled with refunds; real round 403, unknown 404, unauthenticated 401, disabled config refuses). Also live on own API: #1248 (18,640 entries) settled in 0.63 s, matchesStoredWinners true"
+    },
+    {
+     "id": "Q25",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/apps/api/src/modules/withdrawals/withdrawals.service.ts",
+      "/home/user/Claude/global-pool/apps/api/test/withdrawals-pass2.e2e-spec.ts",
+      "/home/user/Claude/global-pool/docs/API.md"
+     ],
+     "note": "Chose the four-eyes option the guidance allows and stated it in API.md: a new destination always goes to under_review with four-eyes, whatever the AML provider decides. A cooling whitelisted address is still 422. The 24 h hold alternative was not implemented (conflicts with the WAL-12 copy and needs admin-module and web changes); flagged for the owner.",
+     "test": "test/withdrawals-pass2.e2e-spec.ts: with an approving AML provider, a new address gives under_review + requiresFourEyes (was 'queued' before the fix, verified by stashing the fix); cooling whitelisted address → 422 ADDRESS_NOT_WHITELISTED"
+    },
+    {
+     "id": "R15b",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/apps/api/src/modules/deposits/deposit-chain-watcher.service.ts",
+      "/home/user/Claude/global-pool/apps/api/test/deposit-watcher.e2e-spec.ts"
+     ],
+     "note": "recordTransfers re-reads the tx's deposit rows after each reopen, park or create, so a later log in the same group never acts on a stale copy.",
+     "test": "deposit-watcher.e2e-spec.ts 'a batch of identical reversed transfers re-included at shifted indices reopens every deposit in one pass (R15b)': failed before (reopened 1, credited 1), passes after (reopened 2, credited 2, available 200.00)"
+    },
+    {
+     "id": "R16b",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/apps/web/src/components/pool/history-page.tsx",
+      "/home/user/Claude/global-pool/apps/web/test/pool-results.test.tsx"
+     ],
+     "note": "MineCell uses roundResultOf(rows): won if any purchase won (sum of prizes), else the sum of refunds still owed, else refunded, else not selected.",
+     "test": "apps/web test/pool-results.test.tsx R16b block (cancelled 35+10 → 450.00 owed; an older purchase won → won; prize and refund sums)"
+    },
+    {
+     "id": "R35b",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/apps/api/src/modules/deposits/deposit-chain-watcher.service.ts",
+      "/home/user/Claude/global-pool/apps/api/test/deposit-watcher.e2e-spec.ts"
+     ],
+     "note": "reindex() parks open siblings with a null result (transfer gone) when they hold a target index; they are reversed right after, so the unique key no longer collides.",
+     "test": "deposit-watcher.e2e-spec.ts 'a sibling whose transfer is gone is moved out of the way and reversed; the shifted deposit is credited (R35b)': failed before (reversed 0, X stuck at 7), passes after"
+    },
+    {
+     "id": "R48b",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/packages/shared/src/pool.ts",
+      "/home/user/Claude/global-pool/packages/shared/test/fees-pool.test.ts",
+      "/home/user/Claude/global-pool/apps/web/src/components/account/dashboard/balances.tsx",
+      "/home/user/Claude/global-pool/apps/web/src/components/home/hero.tsx",
+      "/home/user/Claude/global-pool/apps/web/src/lib/api/pool.ts",
+      "/home/user/Claude/global-pool/apps/web/test/pool-results.test.tsx"
+     ],
+     "note": "New shared displayOddsPercent() (additive, rounds down, adaptive precision) used by the dashboard approxPercent and both hero odds lines; the web mock odds now use 6 decimals.",
+     "test": "shared fees-pool.test.ts 'displayed odds are rounded down too ... (R48b)'; web pool-results.test.tsx R48b block (dashboard 0.187%/66.66%/0.0666%/0.866%; hero ≈2.44%, not 2.440987); both web tests failed on the pre-fix files (verified by stashing)"
+    }
+   ],
+   "verified": [
+    "packages/shared: npx tsc --noEmit -p tsconfig.json → OK; pnpm --filter @gp/shared lint → exit 0; npx vitest run → 144/144 passed; flock /tmp/gp-web-build.lock pnpm --filter @gp/shared build → OK (12 .d.ts)",
+    "apps/api: npx tsc --noEmit -p tsconfig.json (pnpm typecheck) → exit 0; pnpm --filter @gp/api lint → exit 0",
+    "apps/api: pnpm test:unit → 21 files, 94/94 passed",
+    "apps/api: pnpm test:e2e (globalpool_test) → 25 files, 188/188 passed (includes deposit-watcher 8/8, dev-rounds 3/3, withdrawals-pass2 2/2)",
+    "apps/api: npx tsc -p tsconfig.build.json --outDir .dev/dist-co-api-a → built OK; ran on port 4311 against scratch DB globalpool_apia",
+    "apps/web: pnpm typecheck → exit 0; pnpm --filter @gp/web lint → exit 0; npx vitest run → 21 files, 291/291 passed",
+    "flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-api-a pnpm --filter @gp/web build → exit 0 (2m45s)",
+    "Seed on scratch DB (credential writes redirected; shared apps/api/.dev/demo-*.json md5 unchanged): at 13:57 UTC → #1248 open, no future purchase, 12,480.50 + reconciliation ok; DEMO_SEED_SHIFT_DAYS=0 → #1248 closed + #1249 scheduled, 12,480.50 ok; DEMO_SEED_SHIFT_DAYS=2 → refused with a clear error; history rounds 13 winners each summing to the pool, participants 3166/3083/3314",
+    "Live J6 on own API: POST /dev/pool/rounds/1248/close → closed, /draw → drawing (mock), /settle → settled with 13 winners in 0.63 s; GET /pool/rounds/1248/verify → matchesStoredWinners true; nova history shows round 1248 not_selected",
+    "Fail-before checks: R15b and R35b e2e (2 failed before the fix), R48b web tests (2 failed on stashed pre-fix files), Q25 e2e (pre-fix returned 'queued')",
+    "Cleanup: own API PIDs 20432/20434 killed; apps/web/.next-co-api-a and apps/api/.dev/dist-co-api-a removed; my '.next-co-api-a/types/**/*.ts' tsconfig line removed and next-env.d.ts restored; globalpool_apia dropped; 21 gp-apia* Redis keys deleted"
+   ],
+   "failing": [],
+   "decisions": [
+    "Q25: chose 'new destinations always go to four-eyes review, whatever the AML provider decides' (one of the two options the guidance allows) and documented it in API.md. The stricter 24 h hold on new destinations was not implemented: it contradicts the shipped WAL-12 withdraw-flow copy ('usually under 4 h') and needs admin approval and web changes owned by others. The owner/compliance should confirm.",
+    "Q07: not fixed. Matching demo-data (loss 24.60, participation 351.75) needs either a fabricated 327.15 prize or a change to the RG loss definition (stakes counted at purchase vs realized results). That is an owner/compliance decision; the current server rule is the more protective one.",
+    "Q20: the seed now shifts onto the latest daily window that has already opened instead of 'closes at the next 20:00'. Between rounds, #1,248 is seeded closed (awaiting its draw) and an empty DEMO #1,249 is scheduled for the next 08:00. Seeding a scheduled round that already holds stakes was rejected because ledger, reporting and admin views only count stakes in open, closed and drawing rounds, so that state broke the 12,480.50 check. The web mock (web-owned demo-clock.ts) still defaults to the next 20:00.",
+    "Q06: DEMO participant counts for settled history rounds are derived from #1,248's entries-per-participant ratio, and the prize handles for 2nd to 13th are fictional DEMO handles. demo-data gives neither; this follows the earlier DEMO-badged precedent (decision #34). The history snapshots stay non-verifiable (no entries or VRF word); the Q23 helper provides a verifiable round.",
+    "Q23: the dev helper is player-authenticated like the other /dev routes, limited to DEMO rounds, refused for chain-mirrored rounds and non-mock providers, and audited. API.md 'Capabilities that deliberately do not exist' now notes that it only triggers the existing lifecycle steps early.",
+    "R48b: added an additive shared helper displayOddsPercent in @gp/shared/pool and rebuilt shared dist under the build lock. A TS error of mine briefly (about 1 minute) left shared dist without .d.ts; fixed and rebuilt.",
+    "No git commits made. The orchestrator's commit d8ca8a3 swept in some of my in-progress files."
+   ]
+  },
+  {
+   "key": "api-b",
+   "report": "api-b pass 2 is finished: 7 items FIXED and 1 ALREADY_OK (Q24). Every behavioural fix has a test that fails on the old code and passes on the new code. All final checks are green, apart from one known TOTP timing flake in the full API run, which passed on two reruns.\n\nNote: while I worked, the orchestrator committed the working tree as d8ca8a3 (\"Figma complete…\"), so most of my changes are already in HEAD. What is still uncommitted from me: the balances fix in restricted.tsx, prettier formatting of admin-auth.service.ts, the lint/prettier changes to both new test files, and the docs edits.\n\n**Q04 FIXED** (RG pages showed \"Something went wrong\" for new players)\n- Root cause: the RG controller used `@PlayerAuth()`, which defaults to `onboarded: true`, so every RG route answered 403 ONBOARDING_REQUIRED.\n- Fix: `@PlayerAuth({ onboarded: false })` on the RG controller, the same as 2FA and account-status. Money and gaming routes still require onboarding; the test checks that.\n- Browser check on my build: /responsible-gaming, /cooling-off and /self-exclusion load at 1440 and 390 with no 403.\n- Not done here: stopping RealityCheckHost from polling before onboarding. That is Q12 (web-money); with this fix the poll now gets 200 instead of 403.\n\n**Q18 FIXED** (/restricted said \"No restrictions\" while withdrawals were frozen)\n- API: `/auth/account-status` now returns gate `under_review` when `withdrawals_frozen` is active (before it returned `ok`).\n- Web, small edit in restricted.tsx: the under-review page counts a freeze as a review. It says \"Withdrawals are on hold until the review ends\", lists Withdrawals under paused, and puts Contact support first (the withdraw button shows as unavailable).\n- I also found that the Total balance card stayed a skeleton forever while withdrawals were paused: the balances query was disabled for no reason, since GET /wallet/balances has no restriction policy. I removed that condition.\n\n**Q22 FIXED** (real short names rejected as initials)\n- New rule in `legalNameSchema` (helper `isInitialsOnly`): it rejects only initials (\"J.\", \"J. R.\", \"J.R.\", \"J R\") and accepts Li, Ng, Jo, Wu, a one-letter \"O\", and non-Latin short names.\n- I rebuilt the shared dist under `/tmp/gp-shared-build.lock`.\n\n**Q24 ALREADY_OK**: the pass-1 fix (R27) already covers it. GET /deposits and /deposits/ref stay open during a break. I added a check for the travelling case (request from a restricted country).\n\n**Q27 FIXED** (repeating a 24 h break returned 200 and moved endsAt)\n- Now: a break while a break or self-exclusion of the same or longer length is running returns 409 and endsAt does not move. A longer break or a self-exclusion still extends it.\n- The self-exclusion route is unchanged, so renewing or extending a self-exclusion is never blocked. Interpretation flagged below.\n\n**R18b FIXED** (GET /admin/approvals leaked other modules' requests)\n- `AdminService.approvals()` now filters every row with the same `approvalViewPermission` rule as the inbox and detail. The response shape is unchanged.\n\n**R27b FIXED** (the three remaining paths)\n1. Web geo gate: `/wallet/deposit?ref=DP-…` (tracking a deposit already sent) is no longer blocked by the PUB-21 interstitial; a new deposit still is. ComplianceGate reads the query string through a small probe wrapped in Suspense, so static prerendering still works (build passed).\n2. Added the missing web test for the \"In progress\" error state; InProgressCard is now exported for it.\n3. DEMO progressive deposits now get the same hold as on-chain ones: restriction, break, kill switch, RG limit. `creditHold` gained an `includeDemo` option; advancing again after the hold is lifted credits the deposit.\n- Browser check: from a \"US\" location the tracker and DEMO control work, a new deposit shows the interstitial, and /wallet lists the confirming deposit.\n\n**R50b FIXED** (unknown admin emails could be told apart in a parallel burst)\n- The unknown-email bookkeeping is now one atomic Lua script: lock check, increment, and lock on the 5th attempt with counter reset.\n- 8 parallel guesses at an unknown email now give the same 4 × 401, 1 × 401 locked, 3 × 403 as a real admin.\n- The counter now has a sliding 30-day expiry instead of a fixed 24 h one.\n\n**Before/after proof**\n- API: with only my API source changes reverted, 8 of 11 tests failed. The 3 that passed were Q22 (shared dist already rebuilt; proven by the shared unit test), Q24 (already OK) and the R50b HTTP burst. The R50b burst failed on a second old-code run, and the deterministic service-level parallel test I added for it fails on the old code too.\n- Shared: the Q22 test fails against the old `account.ts`.\n- Web: 4 of 6 tests fail against the aaa0840 versions (and overview.tsx before its pass-1 fix); the other 2 are baseline checks. The balance-card browser check failed on the old build and passes after the rebuild.\n\n**Docs**: docs/API.md (account-status gate, RG open before onboarding, cooling-off 409 rule, DEMO deposit holds, /admin/approvals scope, atomic unknown-email lockout) and docs/WEB_COMPONENTS.md (deposit tracker exemption, freeze shown as under review).\n\n**Cleanup**: I stopped only my own processes (API 20819, web 22786/22805/22806; earlier web 20872/20887/20888), removed `apps/web/.next-co-api-b` and `apps/api/.dev/dist-co-api-b`, took my line back out of apps/web/tsconfig.json, and restored next-env.d.ts. I lifted the 4 withdrawals_frozen restrictions my browser probe put on throwaway QA players in the dev database. Nothing committed by me.\n\nNo memory notes were read or used; the two indexed notes (Figma projects) were not relevant. Nothing new worth saving.",
+   "items": [
+    {
+     "id": "Q04",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/apps/api/src/modules/compliance/responsible-gaming.controller.ts",
+      "/home/user/Claude/global-pool/apps/api/test/closeout-pass2-api-b.e2e-spec.ts",
+      "/home/user/Claude/global-pool/docs/API.md"
+     ],
+     "test": "apps/api/test/closeout-pass2-api-b.e2e-spec.ts 'Q04 responsible-gaming tools work before onboarding' (fails on old code: 403 ONBOARDING_REQUIRED; passes now). Browser probe on web 3316 / API 4316: RG overview, cooling-off and self-exclusion pages load at 1440 and 390 with no 403.",
+     "note": "API: all RG routes open before onboarding; gaming and money routes still answer 403 ONBOARDING_REQUIRED (asserted). The web RealityCheckHost polling before onboarding is Q12 (web-money); it now gets 200 instead of 403."
+    },
+    {
+     "id": "Q18",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/apps/api/src/modules/auth/account-status.controller.ts",
+      "/home/user/Claude/global-pool/apps/web/src/components/auth/restricted.tsx",
+      "/home/user/Claude/global-pool/apps/web/test/closeout-pass2-api-b.test.tsx",
+      "/home/user/Claude/global-pool/apps/api/test/closeout-pass2-api-b.e2e-spec.ts",
+      "/home/user/Claude/global-pool/docs/API.md",
+      "/home/user/Claude/global-pool/docs/WEB_COMPONENTS.md"
+     ],
+     "test": "API e2e 'Q18 a withdrawals freeze is never \"no restrictions\"' (gate was ok, now under_review). Web unit test/closeout-pass2-api-b.test.tsx 'Q18 …' (fails on old restricted.tsx). Browser probe: /restricted goes to /restricted/under-review, the hold is shown, no 'No restrictions', and the balance card loads at 1440 and 390 (it was an endless skeleton on the old build).",
+     "note": "Gate under_review now also covers withdrawals_frozen. The under-review copy shows the hold, lists Withdrawals as paused and leads with Contact support. Also removed the !paused.withdrawals condition on the balances query, which left the balance card loading forever. restrictedRouteFor(FORBIDDEN withdrawals_frozen) is still null (the withdraw flow is Q19)."
+    },
+    {
+     "id": "Q22",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/packages/shared/src/schemas/account.ts",
+      "/home/user/Claude/global-pool/packages/shared/test/account-schemas.test.ts",
+      "/home/user/Claude/global-pool/apps/api/test/closeout-pass2-api-b.e2e-spec.ts"
+     ],
+     "test": "packages/shared/test/account-schemas.test.ts 'real short names pass, only initials are refused (Q22)' (fails on old account.ts, passes now). API e2e 'Q22 …': PUT /kyc/application/details accepts Wei/Li, Anna/Ng, Jo/Silva, Min/O and refuses 'J.' with the initials message.",
+     "note": "New exported helper isInitialsOnly(); min length is now 1. Shared dist rebuilt under /tmp/gp-shared-build.lock."
+    },
+    {
+     "id": "Q24",
+     "status": "ALREADY_OK",
+     "files": [
+      "/home/user/Claude/global-pool/apps/api/test/closeout-pass2-api-b.e2e-spec.ts"
+     ],
+     "test": "Existing test/rg-closeout.e2e-spec.ts 'R27 …' (break) plus new 'R27b … travelling player lists, tracks and advances a confirming deposit' (restricted-country CDN header): GET /deposits 200, /deposits/ref 200, DEMO confirmations 200, /deposits/address 451.",
+     "note": "Fixed in pass 1 (deposits controller uses @PlayerAuth() at class level; DEPOSIT_POLICY only on the address and simulate routes)."
+    },
+    {
+     "id": "Q27",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/apps/api/src/modules/compliance/responsible-gaming.service.ts",
+      "/home/user/Claude/global-pool/apps/api/test/closeout-pass2-api-b.e2e-spec.ts",
+      "/home/user/Claude/global-pool/docs/API.md"
+     ],
+     "test": "API e2e 'Q27 repeating an equal break answers 409' (2 tests: a repeated 24 h break returns 409 with endsAt unchanged and one row; a longer break extends; a 24 h break near the end of a 7 d break returns 409; self-exclusion still extends). Both failed on the old code (200).",
+     "note": "A break request returns 409 while a running exclusion of the same or longer length is active (by length), plus the existing end-date rule. The self-exclusion route is unchanged, so renewing or extending a self-exclusion is never blocked."
+    },
+    {
+     "id": "R18b",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/apps/api/src/modules/admin/admin.service.ts",
+      "/home/user/Claude/global-pool/apps/api/src/modules/admin/admin.controller.ts",
+      "/home/user/Claude/global-pool/apps/api/test/closeout-pass2-api-b.e2e-spec.ts",
+      "/home/user/Claude/global-pool/docs/API.md"
+     ],
+     "test": "API e2e 'R18b GET /admin/approvals follows the module read permission per request': a pending admin.role.permissions.change is visible to super_admin but not to finance (no system.read), and its reason text never appears. Failed on the old code.",
+     "note": "AdminService.approvals(admin, status) filters rows with approvalViewPermission (same rule as the inbox and detail); response shape unchanged; the pass-1 inbox and detail fix is kept."
+    },
+    {
+     "id": "R27b",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/apps/web/src/components/compliance/routes.ts",
+      "/home/user/Claude/global-pool/apps/web/src/components/compliance/compliance-gate.tsx",
+      "/home/user/Claude/global-pool/apps/web/src/components/wallet/overview.tsx",
+      "/home/user/Claude/global-pool/apps/api/src/modules/deposits/deposits.service.ts",
+      "/home/user/Claude/global-pool/apps/api/src/modules/deposits/demo-deposits.service.ts",
+      "/home/user/Claude/global-pool/apps/web/test/closeout-pass2-api-b.test.tsx",
+      "/home/user/Claude/global-pool/apps/api/test/closeout-pass2-api-b.e2e-spec.ts",
+      "/home/user/Claude/global-pool/docs/API.md",
+      "/home/user/Claude/global-pool/docs/WEB_COMPONENTS.md"
+     ],
+     "test": "Web unit tests 'R27b the deposit tracker stays open from a restricted location' (isGeoGated and gateView) and 'R27b /wallet In progress never hides a failed deposits list' (InProgressCard; fails on the pre-R27 overview). API e2e 'R27b …' 3 tests: travelling player; DEMO deposit under deposits_blocked stays Pending, then credits once lifted; held during a break (the last two failed on old code). Browser probe with a US location: tracker and DEMO control visible, Add 5 confirmations works, /wallet/deposit (new) shows the interstitial, /wallet lists the confirming deposit (1440 and 390).",
+     "note": "(1) isGeoGated(path, search) exempts /wallet/deposit?ref=DP-…; ComplianceGate reads the query string through a SearchProbe inside Suspense (build passed). (2) Added the web test and exported InProgressCard. (3) creditHold(…, {includeDemo}) gives DEMO progressive deposits the same hold as on-chain ones; advancing again after the hold credits them."
+    },
+    {
+     "id": "R50b",
+     "status": "FIXED",
+     "files": [
+      "/home/user/Claude/global-pool/apps/api/src/modules/admin/admin-auth.service.ts",
+      "/home/user/Claude/global-pool/apps/api/test/closeout-pass2-api-b.e2e-spec.ts",
+      "/home/user/Claude/global-pool/docs/API.md"
+     ],
+     "test": "API e2e 'R50b …' 3 tests: 8 parallel HTTP wrong logins give the same 4/1/3 shape for unknown and real emails (3 bursts); service-level 8 concurrent reservations give exactly one lock, 3 waits, 4 counted (deterministic; fails on the old GET→INCR→SET code); the counter TTL is over 29 days (old code: 24 h). All 3 failed on the old code.",
+     "note": "One atomic Lua script per attempt (lock check, INCR, lock on the max-th attempt, counter reset, sliding PEXPIRE of 30 days). The pass-1 TOTP-lock fix is kept."
+    }
+   ],
+   "verified": [
+    "flock /tmp/gp-api-test.lock npx vitest run --config vitest.e2e.config.mts test/closeout-pass2-api-b.e2e-spec.ts (apps/api): 12/12 passed, run twice; with my API source changes reverted: 8 failed, and the R50b tests fail as described",
+    "flock /tmp/gp-api-test.lock flock -s /tmp/gp-shared-build.lock pnpm --filter @gp/api test: unit 21 files / 93 tests passed; e2e 24/25 files, 187/188 tests passed (the 1 failure is the admin-console TOTP-boundary flake, see failing)",
+    "flock /tmp/gp-api-test.lock npx vitest run --config vitest.e2e.config.mts test/admin-console.e2e-spec.ts: 9/9 passed, run twice",
+    "apps/api: npx eslint . exit 0; npx tsc --noEmit -p tsconfig.json exit 0 (pnpm --filter @gp/api typecheck exit 0 earlier)",
+    "pnpm --filter @gp/shared test: 10 files / 144 tests passed; shared eslint exit 0; shared tsc --noEmit exit 0 (final run)",
+    "packages/shared: npx vitest run test/account-schemas.test.ts: 5 passed; with the old account.ts: the Q22 test fails",
+    "pnpm --filter @gp/web typecheck exit 0; pnpm --filter @gp/web lint exit 0; pnpm --filter @gp/web test: 21 files / 291 tests passed (run before and after the final restricted.tsx change)",
+    "apps/web: npx vitest run test/closeout-pass2-api-b.test.tsx: 6/6 passed; with the pre-fix files: 4 failed, 2 baseline checks passed",
+    "flock /tmp/gp-web-build.lock flock -s /tmp/gp-shared-build.lock env NEXT_DIST_DIR=.next-co-api-b NEXT_PUBLIC_DATA_SOURCE=api NEXT_PUBLIC_API_URL=http://localhost:4316 pnpm --filter @gp/web build: exit 0, run twice (the second after the balances fix)",
+    "Playwright browser probe (scratchpad, not in repo) against web 3316 and API 4316 on the dev DB: 18/18 checks passed after the rebuild (Q04 at 1440 and 390, Q18 at 1440 and 390 including the balance card, R27b tracker and new deposit at 1440 and 390, /wallet In progress); screenshots reviewed",
+    "prettier --check on all changed files: clean after --write on 3 files"
+   ],
+   "failing": [
+    "Flaky, not caused by these changes: test/admin-console.e2e-spec.ts 'request → self-approval blocked → …' failed once in the full API run with 401 from adminLogin(t, a, -1). The test-side totp(secret, -1) code can fall 2 steps behind when generated at a 30 s step boundary. It passed on 2 reruns. Suggested owner follow-up (test helper apps/api/test/helpers.ts totp()): wait for the next step when within about 2 s of a boundary. Not changed, to keep scope tight.",
+    "Transient during the run, not mine: other agents rebuilt packages/shared/dist (tsup clean: true) while my first API test and web typecheck ran, causing 'Cannot find package @gp/shared/money' and missing .d.ts errors. The reruns, which held flock -s on /tmp/gp-shared-build.lock, passed. Suggest that test and typecheck runs take that shared (read) lock.",
+    "Temporary during the run, now resolved: the shared tsc errors in packages/shared/src/demo/rounds.ts and test/demo.test.ts came from another agent's change swept into commit d8ca8a3. The final shared tsc --noEmit passes."
+   ],
+   "decisions": [
+    "Q27 (please confirm or override): I read docs/API.md's '409 when an equal or longer exclusion is active' as being by length. On the break route only, a request is refused while a running break or self-exclusion of the same or longer length is active, so a repeat never restarts a break. A longer break or a self-exclusion always extends, and the self-exclusion route keeps the end-date rule, so renewing or extending a self-exclusion is never blocked. Side effect: with 1 h left on a 7 d break, a 24 h break is refused (7 d, 30 d or self-exclusion still work); the web already hides break options during a break. If you prefer 'a repeat extends', revert the sameOrLongerRunning check and change the doc instead.",
+    "R27b(3): DEMO progressive deposits now get the same credit hold as on-chain deposits (R03: account_suspended, deposits_blocked, break or self-exclusion, deposits.enabled kill switch, RG deposit limit). Held = Pending plus a 'deposit.held' notification; advancing again after the hold ends credits it. Needs an owner decision outside my scope: the RG7 break page (web rg-breaks.tsx) promises 'Pending deposits · withdrawable once confirmed', but deposits arriving during a break are held in Pending (on-chain since R03, DEMO now), so they cannot be withdrawn until the break ends. Either the hold policy or that copy should change (web-money / RG owner).",
+    "R50b: the unknown-email counter has a sliding 30-day expiry rather than none, to keep Redis memory bounded. Leftover differences: it can only be told apart from an inactive admin by spacing guesses more than 30 days apart, and a lock key in the old ISO format is ignored once after deploy (15 min at most).",
+    "Q04: every RG route is open before onboarding, including limit increases (still 24 h cool-down) and the self-exclusion reopen steps, because a not-onboarded player cannot play anyway. Gaming and money routes still require onboarding.",
+    "Q18: the under_review gate now also covers withdrawals_frozen. I made small, additive edits in apps/web/src/components/auth/restricted.tsx, the same file as Q10 (web): under-review copy, paused list, CTA order, and balances no longer disabled by a withdrawals hold. restrictedRouteFor(FORBIDDEN withdrawals_frozen) still returns null (unit-tested; the withdraw flow is Q19 web-money).",
+    "R27b(1): the web geo gate now takes the query string into account; it is read through a Suspense-wrapped SearchProbe in ComplianceGate so every (app) page can still be statically prerendered. Edits are in apps/web/src/components/compliance (no other pass-2 item owns them). InProgressCard was exported from wallet/overview.tsx only for the unit test.",
+    "Proof of 'fails before' was done by temporarily reverting only my own source changes (API patch; web files restored from commit aaa0840, and overview.tsx from 43dd670 with only the export added), then restoring them; git status confirmed my changes were intact. The orchestrator's commit d8ca8a3 swept my in-progress changes into HEAD while I was working."
+   ]
+  },
+  {
+   "key": "web",
+   "report": "Web close-out pass 2 (key: web, ports 3312/4312). 15 items: 12 fixed, 3 already OK. Every fix has a test that fails on the pre-fix code (start commit 8e4d1a4) and passes now. The pre-fix check used the base versions of the source files, plus one extra web build with only session-layer.tsx, auth-dialog.tsx and safe-next.ts reverted. That build went to `.next-co-web-pre` and has been removed.\n\nWhat changed:\n- Shell and homepage (Q01, Q02, R37b, Q03):\n  - Members are shown as \"@handle\" (new `shellHandle()`).\n  - In API mode, the mock-only homepage figures are no longer shown as the member's own: the \"YOU\" row in live bets, \"Rakeback 3.42 USDT claimable now\" and the VIP \"You're here · 12,840 pts\". New `viewerIsDemoPlayer()` is true only in the mock data source.\n  - The homepage treats a round with status `open` but a future `opensAt` as the next round, matching /pool.\n- Links (R11b): the geo-block \"See your entries and history\" button pointed at /history/entries, which 404s. It now goes to /history/games/entries, which stays open in a restricted region. A new guard test checks that every value in GATE_ROUTES, ROUTES, ACCOUNT_ROUTES, HISTORY_ROUTES, WALLET_ROUTES, POOL_ROUTES and the dashboard tabs is a built page.\n- Open redirect (R36b): `safeNext()` now rejects a normalised path that starts with \"//\" or \"/\\\", so dot-segment inputs like `/.//evil.example` are refused.\n- Post-sign-in landing (Q15): new `postSignInLanding()` in `components/auth/landing.ts`, used by the auth dialog's SuccessView with GET /auth/account-status. If gaming is paused and the destination is a gambling page, the player goes to the matching /restricted/* page. Withdraw, wallet, history, account and RG destinations are kept.\n- Account switch (R38b): when a member signs out, or another account takes over the tab, the session layer now removes the old player's data and then remounts the player UI. This stops `keepPreviousData` observers from showing player A's rows to player B. Guest → member does not remount, and /admin is never remounted.\n- Admin pool refunds (Q08):\n  - New additive endpoint `GET /admin/pool/refunds` (rounds.read). It returns rounds, totals, policy and generatedAt from the finance refunds service, without the finance-only returned withdrawals (`notRefunds`).\n  - The pool Refunds page uses it via `usePoolRefunds`.\n  - The admin-b QueryError no longer offers \"Try again\" on 401/403.\n- Admin navigation (Q11, Q13):\n  - The mobile admin tab bar shows only tabs the role can open (`visibleAdminTabs`), so Finance has no KYC tab.\n  - Games, Blockchain, Affiliates and Marketing are marked `planned`: the sidebar shows them as \"Soon\" (not links), the command palette leaves them out, and the signed-in card counts only built modules.\n- Age gate in tests and QA scripts (G05):\n  - New `scripts/lib/age-gate.mjs` `presetAgeGate()`, used by qa-crawler, home-qa, visual-qa and the three games QA scripts that lacked it.\n  - `e2e/integration/_journey.ts` now exports `presetAgeGate()` and a `test` with an auto fixture that confirms the age gate on every page context; all six journey specs import `test` from there.\n- Already OK, nothing to fix (Q05, Q09, Q10): the pass-1 R11/R57 and states work had already fixed these. They are now covered by tests: unit route-constant checks, e2e HTTP 200 checks, and e2e checks for zero skeletons with a sign-in prompt for guests. A probe as a not-yet-onboarded player showed \"Finish setting up your account\" with 0 skeletons.\n\nDocs updated: docs/WEB_COMPONENTS.md (safeNext rule, remount on sign-out, landing, age-gate QA helpers, shell handle, mock-only homepage figures, admin planned groups and tab bar) and docs/API.md (the new endpoint).\n\nCleanup: I stopped my own processes by PID (API 31482; web 30046, 2528, 3252, 6848). I removed apps/web/.next-co-web, apps/web/.next-co-web-pre, apps/api/.dev/dist-co-web, and my test-results subfolders (e2e-pre-co-web, e2e-journeys-co-web). The `.next-co-web/types/**/*.ts` line Next added to tsconfig.json was reverted after every build, and next-env.d.ts restored. No git commits.\n\nNote: the orchestrator made WIP commits during my work (aee1260 and later), so most of my changes are already in HEAD. Still uncommitted from me: apps/web/src/components/admin-a/shell.tsx, apps/web/src/components/home/hero.tsx, apps/web/test/api-mode.test.ts, apps/web/test/closeout-pass2-web-api.test.tsx.\n\nMemory: no memory notes were relevant to this task and none were used. Nothing new to save.\n\nMain files (under /home/user/Claude/global-pool):\n- apps/web/src/components/auth/landing.ts (new)\n- apps/web/src/components/auth/safe-next.ts\n- apps/web/src/lib/auth/session-layer.tsx\n- apps/web/src/components/auth/auth-dialog.tsx\n- apps/web/src/components/shell/app-shell.tsx\n- apps/web/src/components/home/{home-context,activity,programs,hero}.tsx\n- apps/web/src/lib/data/queries.ts\n- apps/web/src/components/compliance/routes.ts\n- apps/web/src/components/admin-a/{nav-config.ts,shell.tsx}\n- apps/web/src/components/admin-b/{primitives.tsx,pool/control-pages.tsx}\n- apps/web/src/lib/api/admin-b.ts\n- apps/api/src/modules/admin-ops/admin-ops.controller.ts\n- Tests: apps/api/test/admin-pool-refunds.e2e-spec.ts, apps/web/test/closeout-pass2-web.test.tsx, apps/web/test/closeout-pass2-web-api.test.tsx, apps/web/test/support/routes.ts, apps/web/e2e/web-closeout-pass2.spec.ts\n- Helpers: apps/web/scripts/lib/age-gate.mjs, apps/web/e2e/integration/_journey.ts",
+   "items": [
+    {
+     "id": "Q01",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/shell/app-shell.tsx"
+     ],
+     "test": "Unit: test/closeout-pass2-web.test.tsx 'shell handle (Q01)' (fails on base: shellHandle missing). e2e: e2e/web-closeout-pass2.spec.ts 'Q01 · R37b' checks 'Account menu for @<handle>', no @nova.k, no 9,215.30.",
+     "note": "The balance, entries, notifications and user-menu data were already fixed by R37 (API-mode useLiveShell). What was left: the handle showed as 'nova.k' without the '@'. It now comes from profile.displayHandle, or from the handle with '@' added; 'Player' before onboarding. Not changed: in the mock data source (no API, per DEPLOY.md) the shell still shows DEMO_SHELL_MEMBER for any member, by design."
+    },
+    {
+     "id": "Q02",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/home/home-context.tsx",
+      "apps/web/src/components/home/hero.tsx",
+      "apps/web/src/components/home/programs.tsx",
+      "apps/web/src/components/home/activity.tsx"
+     ],
+     "test": "test/closeout-pass2-web-api.test.tsx 'mock-only member figures…' (fails on base: 'You' tag, 3.42 USDT and 'You're here' rendered for an API-mode member). e2e 'Q01 · R37b'.",
+     "note": "myEntriesQuery and viewerBalanceQuery were already API-backed (R37). What was left: every API-mode member still saw the DEMO rakeback '3.42 USDT claimable now', the VIP 'You're here · 12,840 pts' and the 'YOU' row. They now appear only in the mock data source; API mode shows an honest 'Rakeback · Not live in this build yet' card. The 'Latest entries' times in the future come from the shared dev DB seed (Q07, api-a): I still saw entries at 18:43–18:44 UTC at 15:00 UTC, so that DB was seeded before api-a's fix and needs re-seeding."
+    },
+    {
+     "id": "Q03",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/lib/data/queries.ts",
+      "apps/web/test/api-mode.test.ts"
+     ],
+     "test": "test/closeout-pass2-web-api.test.tsx 'homepage snapshot: a round that has not opened yet (Q03)' (fails on base: current not null). Regression guard: an open round that has started stays current.",
+     "note": "fetchPoolSnapshot now treats status 'open' with a future opensAt as the next round: no 'Closes in' / 'Enter round', previous round fetched as `last`. This matches the pool module's not_open_yet. The API seed status itself is api-a's Q20 (already in the tree). I adjusted one existing test fixture in api-mode.test.ts (R30 'does not fetch history while a round is open'): it used status open with a future opensAt, which is the inconsistent state this item is about. It now starts an hour ago."
+    },
+    {
+     "id": "Q05",
+     "status": "ALREADY_OK",
+     "files": [],
+     "test": "e2e 'Q05 · Q09 · R11b · link targets that used to 404 render' (HTTP 200 for /legal/terms, privacy, aml-kyc, cookies, fees, licence, restricted-countries, /support, /promotions …). Unit: 'route constants resolve to built pages'.",
+     "note": "Fixed in pass 1 (R11: /legal/[doc], /support, /promotions). Confirmed on my 3312 build."
+    },
+    {
+     "id": "Q08",
+     "status": "FIXED",
+     "files": [
+      "apps/api/src/modules/admin-ops/admin-ops.controller.ts",
+      "apps/api/test/admin-pool-refunds.e2e-spec.ts",
+      "apps/web/src/lib/api/admin-b.ts",
+      "apps/web/src/components/admin-b/pool/control-pages.tsx",
+      "apps/web/src/components/admin-b/primitives.tsx",
+      "docs/API.md"
+     ],
+     "test": "API e2e apps/api/test/admin-pool-refunds.e2e-spec.ts (fails on base controller: 404). Support and Compliance get 200 with rounds, totals, policy and no notRefunds; finance/refunds still 403 ledger.read; marketing 403 rounds.read; anonymous 401. Web e2e 'Q08 · Q13' as Support: 'Refund status' renders, no \"can't open\", no Try again.",
+     "note": "Additive API: GET /admin/pool/refunds (rounds.read), read-only. It reuses AdminFinanceService.refunds() without the finance-only returned withdrawals. The admin-b QueryError no longer shows a pointless 'Try again' on 401/403."
+    },
+    {
+     "id": "Q09",
+     "status": "ALREADY_OK",
+     "files": [
+      "apps/web/test/support/routes.ts",
+      "apps/web/test/closeout.test.tsx"
+     ],
+     "test": "test/closeout.test.tsx nav and footer resolution (pass 1), new test/closeout-pass2-web.test.tsx route-constant guard, and e2e checks: 200 for the former 404 targets; /originals, /pool/rounds, /pool/refunds, /history/entries return 404 and are no longer linked.",
+     "note": "Nav, footer, tab bar and homepage links were already fixed in pass 1 (R11/R57). My static scan of every '/…' literal outside the games paths found one unresolved navigation target, GATE_ROUTES.entries, fixed under R11b. I extracted the route resolver into test/support/routes.ts so both test files share it."
+    },
+    {
+     "id": "Q10",
+     "status": "ALREADY_OK",
+     "files": [],
+     "test": "e2e 'Q10 · guests get a sign-in prompt, not an endless skeleton' (/restricted, /restricted/self-excluded, /account/kyc/verify: prompt visible, 0 visible [data-slot=skeleton]). Scratch probe as a non-onboarded player after 10 s: /restricted shows 'Finish setting up your account' with 0 skeletons; /account/kyc/verify redirects to onboarding with 0 skeletons.",
+     "note": "Fixed by the earlier states pass. I added the e2e so it stays fixed."
+    },
+    {
+     "id": "Q11",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/admin-a/nav-config.ts",
+      "apps/web/src/components/admin-a/shell.tsx"
+     ],
+     "test": "Unit 'admin Tab Bar is permission-aware (Q11)' using ROLE_PERMISSIONS (fails on base: visibleAdminTabs missing). e2e 'Q11 · Finance's mobile admin tab bar has no KYC tab' at 390.",
+     "note": "ADMIN_TABS + visibleAdminTabs(canAny). The grid column count follows the number of visible tabs."
+    },
+    {
+     "id": "Q13",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/admin-a/nav-config.ts",
+      "apps/web/src/components/admin-a/shell.tsx",
+      "docs/WEB_COMPONENTS.md"
+     ],
+     "test": "Unit 'admin modules that are not built (Q13)': a group whose pages resolve only to the [...slug] catch-all must be `planned`, and it is excluded from adminDestinations (fails on base). e2e 'Q08 · Q13': the 4 groups have the 'not in this build yet' label and no link.",
+     "note": "Games, Blockchain, Affiliates and Marketing are marked `planned`: shown as a disabled 'Soon' item, not a link, and left out of the command palette. The signed-in card counts only built modules. The catch-all honest page is unchanged for direct URLs."
+    },
+    {
+     "id": "Q15",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/auth/landing.ts",
+      "apps/web/src/components/auth/auth-dialog.tsx"
+     ],
+     "test": "Unit 'post-sign-in landing (Q15)' (new module, fails on base). e2e 'Q15 · a player on a break who signs in lands on /restricted/self-excluded'; it fails on the pre-fix build (landed on '/'). A non-gambling next=/wallet/withdraw is honoured.",
+     "note": "SuccessView loads GET /auth/account-status (shared authKeys.accountStatus cache) and waits for it before Continue is enabled. If the status cannot be loaded it falls back to the old landing; the API still refuses gaming. A withdrawals-only hold does not redirect. Journey J5 could not exercise this step in my run: it fails earlier, at web-money's deposit-gating checks (Q16/Q17)."
+    },
+    {
+     "id": "R11b",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/compliance/routes.ts",
+      "apps/web/test/gates.test.tsx"
+     ],
+     "test": "Unit 'route constants resolve to built pages' (fails on base: /history/entries) and the geo-block CTA case. e2e 'R11b · a member abroad follows See your entries and history' (US via the CDN header, lands on 'My entries', no 404, no gate). gates.spec.ts 7/7.",
+     "note": "GATE_ROUTES.entries is now /history/games/entries, not /pool/entries: /pool/** is geo-gated and would show the interstitial again. I updated gates.test.tsx's always-open path list to match. The skeptic's minor notes (KYC copy vs the legal pages; 'why each country is restricted') are copy and policy decisions and were not changed."
+    },
+    {
+     "id": "R36b",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/auth/safe-next.ts"
+     ],
+     "test": "Unit 'safeNext() dot-segment bypass (R36b)': /.//evil.example/login, /..//evil.example, /pool/..//evil.example, /%2e//…, /%2E%2E//…, /wallet/../..//… all fail on base and pass now; TAB/LF/CRLF/backslash still refused; normal paths still normalised. e2e 'R36b' on /sign-in?next= and /2fa/challenge?next= fails on the pre-fix build (left the site) and passes now.",
+     "note": "The pass-1 fix is kept. After normalisation the result must still start with a single '/'. safeAdminNext inherits this."
+    },
+    {
+     "id": "R37b",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/home/activity.tsx",
+      "apps/web/src/components/home/home-context.tsx"
+     ],
+     "test": "test/closeout-pass2-web-api.test.tsx: in API mode the @nova.k feed row is listed but never tagged 'You' (fails on base). e2e 'Q01 · R37b': no 'You' tag in the live-bets table for a fresh member.",
+     "note": "`mine` is only true when viewerIsDemoPlayer(viewer), i.e. the mock data source, where the viewer is the DEMO player."
+    },
+    {
+     "id": "R38b",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/lib/auth/session-layer.tsx"
+     ],
+     "test": "e2e 'R38b' (A buys 2 entries, opens /pool/history, logs out; B signs in with /pool/me/entries held for 6 s; instant non-retrying samples). On the pre-fix build it showed A's '1 rounds entered' and '2 entries · 20.10 USDT' every 150–200 ms; it passes on the fixed build. The existing web-closeout R38 e2e still passes.",
+     "note": "Root cause: TanStack observers keep #lastQueryWithDefinedData. Fix: on member → guest, or when the DID changes, the session layer removes the player data and then bumps an epoch key on its children, so every observer remounts empty. No remount on guest → member (a sign-in keeps the page), and none on /admin (separate admin session). resetPlayerData is no longer used by the session layer; its export stays. use-pool.ts (web-money) and the games hooks were not touched."
+    },
+    {
+     "id": "G05",
+     "status": "FIXED",
+     "files": [
+      "apps/web/scripts/lib/age-gate.mjs",
+      "apps/web/e2e/integration/_journey.ts",
+      "apps/web/e2e/integration/j1-new-player.spec.ts",
+      "apps/web/e2e/integration/j2-responsible-gaming.spec.ts",
+      "apps/web/e2e/integration/j3-withdrawal-four-eyes.spec.ts",
+      "apps/web/e2e/integration/j4-admin-restriction.spec.ts",
+      "apps/web/e2e/integration/j5-self-exclusion.spec.ts",
+      "apps/web/e2e/integration/j6-round-lifecycle.spec.ts",
+      "apps/web/scripts/qa-crawler.mjs",
+      "apps/web/scripts/home-qa.mjs",
+      "apps/web/scripts/visual-qa.mjs",
+      "apps/web/scripts/games-blackjack-qa.mjs",
+      "apps/web/scripts/games-coinflip-qa.mjs",
+      "apps/web/scripts/games-kit-qa.mjs",
+      "docs/WEB_COMPONENTS.md"
+     ],
+     "test": "J6.3 (e2e/integration/j6-round-lifecycle.spec.ts) as a guest now gets past the PUB-22 gate: level-1 headings visible on the round page and the verifier. It still fails at the VRF-word assertion (Q23, api-a), exactly as the item predicted. J1 passes with the fixture. The pass-2 e2e uses presetAgeGate for guest gambling pages. All scripts pass node --check.",
+     "note": "Journeys import `test` from _journey.ts (auto fixture: gp_age_ok cookie on every page context). Contexts a spec creates itself can call presetAgeGate(). gates-qa.mjs and gates.spec.ts deliberately do not preset (they test the gate). Games e2e specs were left alone: they sign in players, who never get the gate. The games QA scripts got only the one-line preset after newContext."
+    }
+   ],
+   "verified": [
+    "Pre-fix proof, web unit: 13 targeted tests fail on start commit 8e4d1a4 sources and pass now (R36b x7, R11b x2, Q01, Q11, Q13 x2); 3 tests in closeout-pass2-web-api.test.tsx fail on base (Q03, viewerIsDemoPlayer, R37b render) and pass now; the Q15 landing module is new.",
+    "Pre-fix proof, API e2e: admin-pool-refunds.e2e-spec.ts with the base controller → 'expected 200, got 404'; with the fix → 1/1 passed.",
+    "Pre-fix proof, web e2e on a pre-fix build (.next-co-web-pre, now removed): R38b ✘ (A's data seen by B), Q15 ✘ (landed on '/'), R36b ✘ (left the site). The same tests pass on the fixed build.",
+    "cd apps/web && npx vitest run test/closeout-pass2-web.test.tsx test/closeout-pass2-web-api.test.tsx test/closeout.test.tsx test/gates.test.tsx → 4 files, 69 tests passed (before the final copy tweak; the API-mode file was re-run after it: 4/4 passed).",
+    "pnpm --filter @gp/web typecheck → exit 0.",
+    "pnpm --filter @gp/web test → 24 files, 331 tests passed.",
+    "npx eslint on every web file I touched (src, test, e2e, scripts) → 0 problems; npx prettier --check on my touched files → clean (_journey.ts was already unformatted at base).",
+    "flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-web pnpm --filter @gp/web build → exit 0 (exact required command, final sources). An API-mode build (NEXT_PUBLIC_DATA_SOURCE=api, NEXT_PUBLIC_API_URL=http://localhost:4312) → exit 0, used for e2e.",
+    "apps/api: pnpm typecheck → exit 0; eslint + prettier on admin-ops.controller.ts and admin-pool-refunds.e2e-spec.ts → clean; vitest unit (vitest.config.mts) → 21 files, 94 tests passed; vitest e2e admin-ops + admin-pool-refunds + openapi (globalpool_test) → 3 files, 11 tests passed; tsc -p tsconfig.build.json --outDir .dev/dist-co-web → exit 0.",
+    "Playwright, E2E_BASE_URL=http://localhost:3312 E2E_API_URL=http://localhost:4312, on the final API-mode build: e2e/web-closeout-pass2.spec.ts 9/9 and e2e/web-closeout.spec.ts 8/8 passed.",
+    "Playwright on the first API-mode build (same fixes, before the final rakeback-copy and module-count tweaks): auth.spec.ts 3/3; gates.spec.ts 7/7 (API with TRUST_PROXY=true GEO_COUNTRY_HEADER=x-country, as the spec documents); admin-a.spec.ts 2/2; admin-b.spec.ts 1/1; account.spec.ts 1/1; integration J1 passed; J6.1 passed.",
+    "Screenshots reviewed in /tmp/claude-0/-home-user-Claude/9871ef23-c9a5-595d-9e67-3ed608c9a6bf/scratchpad/web-pass2-shots/ (admin sidebar 'Soon' groups, Finance 390 tab bar without KYC, Support pool refunds page, member homepage 1440/390). This led to two follow-ups: shorter rakeback placeholder copy (it overlapped the art) and the module count excluding planned groups.",
+    "Cleanup: own PIDs stopped (API 31482; web 30046, 2528, 3252, 6848); apps/web/.next-co-web, .next-co-web-pre and apps/api/.dev/dist-co-web removed; tsconfig.json and next-env.d.ts reverted after each build (no .next-co-web line left); ports 3312 and 4312 no longer answer."
+   ],
+   "failing": [
+    "pnpm --filter @gp/web lint → exit 1, one error in test/web-money-pass2.test.tsx:173 (@typescript-eslint/no-unnecessary-type-assertion). That file belongs to the web-money agent; I did not touch it. All my files lint clean.",
+    "Integration J5 (e2e/integration/j5-self-exclusion.spec.ts) fails at web-money's deposit-gating checks (Q16/Q17): soft 'deposit step 1 must not let a self-excluded player continue', then a hard toBeVisible('You are self-excluded — gaming and deposits are paused') times out, so its re-sign-in step (Q15) was not reached. Q15 is covered by my own e2e instead.",
+    "Integration J6.3 fails only at the VRF-word assertion (settled round has no randomness in /verify; Q23, api-a). The PUB-22 age-gate blocker (G05) is gone.",
+    "Not run: the full qa-crawler. It writes to the shared test-results/visual/qa-crawl evidence folder that the item evidence points to, so running it would overwrite other agents' evidence. The admin dead-link part of the crawler finding is covered by the Q13 unit and e2e tests.",
+    "Shared dev DB still shows future 'Latest entries' times (18:43–18:44 UTC at 15:00 UTC). This is seed data (Q07, api-a), not web code; the DB needs re-seeding with the fixed seed."
+   ],
+   "decisions": [
+    "Q08 data scope: GET /admin/pool/refunds (rounds.read) returns the per-round refund status (rounds, totals, policy, generatedAt) but not the finance-only returned withdrawals (notRefunds), which stay behind ledger.read. Rounds.read roles can already see participant handles in the pool views, so the topOutstanding handles are not a new exposure. This is an additive, read-only API change.",
+    "Q13: modules that are not built are shown as a disabled 'Soon' item (not a link, not in the command palette) rather than removed, so the brief's 10-group structure stays visible. The signed-in card counts only built modules ('X of 6'). Direct URLs still reach the honest catch-all page.",
+    "Q15 policy: redirect to /restricted/* only when the account gate pauses gaming AND the destination is a gambling page (the same list as the age gate: '/', /pool, /games, /promotions, new deposits). Withdraw, wallet, history, account and RG destinations are kept; withdrawals stay available. A withdrawals-only hold (paused.gaming false) does not redirect.",
+    "R38b approach: remount the player UI (the session layer's children) after removing the old data on member → guest and on a DID change. No remount on guest → member (sign-in keeps the page and flows) and none on /admin. This fixes the leak for every keepPreviousData hook, including those in the web-money and games folders, without touching those folders.",
+    "Q02/R37b: in API mode, mock-only member figures are hidden or replaced with honest copy ('Rakeback · Not live in this build yet · See VIP tiers'; no VIP 'You're here'; no 'YOU' row). The mock data source keeps the DEMO-player presentation.",
+    "Q01: in the mock data source (documented as having no API), the shell still uses DEMO_SHELL_MEMBER money for members. I left it, since the real-data path is API mode. Only the '@' handle was missing in API mode.",
+    "Q03: the web is defensive regardless of the API seed: an `open` status with a future opensAt counts as the next round, matching the pool module. I adjusted one existing api-mode.test.ts fixture that used exactly that inconsistent state.",
+    "G05: added shared helpers (scripts/lib/age-gate.mjs, plus a _journey.ts auto fixture) instead of copy-pasted cookie code. Games e2e specs were not changed (they sign in players); the games QA scripts got only a one-line preset.",
+    "Q05, Q09 and Q10 are marked ALREADY_OK: the code was already fixed in pass 1 or the states pass. I added e2e and unit guards rather than code changes."
+   ]
+  },
+  {
+   "key": "web-money",
+   "report": "web-money close-out pass 2: 9 items FIXED, Q12 PARTIAL, Q14 NOT_FIXED (it needs an owner/design decision). No API changes were needed: the API was built into apps/api/.dev/dist-co-web-money only to serve e2e on 4317, and that dir has been removed. I made no git commits. The orchestrator's WIP commit aee1260 already holds most of my edits. Still uncommitted: the updated e2e specs, Prettier formatting of my new files, and the j1 journey assertion.\n\nNew files\n- apps/web/src/lib/api/player-ready.ts: `playerDataReady` / `usePlayerDataReady`. Member data waits for GET /me, and stays off while a not-onboarded member is about to be redirected; exempt pages are still allowed.\n- apps/web/src/components/wallet/account-pause.tsx: `accountPause(status, 'gaming'|'deposits'|'withdrawals')`, `AccountPauseNotice`, `restrictionCopy`.\n- apps/web/test/web-money-pass2.test.tsx (unit tests).\n- apps/web/e2e/web-money-pass2.spec.ts (10 e2e tests).\n\nAdditive shared changes\n- lib/api/wallet.ts: `useAccountGate()` reads GET /auth/account-status under the auth module's cache key. The wallet `useMember` now uses `usePlayerDataReady`.\n- lib/api/client.ts: `writeOutcome()` returns unknown, already_used or refused.\n- lib/api/pool.ts: optional `RgState.exclusion` type.\n- lib/api/rg-history.ts: history queries are gated on readiness; RG queries keep `beforeOnboarding`.\n- docs/WEB_COMPONENTS.md: rows for the new helpers.\n\nTests changed\n- test/rg-history.test.ts: Q26 behaviour change.\n- e2e/integration/j1-new-player.spec.ts (a shared QA journey): its hard assertion on the old merged copy 'Entries 30.00 + fee 0.15' now checks the stake line and the separate fee line.\n\nVerification (all against the final code)\n- `pnpm --filter @gp/web typecheck`: pass.\n- `pnpm --filter @gp/web lint`: pass.\n- `pnpm --filter @gp/web test`: 24 files, 331 tests passed.\n- `flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-web-money pnpm --filter @gp/web build`: exit 0, compiled successfully.\n- API-mode build (NEXT_PUBLIC_DATA_SOURCE=api, API on 4317, web on 3317), then `E2E_BASE_URL=http://localhost:3317 E2E_API_URL=http://localhost:4317 pnpm exec playwright test`:\n  - e2e/web-money-pass2.spec.ts: 10/10 passed.\n  - e2e/web-closeout.spec.ts (pass-1 R39/R41/R42 and the rest): 8/8 passed.\n  - e2e/wallet.spec.ts, pool.spec.ts, rg-history.spec.ts: 6/6 passed.\n  - Journeys j2 and j5: passed. Their soft checks (\"no enabled Participate during a break\", \"deposit step 1 must not let a self-excluded player continue\", \"participation dialog explains the break\") now pass too.\n  - j3 and j4: passed.\n  - j1: passed after the Q26 assertion update.\n\nScreenshots at 1440 and 390 (no horizontal overflow) are in apps/web/test-results/visual/web-money-pass2/: pool during a break, deposit step 1 during a break, history fee line, and the mobile fee card.\n\nCleanup: I stopped only my own PIDs (web 31408/3188, API 30428) and removed apps/web/.next-co-web-money and apps/api/.dev/dist-co-web-money. I removed the '.next-co-web-money/types/**/*.ts' line Next added to tsconfig.json and put next-env.d.ts back to ./.next; neither file differs from HEAD.\n\nRemaining gaps, outside my paths:\n- The shell's own member queries (balance pill, unread notifications, my-round) and the account module (/kyc/application) still key on `status === 'member'`. They can adopt `usePlayerDataReady()`.\n- The shell's top-bar Deposit CTA stays enabled during a break. It leads to the step-1 notice.\n- pool/entries-page.tsx still says \"No participation limit set\" while RG limits load. The R42b skeptic marked this out of scope, and I did not change it.\n- Typing '1,000' key by key into an amount still gives '1.00'. This is inherent comma-decimal ambiguity, as the skeptic noted.\n- The games kit has the same comma-as-decimal parsing, but those paths are off-limits.\n\nMemory: nothing used from memory; nothing new worth saving.",
+   "items": [
+    {
+     "id": "Q12",
+     "status": "PARTIAL",
+     "files": [
+      "apps/web/src/lib/api/player-ready.ts",
+      "apps/web/src/lib/api/wallet.ts",
+      "apps/web/src/lib/api/rg-history.ts",
+      "apps/web/src/components/pool/use-pool.ts"
+     ],
+     "test": "unit test/web-money-pass2.test.tsx 'Q12 · player data waits…' (playerDataReady cases); e2e e2e/web-money-pass2.spec.ts 'Q12 · a player who still has to onboard is redirected without 403 data requests' (not-onboarded player on /history/transactions, /wallet, /pool/entries, /wallet/withdraw: zero 403 ONBOARDING_REQUIRED from /history, /transactions, /deposits, /withdrawals, /wallet/status|lifetime|linked, /pool/me, /responsible-gaming)",
+     "note": "The RealityCheckHost part was already OK: api-b Q04 opened /responsible-gaming/* (including /session) before onboarding (@PlayerAuth({onboarded:false}), tested in apps/api/test/closeout-pass2-api-b.e2e-spec.ts). Root cause of the rest: member queries were enabled on status==='member' alone and fired before the effect-based onboarding redirect. Wallet, history and Global Pool queries now wait for GET /me and stay off while the redirect is pending. Exempt pages (RG) and RG/2FA/account-status queries are unchanged. Not fixed (other owners): the shell's balance/notifications/my-round queries and the account module's /kyc/application still use status==='member'. Cost: on a cold load, member data waits one /me round trip."
+    },
+    {
+     "id": "Q14",
+     "status": "NOT_FIXED",
+     "files": [],
+     "test": "",
+     "note": "Needs an owner/design decision. /wallet/history (WAL-20, GET /transactions) and /history/transactions (USR-F6, GET /history/transactions) are both separate Figma-designed screens in the ledger, and their data agrees today. Merging or redirecting means choosing which screen is canonical and dropping a designed one."
+    },
+    {
+     "id": "Q16",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/pool/pool-hub.tsx",
+      "apps/web/src/components/pool/participate-flow.tsx",
+      "apps/web/src/components/wallet/account-pause.tsx",
+      "apps/web/src/lib/api/wallet.ts",
+      "apps/web/src/lib/api/pool.ts"
+     ],
+     "test": "unit 'Q16 · Q17 · Q19 · what the account gate pauses' (accountPause, gamingPause with RG fallback); e2e 'Q16 · during a break the hub shows it and never offers Participate or \"Take a break\"'; journeys j2/j5 soft checks now pass",
+     "note": "The pause now comes from the account gate: break, self-exclusion, region or admin gaming restriction, with the RG state as fallback while the gate loads. The hub shows the ERR-05 notice, Participate becomes a disabled 'Paused during your break' (desktop) or 'Paused · break' (mobile sticky bar), and the RG strip replaces 'Take a break' with an 'On a break until …' badge. The modal shows the notice instead of the 'Within your limit' meter, and Confirm is blocked."
+    },
+    {
+     "id": "Q17",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/wallet/deposit-flow.tsx",
+      "apps/web/src/components/wallet/account-pause.tsx"
+     ],
+     "test": "unit 'Q16 · Q17 · Q19' (deposit pauses: break, self-exclusion, region, deposits_blocked); e2e 'Q17 · during a break the deposit flow says deposits are paused on step 1' (notice on 'Choose a network', Continue disabled, a deep link to ?step=address shows 'Deposits are paused on your account', 0 requests to /deposits/address)",
+     "note": "Already OK before this pass: the generic step-3 error had been replaced by RegulatoryGuard (commit 6e5acf7), and the 403 GET /deposits polling was fixed API-side (api-b Q24). New here: step 1 says it up front and Continue is disabled. Later steps and deep links show the paused state. The address is only requested once the account gate has answered. Not changed: the shell's top-bar Deposit CTA."
+    },
+    {
+     "id": "Q19",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/wallet/withdraw-flow.tsx",
+      "apps/web/src/components/wallet/account-pause.tsx",
+      "apps/web/src/lib/api/wallet.ts"
+     ],
+     "test": "unit restrictionCopy/accountPause withdrawals + AccountPauseNotice render (/support link); e2e 'Q19 · a withdrawals hold is said up front; a refused quote is shown, not swallowed'; journey j4 (real four-eyes withdrawals_frozen) passes including its soft 'explains the hold up front' and amount-step checks",
+     "note": "A withdrawals_frozen hold now shows on every step: case reference, 'nothing has been sent or deducted', Contact support (/support exists since R11). Review fees is disabled, and deep links past the amount step show 'Withdrawals are on hold'. A refused or failed quote is now displayed: the hold notice for a 403 FORBIDDEN with details.restriction, otherwise an inline ErrorState. No API change: the web reads details.restriction."
+    },
+    {
+     "id": "Q21",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/wallet/addresses.tsx"
+     ],
+     "test": "e2e 'Q21 · \"Add to whitelist\" enables without the optional label' (address + ownership box + 6-digit code, no label → enabled)",
+     "note": "Root cause: react-hook-form only tracks isValid once it is read. Here it sat behind `code.length !== 6 ||`, so the Controller-driven changes to address and owner made while it was unread left it stale. It is now read on every render."
+    },
+    {
+     "id": "Q26",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/rg-history/history-common.tsx",
+      "apps/web/test/rg-history.test.ts",
+      "apps/web/e2e/integration/j1-new-player.spec.ts"
+     ],
+     "test": "unit 'Q26 · the platform fee is its own line' (txAmount stake −30.00, txFeeLine −0.15 '3 qualifying entries × 0.05 USDT'); e2e 'Q26 · All activity shows the platform fee of a purchase as its own line' (no −30.15 row); j1 updated and passing",
+     "note": "All activity (table at 1024 px and wider, cards below) now shows the entry stake row (−30.00) plus a separate 'Platform fee' line (−0.15, 'not added to the prize pool'). Together they equal the Available movement, so the page copy 'always its own line' is now true."
+    },
+    {
+     "id": "R39b",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/wallet/deposit-flow.tsx"
+     ],
+     "test": "e2e 'R39b · a failing balances fetch after a credit does not turn into a request storm' (GET /wallet/balances answers 503 after the credit: ≤ 6 balance requests in total and ≤ 1 more over 5 s; previously ~1,000 per 5 s; Try again then shows the real Before/After); pass-1 R39 e2e still passes",
+     "note": "The first fix is kept: invalidate on credit plus the freshness check. The auto-refetch now runs at most once per creditSeenAt (a ref). Further attempts are left to the player's Try again."
+    },
+    {
+     "id": "R41b",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/lib/api/client.ts",
+      "apps/web/src/components/pool/participate-flow.tsx",
+      "apps/web/src/components/wallet/withdraw-flow.tsx"
+     ],
+     "test": "unit 'R41b · a refusal of a retry…' (writeOutcome tables for entries and withdrawals); e2e 'R41b · a lost purchase response stays \"couldn’t confirm\" when the retry is rate-limited' (commit + drop, then 429, then retry: same key ×3, exactly 2 entries) and 'R41b · a lost withdrawal response stays …' (same key ×3, exactly 1 withdrawal); pass-1 R41 e2e passes",
+     "note": "Participation: while an attempt is unanswered, only errors raised inside the idempotent transaction (INSUFFICIENT_FUNDS, RG_LIMIT_EXCEEDED, ROUND_NOT_OPEN, NOT_FOUND) release the lock. 429/401/policy-403 keep the 'couldn't confirm' state and add a 'Your retry didn't get through' line. IDEMPOTENCY_CONFLICT shows 'This purchase was already sent', never 'Nothing was charged'. The intent is tied to its roundId. While locked, the client-side insufficient/limit checks no longer block Try again and the 'Reduce to' buttons are hidden. Withdrawal: same rule via WITHDRAWAL_DEFINITE_CODES (INSUFFICIENT_FUNDS, KYC_REQUIRED, VALIDATION_FAILED, ADDRESS_NOT_WHITELISTED), so 'The withdrawal wasn't requested' and Edit withdrawal no longer appear while unresolved."
+    },
+    {
+     "id": "R42b",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/pool/participate-flow.tsx"
+     ],
+     "test": "e2e 'R42b · consent ticked while limits load (or after a failed load) still enables Confirm' (held GET /responsible-gaming then released; and the 503 path with Try again); pass-1 R42 e2e passes",
+     "note": "Same root cause as Q21: isValid was read behind the `limitsStatus !== 'ready' ||` short-circuit. It is now read on every render, and the loading/error states still never claim 'No participation limit set'."
+    },
+    {
+     "id": "R59b",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/domain/amount-input.tsx"
+     ],
+     "test": "unit 'R59b · a comma typed after the decimals never multiplies the amount' ('0.5,'→'0.5', '12.5,'→'12.5', '9215.30,'→'9215.30'; pastes '9,215.30', '9.215,30', '1.234.567,89' keep their thousands); test/logic.test.ts R59 cases still pass",
+     "note": "When both separators are present, '.' is the decimal point and commas are dropped. The only exception is a comma that comes last after properly 3-digit-grouped dots (European paste). Not covered: typing '1,000' key by key still gives '1.00', the inherent ambiguity the skeptic also noted. The games kit has the same parsing, but those paths are off-limits."
+    }
+   ],
+   "verified": [
+    "pnpm --filter @gp/web typecheck: pass (tsc exit 0)",
+    "pnpm --filter @gp/web lint: pass (eslint, 0 problems)",
+    "pnpm --filter @gp/web test: 24 files, 331 tests passed",
+    "flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-web-money pnpm --filter @gp/web build: exit 0, compiled successfully",
+    "API-mode build: flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-web-money NEXT_PUBLIC_DATA_SOURCE=api NEXT_PUBLIC_API_URL=http://localhost:4317 NEXT_PUBLIC_WS_URL=ws://localhost:4317 pnpm --filter @gp/web build: exit 0. API from (cd apps/api && pnpm exec tsc -p tsconfig.build.json --outDir .dev/dist-co-web-money), run with API_PORT=4317 JOBS_ENABLED=false",
+    "E2E_BASE_URL=http://localhost:3317 E2E_API_URL=http://localhost:4317 pnpm exec playwright test e2e/web-money-pass2.spec.ts e2e/web-closeout.spec.ts: 18 passed",
+    "same env, e2e/wallet.spec.ts e2e/pool.spec.ts e2e/rg-history.spec.ts: 6 passed",
+    "same env, e2e/integration/j2-responsible-gaming.spec.ts j5-self-exclusion.spec.ts (+ web-money-pass2): 12 passed",
+    "same env, e2e/integration/j3-withdrawal-four-eyes.spec.ts j4-admin-restriction.spec.ts: passed; j1-new-player.spec.ts passed after updating its Q26 assertion",
+    "Screenshots at 1440/390 with no horizontal overflow: apps/web/test-results/visual/web-money-pass2/{pool_break,deposit_break,history_fee_line}_{1440,390}.png, history_fee_line_390_card.png",
+    "Cleanup: own web/API processes stopped; apps/web/.next-co-web-money and apps/api/.dev/dist-co-web-money removed; apps/web/tsconfig.json and next-env.d.ts identical to HEAD"
+   ],
+   "failing": [],
+   "decisions": [
+    "Q14 left NOT_FIXED: both transaction-history screens (WAL-20 and USR-F6) are designed Figma screens. Choosing the canonical one is an owner/design decision.",
+    "Q17/Q19: step 1 of the deposit and withdraw flows stays visible ('Choose a network' / 'What do you want to withdraw?') with the pause notice. Deposit Continue is disabled; withdraw stays walkable up to the amount step, where Review fees is disabled. Deep links past those steps show the paused/hold state. This says it up front and keeps the QA journeys' (j2/j4/j5) hard assertions valid.",
+    "The account gate (GET /auth/account-status, shared cache key ['auth','account-status'], refreshed by invalidatePlayerFinancials) is the single source of what is paused. The pool hub falls back to the RG state's break/self-exclusion while the gate loads. The deposit address is only requested once the gate has answered.",
+    "Q12: onboarding-gated player queries in wallet/history/pool wait for GET /me. This costs one extra round trip on a cold page load and stops the 403s before the onboarding redirect. RG/2FA/account-status queries are not gated.",
+    "R41b: 'definite' codes per endpoint come from where the API raises them after the idempotency lookup. Entries: INSUFFICIENT_FUNDS, RG_LIMIT_EXCEEDED, ROUND_NOT_OPEN, NOT_FOUND. Withdrawals: INSUFFICIENT_FUNDS, KYC_REQUIRED, VALIDATION_FAILED, ADDRESS_NOT_WHITELISTED. Step-up code errors on a retry of an unanswered withdrawal keep the 'couldn't confirm' warning, the safer reading. IDEMPOTENCY_CONFLICT releases the key with an 'already sent' warning instead of locking forever.",
+    "Q26: an entry purchase row now shows the stake (−30.00), with the platform fee (−0.15) as its own line under it. The pass-1 unit test that asserted the merged copy and the j1 journey assertion were updated.",
+    "Q19/Q16 e2e for withdrawals_frozen mock /auth/account-status and /withdrawals/quote with the API's real envelope, to keep the dev DB clean. The real restriction path is covered by journey j4, which passes.",
+    "Shared files touched only additively: lib/api/{player-ready.ts (new), client.ts (writeOutcome), wallet.ts (useAccountGate and readiness gating in its own useMember), pool.ts (optional type), rg-history.ts}, docs/WEB_COMPONENTS.md. components/domain/amount-input.tsx was changed because R59b names it. One QA journey line was updated: e2e/integration/j1-new-player.spec.ts."
+   ]
+  },
+  {
+   "key": "games",
+   "report": "Games close-out pass 2 (key \"games\", web 3318 / API 4318). Four items are fixed and one was already OK: Q28, G01, G02 and G04 are FIXED, and G03 is ALREADY_OK (I added a regression test for it). Nothing is committed.\n\nQ28, Pool Dice showing the result early. `usePlaceBet` applied the settled bet in `onSuccess`, while the 800 ms roll was still running. `dice-game.tsx` now copies the Double Side / Pool Roulette pattern:\n- It calls `gamesApi.placeBet` directly and keeps the settled bet in a `pending` ref.\n- `applySettledBet` runs only when the marker lands, or on unmount. Under reduced motion it runs straight away.\n- While a roll is in flight, `GameLayout` receives a frozen snapshot. The snapshot holds the gate, the credits (pre-roll balance minus the locked stake, from the new kit helper `lockStake`) and the loss-limit meter.\n- Before the fix, the e2e saw 1,000.10 on screen about 830 ms before the result banner. After the fix the screen shows 1,000.00, then 990.00, then the settled value together with the banner.\n\nG01, Double Side fairness page returning 400 \"Pick heads or tails\". The DEMO history seed (`apps/api/prisma/seed-history-demo.ts`) writes rows for @nova.k that do not match the engine's bet format: no params, a dice-shaped outcome, and an HMAC message without the `:cursor` suffix. `/games/double-side/fairness` loads the latest flip, so it hit one of these rows. `verifyBet` threw `FairError INVALID_PARAMS`, and `rules()` turned that into a 400.\n- API fix: `BetsService.verification()` now treats a stored bet that the published rules cannot replay as a failed verification. It answers 200 with `replayable: false`, `matches: false`, `recomputed: null`, the real commitment check, and a message explaining why. A replayable bet gets `replayable: true`. INTERNAL and non-fair errors still throw.\n- Web fix: the fairness page uses `isCoinflipOutcome()`. It no longer shows \"Tails\" for an undefined side, and it no longer crashes with `MoneyError` on `u32Fraction(undefined)`. It shows a \"can't be re-derived — it does not verify\" state.\n- `verifyInBrowser()` now still computes HMAC block 0 and the real commitment check when the params cannot be replayed.\n- Still open: I did not touch the seed, which is outside my paths. Its owner should regenerate those rows as real engine bets.\n\nG02, guest skeletons that never go away. Member-only queries use `enabled: member`, and a disabled TanStack query stays `isPending` for ever, so these sections showed skeletons indefinitely for guests: BetHistory, RecentResults, SeedDisplay / SeedsDialog, Double Side RecentFlips and Twenty-One RecentHands.\n- The new kit helper `useMemberPhase` / `memberPhase` returns guest, loading or ready.\n- Guests now see a \"Sign in to see your …\" line immediately, and \"Change seeds\" is disabled for them.\n- Members still see the skeleton until the first fetch completes.\n\nG03, Twenty-One rules overflow at 390. Not reproducible on the current code. The crawler run that found it was at 11:38, before the 11:48 commit that added `bj-pages.tsx`. With dev and production builds, guest and nova both measure 0 px overflow at 390, and the crawler confirms it. I added a regression e2e; no source change.\n\nG04, ERR-05 states in games.\n- `GameNotice` now renders the shared compliance `RegulatoryState` card for region and for self-exclusion / cooling-off. `useGameGate` exposes `exclusionKind`, which picks the break or the self-exclusion copy, and all four `GameNotice` call sites pass it.\n- New kit `RefusalNotice` and `regulatoryOfGameError`: a refused bet with 451, SELF_EXCLUDED or REAL_MONEY_DISABLED shows the shared `RegulatoryNotice` (region, break or self-exclusion, licence). Any other refusal shows the existing `PanelNotice`.\n- Pool Dice, Double Side, Pool Roulette and Orbit Rush now use `RefusalNotice` in their refusal panels. Twenty-One uses it only when no hand is open.\n\nEvery behavioural fix has a test that fails on HEAD and passes now. I proved this by restoring the HEAD sources and rerunning: the G01 API e2e got 400 instead of 200; the G01 web unit tests failed, including a `MoneyError` crash; 5 of the G02 unit tests failed; all 8 G02 e2e failed; and the G04 and Q28 e2e failed. Docs updated additively: `GAMES.md`, `API.md` and `WEB_COMPONENTS.md`.\n\nCleanup:\n- I stopped my own dev server, production server (3318) and API (4318) by PID.\n- I removed `apps/web/.next-co-games` and `apps/api/.dev/dist-co-games`.\n- I removed the `.next-co-games/types/**/*.ts` line from `tsconfig.json` and restored `next-env.d.ts` to HEAD.\n- For the crawler run I backed up the shared `test-results/visual/qa-crawl` folder and restored it afterwards. My crawl results are in `apps/web/test-results/visual/games/pass2/qa-crawl/`.\n- The deleted Playwright output folders were git-ignored test output.\n\nNot from memory, worth saving: `seed-history-demo.ts` writes game_results rows in a different shape from the engine's (no params, dice-shaped outcomes for Double Side and Orbit Rush, HMAC message without the cursor). The source is the code and the dev DB I read in this session.",
+   "items": [
+    {
+     "id": "Q28",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/games/dice/dice-game.tsx",
+      "apps/web/src/components/games/kit/amount.ts",
+      "apps/web/e2e/games-pass2.spec.ts",
+      "apps/web/test/games-pass2.test.tsx",
+      "docs/WEB_COMPONENTS.md"
+     ],
+     "test": "e2e/games-pass2.spec.ts 'Q28 · Pool Dice reveals the result only when the marker lands (motion on)'. A MutationObserver records every balance shown before the result banner. On HEAD it saw 1,000.10 about 830 ms before the banner (FAIL); now it sees only 1,000.00, then 990.00 (PASS). Unit: test/games-pass2.test.tsx Q28 lockStake x3.",
+     "note": "`applySettledBet` now runs when the marker lands (or on unmount); under reduced motion it runs immediately. While a roll is in flight, the gate, credits (pre-roll minus locked stake) and loss-limit meter are frozen, using the Double Side / Pool Roulette pattern."
+    },
+    {
+     "id": "G01",
+     "status": "FIXED",
+     "files": [
+      "apps/api/src/modules/games/engine/bets.service.ts",
+      "apps/api/test/games.e2e-spec.ts",
+      "apps/web/src/components/games/coinflip/fairness.tsx",
+      "apps/web/src/components/games/coinflip/coinflip-math.ts",
+      "apps/web/src/components/games/kit/verify.tsx",
+      "apps/web/src/lib/api/games.ts",
+      "apps/web/test/games-coinflip.test.tsx",
+      "docs/GAMES.md",
+      "docs/API.md"
+     ],
+     "test": "API e2e test/games.e2e-spec.ts 'G01: verify of a stored bet the rules cannot replay is a failed verification (200), never a 400': HEAD 'expected 200, got 400', now PASS. Web unit test/games-coinflip.test.tsx 'G01' x2: HEAD failed (commitmentValid false; MoneyError crash in OwnTools), now PASS. Browser as nova on /games/double-side/fairness at 1440/390: shows the 'can't be re-derived' state, no 4xx, no console errors. Crawler (guest + nova, /games/*): 0 API failures.",
+     "note": "Root cause in the data: prisma/seed-history-demo.ts writes legacy rows (no params, dice-shaped outcome, different HMAC message). The API now reports these as replayable:false / matches:false instead of 400. Follow-up for the seed owner: regenerate those rows as real engine bets. I did not touch the seed (outside my paths)."
+    },
+    {
+     "id": "G02",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/games/kit/use-member-phase.ts",
+      "apps/web/src/components/games/kit/index.ts",
+      "apps/web/src/components/games/kit/history.tsx",
+      "apps/web/src/components/games/kit/seeds.tsx",
+      "apps/web/src/components/games/coinflip/coinflip-game.tsx",
+      "apps/web/src/components/games/blackjack/bj-parts.tsx",
+      "apps/web/test/games-pass2.test.tsx",
+      "apps/web/e2e/games-pass2.spec.ts"
+     ],
+     "test": "e2e/games-pass2.spec.ts 'G02 · guest play screens at 1440/390' x8 (pool-dice, double-side, pool-roulette, twenty-one): all 8 FAIL on HEAD, all PASS now. Unit test/games-pass2.test.tsx G02: 5 FAIL on HEAD, all 10 PASS now. Crawler: 0 stuck skeletons on /games/* for guest and nova.",
+     "note": "A disabled `enabled: member` query stays `isPending` for ever. `useMemberPhase` maps guests to a sign-in line instead of a skeleton; members keep the skeleton until the first fetch."
+    },
+    {
+     "id": "G03",
+     "status": "ALREADY_OK",
+     "files": [
+      "apps/web/e2e/games-pass2.spec.ts"
+     ],
+     "test": "Regression e2e 'G03 · Twenty-One rules at 390': PASS on the production build (also passes on HEAD). Playwright probe on dev and production builds as guest and nova at 390: 0 px overflow (the table scrolls inside its overflow-x-auto card). Crawler /games/twenty-one/rules at 390: no overflow.",
+     "note": "Not reproducible. The crawler run that found it (report.json 11:38) predates the 11:48 commit that added bj-pages.tsx. No source change."
+    },
+    {
+     "id": "G04",
+     "status": "FIXED",
+     "files": [
+      "apps/web/src/components/games/kit/states.tsx",
+      "apps/web/src/components/games/kit/use-game-gate.ts",
+      "apps/web/src/components/games/kit/game-layout.tsx",
+      "apps/web/src/components/games/dice/dice-game.tsx",
+      "apps/web/src/components/games/coinflip/coinflip-game.tsx",
+      "apps/web/src/components/games/roulette/roulette-game.tsx",
+      "apps/web/src/components/games/crash/crash-game.tsx",
+      "apps/web/src/components/games/blackjack/bj-game.tsx",
+      "apps/web/e2e/games-dice-coinflip.spec.ts",
+      "apps/web/e2e/games-pass2.spec.ts",
+      "apps/web/test/games-pass2.test.tsx",
+      "docs/WEB_COMPONENTS.md"
+     ],
+     "test": "e2e/games-pass2.spec.ts 'G04 · a break in Pool Dice uses the shared ERR-05 state': FAIL on HEAD (no [data-regulatory-state]), PASS now. Unit test/games-pass2.test.tsx G04 x3 (region card, cooling-off vs self-exclusion, refusal mapping incl. licence for REAL_MONEY_DISABLED): PASS. Updated games-dice-coinflip.spec.ts break assertion: PASS.",
+     "note": "GameNotice region and self_excluded now use the compliance RegulatoryState card; `exclusionKind` from useGameGate picks the break or self-exclusion copy. Refusals with region / SELF_EXCLUDED / REAL_MONEY_DISABLED use RegulatoryNotice through the new kit RefusalNotice."
+    }
+   ],
+   "verified": [
+    "pnpm --filter @gp/web typecheck -> exit 0",
+    "pnpm --filter @gp/web lint -> exit 0",
+    "pnpm --filter @gp/web test -> 25 files, 349 tests passed",
+    "flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-games pnpm --filter @gp/web build -> exit 0 (Compiled successfully)",
+    "Same build with NEXT_PUBLIC_DATA_SOURCE=api NEXT_PUBLIC_API_URL=http://localhost:4318, served with next start on 3318 -> exit 0",
+    "E2E_BASE_URL=http://localhost:3318 E2E_API_URL=http://localhost:4318 playwright test e2e/games-pass2.spec.ts e2e/games-kit.spec.ts e2e/games-dice-coinflip.spec.ts -> 16 passed",
+    "Same env, playwright test e2e/games-roulette.spec.ts e2e/games-blackjack.spec.ts -> 2 passed",
+    "Before-fix proof: HEAD games sources restored on the 3318 dev server, e2e/games-pass2.spec.ts -> 10 failed (G02 x8, G04, Q28), 1 passed (G03); fixed sources restored afterwards",
+    "BASE_URL=http://localhost:3318 API_URL=http://localhost:4318 ROLES=guest,nova ONLY='^/games' node scripts/qa-crawler.mjs -> 68 visits, 0 page problems, 0 API failures, 0 page/console errors, 0 dead links",
+    "pnpm --filter @gp/api typecheck -> exit 0",
+    "pnpm --filter @gp/api lint -> exit 0",
+    "apps/api: vitest run --config vitest.config.mts -> 21 files, 94 tests passed",
+    "apps/api: vitest run --config vitest.e2e.config.mts test/games.e2e-spec.ts test/games-twenty-one-history.e2e-spec.ts test/games-crash-history.e2e-spec.ts -> 21 tests passed (globalpool_test)",
+    "apps/api: vitest e2e test/openapi.e2e-spec.ts -> 2 passed",
+    "Before-fix proof API: HEAD bets.service.ts -> G01 e2e 'expected 200, got 400'",
+    "Screenshots: apps/web/test-results/visual/games/pass2/ (G01_fairness-legacy_1440/390, pool-dice_guest/break_1440/390, qa-crawl/summary.txt)"
+   ],
+   "failing": [
+    "Not run: e2e/games-crash.spec.ts. It needs an API with CRASH_LOOP_ENABLED=true, and I avoided starting a second crash loop on the shared dev DB. The crash-game.tsx change is limited to RefusalNotice and the exclusionKind prop, covered by typecheck, lint and the RefusalNotice unit tests."
+   ],
+   "decisions": [
+    "G01: a stored bet whose recorded params the published rules reject is reported as a failed verification (200, replayable:false, matches:false, recomputed:null, reason in message), not a 400. `replayable` is an additive response field. I did not edit prisma/seed-history-demo.ts (outside my paths); its owner should regenerate those DEMO rows as real engine bets so nova's history verifies.",
+    "G04: Twenty-One keeps the server's exact message for a refused move while a hand is open (an open hand can always be finished). The ERR-05 regulatory notice is used only for refused deals.",
+    "G04: the in-game break heading changes from 'You're on a break from play' to the shared ERR-05 'You're on a break until …' / 'You're self-excluded'. I updated the existing coinflip e2e assertion to match.",
+    "G02: guest sections show a text-only 'Sign in to see your …' line (the same pattern Pool Roulette's RecentSpins already used) rather than more Sign in buttons; the stage's guest notice keeps the sign-in actions.",
+    "Formatting: Prettier was applied only to files that were already Prettier-clean at HEAD. Files that were not clean at HEAD keep their existing formatting, to avoid unrelated diffs.",
+    "G03 marked ALREADY_OK with a regression e2e rather than changing working layout code."
+   ]
+  }
+ ],
+ "gates": [],
+ "verify": {
+  "report": "VERIFY run 3 (key \"verify\": web 3315, API 4315). I changed no application code, specs or config.\n\nWhat was tested: HEAD 8c07b58 plus the working tree as it stood at 15:52 UTC, including the other agents' uncommitted games and docs changes. `git status` was identical at the start and the end of the run, so every step ran on the same code.\n\nOverall: static checks, unit/e2e tests and builds all pass. Playwright: 81 of 83 passed, 1 failed, 1 skipped. The only failure is J6.3, an integration journey outside the games paths. It is caused by the spec and the dev data, not by application code. Every games-path spec passed.\n\n1) STATIC CHECKS (after `pnpm build:packages`, exit 0)\n- `pnpm -r typecheck`: exit 0, all 5 packages (tokens, contracts, shared, api, web).\n- `PATH=$HOME/.foundry/bin:$PATH pnpm -r lint`: exit 0, all 5 packages, 0 problems. Contracts also ran `forge fmt --check`.\n\n2) TESTS: `PATH=$HOME/.foundry/bin:$PATH pnpm -r --workspace-concurrency=1 test` → exit 0 (15:54–15:58 UTC)\n- contracts: forge 68/68 in 4 suites, plus node --test 9/9.\n- shared: 10 files, 144/144.\n- tokens: 1 file, 82/82.\n- api unit: 21 files, 94/94.\n- api e2e (globalpool_test): 26 files, 190/190, 0 skipped. This includes test/dev-rounds.e2e-spec.ts for the Q23 helper.\n- web: 25 files, 349/349.\n\n3) BUILD: `PATH=$HOME/.foundry/bin:$PATH flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-verify pnpm -r --workspace-concurrency=1 build` → exit 0\n- contracts: forge build, ABI and artifact export, tsup. shared, tokens and api (prisma generate + nest build) built.\n- web: compiled in 101 s, 131/131 static pages.\n- Next added `.next-co-verify/types/**/*.ts` to apps/web/tsconfig.json and rewrote apps/web/next-env.d.ts. I reverted both after each build.\n\n4) STACK FOR THE CRAWLER AND E2E\n- API compile: `pnpm exec tsc -p tsconfig.build.json --outDir .dev/dist-co-verify` → exit 0.\n- API run, on the shared dev DB globalpool: `API_PORT=4315 APP_URL=http://localhost:3315 CORS_ORIGINS=http://localhost:3315 JOBS_ENABLED=false CRASH_LOOP_ENABLED=true THROTTLE_LIMIT=3000 DEV_TOKEN_THROTTLE_LIMIT=2000 ADMIN_LOGIN_THROTTLE_LIMIT=300 TRUST_PROXY=true GEO_COUNTRY_HEADER=x-country node .dev/dist-co-verify/src/main.js`. /health was 200.\n- Web build: `flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-verify NEXT_PUBLIC_DATA_SOURCE=api NEXT_PUBLIC_API_URL=http://localhost:4315 NEXT_PUBLIC_WS_URL=ws://localhost:4315 NEXT_PUBLIC_APP_URL=http://localhost:3315 pnpm --filter @gp/web build` → exit 0 (97 s, 131/131 pages).\n- Web run: `NEXT_DIST_DIR=.next-co-verify next start -p 3315`.\n- Round #1248 was open (08:00–20:00 UTC) for the whole run.\n- API log: 11,089 lines, 0 responses ≥ 500, no error-level lines. The one warning is the expected \"DEV MOCK mode\" notice.\n- Web log: one 'NoFallbackError' from /legal/[doc]. I reproduced it: an unknown document returns 404 (/legal/terms returns 200), so it is log noise only.\n\n5) CRAWLER: `BASE_URL=http://localhost:3315 API_URL=http://localhost:4315 node apps/web/scripts/qa-crawler.mjs` → exit 1 (16:05–16:18 UTC)\n- Exit 1 is by design: the script exits 1 whenever any API-failure kind or per-visit problem exists, including ones expected for the role.\n- Coverage: 139 page.tsx files, 142 URLs, 7 identities, 936 visits (468 at 1440, 468 at 390). HTTP status: 924×200, 12×404.\n- Not visited, because the crawler cannot resolve their ids: /games/[slug], /games/[slug]/details, /legal/[doc].\n- Clean: 0 page errors, 0 console-error kinds, 0 dead links (was 4), 0 horizontal overflow, 0 stuck skeletons outside /design-system. All shell, sidebar, topbar, footer, tab bar, drawer and user-menu links had 0 bad.\n  - All 232 raw browser console messages are \"Failed to load resource\" echoes of the expected 403/404 answers.\n- 29 API-failure kinds, all marked expected for the role: ONBOARDING_REQUIRED for the never-onboarded player, and missingPermissions for admin roles on /admin/finance/* and /admin/compliance/*.\n- The 14 per-visit problems are all expected:\n  - 12 × 404 on /auth-preview and /compliance-preview. These preview routes only exist in dev or with STATE_PREVIEW.\n  - 2 × /design-system (guest): 9 skeletons plus ErrorState specimens, which are intended kitchen-sink demos.\n- Compared with the previous verify run, these are now clean: the guest game-page skeletons (G02), the /games/twenty-one/rules overflow at 390 (G03), the Double Side fairness 400 (G01), the 4 admin \"module not built\" dead links (Q13), and the RG session-poll 403s (Q12 part).\n- Q12 residual: the never-onboarded player still sends requests that get 403 ONBOARDING_REQUIRED before the redirect to /onboarding. None of them shows a visible error state.\n  - GET /pool/rounds/:id/my-entries on 94 routes (366 requests).\n  - /kyc/application on /account*.\n  - /transactions and /deposits on /dashboard; /deposits on /wallet/deposit.\n  - /history/rounds/active on /responsible-gaming/cooling-off and /history/transactions on /responsible-gaming/deposit-limits. These RG pages stay open before onboarding (Q04).\n  - Games-path 403s: /games/credits, bets and seeds.\n  - The Q12 e2e passes because it only checks /history/transactions, /wallet, /pool/entries and /wallet/withdraw, and it ignores /pool/rounds/*.\n\n6) E2E: `E2E_BASE_URL=http://localhost:3315 E2E_API_URL=http://localhost:4315 E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/globalpool PLAYWRIGHT_JSON_OUTPUT_NAME=<scratchpad>/v3/e2e-results.json playwright test --output test-results/e2e-verify --reporter=list,json` → exit 1 (16:18–16:30 UTC, 11.5 min)\n- 83 tests in 24 files (all of e2e/ including integration/*): 81 passed, 1 failed, 1 skipped, 0 flaky.\n- PASSED:\n  - account 1, admin-a 2, admin-b 1, auth 3, gates 7, pool 1, rg-history 4, states 8, wallet 1.\n  - web-closeout 8, web-closeout-pass2 9, web-money-pass2 10.\n  - Journeys J1, J2, J3, J4, J5 and J6.1, with no soft failures. J2–J5 failed in the last verify run (Q15–Q19, Q21); they now pass.\n  - Games: games-blackjack 1, games-crash 2, games-dice-coinflip 4, games-kit 1, games-pass2 11, games-roulette 1, i.e. 20/20.\n- FAILED (1, NOT a games path): e2e/integration/j6-round-lifecycle.spec.ts:95 \"3. the latest settled round shows its results and the in-browser verifier passes\".\n  - Error 1 (soft): \"settled round #1247 must carry its VRF word in /verify — expect(received).not.toBeNull(), Received: null\".\n  - Error 2 (hard): \"expect(locator).toBeVisible() failed — getByText('Verified — this draw matches the recorded result.') not found within 30000ms\".\n  - What the page shows: h1 \"Verify round #1,247\" renders (the age-gate drift from the last run is gone). Below it: \"Nothing to verify yet — No random word is recorded for this round (DEMO history snapshot)\".\n  - Root cause: every settled round in the dev DB (#1247, #1246, #1244) is a seeded DEMO history snapshot with randomness=null and recomputed=null, and the seed never writes a VRF word.\n  - The spec has not been updated for the Q23 helper. J6.2 still probes the old paths, gets 404/401 (the real helper `/dev/pool/rounds/<id>/close` answers 401 because the probe sends no player token), and skips with the outdated reason \"No DEMO/dev helper…\". So no settled round with a VRF word is ever produced on the dev DB.\n  - Fix belongs to the integration-spec owner (and possibly the seed owner). One option: J6.2 runs `/dev/pool/rounds/{number}/close|draw|settle` on its own DEMO round, and J6.3 verifies that round. I did not run the helper myself: it would have closed the shared open round #1248 that other agents depend on.\n- SKIPPED (1): J6.2 close → draw → settle, skipped by the spec with the outdated reason above.\n- Failure artefacts: apps/web/test-results/e2e-verify/integration-j6-round-lifec-d8038--in-browser-verifier-passes-chromium/ (test-failed-1.png, error-context.md, trace.zip).\n\nGAMES PATHS (other agents' code; does not block P0): every games e2e passed (20/20) and the crawler found no games-path problem. The only games-related crawler items are the expected ONBOARDING_REQUIRED 403s for the never-onboarded player on /games/* pages.\n\nP0 STATUS: no application-code blocker was found. Open items:\n- J6.3: spec and dev-data gap.\n- Q12 residual: 403 pre-redirect requests, non-blocking.\n\nCLEANUP:\n- API (PID 20320, shell 20318) and web (PID 20947, shell 20946) stopped by PID; ports 3315 and 4315 are free.\n- apps/web/.next-co-verify and apps/api/.dev/dist-co-verify removed.\n- No .next-co-verify line left in apps/web/tsconfig.json, and next-env.d.ts restored.\n- `git status` matches the start of the run.\n\nSIDE EFFECTS ON THE SHARED DEV DB (globalpool):\n- The crawler created 1 throwaway, never-onboarded DEV MOCK player.\n- The e2e created fresh DEMO players: KYC cases, breaks, a 6-month self-exclusion, a withdrawals_frozen restriction with four-eyes approvals, withdrawals, and entries in round #1248.\n- The shared DEMO admins' TOTP steps were consumed (no lockouts seen).\n- My API led the Orbit Rush crash loop for about 30 min.\n\nEVIDENCE (scratchpad, with v3-specific names; generic names there get overwritten by other agents):\n- Logs: typecheck.log, lint.log, test.log, build.log, build-packages.log, api-compile.log, web-api-build.log, api.log, web.log, crawler.log, e2e.log, e2e-results.json, git-status-start.txt, git-status-end.txt — all in /tmp/claude-0/-home-user-Claude/9871ef23-c9a5-595d-9e67-3ed608c9a6bf/scratchpad/v3/\n- Crawler summary: /tmp/claude-0/-home-user-Claude/9871ef23-c9a5-595d-9e67-3ed608c9a6bf/scratchpad/v3/crawl/summary.txt\n- Crawler report: /tmp/claude-0/-home-user-Claude/9871ef23-c9a5-595d-9e67-3ed608c9a6bf/scratchpad/v3/crawl/report.json\n- Live crawler output: /home/user/Claude/global-pool/apps/web/test-results/visual/qa-crawl/\n- Playwright output: /home/user/Claude/global-pool/apps/web/test-results/e2e-verify/\n- Journey step shots: /home/user/Claude/global-pool/apps/web/test-results/e2e-journeys-shots/\n\nMEMORY: nothing from the user's memory notes was used; none bears on this verify task.",
+  "items": [
+   {
+    "id": "typecheck",
+    "status": "ALREADY_OK",
+    "note": "pnpm -r typecheck exit 0 (5/5 packages) after pnpm build:packages",
+    "test": "pnpm -r typecheck"
+   },
+   {
+    "id": "lint",
+    "status": "ALREADY_OK",
+    "note": "pnpm -r lint exit 0, 0 problems (forge fmt --check included)",
+    "test": "PATH=$HOME/.foundry/bin:$PATH pnpm -r lint"
+   },
+   {
+    "id": "unit+e2e tests",
+    "status": "ALREADY_OK",
+    "note": "contracts forge 68/68 + node 9/9; shared 144/144; tokens 82/82; api unit 94/94; api e2e 190/190 (26 files, 0 skipped); web 349/349",
+    "test": "PATH=$HOME/.foundry/bin:$PATH pnpm -r --workspace-concurrency=1 test"
+   },
+   {
+    "id": "workspace build",
+    "status": "ALREADY_OK",
+    "note": "exit 0; web compiled in 101 s, 131/131 pages; tsconfig and next-env.d.ts reverted afterwards",
+    "test": "flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-verify pnpm -r --workspace-concurrency=1 build"
+   },
+   {
+    "id": "web build for the API data source (3315/4315)",
+    "status": "ALREADY_OK",
+    "note": "exit 0, 131/131 pages",
+    "test": "flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-verify NEXT_PUBLIC_DATA_SOURCE=api NEXT_PUBLIC_API_URL=http://localhost:4315 NEXT_PUBLIC_WS_URL=ws://localhost:4315 NEXT_PUBLIC_APP_URL=http://localhost:3315 pnpm --filter @gp/web build"
+   },
+   {
+    "id": "qa-crawler",
+    "status": "ALREADY_OK",
+    "note": "936 visits; 0 page errors; 0 console-error kinds; 0 dead links; 0 overflow; 0 stuck skeletons outside /design-system. All 29 API-failure kinds are expected for the role. The 14 per-visit problems are the 12 preview-route 404s and the 2 /design-system specimens. Exit 1 by design.",
+    "test": "BASE_URL=http://localhost:3315 API_URL=http://localhost:4315 node apps/web/scripts/qa-crawler.mjs"
+   },
+   {
+    "id": "playwright e2e (all specs incl. integration)",
+    "status": "PARTIAL",
+    "note": "83 tests in 24 files: 81 passed, 1 failed (J6.3), 1 skipped (J6.2). All 20 games-path tests passed.",
+    "test": "E2E_BASE_URL=http://localhost:3315 E2E_API_URL=http://localhost:4315 E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/globalpool playwright test --output test-results/e2e-verify --reporter=list,json"
+   },
+   {
+    "id": "J6.3 settled round verifier",
+    "status": "NOT_FIXED",
+    "files": [
+     "apps/web/e2e/integration/j6-round-lifecycle.spec.ts"
+    ],
+    "note": "Not a games path. Settled dev rounds #1247/#1246/#1244 are seeded DEMO snapshots with randomness=null, so /pool/rounds/1247/verify shows 'Nothing to verify yet' and 'Verified — this draw matches the recorded result.' never appears. J6.2 still probes old paths and skips with the outdated 'no helper' reason, although the Q23 helper /dev/pool/rounds/{number}/close|draw|settle exists (it answers 401 without a token; covered by test/dev-rounds.e2e-spec.ts). The spec owner (or seed owner) needs to settle a DEMO round with the helper and verify that one. Not done here: verify key may not change specs, and running the helper would close the shared open round #1248.",
+    "test": "e2e/integration/j6-round-lifecycle.spec.ts:95"
+   },
+   {
+    "id": "Q12 residual (403s before the onboarding redirect)",
+    "status": "PARTIAL",
+    "note": "The RG session poll 403s are gone and the Q12 e2e passes. The crawler still sees the never-onboarded player get 403 ONBOARDING_REQUIRED before the redirect: GET /pool/rounds/:id/my-entries on 94 routes (366×), /kyc/application on /account*, /transactions and /deposits on /dashboard, /deposits on /wallet/deposit, and /history/* on two RG pages. No visible error state. The Q12 e2e does not visit these pages and ignores /pool/rounds/*.",
+    "test": "qa-crawler new-player role"
+   },
+   {
+    "id": "G01 G02 G03 Q13 (crawler findings from the last verify run)",
+    "status": "ALREADY_OK",
+    "note": "Clean in this crawl: no Double Side fairness 400, no guest stuck skeletons on game pages, no twenty-one/rules overflow at 390, and 0 admin 'module not built' dead links.",
+    "test": "qa-crawler + e2e/games-pass2.spec.ts + e2e/web-closeout-pass2.spec.ts"
+   },
+   {
+    "id": "Q15 Q16 Q17 Q18 Q19 Q21 (J2-J5 soft failures in the last verify run)",
+    "status": "ALREADY_OK",
+    "note": "J2, J3, J4 and J5 now pass with no soft failures. The web-money-pass2 and web-closeout-pass2 specs pass too.",
+    "test": "e2e/integration/j2..j5 + e2e/web-money-pass2.spec.ts + e2e/web-closeout-pass2.spec.ts"
+   },
+   {
+    "id": "cleanup",
+    "status": "ALREADY_OK",
+    "note": "PIDs 20320/20318 (API) and 20947/20946 (web) stopped; ports free. .next-co-verify and .dev/dist-co-verify removed; tsconfig and next-env.d.ts clean; git status matches the start.",
+    "test": "git status --short diff vs start"
+   }
+  ],
+  "verified": [
+   "pnpm build:packages → exit 0",
+   "pnpm -r typecheck → exit 0 (tokens, contracts, shared, api, web)",
+   "PATH=$HOME/.foundry/bin:$PATH pnpm -r lint → exit 0, 0 problems",
+   "PATH=$HOME/.foundry/bin:$PATH pnpm -r --workspace-concurrency=1 test → exit 0: forge 68/68, node --test 9/9, shared 144/144, tokens 82/82, api unit 94/94, api e2e 190/190, web 349/349",
+   "PATH=$HOME/.foundry/bin:$PATH flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-verify pnpm -r --workspace-concurrency=1 build → exit 0 (web 131/131 pages)",
+   "apps/api: pnpm exec tsc -p tsconfig.build.json --outDir .dev/dist-co-verify → exit 0; API on :4315 /health 200; 0 responses >= 500 and no error-level log lines in 11,089 lines",
+   "flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-verify NEXT_PUBLIC_DATA_SOURCE=api NEXT_PUBLIC_API_URL=http://localhost:4315 NEXT_PUBLIC_WS_URL=ws://localhost:4315 NEXT_PUBLIC_APP_URL=http://localhost:3315 pnpm --filter @gp/web build → exit 0 (131/131)",
+   "BASE_URL=http://localhost:3315 API_URL=http://localhost:4315 node apps/web/scripts/qa-crawler.mjs → 936 visits, 0 page errors, 0 console-error kinds, 0 dead links, 0 overflow, all 29 API-failure kinds expected for the role; exit 1 by design",
+   "E2E_BASE_URL=http://localhost:3315 E2E_API_URL=http://localhost:4315 E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/globalpool playwright test --output test-results/e2e-verify → 83 tests: 81 passed, 1 failed (J6.3), 1 skipped (J6.2), 0 flaky",
+   "Games-path e2e: 20/20 passed (blackjack 1, crash 2, dice-coinflip 4, kit 1, games-pass2 11, roulette 1)",
+   "web log NoFallbackError reproduced as an unknown /legal/[doc] → 404 (log noise); /legal/terms → 200",
+   "Cleanup: own PIDs stopped, ports 3315/4315 free, .next-co-verify and .dev/dist-co-verify removed, tsconfig.json and next-env.d.ts unchanged vs HEAD, git status identical to the start"
+  ],
+  "failing": [
+   "e2e/integration/j6-round-lifecycle.spec.ts:95 'J6 3. the latest settled round shows its results and the in-browser verifier passes': (soft) 'settled round #1247 must carry its VRF word in /verify — expect(received).not.toBeNull(), Received: null'; (hard) \"expect(locator).toBeVisible() failed — getByText('Verified — this draw matches the recorded result.') element(s) not found, Timeout 30000ms\". Not a games path. Cause: seeded DEMO snapshot rounds have no VRF word, and J6.2 does not use the Q23 dev lifecycle helper yet.",
+   "qa-crawler.mjs exit 1 by design (expected-for-role 403 API-failure kinds + 12 preview-route 404s + 2 /design-system specimens); no unexpected problem."
+  ],
+  "decisions": [
+   "Ran build:packages before pnpm -r typecheck (the root typecheck script does the same), so the checks ran against the current shared/tokens/contracts sources.",
+   "Reused the API env from the previous verify run (TRUST_PROXY=true + GEO_COUNTRY_HEADER=x-country for gates.spec, CRASH_LOOP_ENABLED=true for games-crash.spec, raised throttles, JOBS_ENABLED=false) on the shared dev DB globalpool.",
+   "Ran the crawler and the e2e one after the other, not in parallel, so they would not compete for the shared DEMO admins' TOTP steps.",
+   "Did not call the Q23 /dev/pool/rounds/{number}/close|draw|settle helper: it would have closed the shared open round #1248 that other agents' specs need. J6.3 is reported NOT_FIXED with its root cause instead.",
+   "Restored apps/web/next-env.d.ts (git checkout) after each build: next build rewrites its routes reference to .next-co-verify. Same treatment as the tsconfig line."
+  ]
+ },
+ "skeptics": [
+  {
+   "id": "Q20",
+   "fixed": true,
+   "reason": "Confirmed fixed. Root cause: the old seed.ts shifted the snapshot so the round closed at the next 20:00 (ceil((now+1m − 27 Nov 20:00)/day)) and always created #1248 with status 'open'. Seeded at 03:55 that gave shift 1, so opensAt was 28 Nov 08:00 (in the future) while status was 'open', and every entry got a 409. That is the QA symptom.\n\nThe new seed (apps/api/prisma/seed.ts with src/modules/pool/demo-round-clock.ts) does three things:\n- It shifts onto the latest daily window that has already opened: floor((now − 27 Nov 08:00)/day).\n- It takes the status from the window: scheduled if before opensAt, open inside the window, closed after it. Between rounds it seeds #1248 as closed (closedAt and thresholdsMet set) plus an empty, isDemo #1249 'scheduled' for the next 08:00, with its pool account created.\n- It refuses an explicit shift that puts the opening in the future.\n\nChecks I ran:\n1. The proving test passes: vitest src/modules/pool/demo-round-clock.spec.ts, 4/4. It would fail under the old rule (shift 1 at 03:55, so opensAt > now and status 'open', not 'closed').\n2. I seeded scratch DBs under a faked clock, with the dev credential writes redirected so apps/api/.dev stayed byte-identical:\n   - 03:55: #1248 closed 27 Nov 08–20, #1249 scheduled 28 Nov 08:00; purchases end 27 Nov 18:44.\n   - 07:59:30: same as 03:55.\n   - 10:00: #1248 open, opens 08:00; purchases fall in 08:00:20–09:59:00, none in the future.\n   - 21:30: #1248 closed, #1249 scheduled 29 Nov 08:00.\n   - DEMO_SEED_SHIFT_DAYS=2: refused with the \"opening in the future\" error and nothing written.\n   - Every run: 12,480.50 total, reconciliation ok, 18,640 entries.\n3. API tsc --noEmit exit 0; eslint on the 3 touched files exit 0; full API unit suite 94/94.\n4. Other paths: RoundsService.open already sets 'open' only when opensAt <= now, and the lifecycle tick opens scheduled rounds at opensAt. ROUND_AUTO_SCHEDULE counts the seeded #1249, so no duplicate is created. GET /pool/rounds/current (open → scheduled → latest) returns #1249 'scheduled' between rounds, which matches the window check in entries.service and the web window logic (Q03). No other seed creates rounds. The docs (API.md, WEB_COMPONENTS.md) are accurate.\n\nCaveats, outside Q20's scope:\n- (a) The proving test covers the helper, not seed.ts itself. I checked the seed wiring with the scratch runs above.\n- (b) The web mock clock apps/web/src/lib/data/demo-clock.ts still uses the old next-20:00 formula, and its comment says it matches the API seed, which is now stale. This only affects mock mode, where entries cannot be bought, so it belongs to web/Q03.\n- (c) Seeded during the window, DP-77412 and WD-20931 rows are still future-dated (18:40 and 18:44). This is next to Q07; it is not about purchases.\n- (d) The shared dev DB 'globalpool' still holds the old-rule seed (#1248 open 08:00–20:00) until it is reseeded.\n- (e) With JOBS_ENABLED=false, #1249 stays scheduled after 08:00. This is normal lifecycle behaviour.\n\nI changed no code. My scratch DBs gp_skeptic_q20_* are dropped and the scratch credential output is deleted."
+  },
+  {
+   "id": "Q25",
+   "fixed": true,
+   "reason": "Confirmed FIXED. I changed no code.\n\nThe fix is already committed in 9ce339c; the working tree has no diff for these files. In apps/api/src/modules/withdrawals/withdrawals.service.ts, runRiskCheck now computes `newDestination = !whitelisted || priorConfirmed === 0`. When a destination is new and the AML provider returns 'approve', the service forces 'review' and sets `requiresFourEyes: true`, `flagged: true` and `status: under_review`. This holds whatever the provider decides. A whitelisted address still cooling down is still refused with 422 ADDRESS_NOT_WHITELISTED in request(). The QA policy explicitly allowed this four-eyes option (\"require four-eyes review (it does) and state it\"). The rule is stated in docs/API.md under Withdrawal (lines ~599-603).\n\nEvery path agrees:\n- The inline risk check and the queued retry job both go through runRiskCheck.\n- adminApprove asks for two different admins whenever requiresFourEyes is set. No other code writes requiresFourEyes or moves a withdrawal to 'queued'.\n- DEMO simulateConfirm only accepts 'queued' withdrawals.\n- GET /withdrawals/precheck marks address_risk as 'review' for a new destination regardless of the AML decision, so the preview matches the real result.\n- The WAL-12 web copy (\"first withdrawal to a new destination goes to a routine AML review… or save it to your whitelist — usable after a 24 h cool-down\") fits the four-eyes choice.\n- With the default mock provider nothing changes, because it already sent new destinations to review. The fix makes the protection hold for any provider.\n\nProving test: `npx vitest run --config vitest.e2e.config.mts test/withdrawals-pass2.e2e-spec.ts` against globalpool_test gave 2/2 passed. Before the fix, an approving provider would have produced requiresFourEyes=false and status 'queued', so the first test would have failed. I worked this out from the pre-fix code rather than by stashing, to avoid touching the shared tree.\n\nRegression runs:\n- withdrawals-closeout, wallet and admin e2e: 3 files, 24/24 passed.\n- API `tsc --noEmit`: exit 0.\n- eslint on both changed files: exit 0.\n\nMinor, not a Q25 defect: when the provider approves with riskLevel 'low', no amlAlert row is written. The withdrawal still appears in the under_review four-eyes queue. The 24 h hold alternative was not implemented; the engineer flagged it for the owner."
+  },
+  {
+   "id": "R15b",
+   "fixed": true,
+   "reason": "Confirmed fixed. The fix addresses the root cause, and it holds on every path I could reach. I changed no repo files.\n\nRoot cause and fix: the residual bug was that `recordTransfers` kept a stale `rows` copy inside a group after a reopen moved a row's logIndex. The fix is in apps/api/src/modules/deposits/deposit-chain-watcher.service.ts (diff dd411ef..HEAD; it landed in commit d8ca8a3).\n- It drops the precomputed `rejected` list and adds a `refresh()` that re-reads the transaction's deposit rows after every reopen (successful or not) and after every create.\n- A `park` is always followed by a reopen or a create, so every database mutation in the loop is followed by a refresh.\n- The reopen candidate is now chosen from the fresh rows: `status === 'rejected' && same(d) && d.id !== slot?.id`, lowest logIndex first.\n- The first R15 fix is kept: `DepositsService.reopen` still claims the row with `updateMany` where status is `rejected`, and the ledger keys are still versioned.\n- `recordTransfers` is the only caller of `reopen` and of the watcher's `recordDetected` path. The demo `simulate` and `demo-deposits` paths have no re-orgs, so nothing else needed the change.\n\nProving test (repo):\n- Command: `cd apps/api && npx vitest run --config vitest.e2e.config.mts test/deposit-watcher.e2e-spec.ts`. Result: 8/8 passed, including the R15b case. That case re-includes logs 3/5 at 1/3 and waits N+10 blocks before the next poll, then expects reopened 2, credited 2, available 200.00 and rows [[1,credited],[3,credited]].\n\nFails before the fix (run, not inferred):\n- I extracted the dd411ef watcher into the scratchpad with absolute imports and ran a copy of the repo R15b test against it.\n- Result: it fails exactly as claimed, with reopened 1 and credited 1 where 2 and 2 are expected.\n- Files: /tmp/claude-0/-home-user-Claude/9871ef23-c9a5-595d-9e67-3ed608c9a6bf/scratchpad/r15b-skeptic/prefix.e2e-spec.ts and watcher-prefix.ts.\n\nExtra probes against the current code all pass (/tmp/claude-0/-home-user-Claude/9871ef23-c9a5-595d-9e67-3ed608c9a6bf/scratchpad/r15b-skeptic/current.e2e-spec.ts, 7/7). Each has a poll gap of more than N blocks:\n- P1: three identical transfers at 3/5/7 re-included at 1/3/5. All three are reopened and credited, available 300.00.\n- P2 and P3: two players with interleaved indices, which exercises park plus reopen across and within groups, in both scan orders.\n- P4: one reversed transfer re-included next to a new identical transfer at its old index. The second deposit is now created.\n- P5: three concurrent `watch()` passes on a batch re-inclusion. Exactly 2 reopens and 2 `deposit_credited` postings, available 200.00.\n- P6: two re-org cycles of a batch with shifting indices.\n\nOn the pre-fix code, P1, P4, P5 and P6 fail. P2 and P3 passed before as well, because that cross-group path was already correct.\n\nThe previous skeptic's probes A–I (scratchpad/r15) now pass 9/9. That includes G and H, which failed before: the rows end [[1,credited],[3,credited]] and the balance is 200.00.\n\nOther checks:\n- `npx tsc --noEmit` in apps/api: exit 0.\n- `npx eslint src/modules/deposits test/deposit-watcher.e2e-spec.ts`: exit 0.\n- Unit tests `vitest run --config vitest.config.mts src/modules/deposits src/modules/blockchain`: 10/10 passed.\n- Anvil chain e2e `test/chain.e2e-spec.ts -t deposit`: 3 passed, 10 skipped by the filter.\n- No anvil or vitest processes were left running.\n\nNot part of this item: the earlier skeptic's non-blocking note still stands. In apps/web/src/lib/api/wallet.ts, polling stops once a deposit is `rejected`, so an open deposit page only shows a reopen after a window focus or a reload. The credit itself is correct server-side."
+  },
+  {
+   "id": "R16b",
+   "fixed": true,
+   "reason": "Confirmed fixed. The change landed in commit d8ca8a3 (9ce339c only reformatted it) and is not in the uncommitted diff.\n\nWhat the code does now:\n- In apps/web/src/components/pool/history-page.tsx, MineCell no longer uses `rows[0]!.result`. It calls the new exported `roundResultOf(rows)`.\n- `roundResultOf` returns 'won' with the sum of the prizes if any purchase in the round won. Otherwise it returns the sum of the refunds still owed. Otherwise it returns the sum of the refunds already paid ('refunded'). Otherwise it returns not_selected, drawing or in_draw.\n- The sums use the decimal helpers `sum` and `toUSDTString` from @gp/shared/money, so no floats.\n- Entry count and total paid were already summed over all rows.\n\nBoth cases from the original report are covered:\n- Cancelled round, 35 then 10 entries: 100 + 350 gives 450.00 owed.\n- Only the older purchase won: the round reads 'won' with that prize.\n- If some refunds are owed and some already paid, only the owed amount is shown, which is correct.\n\nThe API side from the first fix is still in place. apps/api/src/modules/pool/entry-history.service.ts matches winners and refunds to each purchase through entry.transactionId, so adding the rows up does not count anything twice. The one fallback, for winners with no linked entry, only affects seeded rounds where the user has no purchase. Live settlement always sets entryId (round-lifecycle.service.ts:387).\n\nOther web code that reads these results was also checked:\n- entries-page.tsx (list, CSV, detail) is per purchase, so it is correct.\n- pool-hub RefundOwedBanner uses summary.refundOwed, not row values.\n- /history/entries is a separate endpoint and is not affected.\n- The web mock only has one purchase row.\n\nTests and checks run:\n- `cd apps/web && npx vitest run test/pool-results.test.tsx`: 5/5 passed, including the 3 R16b tests (450.00 owed, older purchase won, prize and refund sums, owed mixed with refunded).\n- Before the fix the test could not pass: the old file had no `roundResultOf` and MineCell used rows[0].\n- `npx tsc --noEmit` (web): exit 0.\n- `npx eslint` on the two touched files: exit 0.\n- API `npx vitest run --config vitest.e2e.config.mts test/pool-history.e2e-spec.ts`: 6/6 passed.\n\nTwo small gaps, neither blocking:\n- The test calls `roundResultOf` directly. MineCell itself is not rendered in any test, but it uses the function directly.\n- An older limit is still there: the page fetches only the first 100 purchases (`useEntryHistory(1, 100)`). A round whose purchases fall partly past that point would show a partial sum. This is outside R16b."
+  },
+  {
+   "id": "R35b",
+   "fixed": true,
+   "reason": "Confirmed FIXED; no code changed. The fix is commit d8ca8a3 in apps/api/src/modules/deposits/deposit-chain-watcher.service.ts, function reindex() around lines 471-477. The list of rows moved out of the way now has two kinds: (a) reversed rows that hold a target index, as before, and (b) open rows of this pass whose result is null (their transfer is gone) and that hold a target index. Parked rows go to temporary negative indices in the same DB transaction as the moves. reconcileTx then reverses them. deposits.reverse only changes the status and never writes logIndex back, so the stale row copy cannot recreate the clash.\n\nRoot cause, checked on every path: any index a move targets is now freed before it is reused. Five kinds of row could hold one:\n- credited rows, and open rows outside this pass: their indices are already claimed, so no move can target them;\n- open rows that keep their own index: also claimed;\n- open rows that move: they go to temporary indices first;\n- open rows of this pass with no transfer left: parked (the new part);\n- reversed rows: parked.\nrecordTransfers still skips a slot held by a live row instead of writing to it. reopen is still preceded by park(). recordDetected uses skipDuplicates. No other code writes logIndex (grep of src).\n\nProof:\n- The claimed test passes. `npx vitest run --config vitest.e2e.config.mts test/deposit-watcher.e2e-spec.ts` in apps/api, against globalpool_test: 8/8 pass, including 'a sibling whose transfer is gone is moved out of the way and reversed; the shifted deposit is credited (R35b)'.\n- It fails without the fix. I ran a scratch copy of the service with only the old parked filter restored. The R35b test fails at line 232 (expected reversed 1, received 0).\n- Four extra scenarios against a copy of the current code all pass, with no ALERT or P2002 lines at warn log level:\n  1. X@7 Y@8 Z@9 re-included as X@9 Z@8 with Y gone (a swap plus a gone sibling);\n  2. a reversed sibling and a gone open sibling each hold a target index in the same pass;\n  3. the gone sibling comes back after it was parked and reversed: it is reopened at its index and both deposits are credited, one deposit row each;\n  4. a shift down with the gone sibling below (X@7 Y@8 re-included as Y@7).\n- `npx tsc --noEmit -p tsconfig.json` (apps/api) exits 0. eslint on the two changed files exits 0.\n\nCleanup: I removed the scratch folder apps/api/.dev/skeptic-r35b. The rest of apps/api/.dev was already there and I left it alone. globalpool_test has 0 open non-demo deposits afterwards.\n\nMinor, does not block: a parked row's history keeps a negative log index (by design, the same as reversed rows already)."
+  },
+  {
+   "id": "R48b",
+   "fixed": false,
+   "reason": "Not confirmed. The paths the claim covers are fixed and their tests pass, but another endpoint and screen still show odds rounded half-up.\n\nConfirmed fixed (already committed in d8ca8a3; the only working-tree diff in hero.tsx is unrelated Rakeback copy):\n- packages/shared/src/pool.ts: pct() rounds DOWN, and the new displayOddsPercent() rounds DOWN with 2/3/4 dp.\n- The dashboard approxPercent (apps/web/src/components/account/dashboard/balances.tsx:309) and both hero lines (hero.tsx:223, :793) now call displayOddsPercent().\n- The web mock getMyRoundEntries (apps/web/src/lib/api/pool.ts:437) now asks for 6 dp, and the API my-entries endpoint (rounds.service.ts:172) already did.\n- The pool screens (components/pool/logic.ts approxPercent with mode 1, oddsFor with 6 dp) already rounded down.\n\nTests run:\n- packages/shared `npx vitest run test/fees-pool.test.ts`: 16/16 passed, including the R48b test.\n- apps/web `npx vitest run test/pool-results.test.tsx test/pool.test.ts`: 22/22 passed.\n\nPath still not fixed (same root cause, other endpoint and UI): GET /history/rounds/active, which the controller describes as \"+ odds share\".\n- The API computes `share: money(total).div(round.entriesCount).toFixed(6)` (apps/api/src/modules/history/history.service.ts:392-393). No rounding mode is passed, so it uses MoneyDecimal's ROUND_HALF_UP.\n- The web then renders it with a JS float: `(Number(r.share) * 100).toFixed(2)` (apps/web/src/components/rg-history/gaming.tsx:90). That is the \"Share of entries\" figure in ActiveRoundCard, shown right above the caption \"Odds: N of M entries\" (rendered at gaming.tsx:209 and :673).\n- Reproduced against the built shared dist (script at /tmp/claude-0/-home-user-Claude/9871ef23-c9a5-595d-9e67-3ed608c9a6bf/scratchpad/r48b.mjs). This share is the same number as the 1st-prize chance:\n\n| Entries | Share sent by API | History shows | Exact | Dashboard shows |\n|---|---|---|---|---|\n| 35 of 18640 | 0.001878 | 0.19% | 0.1877% | 0.187% |\n| 2 of 3 | 0.666667 | 66.67% | 66.666% | 66.66% |\n| 1 of 1500 | 0.000667 | 0.07% | 0.0666% | 0.0666% |\n\n- The same player therefore sees the 1st-prize chance overstated in their gaming history. This breaks the owner rule that disclosed odds round down, and no test covers it.\n\nSecondary observations (not counted against the fix):\n1. The hero and the dashboard \"Chance of any prize\" show anyPrizeApproxPercent. That field is the upper bound m×13/N, which gives 2.440987 for 35 of 18640, while the exact chance is 2.414443. The pool pages show the exact anyPrizePercent. This overstatement comes from which field is shown, not from rounding, and may be an owner/design decision (the Figma sheet shows 2.44%).\n2. The hero test uses 2.440987, which gives 2.44 under half-up and under round-down alike. It proves the 6-dp regression is gone but not the rounding direction; only the shared unit test proves round-down."
+  },
+  {
+   "id": "Q04",
+   "fixed": true,
+   "reason": "Confirmed FIXED at the root cause. The 403 came from PlayerPolicyGuard (apps/api/src/modules/auth/guards.ts): `(policy.onboarded ?? true) && !user.onboarded` throws ONBOARDING_REQUIRED. The RG controller used a bare `@PlayerAuth()`, so the default was onboarded=true. It now has `@PlayerAuth({ onboarded: false })` at class level in /home/user/Claude/global-pool/apps/api/src/modules/compliance/responsible-gaming.controller.ts (commit d8ca8a3). No method in that controller overrides it with @PlayerPolicy, so every RG route is open before onboarding: state, limits, remove and cancel-pending, session-limit, quiet-hours, settings cancel, cooling-off, self-exclusion, reopen and confirm, reality-check and ack, session, heartbeat and history. This matches the existing pattern for /me, /auth/account-status, security, wallet and notifications. docs/API.md (lines 261-262) records the rule.\n\nOther paths are unchanged. Pool entries, games and deposits still use GAMING_POLICY or DEPOSIT_POLICY with onboarded=true. The RG routes never had a region or self-exclusion check, so the protective tools stay reachable.\n\nOn the web, /responsible-gaming is exempt from the onboarding redirect in both lib/auth/routes.ts and components/compliance/routes.ts. useRgState and useRgHistory fire before onboarding (`beforeOnboarding: true`). The money and history side queries used on RG pages (wallet balances, active rounds, deposit transactions) are disabled until onboarding (the Q12 work), so they cannot raise the 'Something went wrong' QueryError.\n\nTests I ran:\n1. The proving test passes: `npx vitest run --config vitest.e2e.config.mts test/closeout-pass2-api-b.e2e-spec.ts -t Q04` gives 1 passed, 11 skipped, against globalpool_test. It would fail on the old code because a not-onboarded player hit the 403 in the guard.\n2. My own throwaway e2e, kept in the scratchpad and since deleted, with no repo change:\n   - A not-onboarded player got 200 from session-limit, quiet-hours, reality-check, heartbeat, reality-check/ack, the loss limit and a 6-month self-exclusion.\n   - GET /deposits/address and POST /pool/rounds/:id/entries still answered 403 ONBOARDING_REQUIRED.\n   - After that player onboarded, /auth/account-status showed gate=self_excluded and a pool entry got 403 SELF_EXCLUDED. So a self-exclusion set before onboarding is enforced afterwards.\n3. eslint on the changed controller and test file is clean.\n\nResidual cosmetic nit, not part of Q04's symptom: before onboarding, the 'Entries you already hold' card on cooling-off and 'Deposits counted this week' on deposit-limits show a skeleton that never resolves. TanStack v5 keeps a disabled query in isPending (rg-breaks.tsx:212, rg-limits.tsx:144). It is not an error state; it comes from Q12's gating in useMemberQuery.\n\nI did not re-run the engineer's browser probe on 3316/4316."
+  },
+  {
+   "id": "Q18",
+   "fixed": false,
+   "reason": "The page side of the claim holds, but the API change breaks another caller of the same endpoint, so I can't confirm Q18 as fixed.\n\nWhat is fixed:\n- In account-status.controller.ts the gate now treats withdrawals_frozen as under_review.\n- RestrictedIndex sends that gate to /restricted/under-review.\n- The under-review copy in restricted.tsx shows the hold, lists Withdrawals as paused, puts Contact support first and disables the withdraw button.\n- The balances query no longer waits on !paused.withdrawals, so the balance card loads.\n- Both proving tests pass. API e2e: `npx vitest run --config vitest.e2e.config.mts test/closeout-pass2-api-b.e2e-spec.ts -t Q18` gave 1 passed. Web unit: `npx vitest run test/closeout-pass2-api-b.test.tsx` gave 6 passed. Reading the old code, both would have failed before the change (old gate was 'ok'; old copy said \"withdrawals stay open\").\n\nWhat is still wrong:\n\n1. New regression in the games pages. apps/web/src/components/games/kit/use-game-gate.ts:113 reads the gate from the same GET /auth/account-status. It returns 'blocked' whenever gate is under_review, even when paused.gaming is false. A player with only a withdrawals freeze used to get gate 'ok', so games worked. Now every game page shows \"Games are paused on your account … Your balance, history and withdrawals are not affected\", and betting is disabled (dice-game uses canBet = gate.gate === 'ok'). Both statements are false: GAMING_POLICY and GamesPolicyService block only account_suspended and gaming_blocked, so the API still accepts bets, and withdrawals are the thing that is frozen. I confirmed this with a throwaway probe test in the scratchpad (no repo code changed), using the same status (paused.gaming=false, withdrawals=true, withdrawals_frozen): gate 'ok' gives GATE=loading, which goes on to 'ok'; gate 'under_review' gives GATE=blocked. The engineer could not edit the games kit under the parallel-work rules, but the report doesn't mention this side effect, and nothing tests or coordinates it. (deposits_blocked already had the same mismatch before this change.)\n\n2. The hold is still missing when a freeze is combined with another restriction. In the self-excluded and region pages, \"What still works\" still says \"Withdraw your balance at any time\" or \"Withdraw your Available balance\", and the paused list has no Withdrawals entry. Only the button is silently disabled. With suspended plus a freeze, the page body still says \"you can still take it out\". The item asks that /restricted show the withdrawals hold, and these paths don't."
+  },
+  {
+   "id": "Q22",
+   "fixed": true,
+   "reason": "Confirmed fixed at the root cause. The only name-length and initials rule is legalNameSchema in packages/shared/src/schemas/account.ts. The fix is already in commit d8ca8a3. Before it, the rule was min(2) plus a refine that rejected any Latin name of 2 or fewer letters. Now it is min(1) plus a refine using the new isInitialsOnly(), which matches /^\\p{L}(?:[.\\s]+\\p{L})*\\.?$/u and makes an exception for a single bare letter.\n\nEvery path uses this one schema:\n- API: kyc-flow.controller.ts KycDetailsDto = createZodDto(kycDetailsSchema) on PUT /kyc/application/details.\n- Web: kyc-flow/steps.tsx uses zodResolver(kycDetailsSchema). The form has no extra minLength or pattern attributes.\n- No other legal-name field exists. The only other use of names is the KYC mock document extraction, which just joins them.\n- The rebuilt shared dist contains the new rule in both the ESM and CJS output (chunk-IUFG4QU3.js, chunk-EJHIWBWS.cjs and index/schemas files). No copy of the old rule is left in dist.\n\nOld and new rule compared side by side:\n- Li, Ng, Jo, O, Wu, Le, Xu, Ed, Ó and 李 were rejected before and pass now.\n- J., J. R., J.R., J R, E., O., K. and blank input are still refused.\n- a.b.c. is now refused too (the old rule let it through).\n- The existing web e2e account.spec.ts fills 'K.', which is still rejected, so existing behaviour is kept.\n\nProving tests (both written so they fail on the old code):\n1. packages/shared/test/account-schemas.test.ts 'KYC details: real short names pass, only initials are refused (Q22)'. Wei/Li alone fails under the old rule. Ran `npx vitest run test/account-schemas.test.ts` in packages/shared: 5/5 passed.\n2. apps/api/test/closeout-pass2-api-b.e2e-spec.ts 'Q22 ... accepts Li, Ng, Jo and O; refuses initials such as \"J.\"'. Ran `npx vitest run --config vitest.e2e.config.mts test/closeout-pass2-api-b.e2e-spec.ts -t Q22` against globalpool_test: 1 passed, 11 skipped.\n\nShared `pnpm typecheck` is clean, and eslint on the changed files exits 0.\n\nMinor note, not blocking: 'Li.', 'Ab.' and a bare 'J' are accepted. This matches the item's request to reject only obvious initials."
+  },
+  {
+   "id": "Q27",
+   "fixed": true,
+   "reason": "I confirmed the fix. The root cause is fixed, and every path that can start a break is covered.\n\n**Root cause.** The old `selfExclude()` in `/home/user/Claude/global-pool/apps/api/src/modules/compliance/responsible-gaming.service.ts` (the version before commit d8ca8a3) refused a request only when the new end date was not later than the current one (`notLonger`). A repeated 24 h break sent later always ends later, so it was accepted (200) and a new row was created. That matches the QA probe.\n\n**The fix (lines 380-397).** A new check, `sameOrLongerRunning`, refuses a break duration when a break or self-exclusion of the same or a longer length is still running. Length is compared by position in `SELF_EXCLUSION_DURATIONS`, which is ordered by length: 24h < 7d < 30d < 6m < 1y < 5y < permanent. The check is skipped when `current.reopen` is set, so a long self-exclusion that has ended and is waiting to be reopened can still be extended with a break, as before. The old end-date rule (`notLonger`) is kept.\n\n**Every path checked:**\n- `selfExclude()` is the only code that creates `rgSelfExclusion` rows. Both `POST /responsible-gaming/cooling-off` and `POST /responsible-gaming/self-exclusion` call it.\n- The check looks at the requested duration, not the route. So a 24h request through `/self-exclusion` is refused the same way, which is consistent.\n- 6m and longer self-exclusions are not affected by the new check, so they can still extend or renew.\n- No admin path creates breaks.\n- The web break screen (`/home/user/Claude/global-pool/apps/web/src/components/rg-history/rg-breaks.tsx`) never offers a new break while one is active, so the UI is not affected.\n- The docs/API.md row for cooling-off now describes the new behaviour.\n\n**Proving test.** `/home/user/Claude/global-pool/apps/api/test/closeout-pass2-api-b.e2e-spec.ts`, describe 'Q27 repeating an equal break answers 409'. It has two tests:\n- A repeated 24h break returns 409 `CONFLICT` with `details {kind: cooling_off, endsAt: first.endsAt}`; `GET` shows `endsAt` unchanged and there is one row; a 7d request then extends the break.\n- A 24h request with one hour left of a 7d break returns 409; a 6m self-exclusion is still accepted.\n\nI did not run the tests against the old code. Tracing the old logic by hand, both tests would fail there: each 409 expectation would have received 200.\n\n**Commands run (all passed):**\n- `vitest run --config vitest.e2e.config.mts test/closeout-pass2-api-b.e2e-spec.ts -t Q27` (from `apps/api`): 2 passed.\n- The related RG e2e suites (closeout-pass2-api-b, rg-closeout, rg-history, player, auth-status): 53/53 passed. These include the existing tests that a shorter break or a 24h self-exclusion during a running exclusion answers 409.\n- The compliance unit tests: 17/17 passed.\n- `tsc --noEmit -p tsconfig.json`: exit 0.\n- eslint on the service and the test file: exit 0.\n\nEach web e2e helper that starts a break uses a fresh player, so none of them repeats a break and they are not affected.\n\n**Minor points, not blockers:**\n1. The engineer's note says the self-exclusion route is unchanged. In fact a 24h request through that route is now refused too, which is consistent with the docs.\n2. One existing race is not covered: two requests sent at the same moment are not serialized. Both could create a row, a few milliseconds apart. That is not the reported bug, and the result is a longer break, never a shorter one."
+  },
+  {
+   "id": "R18b",
+   "fixed": true,
+   "reason": "Confirmed fixed. The fix is already in HEAD (commit d8ca8a3), so git status shows the admin files as unchanged.\n\nRoot cause: GET /admin/approvals (admin.controller.ts:225, gated by withdrawals.read) returned every pending approval with no per-row check. It now calls AdminService.approvals(admin, 'pending') (admin.service.ts:373-397). That method keeps only the rows where `admin.permissions.includes(approvalViewPermission(a))`. approvalViewPermission is the same exported function that the inbox (canView) and the detail (four-eyes.service.ts:287) use. The pass-1 inbox and detail fix is still in place. The response shape has not changed.\n\nOther paths I checked:\n- Every action that creates an adminApproval is mapped: withdrawal.approve to withdrawals.read, user.restriction.apply to users.read, admin.role.permissions.change to system.read, pool.entries.pause and resume to rounds.read. Unknown actions fall back to system.read.\n- The other places that read approvals are limited to one module and gated by that module's permission: the withdrawals list and the finance queue and detail (withdrawals.read), GET /admin/roles pendingChanges (system.read), and breakerState (rounds.read).\n- The only caller of approvals() is the controller. The web app never fetches the list endpoint: its /admin/approvals links are page routes, and the shell count uses inbox counts, which were already filtered.\n\nProving test: `cd apps/api && npx vitest run --config vitest.e2e.config.mts test/closeout-pass2-api-b.e2e-spec.ts -t R18b`. Result: 1 passed, 11 skipped. It covers the skeptic's scenario 1: finance, which lacks system.read, does not get a pending role change or its reason, while super_admin does. On the old code, which mapped every row with no filter, this assertion would fail. I did not revert the code to show that, because I was told not to change code.\n\nI also ran a throwaway probe of my own for the skeptic's scenario 2. It was in the scratchpad only and I have deleted it. A custom qa_ role with only dashboard.read and withdrawals.read did not see a pending withdrawals_frozen request on GET /admin/approvals: not the row, the reason or the player handle. The inbox did not show it either, and the detail answered 403. super_admin did see it. 1 passed.\n\nStatic checks: `npx tsc --noEmit -p tsconfig.json` in apps/api printed no errors. eslint on admin.service.ts, admin.controller.ts, four-eyes.service.ts and closeout-pass2-api-b.e2e-spec.ts printed nothing. docs/API.md line 396 describes the per-module filter.\n\nMinor note, not a leak: the filter runs after `take: 100`. If more than 100 approvals from modules the viewer cannot see are pending, rows the viewer may see could be cut from the list."
+  },
+  {
+   "id": "R27b",
+   "fixed": false,
+   "reason": "Not confirmed. Two of the three residual points are fixed. The third change brings back the original DEMO complaint for players on a break.\n\nWhat I checked and confirmed:\n(1) Travelling players. apps/web/src/components/compliance/routes.ts isGeoGated(path, search) exempts only /wallet/deposit?ref=DP-<digits>. compliance-gate.tsx reads the query through a SearchProbe inside Suspense, and gateView now takes `search`. With a ref, DepositFlow limits the step to pending/confirmation/done (deposit-flow.tsx:176-185), so the exemption cannot reach the address step. GET /deposits/address and POST /dev/deposits/simulate still carry DEPOSIT_POLICY on the API. \"Make another deposit\" drops the ref and is geo-gated again. /wallet/deposit is the only route that renders DepositFlow.\n(2) Web test. The InProgressCard error-state test exists and passes.\n\nCommands run:\n- `npx vitest run --config vitest.e2e.config.mts test/closeout-pass2-api-b.e2e-spec.ts -t R27b` (globalpool_test): 3 passed, 9 skipped.\n- `npx vitest run test/closeout-pass2-api-b.test.tsx test/gates.test.*` (web): 35 passed.\n- ESLint on all 7 changed source/test files: clean.\n\nWhy I do not accept FIXED:\n(3) creditHold(..., {includeDemo:true}) in demo-deposits.service.ts applies the whole on-chain hold to DEMO deposits, not only the restriction cases. The skeptic named only deposits_blocked and account_suspended. The hold also covers an active break or self-exclusion, the kill switch and RG limits.\n- Result: on a break, a DEMO progressive deposit again stays in Pending, not withdrawable, for the whole break. That is the symptom the original R27 listed as the bug: \"funds stay in Pending (not withdrawable) for the whole break\".\n- The new e2e test 'during a break a progressive DEMO deposit is held…' asserts exactly that state ({available:'0.00', pending:'15.00'}).\n- The RG break screen still promises otherwise. rg-breaks.tsx:568 says \"Pending deposits · withdrawable once confirmed\". rg-breaks.tsx:603 says transfers are \"held for withdrawal, never played\". Both are now false for DEMO, as well as for real deposits.\n- Whether to hold or credit during a break is the open owner decision recorded on R03. R03 is PARTIAL in reports-closeout-review-fixers.json: \"Held funds therefore cannot be withdrawn by the player while held, and the owner/ops must define how they are returned\".\n- The fix rules say not to guess an owner decision. This change extends the unresolved behaviour to DEMO and reports it as FIXED, and leaves the copy untruthful.\n- The DEMO tracker has no hold state. A held deposit shows \"N / N confirmations · Confirming\". The DEMO control text says it \"is credited … once it reaches N\". view() exposes nothing about the hold, and auto-advance keeps polling with no feedback.\n\nMinor points:\n- markHeld() does not pass isDemo, so a DEMO deposit's 'deposit.held' notification is stored with isDemo=false.\n- gateView(search:null) returns 'geo' when a restricted decision is already cached. The interstitial can show for one render on the tracker before SearchProbe reports the query.\n\nSuggested resolution: keep (1) and (2). For (3), either hold DEMO deposits only for the admin restrictions the skeptic named (deposits_blocked, account_suspended), or mark the break/self-exclusion hold NOT_FIXED pending the R03 owner decision and fix the RG break copy."
+  },
+  {
+   "id": "R50b",
+   "fixed": true,
+   "reason": "Confirmed fixed. Both residual problems are closed and the pass-1 TOTP-lock fix still works.\n\nRoot cause and fix: the old reserveUnknownEmailAttempt ran GET lock, then INCR, then SET lock + DEL as separate calls, so parallel guesses at an unknown email produced several `locked:true` responses. That was the enumeration oracle. The fix was committed in d8ca8a3 and is unchanged in HEAD. It is now one Redis Lua script, RESERVE_UNKNOWN_EMAIL_ATTEMPT in /home/user/Claude/global-pool/apps/api/src/modules/admin/admin-auth.service.ts (lines 47-60 and 204-226). The script does the lock check, INCR, locks and clears the counter on the max-th attempt, and otherwise slides a 30-day PEXPIRE. This is the same state machine as the row-locked admin path (reserveAdminAttempt): the counter resets on lock, a locked attempt is not counted, and the max-th attempt locks and is still checked. The login() flow is unchanged:\n- a locked TOTP factor still gives the generic 401 via verifyRow(...).ok;\n- disabled admins take the unknown path;\n- the 403 body is built the same way on both paths.\n\ndocs/API.md (Admin section, committed) describes the atomic Lua step and the 30-day sliding expiry.\n\nProving test, run by me: `npx vitest run --config vitest.e2e.config.mts test/closeout-pass2-api-b.e2e-spec.ts -t R50b` in apps/api gave 3 passed, and 5 repeat runs gave 3/3 each time. I ran the same spec against a scratchpad copy of the current API with only admin-auth.service.ts swapped back to the pre-fix version (aaa0840). All 3 failed:\n- the burst gave 2 locked401 + 2 forbidden403 instead of 1 + 3;\n- the service-level test got 4 lockedNow instead of 1;\n- the TTL was 86399965 ms, not over 29 days.\nSo the test does fail before the fix and pass after.\n\nExtra paths I probed with a throwaway spec (scratchpad copy of the current code; deleted afterwards; no repo change). Each case gave the same counts and the same message and detail-key sets for the real and the unknown email:\n- 20 parallel wrong logins: real admin, 5 unknown emails and a disabled admin all gave 4×401 + 1×401 locked + 15×403.\n- 3 sequential attempts, then a parallel burst of 6 across the lock: 1/1/4 for both.\n- After the lock expires (DB lockedUntil set to the past, Redis lock key deleted), a burst of 8: 4/1/3 for both.\n- TOTP-locked admin with the right password, 8 in parallel, against an unknown email: 4/1/3 for both, with no 423 response.\n\nRegression: security-closeout (including R17 and R50), admin and admin-console e2e: 3 files, 34/34 passed. `npx tsc --noEmit -p tsconfig.json` (apps/api): exit 0. eslint on both changed files: exit 0. prettier --check: clean.\n\nTwo minor residuals, neither a blocker:\n1. The unknown-email counter has a sliding 30-day expiry, while the admin DB counter never expires, so a gap of more than 30 days between guesses could still tell an unknown email from a real one. This is a documented trade-off to keep Redis memory bounded; it was 24 h before the fix. The signal is slow and noisy, because any successful login by the real admin resets their counter.\n2. Lock values written in the old ISO-string format are ignored by the new script, since tonumber returns nil. This only matters for locks that already existed at deploy time (at most a 15-minute window).\n\nI changed no repo files. My scratchpad copy at /tmp/claude-0/-home-user-Claude/9871ef23-c9a5-595d-9e67-3ed608c9a6bf/scratchpad/gp-old has been removed. I used no memory notes."
+  },
+  {
+   "id": "Q01",
+   "fixed": true,
+   "reason": "Confirmed fixed in API mode, the mode the item is about. I changed no code.\n\nThe fix is in apps/web/src/components/shell/app-shell.tsx. The balance, entries and unread notifications in ConnectedShell come from useLiveShell, which calls GET /wallet/balances, the open-round /pool/me entries and GET /notifications?unread. The DEMO_SHELL_MEMBER spread now runs only for the mock data source and the ?state=member preview. The new shellHandle() takes profile.displayHandle (the API's '@'+handle). If that is missing it adds '@' to the handle, and with no handle it shows 'Player'. This removes the missing-'@' residue. On base (6e5acf7) the code was `handle: user.handle ?? 'Player'`, which showed 'nova.k'. The account menu, topbar balance pill, mobile drawer and sidebar counts all read this same member object; nothing in components/shell reads DEMO_* directly. The only other DEMO_SHELL_MEMBER users are the /design-system previews.\n\nWhat I ran:\n- `vitest run test/closeout-pass2-web.test.tsx -t Q01`: 1 passed. It fails on base because shellHandle does not exist there.\n- API built from current source to .dev/dist-co-skq01 on port 4391 (dev DB, JOBS_ENABLED=false).\n- `flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-skq01 NEXT_PUBLIC_DATA_SOURCE=api NEXT_PUBLIC_API_URL=http://localhost:4391 pnpm --filter @gp/web build`: exit 0. Served with next start on port 3391.\n- `playwright test e2e/web-closeout-pass2.spec.ts -g Q01`: 1 passed.\n- I also ran my own probe of /responsible-gaming at 1440 and 390 with three fresh players. Each one matched its API values, and no page or menu showed 9,215.30, nova.k or GP-48213:\n  - Never onboarded (handle null, 0.00): 'Account menu for Player', 'Available balance 0.00 USDT (demo)', no entries or notification badge.\n  - Onboarded with 0.00: 'Account menu for @qa_sk_…', 0.00.\n  - Deposited 100.00: pill shows 100.00, the notification badge shows 2 (API unread 2), and the menu shows the player's own GP- id.\n- `eslint` on the changed files: exit 0. Web `tsc --noEmit`: exit 0.\n\nMinor points that do not block:\n- The unit test covers only the helper; the e2e test covers the shell wiring.\n- The avatar initials come from the auth display name, not the handle (for example 'PL' for a player with no email). This is not a leak of another player's data.\n- The mock data source still shows the DEMO member, as the claim says is by design.\n\nCleanup: I stopped my web (576) and API (32574) processes by PID and removed .next-co-skq01 and .dev/dist-co-skq01. tsconfig.json and next-env.d.ts were restored and match HEAD."
+  },
+  {
+   "id": "Q02",
+   "fixed": true,
+   "reason": "Confirmed fixed. I reviewed the code and ran the tests; I changed no files in the repo.\n\n1. Entries and balance were already API-backed. In `apps/web/src/lib/data/queries.ts`, `fetchMyEntries` calls GET `/pool/rounds/:roundId/my-entries` and `viewerBalanceQuery` calls GET `/wallet/balances` whenever `DATA_SOURCE === 'api'`. They return mock data (35 entries, 351.75, 9,215.30) only in mock mode. This code was already in the QA commit 5f8bc3f (08:41). The QA saw a ~05:56 snapshot, which explains the report.\n   - In `home-page.tsx`, in API mode both queries run only for a real member session, never for a `?state=` preview, and the server never prefetches them.\n   - The `['me']` cache is cleared on sign-out by `clearPlayerData`.\n   - Proven by `test/api-mode.test.ts` 'homepage viewer data (R37)': a member with no entries gets null, real entries give 3 entries and 30.15 total, and the balance is the API's 100.00.\n\n2. The leftover member figures are fixed. `viewerIsDemoPlayer()` in `home-context.tsx` returns `viewer==='member' && DATA_SOURCE!=='api'`. It now guards all three places that used to check `viewer==='member'`, and grep found no other homepage use of `viewer` that shows mock data as the member's own:\n   - the live-bets \"YOU\" tag (`activity.tsx` L243);\n   - the VIP \"You're here · 12,840 pts\" tier (`programs.tsx` L175);\n   - the rakeback card in `hero.tsx` L581, which shows \"3.42 USDT claimable now\" only in mock mode and the honest \"Not live in this build yet\" card in API mode.\n   - Grep across `apps/web/src` finds '3.42', '12,840' and \"You're here\" only in these guarded branches.\n   - The other E-1248 and 9215 matches are aria-hidden art, how-it-works diagrams, design-system pages, or mock-mode-only branches in `lib/api/pool.ts`.\n\n3. Test results:\n   - `npx vitest run test/closeout-pass2-web-api.test.tsx test/api-mode.test.ts`: 2 files, 8 tests passed.\n   - The proving test fails on the old code. I ran it in a scratch harness against the home components from 9ce339c^: 2 Q02 tests failed (\"ctx.viewerIsDemoPlayer is not a function\", and the `/>You</` match). The Q03 tests passed there, as they should.\n   - The test's checks cannot pass for the wrong reason: it requires '@nova.k' and 'Not live in this build yet' to be present, so the feed and promo row really render.\n   - eslint on the 4 changed files plus the test: exit 0.\n\n4. Not done: I did not run the Playwright e2e 'Q01 · R37b'. It needs a full API-mode web build plus a running API, and the web build lock was held by another session's build. I read it instead: it checks that a fresh API player sees no 9,215.30, no 3.42, no \"You're here\" and no \"You\" tag in the live table.\n\nThe future 'Latest entries' times are a separate item (Q07, a DB seed issue), not this one."
+  },
+  {
+   "id": "Q03",
+   "fixed": true,
+   "reason": "Confirmed fixed. Note that the queries.ts change is already in HEAD (commit 9ce339c, \"pass 2 slice\"), not left as a working-tree diff. The working tree only changes the api-mode.test.ts fixture.\n\nRoot cause is fixed on both layers.\n(1) API (Q20, in the tree). The seed now gets its status from demoRoundSeedStatus. That gives 'scheduled' before opensAt, and the seed throws if a shift would put the opening in the future. RoundsService.create sets 'open' only when opensAt <= now, and the lifecycle opens only scheduled rounds whose opensAt is at or before now. So no API path returns status 'open' with a future opensAt.\n(2) Web. fetchPoolSnapshot treats status 'open' with a future opensAt as notOpenYet. Then current = null, next = that round (number, opensAt, closesAt), and `last` comes from /pool/rounds?pageSize=1. That history endpoint only lists settled, cancelled, closed and drawing rounds, so `last` is really the previous round. This matches the 'not_open_yet' phase in pool/logic.ts that /pool uses.\n\nEvery homepage consumer reads snapshot.current: hero slide and card (Closes in / Enter round / Add entries / Participate), pool-live (Latest entries feed, LIVE badge, Participate), the threshold card and prefetchHome. So the homepage and /pool now agree.\n\nOther web places check status === 'open' without opensAt: the round-page badge, the account dashboard pool card, prizes-page and deposit-flow. They are only inconsistent if the API sends a state it can no longer produce, so they do not reopen the issue. The future-dated feed times are Q07, handled by demoPurchaseClock.\n\nTests:\n- vitest run test/closeout-pass2-web-api.test.tsx test/api-mode.test.ts: 2 files, 8 tests passed.\n- Fails on base: I ran the same Q03 test, via a scratchpad-only vitest config, against the pre-fix queries.ts from 9ce339c^. It fails with \"expected {...status:'open'...} to be null\", and the regression guard ('open round whose window has started is still current') passes.\n- The adjusted R30 fixture (an open round that started an hour ago) is the right correction.\n- API demo-round-clock.spec.ts: 4 passed.\n- eslint on the three touched files: exit 0. tsc --noEmit for web: no errors in the touched files."
+  },
+  {
+   "id": "Q08",
+   "fixed": true,
+   "reason": "Confirmed fixed. The changes are already committed in 8c07b58.\n\nRoot cause: before this commit the admin-ops controller had no GET /admin/pool/refunds. PoolRefundsPage called useRefunds(), which hits /admin/finance/refunds (ledger.read), while the nav shows Pool → Refunds to anyone with rounds.read (nav-config.ts:131). I checked both against the parent commit.\n\nWhat the fix does:\n- AdminPoolController gains GET /admin/pool/refunds, gated on rounds.read and read-only. It reuses AdminFinanceService.refunds(), which is provided in the same AdminOpsModule, and returns only rounds, totals, policy and generatedAt. The finance-only notRefunds (returned withdrawals) stays behind ledger.read.\n- The web adds PoolRefundsResponse (Omit<RefundsResponse,'notRefunds'>) and a usePoolRefunds hook with its own query key. PoolRefundsPage now uses that hook and never reads notRefunds.\n\nOther paths I checked:\n- Every other Pool page hook calls an /admin/pool/* endpoint: overview, balance, active-round, rounds, participants, prizes, vrf, circuit-breaker. No other ledger.read call is left in the Pool section.\n- useRefunds is now used only by the Finance refunds page, which stays gated on ledger.read.\n- The shared RefundRoundPanel's \"Remind players\" button is gated on notifications.send, and \"Issue manual refund\" is always disabled. No new write path or money movement exists.\n- topOutstanding (handle, publicId, amount) is no more than what rounds.read roles already see from /admin/pool/rounds/:n/participants.\n- docs/API.md documents the new route.\n\nThe \"pointless Try again\": admin-b QueryError's 401/403 branch now renders EmptyState with no actions, and EmptyState adds no default button. Other errors still go through ErrorState, which offers Try again.\n\nTests I ran:\n- `npx vitest run --config vitest.e2e.config.mts test/admin-pool-refunds.e2e-spec.ts` passed (1/1). It checks Support and Compliance get 200 with exactly generatedAt/policy/rounds/totals and no notRefunds, their /admin/finance/refunds is 403 with missingPermissions ledger.read, Marketing gets 403 rounds.read, and anonymous gets 401.\n- That test would fail on the base code with a 404, since the route did not exist.\n- Together with test/openapi.e2e-spec.ts and test/admin-ops.e2e-spec.ts: 3 files, 11 tests passed.\n- API `tsc --noEmit` exit 0; eslint on the changed API files exit 0.\n- Web `tsc --noEmit` exit 0; eslint on admin-b.ts, control-pages.tsx and primitives.tsx exit 0.\n- Web vitest test/admin-b.test.tsx and test/states.test.tsx: 62/62 passed.\n\nNot verified or not covered:\n- I did not run the Playwright 'Q08 · Q13' spec, because it needs a running web build and API.\n- That spec only covers Support; Compliance is covered by the API e2e.\n- No unit test isolates the removal of Try again on 403. The e2e passes because the page now loads, not because of that change. The change itself is plainly correct when read."
+  },
+  {
+   "id": "Q11",
+   "fixed": true,
+   "reason": "Confirmed FIXED, at the root cause. The fix is already in HEAD commit 8c07b58, not in the uncommitted working tree. The current shell.tsx diff only holds Q13's module count.\n\nWhat changed:\n- apps/web/src/components/admin-a/nav-config.ts adds ADMIN_TABS, where each tab carries the permissions that open it (Overview, Approvals and Alerts need dashboard.read; KYC needs kyc.read). It also adds visibleAdminTabs(canAny).\n- MobileTabBar in apps/web/src/components/admin-a/shell.tsx used to have a hard-coded list of 4 tabs. It now builds its tabs from visibleAdminTabs(canAny), using the admin's live permissions from useAdminSession. The KYC count badge goes away with the KYC tab, and the grid has one column per visible tab plus More.\n\nEach tab's permission matches the API guard on its page's endpoint:\n- GET /admin/compliance/kyc needs kyc.read.\n- GET /admin/approvals/inbox needs dashboard.read.\n- GET /admin/alerts needs dashboard.read.\nSo no role is shown a tab that leads to a 403.\n\nOther ways into the KYC page:\n- The sidebar shows the lock / No-access state.\n- The command palette marks pages the role cannot open as locked.\n- The Overview KPI link is gated by can('kyc.read').\n- The More drawer renders the sidebar.\n\nOn base (8c07b58^) visibleAdminTabs does not exist, so the unit test cannot pass there. The e2e test would also fail, because the hard-coded KYC tab was shown to every role.\n\nChecks I ran:\n- `npx vitest run test/closeout-pass2-web.test.tsx -t Q11`: 1 passed. The whole file: 21 of 21 passed.\n- Web `tsc --noEmit`: exit 0. eslint on nav-config.ts, shell.tsx and both test files: exit 0.\n- I built the API to .dev/dist-co-sk11q and ran it on port 4381 (dev DB, JOBS_ENABLED=false). I built the web in API mode under `flock /tmp/gp-web-build.lock` with NEXT_DIST_DIR=.next-co-sk11q (exit 0) and ran it on port 3381.\n- `playwright test e2e/web-closeout-pass2.spec.ts -g Q11`: 1 passed.\n- Two extra Playwright checks from the scratchpad, at 390 wide, both passed:\n  - Finance gets Overview, Approvals, Alerts and More (4 items, 4 grid columns). Clicking each tab gave no 403 from /admin/compliance/kyc and no 'can't open this page'.\n  - Compliance gets the KYC tab (5 items), and it opens /admin/compliance/kyc with no access-denied state.\n\nCleanup:\n- I stopped only my own processes (PIDs 2984, 3490, 3492, 3505).\n- I removed .next-co-sk11q and .dev/dist-co-sk11q, and the .next-co-sk11q line Next added to apps/web/tsconfig.json.\n- The remaining .next-co-sk13q line in tsconfig.json and the change to next-env.d.ts come from another agent's concurrent build, so I left them.\n- I made no code changes."
+  },
+  {
+   "id": "Q13",
+   "fixed": true,
+   "reason": "Confirmed FIXED: the root cause is addressed on every place the nav reaches. The nav-config.ts part was committed in HEAD 8c07b58; the only uncommitted part is the SignedInCard count in shell.tsx.\n\nWhat changed:\n- apps/web/src/components/admin-a/nav-config.ts: `AdminNavGroup` gains `planned?: true`. Games, Blockchain, Affiliates and Marketing are the only groups whose href resolves solely to `app/admin/(console)/[...slug]`, and they are marked `planned`. `adminDestinations()` filters them out, so the command palette no longer lists them.\n- apps/web/src/components/admin-a/shell.tsx: `SidebarGroup` returns early for `planned` groups, before the allowed/locked branches. It renders a non-link `<span aria-disabled>` with the label \"<label> — not in this build yet\" and a \"Soon\" tag. The same component serves the desktop sidebar and the mobile drawer, so no role sees these as open modules at any width. `SignedInCard` now counts only built modules.\n- docs/WEB_COMPONENTS.md line 344 documents `planned`.\n- Direct URLs still reach `ModuleNotBuilt`, which shows NoPermission or the honest 'not available in this build' state. Nothing else in admin-a/admin-b links to /admin/games, /admin/blockchain, /admin/affiliates or /admin/marketing.\n\nThe unit test is a real guard. For every group it checks `Boolean(planned) === !resolves(href or child href, {exact:true})` against the real `src/app` tree. It also checks that palette destinations exclude the four modules and that all of them resolve. It must fail on base: there was no `planned` field, and `adminDestinations` included /admin/games.\n\nTests run:\n- `npx vitest run test/closeout-pass2-web.test.tsx test/admin-a.test.tsx test/admin-b.test.tsx`: 3 files, 39 tests passed. The 2 Q13 tests pass in verbose mode.\n- `pnpm --filter @gp/web typecheck`: exit 0.\n- eslint on nav-config.ts, shell.tsx, no-access.tsx, the unit test and the e2e spec: exit 0.\n- Own stack, key sk13q. API on 4397 built with `tsc -p tsconfig.build.json --outDir .dev/dist-co-sk13q`. Web built with `flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-sk13q NEXT_PUBLIC_DATA_SOURCE=api NEXT_PUBLIC_API_URL=http://localhost:4397 ... pnpm --filter @gp/web build` (exit 0), then `next start -p 3397`.\n- `E2E_BASE_URL=http://localhost:3397 E2E_API_URL=http://localhost:4397 pnpm exec playwright test e2e/web-closeout-pass2.spec.ts -g Q13`: 1 passed. This is 'Q08 · Q13' as Support.\n\nExtra checks (temporary specs, since removed):\n- Super Admin s.iyer and Marketing l.moreau at 1440: all 4 groups show the 'not in this build yet' label. There are 0 links whose name matches them and 0 `a[href^=/admin/games|blockchain|affiliates|marketing]` on the page. The palette returns 'No results' for Game, Blockchain, Affiliate and Marketing. The card reads '6 of 6 modules' and '1 of 6 modules'.\n- Super Admin at 390: the More drawer shows the same 4 'Soon' items, none of them links.\n\nResidual, outside Q13's nav scope and not blocking: the /admin/no-access 'Your access by module' table still lists the 4 planned modules with View 'Allowed' for roles that hold the permission. That table is a permission matrix with no links.\n\nSide effect: my extra specs went into the session scratchpad folder pw/, which already held other agents' specs (debug, debug2, r42extra). Those also ran against my stack and created a few fresh DEMO players with DEMO deposits in the dev DB. No entries were confirmed.\n\nCleanup: my web (PID 4157) and API (PID 3358) were killed by PID; ports 3397 and 4397 are free. I removed apps/web/.next-co-sk13q and apps/api/.dev/dist-co-sk13q, and took the `.next-co-sk13q/types/**/*.ts` line out of apps/web/tsconfig.json, which now has no diff. No code changes, no commits."
+  },
+  {
+   "id": "Q15",
+   "fixed": false,
+   "reason": "Not fixed. The change only covers some ways out of the sign-in dialog. On other common paths, a player on a break still lands on the lobby and its gambling CTAs.\n\nWhat works: `postSignInLanding()` (apps/web/src/components/auth/landing.ts) is correct, and SuccessView's `proceed()` uses it, so the Continue button and the X close button (\"Close and continue\") now go to /restricted/self-excluded. Both proving tests pass on my own build (web 3386, API 4386, DEV MOCK, API data source):\n- `vitest run test/closeout-pass2-web.test.tsx -t Q15`: 5 passed.\n- `playwright test e2e/web-closeout-pass2.spec.ts -g Q15`: 1 passed.\n\nWhat still fails. I wrote a probe spec in the scratchpad (not in the repo), using a fresh player on a 24h cooling-off whose account-status is `gate=self_excluded`, `paused.gaming=true`:\n- **P1:** /sign-in, code, success dialog, then Escape: lands on http://localhost:3386/. The screenshot shows the lobby with \"Add entries\" and \"Enter round\", the exact QA symptom.\n- **P2:** same, but clicking outside the dialog: lands on /.\n- **P5:** dialog opened from the lobby's topbar \"Sign in\", then Escape: stays on / with the CTAs.\n- **P6:** a signed-in player on a break who opens /sign-in is sent to /.\n\nWhy those paths are missed. AuthModal is dismissible by default. On Escape or an outside click, AuthDialog calls `ui.closeDialog('dismiss')`. In session-layer.tsx that runs `router.replace(d.returnTo)`, which is always '/' from /sign-in, and never goes through `postSignInLanding`. For P6, `AuthRouteOpener` (auth-route.tsx) does `router.replace(next ?? '/')` for members without checking the account gate.\n\nPrivy mode, by reading the code: in production, where player auth is Privy per owner decision #3, two sign-in methods never reach SuccessView:\n- Google/Apple sign-in leaves the page and comes back through `AuthRouteOpener`, which sends members to `next ?? '/'`.\n- WalletConnect, Coinbase and Phantom close the dialog with 'done' before signing in.\n\nNeither has any account-gate check. The QA entry names \"session-layer.tsx only gates onboarding\" as part of the root cause. That file is unchanged: there is no gate guard like the onboarding guard, which is why onboarding is enforced on every path but this gate is not.\n\nSmaller gap: the X button stays active while account-status is loading, and clicking it then falls back to `returnTo` '/'.\n\nCleanup: I killed my own processes by PID (API 5115/5117, web 5594/5596/5610) and removed apps/web/.next-co-skq15 and apps/api/.dev/dist-co-skq15. I removed the \".next-co-skq15/types/**/*.ts\" line from apps/web/tsconfig.json; that line was already there before my build. A stray screenshot my probe wrote to apps/web/out was moved to the scratchpad. I did not touch other agents' entries (next-env.d.ts and the .next-co-r11bsk tsconfig line belong to the agent using key r11bsk)."
+  },
+  {
+   "id": "R11b",
+   "fixed": true,
+   "reason": "Confirmed FIXED, on both the code and a live run.\n\nRoot cause: GATE_ROUTES.entries was '/history/entries', which has no page. The 'See your entries and history' link in the geo-block interstitial (shown to members, geo-block.tsx:307) therefore led to a 404.\n\nThe fix (committed in 9ce339c) changes apps/web/src/components/compliance/routes.ts:28 to '/history/games/entries'. That page exists at src/app/(app)/history/games/entries/page.tsx (MyEntries). Under isGeoGated it is not gated, because GEO_GATED only matches /games, /pool, /promotions and similar. So the link does not loop back to the interstitial, as /pool/entries would. gates.test.tsx:234 now lists the new path as always open.\n\nOther paths:\n- GATE_ROUTES.entries is the only use of the constant.\n- Every other link in geo-block points to an always-open page.\n- The API emits no web link to /history/entries; its only references are the API endpoint itself.\n- My own static scan covered every '/…' literal and every templated href/next/push/replace under apps/web/src. The only remaining non-API paths that resolve to nothing are admin user-tab suffixes, which all have pages, the PLAY_PREFIXES regex list and design-system mock URLs. No navigation target leads to a 404.\n- The first fix is still in place: withdraw-flow.tsx:1238 uses ACCOUNT_ROUTES.kycVerify.\n\nThe proving test, test/closeout-pass2-web.test.tsx, now checks every value in GATE_ROUTES, ROUTES, ACCOUNT_ROUTES, HISTORY_ROUTES, WALLET_ROUTES and POOL_ROUTES, plus the dashboard tabs, against the built page tree. It also asserts GATE_ROUTES.entries === '/history/games/entries' and that resolves('/history/entries') is false. With the old value this test would fail. I did not revert the code to watch it fail, since that is an exact-value assertion.\n\nCommands I ran and their results:\n- vitest run test/closeout-pass2-web.test.tsx test/gates.test.tsx: 50/50 passed.\n- eslint on the changed and test files: clean.\n- tsc --noEmit -p tsconfig.json for the web app: exit 0.\n- API built with tsc into .dev/dist-co-r11bsk and run on port 4393 with TRUST_PROXY=true and GEO_COUNTRY_HEADER=x-country.\n- flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-co-r11bsk NEXT_PUBLIC_DATA_SOURCE=api pnpm --filter @gp/web build: exit 0. next start on port 3393.\n- curl: /history/games/entries 200, /history/entries 404, /account/kyc/verify 200, /legal/terms 200, /support 200.\n- playwright e2e/web-closeout-pass2.spec.ts -g R11b: 2/2 passed. This includes a member arriving from the US following the link, landing on the 'My entries' heading, with no 404 and no geo-block.\n- playwright e2e/gates.spec.ts: 7/7 passed.\n\nTwo minor notes, not blocking:\n- The claim says the country comes from a CDN header. The e2e actually injects x-country through a Playwright route, which is the same pattern gates.spec.ts uses.\n- The skeptic's earlier copy notes (KYC retention wording, 'why each country is restricted') are copy and policy decisions and stay open.\n\nCleanup: I stopped my API and web processes by PID and removed apps/web/.next-co-r11bsk and apps/api/.dev/dist-co-r11bsk. I took my .next-co-r11bsk include line out of apps/web/tsconfig.json, which now matches HEAD. My build had pointed the routes.d.ts reference in apps/web/next-env.d.ts at .next-co-r11bsk, and I set it back to ./.next/types, which also matches HEAD. That file was already modified by another agent's build before I started. I did not change any code. Nothing in this verdict came from memory."
+  },
+  {
+   "id": "R36b",
+   "fixed": true,
+   "reason": "R36b is fixed: I confirmed it with the unit test, a fuzz run against the real module, and a check of every place that redirects to `next`. I did not run the Playwright e2e.\n\nRoot cause: the pass-1 safeNext() returned the normalised pathname + search + hash without re-checking it. The fixed copy is in HEAD commit 9ce339c at apps/web/src/components/auth/safe-next.ts. It keeps the pass-1 checks (no control characters, whitespace or backslash; must start with a single '/'; must resolve to the fixed origin). It then also refuses a normalised result that does not start with a single '/' or that starts with '//' or '/\\'.\n\nFails before, passes after:\n- I ran the pass-1 version from commit 37512f5 with `node --experimental-strip-types`. All 7 dot-segment payloads from the new unit test came back as '//evil.example...', which resolves to http://evil.example. Examples: '/.//evil.example/login', '/..//evil.example', '/pool/..//evil.example', '/%2e//evil.example', '/%2E%2E//evil.example', '/./..//evil.example?x=1#y', '/wallet/../..//evil.example'. So every case of the new test fails on that code.\n- With the current code all 7 return undefined.\n\nFuzz: I imported the real safe-next.ts and ran 1,382,401 inputs through safeNext and safeAdminNext. They were built from '/', '.', '..', '%2e', '%2f', '%5c', '\\', '?', '#', ':', '@', TAB, Unicode whitespace, a full-width slash and similar. 662,535 outputs were accepted. None of them resolved off-origin against any of 3 bases, none started with '//' or contained '\\', and every accepted output gives the same result when passed through again.\n\nEvery redirect takes its value from safeNext, so the fix in that one function covers them all:\n- AuthRouteOpener (auth-route.tsx:22/30) calls `router.replace` with it and also hands it to the auth dialog as `next`.\n- auth-dialog SuccessView / postSignInLanding take that `next` and send it to `router.push` or `router.replace`.\n- The 2FA challenge page (2fa/challenge/page.tsx) checks it on the server, and StepUpPage.leave (step-up.tsx:528) checks it again.\n- onboarding.tsx:89/472 and two-factor-setup.tsx:192/225 check it before redirecting.\n- The admin login (login.tsx:263/278) uses safeAdminNext, which builds on safeNext.\n\nOther places that redirect use the current pathname, a fixed route or `returnTo` constants, not a URL parameter. There is no Next middleware, and the API outside the games module has no redirects. Normal paths still work: '/pool/../wallet' becomes '/wallet', and '/admin/users?q=x' is kept.\n\nCommands run in apps/web:\n- `npx vitest run test/closeout-pass2-web.test.tsx test/auth.test.ts`: 2 files, 29/29 tests passed.\n- `npx eslint` on safe-next.ts, the unit test and the e2e spec: exit 0.\n- `npx tsc --noEmit -p tsconfig.json`: exit 0.\n\nNot verified: I did not run the e2e spec 'R36b' in apps/web/e2e/web-closeout-pass2.spec.ts. No Postgres, API or web server was running and no ports were assigned to me. Its expectOnSite() check (the page origin must equal E2E_BASE_URL after each navigation and after the step-up button click) does look able to catch the bypass.\n\nI changed no code, started no processes and created no build directories; my scratch files are only in the scratchpad."
+  }
+ ]
+}

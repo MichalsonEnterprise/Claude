@@ -255,7 +255,9 @@ function SidebarChild({
 function SignedInCard() {
   const { admin, idleDeadline, canAny } = useAdminSession();
   if (!admin) return null;
-  const modules = ADMIN_NAV.filter((g) => canAny(g.anyOf)).length;
+  // Only modules built in this release count (Q13: planned modules are never presented as available).
+  const built = ADMIN_NAV.filter((g) => !g.planned);
+  const modules = built.filter((g) => canAny(g.anyOf)).length;
   const role = admin.roles[0] ?? 'read_only';
   return (
     <div
@@ -279,7 +281,7 @@ function SignedInCard() {
       <div className="flex flex-wrap items-center gap-2">
         <RoleChip role={role} />
         <span className="text-caption text-text-tertiary">
-          {modules} of {ADMIN_NAV.length} modules
+          {modules} of {built.length} modules
         </span>
       </div>
     </div>

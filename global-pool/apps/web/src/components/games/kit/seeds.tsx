@@ -21,6 +21,8 @@ import {
 } from '@/lib/api/games';
 import { cn } from '@/lib/utils';
 
+import { useMemberPhase } from './use-member-phase';
+
 export function shortHash(h: string | null | undefined, head = 6, tail = 4): string {
   if (!h) return '—';
   return h.length <= head + tail + 1 ? h : `${h.slice(0, head)}…${h.slice(-tail)}`;
@@ -93,6 +95,7 @@ export function SeedDisplay({
   onOpenChange?: (open: boolean) => void;
 }) {
   const seeds = useSeeds(slug);
+  const phase = useMemberPhase(seeds);
   const [openState, setOpenState] = React.useState(false);
   const open = openProp ?? openState;
   const setOpen = (v: boolean) => {
@@ -119,12 +122,13 @@ export function SeedDisplay({
           size="s"
           className="ml-auto min-h-11 tablet:min-h-8"
           onClick={() => setOpen(true)}
+          disabled={phase === 'guest'}
           leadingIcon={<KeyRound aria-hidden />}
         >
           Change seeds
         </Button>
       </div>
-      {seeds.isPending ? (
+      {phase === 'loading' ? (
         <div className="flex flex-col gap-2">
           <Skeleton className="h-10 w-full" />
           <Skeleton className="h-10 w-full" />
@@ -147,7 +151,14 @@ export function SeedDisplay({
         The server seed hash is fixed before you bet. Rotate to reveal the server seed and verify every bet made with
         it.
       </p>
-      <SeedsDialog slug={slug} open={open} onOpenChange={setOpen} data={seeds.data} disabled={disabled} />
+      <SeedsDialog
+        slug={slug}
+        open={open}
+        onOpenChange={setOpen}
+        data={seeds.data}
+        disabled={disabled}
+        guest={phase === 'guest'}
+      />
     </section>
   );
 }
@@ -175,12 +186,15 @@ export function SeedsDialog({
   onOpenChange,
   data,
   disabled = false,
+  guest = false,
 }: {
   slug: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   data: SeedsView | undefined;
   disabled?: boolean;
+  /** A guest has no seed pair (the query never runs): say so instead of a skeleton. */
+  guest?: boolean;
 }) {
   const rotate = useRotateSeed(slug);
   const [client, setClient] = React.useState('');
@@ -274,6 +288,8 @@ export function SeedsDialog({
                 Nothing here can change a result — rotating only reveals the old server seed so you can verify it.
               </p>
             </>
+          ) : guest ? (
+            <p className="text-body-s text-text-secondary">Sign in to see your seed pair.</p>
           ) : (
             <Skeleton className="h-40 w-full" />
           )}

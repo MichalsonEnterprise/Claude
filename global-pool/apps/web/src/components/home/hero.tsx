@@ -584,10 +584,10 @@ function PromoRow() {
           className="bg-surface-default"
           demo={false}
           overline={<span className="text-text-brand">Rakeback</span>}
-          title="Rakeback isn’t live in this build yet"
+          title="Not live in this build yet"
           extra={
-            <p className="mt-1 text-caption text-text-secondary">
-              5% of house edge back · nothing to claim yet
+            <p className="mt-1 max-w-[62%] text-caption text-text-secondary">
+              5% of house edge back, once live
             </p>
           }
           link={<ArrowLink href={ROUTES.vip}>See VIP tiers</ArrowLink>}

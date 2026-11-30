@@ -42,6 +42,8 @@ export interface GameGateState {
   /** Detected / declared country name for the region notice (no bypass hints). */
   regionName: string | null;
   exclusionEndsAt: string | null;
+  /** cooling_off = a break · self_exclusion = 6m / 1y / 5y / permanent (picks the ERR-05 copy). */
+  exclusionKind: 'cooling_off' | 'self_exclusion' | null;
   online: boolean;
   refetch: () => void;
 }
@@ -124,6 +126,7 @@ export function useGameGate(): GameGateState {
     lossLimit,
     regionName: region?.name ?? region?.code ?? null,
     exclusionEndsAt: acc?.selfExclusion.endsAt ?? rg.data?.exclusion.endsAt ?? null,
+    exclusionKind: acc?.selfExclusion.kind ?? rg.data?.exclusion.kind ?? null,
     online,
     refetch: () => {
       void credits.refetch();
