@@ -306,8 +306,8 @@ transaction, so the daily time and session-length limits accrue without client h
 | GET    | `/history/transactions`           | player | Paginated history: `types=deposit,withdrawal,…`, `status`, `network`, `from`, `to`, `q` (reference / hash)   |
 | GET    | `/history/transactions/export`    | player | CSV (`format=csv\|csv_semicolon`, `includeHashes`) of the same filters — every export is audited            |
 | GET    | `/history/fees`                   | player | Fee lines: 0.05 USDT platform fee per entry purchase and network fees per withdrawal (separate lines)       |
-| GET    | `/history/entries`                | player | My Global Pool entries grouped by round (`status`, `roundFrom`, `roundTo`, `sort`) + odds share + result     |
-| GET    | `/history/rounds/active`          | player | Open / drawing rounds where I hold entries                                                                   |
+| GET    | `/history/entries`                | player | My Global Pool entries grouped by round (`status`, `roundFrom`, `roundTo`, `sort`) + odds share (rounded down) + result |
+| GET    | `/history/rounds/active`          | player | Open / drawing rounds where I hold entries (+ `share` = my entries ÷ all entries, 6 dp, rounded DOWN)         |
 | GET    | `/history/rounds/results`         | player | Settled / cancelled rounds I took part in                                                                    |
 | GET    | `/history/winnings`               | player | Prizes, refunds and rewards split into owed vs settled                                                       |
 | GET    | `/history/games`                  | player | My games: active rounds, recently played games, 30-day totals (Global Pool and simulation reported apart)   |

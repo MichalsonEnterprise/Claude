@@ -1,6 +1,7 @@
 /** Display helpers for the rg-history module (money via @gp/shared/money — never floats). */
 import { formatDateTimeUTC, formatDateUTC, formatTimeUTC } from '@gp/shared/format';
 import { formatUSDT, isNegative, isZero, money } from '@gp/shared/money';
+import { displayOddsPercent } from '@gp/shared/pool';
 
 /** '5,000.00' (no symbol). */
 export const num = (v: string | null | undefined) => formatUSDT(v ?? '0', { symbol: false });
@@ -34,6 +35,16 @@ export function ratio(
   if (l.lte(0)) return 0;
   const r = money(used).div(l);
   return Math.min(1, Math.max(0, Number(r.toFixed(4))));
+}
+
+/**
+ * "Share of entries" for an open round: the API sends your entries / all entries as a 0–1 decimal string (already
+ * rounded down). Shown as a percent with the shared odds rule — decimal-safe, ROUNDED DOWN, never overstated
+ * (e.g. '0.001877' → '0.187%', '0.666666' → '66.66%'). No float maths (P3-R48).
+ */
+export function shareOddsLabel(share: string | null | undefined): string {
+  if (!share) return '—';
+  return `${displayOddsPercent(money(share).times(100))}%`;
 }
 
 export const dateTime = (v: string) => formatDateTimeUTC(v);

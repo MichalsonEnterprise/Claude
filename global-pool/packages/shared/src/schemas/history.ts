@@ -138,7 +138,7 @@ export interface MyRoundEntriesView {
   result: 'active' | 'won' | 'not_won' | 'refund_owed' | 'refunded';
   prize: string | null;
   bestRank: number | null;
-  /** Odds disclosure for open rounds: your entries / all entries (decimal string 0–1). */
+  /** Odds disclosure for open rounds: your entries / all entries (decimal string 0–1, 6 dp, rounded DOWN — never overstated). */
   share: string | null;
   purchasedAt: string;
   isDemo: boolean;

@@ -53,7 +53,7 @@ import {
 } from '@/lib/api/rg-history';
 import { cn } from '@/lib/utils';
 
-import { dateTime, num, signed, toneOf } from './format';
+import { dateTime, num, shareOddsLabel, signed, toneOf } from './format';
 import {
   EmptyCard,
   GAME_BASE,
@@ -87,7 +87,7 @@ function SimulationNote() {
 }
 
 function ActiveRoundCard({ r }: { r: MyRoundEntriesView }) {
-  const pct = r.share ? `${(Number(r.share) * 100).toFixed(2)}%` : '—';
+  const pct = shareOddsLabel(r.share);
   return (
     <Card padding="l" className="gap-4 border-border-gold">
       <div className="flex flex-wrap items-center gap-3">

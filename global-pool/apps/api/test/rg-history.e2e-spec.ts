@@ -452,6 +452,25 @@ describe('player history', () => {
     });
   });
 
+  it('P3-R48: the odds share on /history/rounds/active and /history/entries rounds DOWN (never overstated)', async () => {
+    // 8 of 12 entries = 0.6666666…: half-up would disclose 0.666667 (66.6667 %), round-down 0.666666.
+    // Test-only tweak of the round's public counter (no ledger or entry rows are touched); restored afterwards.
+    await t.prisma.round.update({ where: { id: roundId }, data: { entriesCount: 12 } });
+    try {
+      const active = await t.http().get('/history/rounds/active').set(bearer(p.token)).expect(200);
+      expect(active.body).toHaveLength(1);
+      expect(active.body[0]).toMatchObject({ entries: 8, share: '0.666666' });
+      const entries = await t.http().get('/history/entries').set(bearer(p.token)).expect(200);
+      expect(entries.body.items[0]).toMatchObject({ entries: 8, share: '0.666666' });
+      // 8 of 8 stays exactly 1 (no rounding artefact), format unchanged (6 dp decimal string).
+      await t.prisma.round.update({ where: { id: roundId }, data: { entriesCount: 8 } });
+      const full = await t.http().get('/history/rounds/active').set(bearer(p.token)).expect(200);
+      expect(full.body[0].share).toBe('1.000000');
+    } finally {
+      await t.prisma.round.update({ where: { id: roundId }, data: { entriesCount: 8 } });
+    }
+  });
+
   it('favourites can be added (idempotent) and removed; game history starts empty', async () => {
     await t.prisma.game.upsert({
       where: { slug: 'pool-dice' },

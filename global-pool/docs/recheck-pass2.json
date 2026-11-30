@@ -1,0 +1,202 @@
+[
+ {
+  "id": "R37b",
+  "files": [
+   "apps/web/src/components/home/activity.tsx",
+   "apps/web/src/components/home/home-context.tsx"
+  ],
+  "test": "test/closeout-pass2-web-api.test.tsx: in API mode the @nova.k feed row is listed but never tagged 'You' (fails on base). e2e 'Q01 · R37b': no 'You' tag in the live-bets table for a fresh member.",
+  "note": "`mine` is only true when viewerIsDemoPlayer(viewer), i.e. the mock data source, where the viewer is the DEMO player.",
+  "orig": "RESIDUAL after first fix — Shell and homepage show hard-coded DEMO balance, entries, notifications and pool amount to every signed-in member, never their real data"
+ },
+ {
+  "id": "R38b",
+  "files": [
+   "apps/web/src/lib/auth/session-layer.tsx"
+  ],
+  "test": "e2e 'R38b' (A buys 2 entries, opens /pool/history, logs out; B signs in with /pool/me/entries held for 6 s; instant non-retrying samples). On the pre-fix build it showed A's '1 rounds entered' and '2 entries · 20.10 USDT' every 150–200 ms; it passes on the fixed build. The existing web-closeout R38 e2e still passes.",
+  "note": "Root cause: TanStack observers keep #lastQueryWithDefinedData. Fix: on member → guest, or when the DID changes, the session layer removes the player data and then bumps an epoch key on its children, so every observer remounts empty. No remount on guest → member (a sign-in keeps the page), and none on /admin (separate admin session). resetPlayerData is no longer used by the session layer; its export stays. use-pool.ts (web-money) and the games hooks were not touched.",
+  "orig": "RESIDUAL after first fix — Player sign-out clears only ['auth'] queries; the next account in the same tab sees the previous player's wallet, account, RG and history data, includ"
+ },
+ {
+  "id": "G05",
+  "files": [
+   "apps/web/scripts/lib/age-gate.mjs",
+   "apps/web/e2e/integration/_journey.ts",
+   "apps/web/e2e/integration/j1-new-player.spec.ts",
+   "apps/web/e2e/integration/j2-responsible-gaming.spec.ts",
+   "apps/web/e2e/integration/j3-withdrawal-four-eyes.spec.ts",
+   "apps/web/e2e/integration/j4-admin-restriction.spec.ts",
+   "apps/web/e2e/integration/j5-self-exclusion.spec.ts",
+   "apps/web/e2e/integration/j6-round-lifecycle.spec.ts",
+   "apps/web/scripts/qa-crawler.mjs",
+   "apps/web/scripts/home-qa.mjs",
+   "apps/web/scripts/visual-qa.mjs",
+   "apps/web/scripts/games-blackjack-qa.mjs",
+   "apps/web/scripts/games-coinflip-qa.mjs",
+   "apps/web/scripts/games-kit-qa.mjs",
+   "docs/WEB_COMPONENTS.md"
+  ],
+  "test": "J6.3 (e2e/integration/j6-round-lifecycle.spec.ts) as a guest now gets past the PUB-22 gate: level-1 headings visible on the round page and the verifier. It still fails at the VRF-word assertion (Q23, api-a), exactly as the item predicted. J1 passes with the fixture. The pass-2 e2e uses presetAgeGate for guest gambling pages. All scripts pass node --check.",
+  "note": "Journeys import `test` from _journey.ts (auto fixture: gp_age_ok cookie on every page context). Contexts a spec creates itself can call presetAgeGate(). gates-qa.mjs and gates.spec.ts deliberately do not preset (they test the gate). Games e2e specs were left alone: they sign in players, who never get the gate. The games QA scripts got only the one-line preset after newContext.",
+  "orig": "Integration and games QA specs do not pre-set the age-gate acknowledgement (cookie gp_age_ok / gp.ageGate) so the PUB-22 gate now covers guest pages in e2e (J6.3 fails on it); add the preset to the shared e2e helpers and QA scripts"
+ },
+ {
+  "id": "Q16",
+  "files": [
+   "apps/web/src/components/pool/pool-hub.tsx",
+   "apps/web/src/components/pool/participate-flow.tsx",
+   "apps/web/src/components/wallet/account-pause.tsx",
+   "apps/web/src/lib/api/wallet.ts",
+   "apps/web/src/lib/api/pool.ts"
+  ],
+  "test": "unit 'Q16 · Q17 · Q19 · what the account gate pauses' (accountPause, gamingPause with RG fallback); e2e 'Q16 · during a break the hub shows it and never offers Participate or \"Take a break\"'; journeys j2/j5 soft checks now pass",
+  "note": "The pause now comes from the account gate: break, self-exclusion, region or admin gaming restriction, with the RG state as fallback while the gate loads. The hub shows the ERR-05 notice, Participate becomes a disabled 'Paused during your break' (desktop) or 'Paused · break' (mobile sticky bar), and the RG strip replaces 'Take a break' with an 'On a break until …' badge. The modal shows the notice instead of the 'Within your limit' meter, and Confirm is blocked.",
+  "orig": "During a break or self-exclusion, Participate is enabled. The dialog says \"Within your daily participation limit: 10.05 of 20.00 USDT\", and the hub still offers \"Take a break\" with no hint that a break is on. Only after "
+ },
+ {
+  "id": "Q17",
+  "files": [
+   "apps/web/src/components/wallet/deposit-flow.tsx",
+   "apps/web/src/components/wallet/account-pause.tsx"
+  ],
+  "test": "unit 'Q16 · Q17 · Q19' (deposit pauses: break, self-exclusion, region, deposits_blocked); e2e 'Q17 · during a break the deposit flow says deposits are paused on step 1' (notice on 'Choose a network', Continue disabled, a deep link to ?step=address shows 'Deposits are paused on your account', 0 requests to /deposits/address)",
+  "note": "Already OK before this pass: the generic step-3 error had been replaced by RegulatoryGuard (commit 6e5acf7), and the 403 GET /deposits polling was fixed API-side (api-b Q24). New here: step 1 says it up front and Continue is disabled. Later steps and deep links show the paused state. The address is only requested once the account gate has answered. Not changed: the shell's top-bar Deposit CTA.",
+  "orig": "The deposit flow does not say deposits are closed. Steps 1–2 work and Continue is enabled; at step 3 the page shows a skeleton and then \"We couldn't load your deposit address\" with \"Something went wrong\", the API message"
+ },
+ {
+  "id": "Q19",
+  "files": [
+   "apps/web/src/components/wallet/withdraw-flow.tsx",
+   "apps/web/src/components/wallet/account-pause.tsx",
+   "apps/web/src/lib/api/wallet.ts"
+  ],
+  "test": "unit restrictionCopy/accountPause withdrawals + AccountPauseNotice render (/support link); e2e 'Q19 · a withdrawals hold is said up front; a refused quote is shown, not swallowed'; journey j4 (real four-eyes withdrawals_frozen) passes including its soft 'explains the hold up front' and amount-step checks",
+  "note": "A withdrawals_frozen hold now shows on every step: case reference, 'nothing has been sent or deducted', Contact support (/support exists since R11). Review fees is disabled, and deep links past the amount step show 'Withdrawals are on hold'. A refused or failed quote is now displayed: the hold notice for a 403 FORBIDDEN with details.restriction, otherwise an inline ErrorState. No API change: the web reads details.restriction.",
+  "orig": "The withdraw flow gives no hold notice. At the amount step GET /withdrawals/quote answers 403 {\"code\":\"FORBIDDEN\",\"message\":\"This action is restricted on your account — contact support\",\"details\":{\"restriction\":\"withdraw"
+ },
+ {
+  "id": "Q21",
+  "files": [
+   "apps/web/src/components/wallet/addresses.tsx"
+  ],
+  "test": "e2e 'Q21 · \"Add to whitelist\" enables without the optional label' (address + ownership box + 6-digit code, no label → enabled)",
+  "note": "Root cause: react-hook-form only tracks isValid once it is read. Here it sat behind `code.length !== 6 ||`, so the Controller-driven changes to address and owner made while it was unread left it stale. It is now read on every render.",
+  "orig": "\"Add to whitelist\" stays disabled with a valid address, the ownership box ticked and a 6-digit code entered. It enables only if the OPTIONAL Label field is edited after the box is ticked, so a player who skips the label "
+ },
+ {
+  "id": "Q26",
+  "files": [
+   "apps/web/src/components/rg-history/history-common.tsx",
+   "apps/web/test/rg-history.test.ts",
+   "apps/web/e2e/integration/j1-new-player.spec.ts"
+  ],
+  "test": "unit 'Q26 · the platform fee is its own line' (txAmount stake −30.00, txFeeLine −0.15 '3 qualifying entries × 0.05 USDT'); e2e 'Q26 · All activity shows the platform fee of a purchase as its own line' (no −30.15 row); j1 updated and passing",
+  "note": "All activity (table at 1024 px and wider, cards below) now shows the entry stake row (−30.00) plus a separate 'Platform fee' line (−0.15, 'not added to the prize pool'). Together they equal the Available movement, so the page copy 'always its own line' is now true.",
+  "orig": "The page copy says \"The 0.05 USDT platform fee is always its own line, separate from network fees\", but All activity merges the entry and its fee into one row (−30.15, \"Entries 30.00 + fee 0.15\"). The fee appears as its "
+ },
+ {
+  "id": "R39b",
+  "files": [
+   "apps/web/src/components/wallet/deposit-flow.tsx"
+  ],
+  "test": "e2e 'R39b · a failing balances fetch after a credit does not turn into a request storm' (GET /wallet/balances answers 503 after the credit: ≤ 6 balance requests in total and ≤ 1 more over 5 s; previously ~1,000 per 5 s; Try again then shows the real Before/After); pass-1 R39 e2e still passes",
+  "note": "The first fix is kept: invalidate on credit plus the freshness check. The auto-refetch now runs at most once per creditSeenAt (a ref). Further attempts are left to the player's Try again.",
+  "orig": "RESIDUAL after first fix — Deposit credited by the chain watcher jumps to 'Deposit credited' without refetching balances; the Before/After table shows the pre-credit Available"
+ },
+ {
+  "id": "R41b",
+  "files": [
+   "apps/web/src/lib/api/client.ts",
+   "apps/web/src/components/pool/participate-flow.tsx",
+   "apps/web/src/components/wallet/withdraw-flow.tsx"
+  ],
+  "test": "unit 'R41b · a refusal of a retry…' (writeOutcome tables for entries and withdrawals); e2e 'R41b · a lost purchase response stays \"couldn’t confirm\" when the retry is rate-limited' (commit + drop, then 429, then retry: same key ×3, exactly 2 entries) and 'R41b · a lost withdrawal response stays …' (same key ×3, exactly 1 withdrawal); pass-1 R41 e2e passes",
+  "note": "Participation: while an attempt is unanswered, only errors raised inside the idempotent transaction (INSUFFICIENT_FUNDS, RG_LIMIT_EXCEEDED, ROUND_NOT_OPEN, NOT_FOUND) release the lock. 429/401/policy-403 keep the 'couldn't confirm' state and add a 'Your retry didn't get through' line. IDEMPOTENCY_CONFLICT shows 'This purchase was already sent', never 'Nothing was charged'. The intent is tied to its roundId. While locked, the client-side insufficient/limit checks no longer block Try again and the 'Reduce to' buttons are hidden. Withdrawal: same rule via WITHDRAWAL_DEFINITE_CODES (INSUFFICIENT_FUNDS, KYC_REQUIRED, VALIDATION_FAILED, ADDRESS_NOT_WHITELISTED), so 'The withdrawal wasn't requested' and Edit withdrawal no longer appear while unresolved.",
+  "orig": "RESIDUAL after first fix — Participation and withdrawal tell the player 'Nothing was charged' / 'wasn't requested' on transport errors where the outcome is unknown, which invite"
+ },
+ {
+  "id": "R42b",
+  "files": [
+   "apps/web/src/components/pool/participate-flow.tsx"
+  ],
+  "test": "e2e 'R42b · consent ticked while limits load (or after a failed load) still enables Confirm' (held GET /responsible-gaming then released; and the 503 path with Try again); pass-1 R42 e2e passes",
+  "note": "Same root cause as Q21: isValid was read behind the `limitsStatus !== 'ready' ||` short-circuit. It is now read on every render, and the loading/error states still never claim 'No participation limit set'.",
+  "orig": "RESIDUAL after first fix — Participation modal says 'No participation limit set' while RG limits are still loading or failed to load"
+ },
+ {
+  "id": "R59b",
+  "files": [
+   "apps/web/src/components/domain/amount-input.tsx"
+  ],
+  "test": "unit 'R59b · a comma typed after the decimals never multiplies the amount' ('0.5,'→'0.5', '12.5,'→'12.5', '9215.30,'→'9215.30'; pastes '9,215.30', '9.215,30', '1.234.567,89' keep their thousands); test/logic.test.ts R59 cases still pass",
+  "note": "When both separators are present, '.' is the decimal point and commas are dropped. The only exception is a comma that comes last after properly 3-digit-grouped dots (European paste). Not covered: typing '1,000' key by key still gives '1.00', the inherent ambiguity the skeptic also noted. The games kit has the same parsing, but those paths are off-limits.",
+  "orig": "RESIDUAL after first fix — sanitizeAmount reads ',' as a decimal point, and a unit test locks that in, so pasted amounts lose their thousands"
+ },
+ {
+  "id": "Q28",
+  "files": [
+   "apps/web/src/components/games/dice/dice-game.tsx",
+   "apps/web/src/components/games/kit/amount.ts",
+   "apps/web/e2e/games-pass2.spec.ts",
+   "apps/web/test/games-pass2.test.tsx",
+   "docs/WEB_COMPONENTS.md"
+  ],
+  "test": "e2e/games-pass2.spec.ts 'Q28 · Pool Dice reveals the result only when the marker lands (motion on)'. A MutationObserver records every balance shown before the result banner. On HEAD it saw 1,000.10 about 830 ms before the banner (FAIL); now it sees only 1,000.00, then 990.00 (PASS). Unit: test/games-pass2.test.tsx Q28 lockStake x3.",
+  "note": "`applySettledBet` now runs when the marker lands (or on unmount); under reduced motion it runs immediately. While a roll is in flight, the gate, credits (pre-roll minus locked stake) and loss-limit meter are frozen, using the Double Side / Pool Roulette pattern.",
+  "orig": "Pool Dice reveals the outcome early: the balance chip/session bar show the post-roll balance during the 800 ms roll (usePlaceBet applies the settled bet immediately)"
+ },
+ {
+  "id": "G01",
+  "files": [
+   "apps/api/src/modules/games/engine/bets.service.ts",
+   "apps/api/test/games.e2e-spec.ts",
+   "apps/web/src/components/games/coinflip/fairness.tsx",
+   "apps/web/src/components/games/coinflip/coinflip-math.ts",
+   "apps/web/src/components/games/kit/verify.tsx",
+   "apps/web/src/lib/api/games.ts",
+   "apps/web/test/games-coinflip.test.tsx",
+   "docs/GAMES.md",
+   "docs/API.md"
+  ],
+  "test": "API e2e test/games.e2e-spec.ts 'G01: verify of a stored bet the rules cannot replay is a failed verification (200), never a 400': HEAD 'expected 200, got 400', now PASS. Web unit test/games-coinflip.test.tsx 'G01' x2: HEAD failed (commitmentValid false; MoneyError crash in OwnTools), now PASS. Browser as nova on /games/double-side/fairness at 1440/390: shows the 'can't be re-derived' state, no 4xx, no console errors. Crawler (guest + nova, /games/*): 0 API failures.",
+  "note": "Root cause in the data: prisma/seed-history-demo.ts writes legacy rows (no params, dice-shaped outcome, different HMAC message). The API now reports these as replayable:false / matches:false instead of 400. Follow-up for the seed owner: regenerate those rows as real engine bets. I did not touch the seed (outside my paths).",
+  "orig": "Double Side fairness page: GET /games/bets/:id/verify answers 400 \"Pick heads or tails\" for a bet (crawler exit 1)"
+ },
+ {
+  "id": "G02",
+  "files": [
+   "apps/web/src/components/games/kit/use-member-phase.ts",
+   "apps/web/src/components/games/kit/index.ts",
+   "apps/web/src/components/games/kit/history.tsx",
+   "apps/web/src/components/games/kit/seeds.tsx",
+   "apps/web/src/components/games/coinflip/coinflip-game.tsx",
+   "apps/web/src/components/games/blackjack/bj-parts.tsx",
+   "apps/web/test/games-pass2.test.tsx",
+   "apps/web/e2e/games-pass2.spec.ts"
+  ],
+  "test": "e2e/games-pass2.spec.ts 'G02 · guest play screens at 1440/390' x8 (pool-dice, double-side, pool-roulette, twenty-one): all 8 FAIL on HEAD, all PASS now. Unit test/games-pass2.test.tsx G02: 5 FAIL on HEAD, all 10 PASS now. Crawler: 0 stuck skeletons on /games/* for guest and nova.",
+  "note": "A disabled `enabled: member` query stays `isPending` for ever. `useMemberPhase` maps guests to a sign-in line instead of a skeleton; members keep the skeleton until the first fetch.",
+  "orig": "Guest view of /games/pool-dice, /games/double-side, /games/pool-roulette, /games/twenty-one keeps skeletons after 10 s at 1440 and 390 (crawler)"
+ },
+ {
+  "id": "G04",
+  "files": [
+   "apps/web/src/components/games/kit/states.tsx",
+   "apps/web/src/components/games/kit/use-game-gate.ts",
+   "apps/web/src/components/games/kit/game-layout.tsx",
+   "apps/web/src/components/games/dice/dice-game.tsx",
+   "apps/web/src/components/games/coinflip/coinflip-game.tsx",
+   "apps/web/src/components/games/roulette/roulette-game.tsx",
+   "apps/web/src/components/games/crash/crash-game.tsx",
+   "apps/web/src/components/games/blackjack/bj-game.tsx",
+   "apps/web/e2e/games-dice-coinflip.spec.ts",
+   "apps/web/e2e/games-pass2.spec.ts",
+   "apps/web/test/games-pass2.test.tsx",
+   "docs/WEB_COMPONENTS.md"
+  ],
+  "test": "e2e/games-pass2.spec.ts 'G04 · a break in Pool Dice uses the shared ERR-05 state': FAIL on HEAD (no [data-regulatory-state]), PASS now. Unit test/games-pass2.test.tsx G04 x3 (region card, cooling-off vs self-exclusion, refusal mapping incl. licence for REAL_MONEY_DISABLED): PASS. Updated games-dice-coinflip.spec.ts break assertion: PASS.",
+  "note": "GameNotice region and self_excluded now use the compliance RegulatoryState card; `exclusionKind` from useGameGate picks the break or self-exclusion copy. Refusals with region / SELF_EXCLUDED / REAL_MONEY_DISABLED use RegulatoryNotice through the new kit RefusalNotice.",
+  "orig": "ERR-05 regulatory state components are not used by the games kit notices (region/self-excluded/licence states in games should use the shared compliance components from apps/web/src/components/compliance)"
+ }
+]

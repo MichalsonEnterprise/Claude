@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { EntryStatus, Prisma, Round } from '@prisma/client';
 import { DAILY_WITHDRAWAL_LIMIT } from '@gp/shared/limits';
-import { money, toUSDTString } from '@gp/shared/money';
+import { money, roundDown, toUSDTString } from '@gp/shared/money';
 import type {
   FavouriteGameView,
   FeeLineView,
@@ -389,8 +389,11 @@ export class HistoryService {
         result,
         prize: myWins.length ? toUSDTString(prize) : null,
         bestRank: myWins.length ? Math.min(...myWins.map((w) => w.rank)) : null,
+        // Odds disclosure (owner rule): rounded DOWN, so the share a player sees is never overstated (P3-R48).
         share:
-          open && round.entriesCount > 0 ? money(total).div(round.entriesCount).toFixed(6) : null,
+          open && round.entriesCount > 0
+            ? roundDown(money(total).div(round.entriesCount), 6).toFixed(6)
+            : null,
         purchasedAt: firstAt.toISOString(),
         isDemo: round.isDemo,
       };

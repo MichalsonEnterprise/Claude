@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { minutesLabel, num, ratio, signed, toneOf } from '@/components/rg-history/format';
+import {
+  minutesLabel,
+  num,
+  ratio,
+  shareOddsLabel,
+  signed,
+  toneOf,
+} from '@/components/rg-history/format';
 import { txAmount, txStatus, txTitle } from '@/components/rg-history/history-common';
 import { isPlayRoute } from '@/components/rg-history/reality-check';
 import { selfCheckBand } from '@/components/rg-history/self-check';
@@ -52,6 +59,24 @@ describe('rg-history formatting (decimal strings, never floats)', () => {
     expect(ratio('600', '500')).toBe(1);
     expect(ratio('1', '0')).toBe(0);
     expect(ratio(null, '10')).toBe(0);
+  });
+});
+
+describe('P3-R48: active-round share of entries is rounded DOWN (never overstated)', () => {
+  it('uses the shared odds rule on the API ratio, decimal-safe', () => {
+    // Same three cases as the dashboard/hero (35 of 18640, 2 of 3, 1 of 1500): half-up/float gave 0.19% / 66.67% / 0.07%.
+    expect(shareOddsLabel('0.001877')).toBe('0.187%');
+    expect(shareOddsLabel('0.666666')).toBe('66.66%');
+    expect(shareOddsLabel('0.000666')).toBe('0.0666%');
+    // Exactly representable values keep their digits; nothing is rounded up.
+    expect(shareOddsLabel('1.000000')).toBe('100.00%');
+    expect(shareOddsLabel('0.050000')).toBe('5.00%');
+    expect(shareOddsLabel('0.009999')).toBe('0.999%'); // 3 dp between 0.1 % and 1 %
+    expect(shareOddsLabel('0.019999')).toBe('1.99%');
+  });
+  it('shows a dash when there is no share (round closed / no entries)', () => {
+    expect(shareOddsLabel(null)).toBe('—');
+    expect(shareOddsLabel(undefined)).toBe('—');
   });
 });
 
