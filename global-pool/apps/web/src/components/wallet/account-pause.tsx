@@ -8,8 +8,6 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import type { AccountStatus } from '@/lib/api/auth';
 import { ApiRequestError } from '@/lib/api/client';
-import { useAccountGate } from '@/lib/api/wallet';
-import { useAuth } from '@/lib/auth';
 
 /**
  * What the account gate (`GET /auth/account-status`) pauses right now, for one action — so the wallet and Global Pool
@@ -92,40 +90,16 @@ export function restrictionPause(err: unknown): AccountPause | null {
 }
 
 /**
- * What the account gate says about WITHDRAWALS, for copy that would otherwise promise them (P5-Q19b):
- *  - `open`    nothing holds them (or there is no account yet) — the "withdrawals stay open" wording is true;
- *  - `held`    an AML freeze applies (`paused.withdrawals`) — say it is on hold, never that withdrawals stay open;
- *  - `unknown` a signed-in member whose account status has not answered (pending / failed) — make NO availability claim.
+ * What the account gate says about WITHDRAWALS (P5-Q19b): `open` · `held` · `unknown`. The definitions live in
+ * `@/components/compliance/withdrawals-state` (so the compliance components can read them without an import cycle);
+ * they are re-exported here for the wallet, Global Pool and responsible-gaming screens that already import them.
  */
-export type WithdrawalsState = 'open' | 'held' | 'unknown';
-
-/** Pure form of `useWithdrawalsState` (unit-tested): `status` = the `GET /auth/account-status` answer, if any. */
-export function withdrawalsStateOf(
-  status: Pick<AccountStatus, 'paused'> | null | undefined,
-): WithdrawalsState {
-  if (!status) return 'unknown';
-  return status.paused.withdrawals ? 'held' : 'open';
-}
-
-/**
- * Withdrawals state of the current visitor: a guest has no account to hold (`open` — product wording applies); a
- * member follows the account gate, and is `unknown` until it answers. Every "withdrawals stay open / you can still
- * withdraw / withdrawable now" sentence in the wallet, Global Pool and responsible-gaming screens is composed from it.
- */
-export function useWithdrawalsState(): WithdrawalsState {
-  const auth = useAuth();
-  const gate = useAccountGate();
-  if (auth.status === 'guest') return 'open';
-  return withdrawalsStateOf(gate.data);
-}
-
-/** Picks the copy for a withdrawals state. All three variants are required: no caller can forget the hold. */
-export function byWithdrawals<T>(
-  state: WithdrawalsState,
-  copy: { open: T; held: T; unknown: T },
-): T {
-  return copy[state];
-}
+export {
+  byWithdrawals,
+  useWithdrawalsState,
+  withdrawalsStateOf,
+  type WithdrawalsState,
+} from '@/components/compliance/withdrawals-state';
 
 const WHAT: Record<PauseAction, string> = {
   gaming: 'Global Pool entries and games',

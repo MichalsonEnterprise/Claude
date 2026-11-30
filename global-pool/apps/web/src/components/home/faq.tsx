@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { Accordion } from 'radix-ui';
 import * as React from 'react';
 
+import { byWithdrawals } from '@/components/compliance/withdrawals-state';
 import { AgeBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
@@ -37,6 +38,7 @@ interface Faq {
 function useFaqs(): Faq[] {
   const example = entryQuote(35);
   const networks = useNetworks();
+  const { withdrawals = 'open' } = useHomeView();
   const enabled = (networks.data ?? []).filter((n) => n.enabled).map((n) => n.name);
   return [
     {
@@ -105,8 +107,14 @@ function useFaqs(): Faq[] {
       a: (
         <p>
           Real-money games and Global Pool participation need a licence in each jurisdiction. Where
-          we are not licensed, entering rounds, deposits and games are blocked. You can always sign
-          in, withdraw your balance and close your account. See the list of{' '}
+          we are not licensed, entering rounds, deposits and games are blocked.{' '}
+          {/* P6-GEO: "withdraw your balance" only while nothing holds withdrawals. */}
+          {byWithdrawals(withdrawals, {
+            open: 'You can always sign in, withdraw your balance and close your account.',
+            held: 'You can always sign in and close your account. Withdrawals are on hold while we review your account — support can explain what’s needed.',
+            unknown: 'You can always sign in and close your account.',
+          })}{' '}
+          See the list of{' '}
           <Link href="/legal/restricted-countries" className="text-text-brand hover:underline">
             restricted countries
           </Link>

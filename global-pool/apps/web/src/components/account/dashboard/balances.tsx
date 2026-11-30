@@ -6,6 +6,7 @@ import { displayOddsPercent } from '@gp/shared/pool';
 import { Activity, CircleHelp, Wallet } from 'lucide-react';
 import * as React from 'react';
 
+import { byWithdrawals, type WithdrawalsState } from '@/components/compliance/withdrawals-state';
 import { Amount } from '@/components/domain/amount';
 import { BALANCE_SPEC, BalanceCard } from '@/components/domain/balance-card';
 import { Card } from '@/components/ui/card';
@@ -23,13 +24,29 @@ function share(part: string, total: string): string {
   return t.isZero() ? '0' : money(part).div(t).times(100).toDecimalPlaces(2).toString();
 }
 
-/** Composition caption for a bucket from the ledger breakdown ("350.00 in entries + 1,500.00 pending withdrawal"). */
-function composition(b: BalancesView, type: (typeof PARTS)[number], dailyLimit?: string): string {
+/**
+ * Composition caption for a bucket from the ledger breakdown ("350.00 in entries + 1,500.00 pending withdrawal").
+ * "Withdrawable now" is said only while the account gate says nothing holds withdrawals (P6-BAL): a hold says so, and an
+ * account status that has not been read promises nothing (the same three-way rule as the restricted pages' hint).
+ */
+export function composition(
+  b: BalancesView,
+  type: (typeof PARTS)[number],
+  withdrawals: WithdrawalsState,
+  dailyLimit?: string,
+): string {
   switch (type) {
-    case 'available':
-      return dailyLimit
-        ? `Usable for entries and withdrawable now · daily withdrawal limit ${formatUSDT(dailyLimit)}`
-        : 'Usable for entries and withdrawable now';
+    case 'available': {
+      const hint = byWithdrawals(withdrawals, {
+        open: 'Usable for entries and withdrawable now',
+        held: 'Withdrawals are on hold',
+        unknown: 'Usable for entries',
+      });
+      // The daily limit is a rule of the account, not an availability claim — but it means nothing during a hold.
+      return dailyLimit && withdrawals !== 'held'
+        ? `${hint} · daily withdrawal limit ${formatUSDT(dailyLimit)}`
+        : hint;
+    }
     case 'locked':
       return b.breakdown.locked.length
         ? b.breakdown.locked
@@ -56,6 +73,7 @@ export function BalancesSection({
   balances,
   lifetime,
   dailyLimit,
+  withdrawals,
   demo,
   updatedAt,
   isNew,
@@ -63,6 +81,8 @@ export function BalancesSection({
   balances: BalancesView | undefined;
   lifetime: LifetimeView | undefined;
   dailyLimit?: string;
+  /** What the account gate says about withdrawals (required: no caller can forget the hold, P6-BAL). */
+  withdrawals: WithdrawalsState;
   demo: boolean;
   updatedAt: number;
   isNew: boolean;
@@ -107,7 +127,12 @@ export function BalancesSection({
         <ZeroBalances balances={balances} />
       ) : (
         <>
-          <MobileBalances balances={balances} demo={demo} updated={updated} />
+          <MobileBalances
+            balances={balances}
+            withdrawals={withdrawals}
+            demo={demo}
+            updated={updated}
+          />
           <div className="hidden gap-4 tablet:grid tablet:grid-cols-2 laptop:grid-cols-3">
             <TotalCard balances={balances} demo={demo} updated={updated} />
             {PARTS.map((p) => (
@@ -116,7 +141,12 @@ export function BalancesSection({
                 type={p}
                 amount={balances[p]}
                 total={balances.total}
-                composition={composition(balances, p, p === 'available' ? dailyLimit : undefined)}
+                composition={composition(
+                  balances,
+                  p,
+                  withdrawals,
+                  p === 'available' ? dailyLimit : undefined,
+                )}
                 updatedLabel={updated}
                 demo={demo}
               />
@@ -212,10 +242,12 @@ function LifetimeCard({ lifetime, demo }: { lifetime: LifetimeView | undefined; 
 /** Mobile (< 768): one compact breakdown card instead of six cards (Wallet/Balance Breakdown Compact). */
 function MobileBalances({
   balances,
+  withdrawals,
   demo,
   updated,
 }: {
   balances: BalancesView;
+  withdrawals: WithdrawalsState;
   demo: boolean;
   updated?: string;
 }) {
@@ -256,7 +288,9 @@ function MobileBalances({
               </span>
               <div className="min-w-0 flex-1">
                 <p className="text-body-s-strong">{BALANCE_SPEC[p].label}</p>
-                <p className="text-caption text-text-tertiary">{composition(balances, p)}</p>
+                <p className="text-caption text-text-tertiary">
+                  {composition(balances, p, withdrawals)}
+                </p>
               </div>
               <div className="text-right">
                 <p className={cn('text-number-s tabular-nums', BALANCE_SPEC[p].text)}>

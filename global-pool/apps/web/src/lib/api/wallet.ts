@@ -496,12 +496,16 @@ export function useRg() {
  * and Global Pool flows read it to say so up front instead of failing at the last step (Q16 · Q17 · Q19). The API
  * still enforces every policy on the write itself.
  */
-export function useAccountGate() {
+/**
+ * `GET /auth/account-status` for a signed-in member. `enabled: false` stops this caller from fetching it (a surface that
+ * only needs the status while a banner is shown); a status that is already cached is still returned.
+ */
+export function useAccountGate(opts: { enabled?: boolean } = {}) {
   const member = useMember();
   return useQuery({
     queryKey: authKeys.accountStatus,
     queryFn: authApi.accountStatus,
-    enabled: member,
+    enabled: member && (opts.enabled ?? true),
     staleTime: 30_000,
   });
 }

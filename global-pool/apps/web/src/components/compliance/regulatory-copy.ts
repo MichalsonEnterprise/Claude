@@ -9,6 +9,7 @@ import { countryName } from '@/components/auth/countries';
 import { ApiRequestError } from '@/lib/api/client';
 
 import { GATE_ROUTES, LEAVE_URL } from './routes';
+import type { WithdrawalsState } from './withdrawals-state';
 
 export const REGULATORY_KINDS = [
   'region',
@@ -41,6 +42,13 @@ export interface RegulatoryContext {
    * "what still works" to "paused" and the primary action becomes support (P4-COPY-a). Unknown / false = no hold.
    */
   withdrawalsPaused?: boolean;
+  /**
+   * A signed-in member whose account status has not answered (pending / failed): whether a hold applies is NOT known, so
+   * the copy makes no availability claim either way — no "withdraw" entry or button, no "funds are not affected", no
+   * "paused" entry for a hold that may not exist (P6-GEO). Unknown / false = the status was read, or the visitor is a
+   * guest (a guest has no account to hold, so the product wording applies). Overridden by `withdrawalsPaused`.
+   */
+  withdrawalsUnknown?: boolean;
 }
 
 export interface RegulatoryAction {
@@ -82,23 +90,31 @@ export function utcDateTime(iso: string): string {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
 }
 
-const WITHDRAWALS_HELD = {
+export const WITHDRAWALS_HELD = {
   title: 'Withdrawals',
   body: 'A compliance hold applies to withdrawals. Your balance stays in your account — support can explain what’s needed.',
 };
 
-/** "Still works" entries for withdrawing: omitted while a withdrawals hold applies (it is listed under paused). */
+/** True when the copy must NOT promise withdrawals: a hold applies, or the account status is not known (P6-GEO). */
+export const withdrawalsNoClaim = (ctx: RegulatoryContext): boolean =>
+  Boolean(ctx.withdrawalsPaused || ctx.withdrawalsUnknown);
+
+/**
+ * "Still works" entries for withdrawing: omitted while a withdrawals hold applies (it is listed under paused) and while
+ * the hold is not known (nothing is claimed, nothing is listed as paused).
+ */
 function withdrawStillWorks(
   ctx: RegulatoryContext,
   entry: { title: string; body: string },
 ): { title: string; body: string }[] {
-  return ctx.withdrawalsPaused ? [] : [entry];
+  return withdrawalsNoClaim(ctx) ? [] : [entry];
 }
 const withdrawPaused = (ctx: RegulatoryContext) => (ctx.withdrawalsPaused ? [WITHDRAWALS_HELD] : []);
 
 function withdrawAction(ctx: RegulatoryContext, label = 'Withdraw funds'): RegulatoryAction {
-  // A hold on withdrawals: support is the way forward, never a withdraw button that leads nowhere.
-  if (ctx.withdrawalsPaused) return SUPPORT;
+  // A hold on withdrawals (or an unread status): support is the way forward, never a withdraw button that leads nowhere
+  // or promises something the account may not allow.
+  if (withdrawalsNoClaim(ctx)) return SUPPORT;
   return ctx.signedIn === false
     ? { label: 'Log in to withdraw', href: GATE_ROUTES.withdraw, role: 'sign_in' }
     : { label, href: GATE_ROUTES.withdraw, role: 'withdraw' };
@@ -123,14 +139,15 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
         tone: 'warning',
         overline: `Regional restriction${where ? ` · ${where}` : ''}`,
         title: 'GLOBAL POOL isn’t available in your region',
-        // "Your account and funds are not affected" only while no withdrawals hold applies; with one, the sentence gives way
-        // to what stays true (the balance stays in the account — the hold itself is listed under "paused", P5-COPY-a).
+        // "Your account and funds are not affected" only while no withdrawals hold applies; with one — or while the hold is
+        // not known — the sentence gives way to what stays true (the balance stays in the account; a hold is listed under
+        // "paused", P5-COPY-a / P6-GEO).
         body: `${
           where
             ? `Online gambling needs a licence for each country, and ours doesn’t cover ${where}. Games, Global Pool entries, deposits and promotions are paused while you’re there.`
             : 'We couldn’t confirm that you’re in a country our licence covers, so games, Global Pool entries, deposits and promotions are paused.'
         } ${
-          ctx.withdrawalsPaused
+          withdrawalsNoClaim(ctx)
             ? 'Your balance stays in your account.'
             : 'Your account and funds are not affected.'
         }`,
@@ -157,7 +174,7 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
         actions: [
           withdrawAction(ctx),
           { label: 'Restricted countries', href: GATE_ROUTES.restrictedCountries, role: 'info' },
-          ...(ctx.withdrawalsPaused ? [] : [SUPPORT]),
+          ...(withdrawalsNoClaim(ctx) ? [] : [SUPPORT]),
         ],
         note: 'Travelling? Play is available again when you’re back in a permitted country. Please don’t use a VPN or proxy — it breaks our Terms and can lead to account closure.',
       };
@@ -175,8 +192,8 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
             title: 'DEMO games with DEMO credits',
             body: 'No cash value — you can’t win or lose real money.',
           },
-          // Withdrawals are only listed among what still works while no hold applies (P5-COPY-a).
-          ctx.withdrawalsPaused
+          // Withdrawals are only listed among what still works while no hold applies and the status is known (P5-COPY-a).
+          withdrawalsNoClaim(ctx)
             ? {
                 title: 'Your account and history',
                 body: 'The licence gap doesn’t change funds you already hold.',
@@ -259,7 +276,7 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
         ],
         actions: [
           withdrawAction(ctx, 'Withdraw your balance'),
-          ...(ctx.withdrawalsPaused
+          ...(withdrawalsNoClaim(ctx)
             ? []
             : [{ label: 'Talk to someone', href: GATE_ROUTES.support, role: 'support' as const }]),
           { label: 'Responsible gaming', href: GATE_ROUTES.responsibleGaming, role: 'rg' },
@@ -296,7 +313,7 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
         actions: [
           withdrawAction(ctx, 'Withdraw your balance'),
           { label: 'Responsible gaming', href: GATE_ROUTES.responsibleGaming, role: 'rg' },
-          ...(ctx.withdrawalsPaused
+          ...(withdrawalsNoClaim(ctx)
             ? []
             : [{ label: 'Talk to someone', href: GATE_ROUTES.support, role: 'support' as const }]),
         ],
@@ -325,6 +342,27 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
         actions: [{ label: 'Leave GLOBAL POOL', href: LEAVE_URL, role: 'leave', external: true }],
         note: PARENTS_NOTE,
       };
+  }
+}
+
+/**
+ * The region banner's sentence — the shell banner (`AppShellFrame`) and the PUB-21 interstitial's alert say the same thing
+ * (P6-GEO). What a restricted visitor "can still" do is composed from the withdrawals state: with a hold, "withdraw funds"
+ * gives way to the hold; with an unread status nothing is promised. Guests and members without a hold keep the original
+ * wording.
+ */
+export function regionBannerText(
+  where: string | null | undefined,
+  withdrawals: WithdrawalsState,
+): string {
+  const head = `GLOBAL POOL games are not available in your region${where ? ` (${where})` : ''}.`;
+  switch (withdrawals) {
+    case 'open':
+      return `${head} You can still view your account and withdraw funds.`;
+    case 'held':
+      return `${head} You can still view your account. Withdrawals are on hold — support can explain what’s needed.`;
+    case 'unknown':
+      return `${head} You can still view your account.`;
   }
 }
 

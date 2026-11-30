@@ -15,7 +15,9 @@ export interface ShellOverrides {
   /**
    * The account also has a withdrawals hold (`paused.withdrawals` of GET /auth/account-status): the region banner then
    * never says "you can still … withdraw funds" and swaps its Withdraw action for Contact support (P5-COPY-a).
-   * Pages that don't know the account state leave it out (= no hold).
+   * Pages that did read the account status pass it (true or false). Pages that did not (games, Global Pool, …) leave it
+   * out: the shell then reads the status itself while the region banner is shown, and a member whose status is not
+   * known promises nothing (P6-GEO).
    */
   withdrawalsPaused?: boolean;
   /** Preview the shell as the DEMO member (dev-only state preview). */

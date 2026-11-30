@@ -37,7 +37,7 @@ import {
 } from '@/components/compliance/storage';
 import { mockGeoDecision } from '@/components/compliance/use-geo';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import type { AccountStatus } from '@/lib/api/auth';
+import { authKeys, type AccountStatus } from '@/lib/api/auth';
 import { ApiRequestError } from '@/lib/api/client';
 import { AuthContext } from '@/lib/auth/context';
 import { onboardingExempt } from '@/lib/auth/routes';
@@ -61,8 +61,28 @@ const MEMBER: AuthContextValue = {
   user: { id: 'u1', handle: 'nova.k', displayName: null, initials: 'NK', isDemo: true } as never,
 };
 
-function render(node: React.ReactNode, auth: AuthContextValue = GUEST): string {
+/**
+ * A signed-in member whose `GET /auth/account-status` has answered with no withdrawals hold (P6-GEO: a member whose status
+ * has NOT been read is promised nothing — see test/closeout-pass6-web.test.tsx for the held / unread matrix).
+ */
+const OPEN_ACCOUNT: AccountStatus = {
+  gate: 'ok',
+  onboarded: true,
+  status: 'active',
+  restrictions: [],
+  paused: { gaming: false, deposits: false, withdrawals: false },
+  selfExclusion: { active: false, startsAt: null, endsAt: null, kind: null, reopen: null },
+  region: { current: null, declared: null, permitted: true },
+  isDemo: true,
+};
+
+function render(
+  node: React.ReactNode,
+  auth: AuthContextValue = GUEST,
+  account?: AccountStatus,
+): string {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (account) qc.setQueryData(authKeys.accountStatus, account);
   return renderToStaticMarkup(
     <QueryClientProvider client={qc}>
       <AuthContext.Provider value={auth}>
@@ -449,7 +469,7 @@ describe('PUB-21 geo-block interstitial', () => {
   });
 
   it('member: Withdraw funds is a direct link (withdrawals are never obstructed), history stays available', () => {
-    const html = render(<GeoBlockInterstitial decision={us} />, MEMBER);
+    const html = render(<GeoBlockInterstitial decision={us} />, MEMBER, OPEN_ACCOUNT);
     expect(html).toMatch(/href="\/wallet\/withdraw"[^>]*>.*Withdraw funds/);
     expect(text(html)).toContain('See your entries and history');
   });
@@ -539,7 +559,7 @@ describe('ERR-05 regulatory states', () => {
       },
     );
     const guarded = text(
-      render(<RegulatoryGuard error={geo}>module error</RegulatoryGuard>, MEMBER),
+      render(<RegulatoryGuard error={geo}>module error</RegulatoryGuard>, MEMBER, OPEN_ACCOUNT),
     );
     expect(guarded).toContain('GLOBAL POOL isn’t available in your region');
     expect(guarded).toContain('United States');

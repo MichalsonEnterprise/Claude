@@ -37,11 +37,13 @@ import { cn } from '@/lib/utils';
 import {
   regulatoryCopy,
   regulatoryFromError,
+  WITHDRAWALS_HELD,
   type RegulatoryAction,
   type RegulatoryContext,
   type RegulatoryCopy,
   type RegulatoryKind,
 } from './regulatory-copy';
+import { useWithdrawalsState } from './withdrawals-state';
 
 /** ERR-05 icon per state. */
 export const REGULATORY_ICON: Record<RegulatoryKind, LucideIcon> = {
@@ -63,6 +65,38 @@ const ACTION_ICON: Record<RegulatoryAction['role'], LucideIcon> = {
   browse: Gamepad2,
   leave: LogOut,
 };
+
+/** The kinds whose copy depends on whether withdrawals are held (the others never mention withdrawing). */
+const HOLD_AWARE_KINDS: readonly RegulatoryKind[] = [
+  'region',
+  'licence',
+  'self_excluded',
+  'cooling_off',
+];
+
+/**
+ * The copy context of a rendered ERR-05 state: signed in or not, and the account's withdrawals state (P6-GEO). A
+ * member whose account carries a withdrawals hold is never told that withdrawals / funds are available, and a member
+ * whose status has not answered is told nothing either way; a guest and a member without a hold keep the original
+ * wording. A flag the caller passes explicitly (it may know better, e.g. from its own status read) wins; callers that do
+ * not know leave it out and get the account's own state.
+ */
+export function useRegulatoryContext(
+  kind: RegulatoryKind,
+  ctx?: RegulatoryContext,
+): RegulatoryContext {
+  const auth = useAuth();
+  const withdrawals = useWithdrawalsState({ enabled: HOLD_AWARE_KINDS.includes(kind) });
+  // A caller that states `withdrawalsPaused` (true OR false) has read the account status itself — it is authoritative, and
+  // an unread status of ours must not turn its "no hold" into "unknown".
+  const callerKnows = ctx?.withdrawalsPaused !== undefined;
+  return {
+    signedIn: auth.status !== 'guest',
+    ...ctx,
+    withdrawalsPaused: ctx?.withdrawalsPaused ?? withdrawals === 'held',
+    withdrawalsUnknown: ctx?.withdrawalsUnknown ?? (!callerKnows && withdrawals === 'unknown'),
+  };
+}
 
 /**
  * One CTA. "Log in to withdraw" opens the GLOBAL POOL sign-in dialog and returns to the withdraw page; every other
@@ -174,8 +208,8 @@ export function RegulatoryState({
   children,
   className,
 }: RegulatoryStateProps) {
-  const auth = useAuth();
-  const c = regulatoryCopy(kind, { signedIn: auth.status !== 'guest', ...ctx });
+  const copyCtx = useRegulatoryContext(kind, ctx);
+  const c = regulatoryCopy(kind, copyCtx);
   const Icon = REGULATORY_ICON[kind];
   const [primary, ...rest] = c.actions;
   const Heading = layout === 'page' ? 'h1' : 'h2';
@@ -238,6 +272,19 @@ export function RegulatoryState({
               </li>
             ))}
           </ul>
+        )}
+        {/* The compact card has no "Paused" list: a withdrawals hold is still named (P6-GEO), the rest stays as before. */}
+        {c.paused.includes(WITHDRAWALS_HELD) && (
+          <p
+            data-testid="regulatory-withdrawals-hold"
+            className="flex gap-2.5 text-body-s text-text-secondary"
+          >
+            <Pause aria-hidden className="mt-0.5 size-4 shrink-0 text-text-warning" />
+            <span>
+              <span className="text-text-primary">{WITHDRAWALS_HELD.title}</span> —{' '}
+              {WITHDRAWALS_HELD.body}
+            </span>
+          </p>
         )}
         {c.note && (
           <p className="flex gap-2 text-caption text-text-tertiary">
@@ -315,8 +362,8 @@ export function RegulatoryNotice({
   ctx?: RegulatoryContext;
   className?: string;
 }) {
-  const auth = useAuth();
-  const c = regulatoryCopy(kind, { signedIn: auth.status !== 'guest', ...ctx });
+  const copyCtx = useRegulatoryContext(kind, ctx);
+  const c = regulatoryCopy(kind, copyCtx);
   const [primary, second] = c.actions;
   return (
     <Alert

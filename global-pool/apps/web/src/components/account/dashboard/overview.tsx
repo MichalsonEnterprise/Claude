@@ -13,6 +13,10 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import * as React from 'react';
 
+import {
+  withdrawalsStateOf,
+  type WithdrawalsState,
+} from '@/components/compliance/withdrawals-state';
 import { ROUTES } from '@/components/shell/nav-config';
 import { ShellOverride } from '@/components/shell/shell-overrides';
 import { Alert } from '@/components/ui/alert';
@@ -119,6 +123,11 @@ export function DashboardOverview() {
   const restricted = gate.restricted;
   const depositsPaused = previewRestricted || (status.data?.paused.deposits ?? false);
   const withdrawalsHeld = !previewRestricted && (status.data?.paused.withdrawals ?? false);
+  // P6-BAL: the balances card says "withdrawable now" only for a status that was read and holds nothing. The dev
+  // restricted preview has no account behind it (= open, like its banner).
+  const withdrawals: WithdrawalsState = previewRestricted
+    ? 'open'
+    : withdrawalsStateOf(status.data);
   const hasDeposit = (deposits.data?.total ?? 0) > 0 || money(lifetime.data?.deposits ?? '0').gt(0);
   const isNew =
     Boolean(balances.data && lifetime.data && deposits.data) &&
@@ -245,6 +254,7 @@ export function DashboardOverview() {
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 laptop:grid-cols-[minmax(0,1fr)_360px]">
           <SetupChecklist
             restricted={restricted}
+            withdrawals={withdrawals}
             s={{
               emailVerified: me.data.emailVerified,
               emailMasked: me.data.emailMasked,
@@ -265,6 +275,7 @@ export function DashboardOverview() {
           balances={balances.data}
           lifetime={lifetime.data}
           dailyLimit={undefined}
+          withdrawals={withdrawals}
           demo={demo}
           updatedAt={balances.dataUpdatedAt}
           isNew={isNew}

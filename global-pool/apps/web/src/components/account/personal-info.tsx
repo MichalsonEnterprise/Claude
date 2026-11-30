@@ -23,6 +23,7 @@ import Link from 'next/link';
 import * as React from 'react';
 import { Controller, useForm } from 'react-hook-form';
 
+import { byWithdrawals, useWithdrawalsState } from '@/components/compliance/withdrawals-state';
 import { ROUTES } from '@/components/shell/nav-config';
 import { Avatar } from '@/components/ui/avatar';
 import { VipBadge, type VipTierName } from '@/components/ui/badge';
@@ -75,6 +76,7 @@ function maskName(first: string, last: string) {
 
 /** USR-A1 Personal information: editable public profile + preferences, locked legal details, account rail. */
 export function PersonalInfo() {
+  const withdrawals = useWithdrawalsState();
   const me = useMe();
   const prefs = usePreferences();
   const kyc = useKyc();
@@ -469,8 +471,13 @@ export function PersonalInfo() {
             <div className="mt-2 border-t border-border-subtle pt-4">
               <h3 className="text-body-m-strong">Close account</h3>
               <p className="mt-1 text-body-s text-text-secondary">
-                Withdraw your balance first — closing never blocks a withdrawal. Need a pause
-                instead? Cooling-off and self-exclusion are in Responsible gaming.
+                {/* P6-BAL: "withdraw your balance first" is advice only while nothing holds withdrawals. */}
+                {byWithdrawals(withdrawals, {
+                  open: 'Withdraw your balance first — closing never blocks a withdrawal.',
+                  held: 'Withdrawals are on hold while we review your account — ask support about your balance before closing.',
+                  unknown: 'Closing never blocks a withdrawal.',
+                })}{' '}
+                Need a pause instead? Cooling-off and self-exclusion are in Responsible gaming.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button variant="ghost" size="m" leadingIcon={<UserX aria-hidden />} asChild>

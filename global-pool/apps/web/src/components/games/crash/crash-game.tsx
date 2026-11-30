@@ -822,10 +822,13 @@ export function CrashGame() {
       {wide && <RecentResults history={live.history} loading={!live.loaded && phase !== 'unavailable'} />}
       {phase === 'error' ? (
         <CardShell className="p-4">
+          {/* refresh(), not retryNow(): with the socket connected (but silent) and REST failed, retryNow() returns early
+              and "Try again" did nothing even after REST recovered (P6-ORBR). refresh() re-fetches REST while the socket is up
+              and falls back to retryNow() (reconnect) for a dropped one. */}
           <ErrorState
             error={new ApiNetworkError('/games/orbit-rush/state')}
             what="the live round"
-            onRetry={() => client.retryNow()}
+            onRetry={() => client.refresh()}
           />
         </CardShell>
       ) : phase === 'unavailable' ? (

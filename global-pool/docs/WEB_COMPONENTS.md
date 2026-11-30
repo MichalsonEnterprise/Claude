@@ -170,6 +170,25 @@ asserts that no rendered text claims withdrawals or funds are available (`test/c
 `e2e/web-closeout-pass5.spec.ts` does the same in the browser, banner included). A disabled withdraw button is shown
 as unavailable, not a claim.
 
+**The other region surfaces follow the same rule (P6-GEO / P6-BAL).** One reader — `useWithdrawalsState()` /
+`byWithdrawals()` (`components/compliance/withdrawals-state.ts`, re-exported by `wallet/account-pause`) — turns
+`GET /auth/account-status` into `open` (a guest, or a member whose status says no hold) · `held` (`paused.withdrawals`) ·
+`unknown` (a member whose status has not answered: pending or failed). Wording that would promise withdrawals is
+composed from it everywhere it can be read: **`open` keeps the original text, `held` says "Withdrawals are on hold" and
+leads with Contact support, `unknown` promises nothing** (no "withdraw", no "funds are not affected", no Withdraw CTA).
+Covered: the PUB-21 interstitial (alert, body, the Withdraw button / "Withdraw your balance" row, the sticky mobile
+caption), `regulatoryCopy()` via `ctx.withdrawalsPaused` / `ctx.withdrawalsUnknown`, `<RegulatoryState>` /
+`<RegulatoryNotice>` / `<RegulatoryGuard>` (they read the state themselves unless the caller states `withdrawalsPaused`,
+which then wins — so deposit-flow, participate-flow and `/compliance-preview` need no change), the shell's region banner
+(`regionBannerText()`; `ConnectedShell` reads the status itself while the banner is shown when the page's
+`<ShellOverride>` — pool-hub, game pages — does not pass `withdrawalsPaused`, so a normal page costs no extra request),
+the lobby's restricted variant (`HomeView.withdrawals`: "Your funds stay yours" card, the "Enter round" caption, the
+region FAQ), the dashboard Available card (`composition()`: "…withdrawable now" ⇄ "Withdrawals are on hold" ⇄ "Usable
+for entries"), the dashboard KYC footnote, the KYC intro footnote, the close-account hint and the RG finance
+withdrawals empty state. Unit: `test/closeout-pass6-web.test.tsx` (every gated route × guest / member without a hold /
+frozen member / unread status, plus the callers above); browser: `e2e/web-closeout-pass6.spec.ts` (API behind
+`TRUST_PROXY=true GEO_COUNTRY_HEADER=x-country`, the freeze shown through a stubbed `GET /auth/account-status`).
+
 QA: `/auth-preview?show=<state>` (dev / `NEXT_PUBLIC_STATE_PREVIEW=true` only) renders every dialog state with DEMO
 fixtures; `node scripts/auth-qa.mjs` screenshots them at 1440 / 390; e2e: `e2e/auth.spec.ts`.
 
@@ -180,8 +199,14 @@ admin credentials from `E2E_ADMINS_FILE` (default the shared `apps/api/.dev/demo
 build has the state-preview pages with `STATE_PREVIEW=true` (default off). By design, and listed under "By-design
 findings" in `summary.txt` instead of counted (`scripts/lib/crawler-policy.mjs`, unit-tested): the 404 of `/auth-preview`
 and `/compliance-preview` while the preview flag is off, and the ERR-02 specimen texts + skeleton gallery of
-`/design-system/**`. Everything else — page errors, console errors, overflow, failing requests, dead links, and every
-check on every real page — stays strict.
+`/design-system/**`. API request failures that are **expected for the identity** — a 401 / 403 for a guest, a never-onboarded
+player's `ONBOARDING_REQUIRED` on the games pages, an admin role without the permission for an `/admin/…` page
+(`classifyNet`) — are listed in `summary.txt` (marked "[expected for role]") but **not counted toward the exit code**, so a
+clean run exits 0. Everything else — page errors, console errors, overflow, every other failing request, dead links, and
+every check on every real page — stays strict. The preview flag is a statement about the build, not something the crawler
+can see: a wrongly "on" flag makes the preview 404s count (a false alarm), a wrongly "off" flag on a build that HAS the
+previews could excuse a genuinely broken preview route, so compare "state preview on|off" in the "By-design findings"
+heading of `summary.txt` with the build under test.
 
 ### Compliance gates — PUB-21 · PUB-22 · ERR-05 (`@/components/compliance/*`)
 
@@ -217,6 +242,9 @@ control. No VPN / proxy / bypass hints anywhere (Figma decision #26 keeps one ex
   badge for a DEV override, "Checked at … UTC", "Wrong location? Tell support"), what still works (guest: "Log in to
   withdraw" → sign-in dialog → `/wallet/withdraw`; member: "Withdraw funds", entries & history), support, restricted
   countries, licence information, locked-tiles preview, sticky withdraw CTA < 768. Page version: `/region-unavailable`.
+  The withdraw wording is composed from the withdrawals state (see "Account gate" above): for a member with a
+  withdrawals hold the alert, body, button, list row and mobile caption name the hold and lead with Contact support; for
+  a member whose status is not read yet nothing about withdrawing is said or offered.
 - **ERR-05** one set for every regulatory block — `regulatoryCopy(kind, ctx)` (`region · licence · kyc_required ·
   self_excluded · cooling_off · age`: what happened, what still works, what is paused, actions with withdraw first where
   money is held, note), `regulatoryFromError(err)` (451 / `GEO_RESTRICTED` with the country's name, `SELF_EXCLUDED` →
@@ -627,7 +655,7 @@ API wrappers + hooks: **`src/lib/api/orbit-rush.ts`** (`orbitRushApi`, `orbitRus
 
 | Route | Component | Notes |
 | --- | --- | --- |
-| `/games/orbit-rush` | `CrashGame` (`crash-game.tsx`) | CR-01…04, CR-06, CR-08. [bet panel 320 \| stage \| live bets 340] ≥ 1280, [panel \| stage] + live bets below at 1024, stacked below. Kit parts: `GameHeader` (+ Max / Bet chips), `DemoCreditsChip`, `BetPanel` Manual/Auto, `BetAmountField`, `GameSessionBar`, `GameNotice` (guest is not blocked — watching is public), `StakeRiskNote`, `LicenceLine`, `useBetRunner` (one idempotency key per bet, retried with the same key), `useAutoPlay`, `useGameGate`. `ReadoutCard` + `CrashCurve` (SVG in real pixels; samples `crash.multiplierAt` on server frames up to the last frame received, auto cash-out line, my cash-out marker + callout, red once crashed) + `RoundFooter` (seed hash, Verify). Bet panel summary per state (If the round reaches T · Your bet · Your position at m with "Chance to reach T" = m ÷ T · Cashed out · Result), CTA Place bet / Bet placed / Cash out · value / Cash out unavailable offline / Bet next round (queued, cancellable) / Not enough DEMO credits; Space = primary action. `ResultCard` from MY settled bet only. A round in progress is never interrupted: with my bet in the air no gate notice covers the stage, and the reality check is held until the bet settles. Mobile: recent strip, compact readout + curve, 3 summary tiles, sticky bet bar above the tab bar. **No live round (P5-ORB, `live-wait.ts`):** the stage keeps its skeletons only for the connecting window (`LIVE_ROUND_WAIT_MS` = 8 s); with no round after that — the server answered with none (crash loop idle) or nothing arrived — `LiveRoundUnavailable` (`data-testid="crash-live-unavailable"`, `data-phase="unavailable"`) says "Waiting for the next round" / "Live round unavailable" with "Check again" (`CrashLiveClient.refresh()`: reconnects a dropped socket, reloads REST and fills a state that still has no round); no multiplier, countdown or bets are shown, the primary action is the disabled "Waiting for the next round", and a round that arrives clears it. |
+| `/games/orbit-rush` | `CrashGame` (`crash-game.tsx`) | CR-01…04, CR-06, CR-08. [bet panel 320 \| stage \| live bets 340] ≥ 1280, [panel \| stage] + live bets below at 1024, stacked below. Kit parts: `GameHeader` (+ Max / Bet chips), `DemoCreditsChip`, `BetPanel` Manual/Auto, `BetAmountField`, `GameSessionBar`, `GameNotice` (guest is not blocked — watching is public), `StakeRiskNote`, `LicenceLine`, `useBetRunner` (one idempotency key per bet, retried with the same key), `useAutoPlay`, `useGameGate`. `ReadoutCard` + `CrashCurve` (SVG in real pixels; samples `crash.multiplierAt` on server frames up to the last frame received, auto cash-out line, my cash-out marker + callout, red once crashed) + `RoundFooter` (seed hash, Verify). Bet panel summary per state (If the round reaches T · Your bet · Your position at m with "Chance to reach T" = m ÷ T · Cashed out · Result), CTA Place bet / Bet placed / Cash out · value / Cash out unavailable offline / Bet next round (queued, cancellable) / Not enough DEMO credits; Space = primary action. `ResultCard` from MY settled bet only. A round in progress is never interrupted: with my bet in the air no gate notice covers the stage, and the reality check is held until the bet settles. Mobile: recent strip, compact readout + curve, 3 summary tiles, sticky bet bar above the tab bar. **No live round (P5-ORB, `live-wait.ts`):** the stage keeps its skeletons only for the connecting window (`LIVE_ROUND_WAIT_MS` = 8 s); with no round after that — the server answered with none (crash loop idle) or nothing arrived — `LiveRoundUnavailable` (`data-testid="crash-live-unavailable"`, `data-phase="unavailable"`) says "Waiting for the next round" / "Live round unavailable" with "Check again" (`CrashLiveClient.refresh()`: reconnects a dropped socket, reloads REST and fills a state that still has no round); no multiplier, countdown or bets are shown, the primary action is the disabled "Waiting for the next round", and a round that arrives clears it. **Load error (P6-ORBR):** when no snapshot could be loaded at all (REST failed and nothing arrived over the socket) the stage is the ERR-02 `ErrorState` (`data-phase="error"`, "Try again"), which retries with `CrashLiveClient.refresh()` exactly like "Check again": `retryNow()` returns early for a connected socket, so with the socket connected but silent "Try again" did nothing even after REST recovered; `refresh()` re-fetches REST (and reconnects a dropped socket first). Tests: `test/games-pass6.test.tsx`, `e2e/games-pass6.spec.ts`. |
 | (dialog) | `AutoPlayDialog` (`autoplay-dialog.tsx`) | CR-06: fixed bet (never raised after a loss), REQUIRED auto cash-out target + stop-loss, optional profit stop, ≤ 100 rounds, UNTICKED "I understand I can lose my stake in every auto round" every time it opens; dialog ≥ 768, bottom sheet below. Auto-play places one ordinary bet per betting window and stops on stop-loss / profit / count / refusal / reality check / tab hidden / lost connection. |
 | `/games/orbit-rush/rounds` | `RoundHistoryPage` (`crash-pages.tsx`) | CR-05: Last 50 · Today · 7 days + round search, table ≥ 1024 / cards below (players, wagered, paid out in DEMO credits, ended, Verify), rows per page; `#statistics` Game statistics (24h/7d/30d KPIs vs expected, distribution bars with the published 0.99 ÷ m marker, independence note) + "Your session · Orbit Rush" (my bets since the RG session start). |
 | `/games/orbit-rush/my-bets` | `MyCrashBetsPage` | My crash bets + summary (All · Cashed out · Lost), Verify per round. |

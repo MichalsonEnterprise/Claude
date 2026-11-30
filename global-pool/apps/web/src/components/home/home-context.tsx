@@ -2,6 +2,10 @@
 
 import * as React from 'react';
 
+import {
+  withdrawalsStateOf,
+  type WithdrawalsState,
+} from '@/components/compliance/withdrawals-state';
 import type { AccountStatus } from '@/lib/api/auth';
 import { DATA_SOURCE } from '@/lib/data/source';
 import type { HomeScenario, MyEntriesView, PoolSnapshot, ViewerBalance } from '@/lib/data/types';
@@ -39,11 +43,29 @@ export function homeGamingState(input: {
   return input.failed ? 'open' : 'checking';
 }
 
+/**
+ * What the lobby's restricted-region variant may say about withdrawals (P6-GEO): a guest, the mock data source and the dev
+ * `?state=` preview have no account to hold (`open` — the product wording applies); a member follows
+ * `GET /auth/account-status` and is `unknown` until it answers (the variant then promises nothing).
+ */
+export function homeWithdrawalsState(input: {
+  viewer: 'guest' | 'member';
+  /** False for the dev `?state=` preview and the mock data source: no API session, nothing to check. */
+  checkAccount: boolean;
+  /** GET /auth/account-status (undefined until it answers). */
+  status: Pick<AccountStatus, 'paused'> | null | undefined;
+}): WithdrawalsState {
+  if (input.viewer !== 'member' || !input.checkAccount) return 'open';
+  return withdrawalsStateOf(input.status);
+}
+
 /** Resolved homepage view state shared by every section (viewer, region gate, round scenario, clock). */
 export interface HomeView {
   viewer: 'guest' | 'member';
   /** Account-status gate for the member CTAs (see HomeGaming); omitted = `open`. */
   gaming?: HomeGaming;
+  /** Withdrawals state for the restricted-region wording (see `homeWithdrawalsState`); omitted = `open`. */
+  withdrawals?: WithdrawalsState;
   /** Region gate: gaming / deposit CTAs disabled, promotions hidden, withdraw stays available. */
   restricted: boolean;
   countryName: string | null;

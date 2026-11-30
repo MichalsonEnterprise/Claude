@@ -25,7 +25,12 @@ import { FairnessSection } from './fairness';
 import { FaqSection } from './faq';
 import { GamesSection } from './games';
 import { HeroSection } from './hero';
-import { HomeViewProvider, homeGamingState, type HomeView } from './home-context';
+import {
+  HomeViewProvider,
+  homeGamingState,
+  homeWithdrawalsState,
+  type HomeView,
+} from './home-context';
 import { HowItWorksSection, NetworksSection, SecuritySection } from './info-sections';
 import { PoolLiveSection } from './pool-live';
 import { AffiliateSection, VipSection } from './programs';
@@ -66,12 +71,15 @@ export function HomePage({
   // account whose gaming is paused) — the lobby never offers "Enter round" to a player on a break for the second the
   // check takes. A failed check keeps the documented behaviour: the page renders, the API refuses gaming.
   const accountGate = useAccountGate();
+  const checkAccount = DATA_SOURCE === 'api' && preview.viewer === null;
   const gaming = homeGamingState({
     viewer,
-    checkAccount: DATA_SOURCE === 'api' && preview.viewer === null,
+    checkAccount,
     status: accountGate.data,
     failed: accountGate.isError,
   });
+  // P6-GEO: the restricted-region variant's lines about withdrawing follow the same status.
+  const withdrawals = homeWithdrawalsState({ viewer, checkAccount, status: accountGate.data });
 
   const shellOverride = (
     <ShellOverride
@@ -114,6 +122,7 @@ export function HomePage({
   const view: HomeView = {
     viewer,
     gaming,
+    withdrawals,
     restricted,
     countryName: region.data?.countryName ?? null,
     scenario,

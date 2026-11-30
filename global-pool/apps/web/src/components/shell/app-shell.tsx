@@ -6,6 +6,11 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import * as React from 'react';
 
+import { regionBannerText } from '@/components/compliance/regulatory-copy';
+import {
+  useWithdrawalsState,
+  type WithdrawalsState,
+} from '@/components/compliance/withdrawals-state';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { DemoBar } from '@/components/ui/demo-badge';
@@ -66,6 +71,11 @@ export interface AppShellFrameProps {
   regionName?: string | null;
   /** An AML withdrawals hold applies: the region banner drops "withdraw funds" for Contact support (P5-COPY-a). */
   withdrawalsPaused?: boolean;
+  /**
+   * The member's account status has not been read, so a hold is not known: the region banner promises nothing — no
+   * "withdraw funds", no Withdraw action (P6-GEO). Ignored when `withdrawalsPaused` is set.
+   */
+  withdrawalsUnknown?: boolean;
   demoBar?: boolean;
   /** null = the live round is still loading; false = it couldn't be loaded. */
   poolAmount?: string | null | false;
@@ -94,6 +104,7 @@ export function AppShellFrame({
   restricted = false,
   regionName = null,
   withdrawalsPaused = false,
+  withdrawalsUnknown = false,
   demoBar = publicEnv.demoMode,
   poolAmount = DEMO_CURRENT_ROUND.poolBalance ?? '0.00',
   collapseSidebar = false,
@@ -105,6 +116,11 @@ export function AppShellFrame({
   // Game pages: rail by default; the burger toggles a per-visit expansion (the saved preference is untouched).
   const [gameExpanded, setGameExpanded] = React.useState(false);
   React.useEffect(() => setGameExpanded(false), [collapseSidebar]);
+  const regionWithdrawals: WithdrawalsState = withdrawalsPaused
+    ? 'held'
+    : withdrawalsUnknown
+      ? 'unknown'
+      : 'open';
   const sidebarMode: SidebarMode = collapseSidebar
     ? gameExpanded
       ? 'expanded'
@@ -164,9 +180,9 @@ export function AppShellFrame({
           title="Not available in your region"
           actions={
             <>
-              {/* A withdrawals hold: support is the way forward, never a Withdraw action that leads nowhere. */}
+              {/* A withdrawals hold (or an unread status): support is the way forward, never a Withdraw action. */}
               <Button size="s" variant="secondary" asChild>
-                {withdrawalsPaused ? (
+                {regionWithdrawals !== 'open' ? (
                   <Link href="/support">Contact support</Link>
                 ) : (
                   <a href={ROUTES.wallet}>Withdraw funds</a>
@@ -178,10 +194,7 @@ export function AppShellFrame({
             </>
           }
         >
-          GLOBAL POOL games are not available in your region{regionName ? ` (${regionName})` : ''}.{' '}
-          {withdrawalsPaused
-            ? 'You can still view your account. Withdrawals are on hold — support can explain what’s needed.'
-            : 'You can still view your account and withdraw funds.'}
+          {regionBannerText(regionName, regionWithdrawals)}
         </Alert>
       )}
       {connection?.unreachable && (
@@ -416,6 +429,16 @@ function ConnectedShell({
   const signedIn = Boolean(user);
   const live = useLiveShell(signedIn && !overrides.previewGuest);
   const connection = useApiConnectivity();
+  // The region banner (P6-GEO): a page that read the account status says so (`overrides.withdrawalsPaused`, true or false);
+  // for the pages that do not (games, Global Pool, …) the shell reads it itself — only while the banner is shown, so a
+  // normal page costs no extra request. A member whose status is not known yet gets a banner that promises nothing.
+  const regionBanner = Boolean(restricted ?? overrides.restricted);
+  const pageKnowsHold = overrides.withdrawalsPaused !== undefined;
+  const accountWithdrawals = useWithdrawalsState({ enabled: regionBanner && !pageKnowsHold });
+  const withdrawalsPaused = pageKnowsHold
+    ? overrides.withdrawalsPaused
+    : accountWithdrawals === 'held';
+  const withdrawalsUnknown = !pageKnowsHold && accountWithdrawals === 'unknown';
   // ERR-07: the member's own linked wallet, connected to this site, is on another chain (read-only, no prompt).
   const injected = useInjectedWallet(signedIn);
   const autoWrongNetwork = signedIn && isWrongNetwork(injected, user?.walletAddress);
@@ -469,7 +492,8 @@ function ConnectedShell({
       walletChainId={autoWrongNetwork ? injected.chainId : null}
       restricted={restricted ?? overrides.restricted}
       regionName={overrides.regionName}
-      withdrawalsPaused={overrides.withdrawalsPaused}
+      withdrawalsPaused={withdrawalsPaused}
+      withdrawalsUnknown={withdrawalsUnknown}
       poolAmount={live.poolAmount}
       collapseSidebar={overrides.collapseSidebar}
       connection={connection}

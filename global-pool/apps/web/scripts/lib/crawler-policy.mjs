@@ -38,8 +38,16 @@ export function adminsFilePath(env = process.env) {
 /**
  * Whether the web build under test has the state-preview pages on. The crawler cannot see the build, so it is told, like
  * the build is: `STATE_PREVIEW=true` (or the build's own `NEXT_PUBLIC_STATE_PREVIEW=true`). Same strict `=== 'true'` as
- * `statePreviewEnabled` (src/lib/home-preview.ts); unset = off, the production default. A wrong "off" only makes the
- * 404s count (they are reported), a wrong "on" can never excuse anything.
+ * `statePreviewEnabled` (src/lib/home-preview.ts); unset = off, the production default. The two ways of being wrong are
+ * not alike:
+ *   · a wrong "on" (told on, the build has the previews off) makes the 404 of /auth-preview and /compliance-preview COUNT:
+ *     they are reported and the run exits 1 — a false alarm, never a missed defect;
+ *   · a wrong "off" (told off, the build has the previews ON) is the dangerous one: the 404 of a preview route is excused as
+ *     by design, so a genuinely broken preview route that returns 404 would sit under "By-design findings" instead of being
+ *     counted.
+ * Cross-check: summary.txt prints "state preview on|off" in the heading of its "By-design findings" section, followed by
+ * every excused visit — compare it with the build under test (NEXT_PUBLIC_STATE_PREVIEW at build time, or `next dev`), and
+ * crawl a build that has the previews with STATE_PREVIEW=true so those pages are checked as strictly as every other page.
  */
 export function parsePreviewFlag(env = process.env) {
   return (env.STATE_PREVIEW ?? env.NEXT_PUBLIC_STATE_PREVIEW) === 'true';

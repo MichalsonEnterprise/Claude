@@ -25,6 +25,7 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { GameArt } from '@/components/brand/game-art';
+import { byWithdrawals } from '@/components/compliance/withdrawals-state';
 import { Countdown } from '@/components/domain/countdown';
 import { JackpotMeter } from '@/components/domain/jackpot-meter';
 import { StatusBadge } from '@/components/ui/badge';
@@ -529,16 +530,32 @@ function PromoCard({
 }
 
 function PromoRow() {
-  const { restricted, viewer, countryName } = useHomeView();
+  const { restricted, viewer, countryName, withdrawals = 'open' } = useHomeView();
   if (restricted) {
-    const cards = [
-      {
-        icon: Wallet,
+    // P6-GEO: "withdraw at any time" only while nothing holds withdrawals; a hold names the hold (Contact support), and a
+    // member whose account status is not known yet is promised nothing.
+    const funds = byWithdrawals(withdrawals, {
+      open: {
         title: 'Your funds stay yours',
         body: 'Sign in to view your balance and withdraw at any time — withdrawals are never blocked.',
-        href: viewer === 'member' ? ROUTES.wallet : ROUTES.wallet,
+        href: ROUTES.wallet,
         cta: viewer === 'member' ? 'Withdraw funds' : 'Sign in to withdraw',
       },
+      held: {
+        title: 'Your balance stays in your account',
+        body: 'Withdrawals are on hold while we review your account — support can explain what’s needed.',
+        href: ROUTES.support,
+        cta: 'Contact support',
+      },
+      unknown: {
+        title: 'Your balance stays in your account',
+        body: 'You can still view your account, history and limits.',
+        href: ROUTES.account,
+        cta: 'Your account',
+      },
+    });
+    const cards = [
+      { icon: Wallet, ...funds },
       {
         icon: HeartHandshake,
         title: 'Close account or self-exclude',
@@ -674,6 +691,7 @@ function DrawCard() {
     snapshot,
     viewer,
     gaming = 'open',
+    withdrawals = 'open',
     restricted,
     myEntries,
     balance,
@@ -843,8 +861,12 @@ function DrawCard() {
           </Button>
           <p className="text-caption text-text-tertiary">
             Entering rounds is not available in your region
-            {countryName ? ` (${countryName})` : ''}. You can still sign in to view your account and
-            withdraw your balance.
+            {countryName ? ` (${countryName})` : ''}.{' '}
+            {byWithdrawals(withdrawals, {
+              open: 'You can still sign in to view your account and withdraw your balance.',
+              held: 'You can still sign in to view your account. Withdrawals are on hold — support can explain what’s needed.',
+              unknown: 'You can still sign in to view your account.',
+            })}
           </p>
         </>
       ) : (

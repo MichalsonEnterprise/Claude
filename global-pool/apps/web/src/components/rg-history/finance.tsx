@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
+import { byWithdrawals, useWithdrawalsState } from '@/components/compliance/withdrawals-state';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DemoBadge } from '@/components/ui/demo-badge';
@@ -463,6 +464,7 @@ export function HistoryDeposits() {
 
 export function HistoryWithdrawals() {
   const exp = useExport(['withdrawal']);
+  const withdrawals = useWithdrawalsState();
   const summary = useFinanceSummary();
   const open = useHistoryTransactions({
     types: ['withdrawal'],
@@ -525,7 +527,13 @@ export function HistoryWithdrawals() {
           types={['withdrawal']}
           caption="Withdrawals"
           emptyTitle="No withdrawals yet"
-          emptyText="Withdrawals are sent only to whitelisted addresses and are never blocked by responsible-gaming tools."
+          emptyText={byWithdrawals(withdrawals, {
+            open: 'Withdrawals are sent only to whitelisted addresses and are never blocked by responsible-gaming tools.',
+            // P6-BAL: the sentence is about RG tools; with an account hold it must not read as "withdrawals are available".
+            held: 'Withdrawals are sent only to whitelisted addresses. Responsible-gaming tools never block withdrawals; an account hold can, and withdrawals are on hold while we review your account.',
+            unknown:
+              'Withdrawals are sent only to whitelisted addresses. Responsible-gaming tools never block withdrawals; an account hold can.',
+          })}
           emptyAction={<LinkButton href="/wallet/withdraw">Withdraw</LinkButton>}
           onExport={exp.open}
         />

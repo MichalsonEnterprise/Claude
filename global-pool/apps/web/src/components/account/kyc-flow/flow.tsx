@@ -25,6 +25,7 @@ import { useRouter } from 'next/navigation';
 import * as React from 'react';
 
 import { Logo } from '@/components/brand/logo';
+import { byWithdrawals, useWithdrawalsState } from '@/components/compliance/withdrawals-state';
 import { ROUTES } from '@/components/shell/nav-config';
 import { AgeBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -110,6 +111,7 @@ function viewFor(k: KycView, local: View | null): View {
 export function KycFlowDialog() {
   const router = useRouter();
   const auth = useAuth();
+  const withdrawals = useWithdrawalsState();
   const kyc = useKyc();
   const me = useMe();
   const qc = useQueryClient();
@@ -507,7 +509,12 @@ export function KycFlowDialog() {
                   <p className="hidden flex-1 text-caption text-text-tertiary tablet:block tablet:text-right">
                     {k.currentLevel === 'none'
                       ? 'Until you verify you can browse and try free demo games. Withdrawing your own funds is never blocked by this screen.'
-                      : `On Level ${levelNo(k.currentLevel)} you can still deposit, play and withdraw up to ${formatUSDT(k.dailyLimit)} a day.`}
+                      : byWithdrawals(withdrawals, {
+                          open: `On Level ${levelNo(k.currentLevel)} you can still deposit, play and withdraw up to ${formatUSDT(k.dailyLimit)} a day.`,
+                          // P6-BAL: with a hold (or an unread status) the level only sets the daily limit — no "you can withdraw".
+                          held: `On Level ${levelNo(k.currentLevel)} your daily withdrawal limit is ${formatUSDT(k.dailyLimit)}. Withdrawals are on hold while we review your account.`,
+                          unknown: `On Level ${levelNo(k.currentLevel)} your daily withdrawal limit is ${formatUSDT(k.dailyLimit)}.`,
+                        })}
                   </p>
                   <Button
                     size="l"

@@ -24,6 +24,7 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { isGameArtKey } from '@/components/brand/game-art';
+import { byWithdrawals, type WithdrawalsState } from '@/components/compliance/withdrawals-state';
 import { GameTile } from '@/components/domain/game-tile';
 import { CrownArt } from '@/components/home/art';
 import { ROUTES } from '@/components/shell/nav-config';
@@ -152,7 +153,16 @@ export interface ChecklistState {
   hasDeposit: boolean;
 }
 
-export function SetupChecklist({ s, restricted }: { s: ChecklistState; restricted: boolean }) {
+export function SetupChecklist({
+  s,
+  restricted,
+  withdrawals,
+}: {
+  s: ChecklistState;
+  restricted: boolean;
+  /** What the account gate says about withdrawals (P6-BAL): "withdraw at any time" only while nothing holds them. */
+  withdrawals: WithdrawalsState;
+}) {
   const steps = [
     {
       done: s.emailVerified,
@@ -261,8 +271,12 @@ export function SetupChecklist({ s, restricted }: { s: ChecklistState; restricte
       </ol>
       <p className="flex items-start gap-2 text-caption text-text-tertiary">
         <ShieldAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-        Why we ask: licensing rules require identity checks before real-money play. You can withdraw
-        your own funds at any time.
+        Why we ask: licensing rules require identity checks before real-money play.
+        {byWithdrawals(withdrawals, {
+          open: ' You can withdraw your own funds at any time.',
+          held: ' Withdrawals are on hold while we review your account — support can explain what’s needed.',
+          unknown: '',
+        })}
       </p>
     </Card>
   );

@@ -10,6 +10,7 @@ import {
   LogIn,
   MapPin,
   MessageCircle,
+  Pause,
   Plane,
   ShieldCheck,
   type LucideIcon,
@@ -28,9 +29,10 @@ import { useAuth } from '@/lib/auth';
 import { publicEnv } from '@/lib/env';
 import { cn } from '@/lib/utils';
 
-import { regulatoryCopy } from './regulatory-copy';
+import { regionBannerText, regulatoryCopy, WITHDRAWALS_HELD } from './regulatory-copy';
 import { RegulatoryFooter } from './regulatory-state';
 import { GATE_ROUTES } from './routes';
+import { byWithdrawals, useWithdrawalsState, withdrawalsContext } from './withdrawals-state';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const utcTime = (iso: string) => {
@@ -38,15 +40,22 @@ const utcTime = (iso: string) => {
   return Number.isNaN(d.getTime()) ? '' : `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
 };
 
-/** "Log in to withdraw" for guests (sign-in dialog → withdraw page), "Withdraw funds" for members. */
+/**
+ * "Log in to withdraw" for guests (sign-in dialog → withdraw page), "Withdraw funds" for members. `withdrawals` is what
+ * the account gate says about the member's withdrawals (a guest has no account to hold = `open`): only `open` offers a
+ * withdraw action or says withdrawals are available; a hold shows the hold and Contact support, and a member whose
+ * status has not been read promises nothing (P6-GEO).
+ */
 function useWithdrawCta() {
   const auth = useAuth();
+  const withdrawals = useWithdrawalsState();
   const member = auth.status === 'member';
   const open = () =>
     auth.openAuth ? auth.openAuth('sign-in', { next: GATE_ROUTES.withdraw }) : auth.signIn();
-  return { member, open, label: member ? 'Withdraw funds' : 'Log in to withdraw' };
+  return { member, withdrawals, open, label: member ? 'Withdraw funds' : 'Log in to withdraw' };
 }
 
+/** The primary action of the page: withdraw while withdrawals are open, otherwise Contact support (never a dead end). */
 function WithdrawButton({
   className,
   size = 'l',
@@ -57,6 +66,19 @@ function WithdrawButton({
   block?: boolean;
 }) {
   const cta = useWithdrawCta();
+  if (cta.withdrawals !== 'open') {
+    return (
+      <Button
+        asChild
+        size={size}
+        block={block}
+        leadingIcon={<MessageCircle />}
+        className={className}
+      >
+        <Link href={GATE_ROUTES.support}>Contact support</Link>
+      </Button>
+    );
+  }
   return cta.member ? (
     <Button
       asChild
@@ -216,8 +238,14 @@ export function GeoBlockInterstitial({ decision }: { decision: GeoDecision }) {
   const copy = regulatoryCopy('region', {
     countryName: decision.countryName,
     signedIn: cta.member,
+    ...withdrawalsContext(cta.withdrawals),
   });
   const where = decision.countryName ?? decision.country;
+  const reassurance = byWithdrawals<string | null>(cta.withdrawals, {
+    open: 'Withdrawals stay open in every region where the law allows.',
+    held: 'Withdrawals are on hold — support can explain what’s needed.',
+    unknown: null,
+  });
   return (
     <div
       className="flex min-h-dvh flex-col bg-bg-base"
@@ -235,8 +263,7 @@ export function GeoBlockInterstitial({ decision }: { decision: GeoDecision }) {
           </Button>
         }
       >
-        GLOBAL POOL games are not available in your region{where ? ` (${where})` : ''}. You can
-        still view your account and withdraw funds.
+        {regionBannerText(where, cta.withdrawals)}
       </Alert>
       <GateTopbar restricted />
       <main
@@ -276,6 +303,21 @@ export function GeoBlockInterstitial({ decision }: { decision: GeoDecision }) {
                 </Link>
               </div>
 
+              {cta.withdrawals === 'held' && (
+                <p
+                  data-testid="geo-withdrawals-hold"
+                  className="flex gap-3 rounded-lg border border-border-subtle bg-surface-default px-4 py-3 text-body-s text-text-secondary"
+                >
+                  <Pause aria-hidden className="mt-0.5 size-4 shrink-0 text-text-warning" />
+                  <span>
+                    <span className="text-body-s-strong text-text-primary">
+                      Withdrawals are on hold.
+                    </span>{' '}
+                    {WITHDRAWALS_HELD.body}
+                  </span>
+                </p>
+              )}
+
               <div className="hidden tablet:flex">
                 <WithdrawButton />
               </div>
@@ -284,21 +326,23 @@ export function GeoBlockInterstitial({ decision }: { decision: GeoDecision }) {
                 <h2 id="gp-geo-can" className="text-h5 text-text-primary">
                   What you can still do
                 </h2>
-                {cta.member ? (
-                  <ActionRow
-                    icon={ArrowUpFromLine}
-                    title="Withdraw your balance"
-                    body="To your whitelisted address — security checks apply as usual."
-                    href={GATE_ROUTES.withdraw}
-                  />
-                ) : (
-                  <ActionRow
-                    icon={LogIn}
-                    title="Log in to withdraw"
-                    body="Your balance stays yours — sign in and withdraw to your whitelisted address."
-                    onClick={cta.open}
-                  />
-                )}
+                {/* Withdrawing is listed only while nothing holds it and the account status is known (P6-GEO). */}
+                {cta.withdrawals === 'open' &&
+                  (cta.member ? (
+                    <ActionRow
+                      icon={ArrowUpFromLine}
+                      title="Withdraw your balance"
+                      body="To your whitelisted address — security checks apply as usual."
+                      href={GATE_ROUTES.withdraw}
+                    />
+                  ) : (
+                    <ActionRow
+                      icon={LogIn}
+                      title="Log in to withdraw"
+                      body="Your balance stays yours — sign in and withdraw to your whitelisted address."
+                      onClick={cta.open}
+                    />
+                  ))}
                 {cta.member && (
                   <ActionRow
                     icon={History}
@@ -361,10 +405,12 @@ export function GeoBlockInterstitial({ decision }: { decision: GeoDecision }) {
       {/* Mobile: sticky CTA, no tab bar (navigation is blocked). */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border-subtle bg-bg-base/95 px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] backdrop-blur-md tablet:hidden">
         <WithdrawButton block />
-        <p className="mt-2 flex items-center justify-center gap-1.5 text-caption text-text-tertiary">
-          <Info aria-hidden className="size-3.5" /> Withdrawals stay open in every region where the
-          law allows.
-        </p>
+        {/* The reassurance under the button follows the withdrawals state; an unread status says nothing. */}
+        {reassurance && (
+          <p className="mt-2 flex items-center justify-center gap-1.5 text-caption text-text-tertiary">
+            <Info aria-hidden className="size-3.5" /> {reassurance}
+          </p>
+        )}
       </div>
     </div>
   );
