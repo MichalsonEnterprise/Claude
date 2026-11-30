@@ -110,6 +110,35 @@ export function isCoinflipOutcome(o: unknown): o is CoinflipOutcome {
   );
 }
 
+/** What a legacy DEMO history row shows where a side / result would be (P4-G01). */
+export const LEGACY_FLIP_NOTE = 'Not replayable (legacy demo record)';
+
+/**
+ * The recorded outcome of a stored flip when it is in the published engine shape (pick + side + u32), else null — a
+ * legacy DEMO history row (no params, dice-shaped outcome). A legacy row never shows a side (that would be invented:
+ * `sideLabel(undefined)` reads "Tails"), never feeds the Heads / Tails tallies and never goes through `mappingLine`.
+ */
+export function engineFlip(b: { outcome: unknown }): CoinflipOutcome | null {
+  const o = b.outcome;
+  if (!isCoinflipOutcome(o)) return null;
+  const p = (o as Partial<CoinflipOutcome>).pick;
+  return p === 'heads' || p === 'tails' ? o : null;
+}
+
+/** Heads / Tails of the engine-shaped flips only, plus how many legacy rows were left out. */
+export function landedOfFlips(items: readonly { outcome: unknown }[]): {
+  heads: number;
+  tails: number;
+  legacy: number;
+} {
+  const sides: CoinSide[] = [];
+  for (const b of items) {
+    const o = engineFlip(b);
+    if (o) sides.push(o.side);
+  }
+  return { ...landedCounts(sides), legacy: items.length - sides.length };
+}
+
 /** Short summary of a settled flip: "Picked Heads · landed Tails". */
 export function flipSummary(o: Pick<CoinflipOutcome, 'pick' | 'side'>): string {
   return `Picked ${sideLabel(o.pick)} · landed ${sideLabel(o.side)}`;

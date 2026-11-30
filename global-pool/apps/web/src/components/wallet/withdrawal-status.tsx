@@ -34,6 +34,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/sonner';
 import { publicEnv } from '@/lib/env';
 import {
+  useAccountGate,
   useInvalidateWallet,
   useWithdrawal,
   walletApi,
@@ -42,6 +43,7 @@ import {
 } from '@/lib/api/wallet';
 import { cn } from '@/lib/utils';
 
+import { AccountPauseNotice, accountPause, restrictionPause } from './account-pause';
 import { ResponsiveModal } from './responsive-modal';
 import { StatusTimeline, type TimelineItem } from './timeline';
 import { TxHash } from './tx-detail';
@@ -269,6 +271,8 @@ export function WithdrawalOutcome({
   const h = headline(w);
   const cancel = useCancel(w);
   const invalidate = useInvalidateWallet();
+  // P4-Q19b: the API refuses cancelling while withdrawals are on hold — say so instead of offering a button that fails.
+  const held = accountPause(useAccountGate().data, 'withdrawals') !== null;
   const [confirmCancel, setConfirmCancel] = React.useState(false);
   const simulate = useMutation({
     mutationFn: () => walletApi.simulateWithdrawalConfirm(w.id),
@@ -421,7 +425,13 @@ export function WithdrawalOutcome({
 
       <div className="flex flex-col gap-2 border-t border-border-subtle pt-4 tablet:flex-row tablet:items-center">
         {cancellable && (
-          <Button variant="secondary" leadingIcon={<X />} onClick={() => setConfirmCancel(true)}>
+          <Button
+            variant="secondary"
+            leadingIcon={<X />}
+            disabled={held}
+            title={held ? 'Cancelling is paused while the hold on withdrawals applies' : undefined}
+            onClick={() => setConfirmCancel(true)}
+          >
             Cancel withdrawal
           </Button>
         )}
@@ -633,6 +643,9 @@ export function WithdrawalTracker({ reference }: { reference: string }) {
   const q = useWithdrawal(reference);
   const w = q.data;
   const [confirmCancel, setConfirmCancel] = React.useState(false);
+  // P4-Q19b: a frozen player still sees the status of a withdrawal requested before the hold; the hold is said above it
+  // (from the account gate, or from a restriction refusal of the read itself).
+  const hold = accountPause(useAccountGate().data, 'withdrawals') ?? restrictionPause(q.error);
   return (
     <div className="flex flex-col gap-6">
       <nav
@@ -651,6 +664,7 @@ export function WithdrawalTracker({ reference }: { reference: string }) {
           {reference}
         </span>
       </nav>
+      {hold && <AccountPauseNotice pause={hold} action="withdrawals" existingRequest />}
       {q.isPending ? (
         <Card radius="xl" padding="l" className="gap-4" aria-busy="true">
           <Skeleton className="h-8 w-64" />
@@ -658,16 +672,19 @@ export function WithdrawalTracker({ reference }: { reference: string }) {
           <Skeleton className="h-48 w-full" />
         </Card>
       ) : q.isError ? (
-        <Card radius="xl">
-          <QueryError
-            error={q.error}
-            onRetry={() => void q.refetch()}
-            title="We couldn’t find this withdrawal"
-          />
-        </Card>
+        restrictionPause(q.error) ? null : (
+          <Card radius="xl">
+            <QueryError
+              error={q.error}
+              onRetry={() => void q.refetch()}
+              title="We couldn’t find this withdrawal"
+            />
+          </Card>
+        )
       ) : w ? (
         <TrackerBody
           w={w}
+          held={hold !== null}
           onCancel={() => setConfirmCancel(true)}
           confirmCancel={confirmCancel}
           setConfirmCancel={setConfirmCancel}
@@ -679,11 +696,14 @@ export function WithdrawalTracker({ reference }: { reference: string }) {
 
 function TrackerBody({
   w,
+  held,
   onCancel,
   confirmCancel,
   setConfirmCancel,
 }: {
   w: WithdrawalDetail;
+  /** Withdrawals are on hold: the API refuses cancelling, so the button is off (P4-Q19b). */
+  held: boolean;
   onCancel: () => void;
   confirmCancel: boolean;
   setConfirmCancel: (o: boolean) => void;
@@ -723,7 +743,15 @@ function TrackerBody({
             <Link href="/support">Contact support</Link>
           </Button>
           {cancellable && (
-            <Button variant="secondary" leadingIcon={<X />} onClick={onCancel}>
+            <Button
+              variant="secondary"
+              leadingIcon={<X />}
+              disabled={held}
+              title={
+                held ? 'Cancelling is paused while the hold on withdrawals applies' : undefined
+              }
+              onClick={onCancel}
+            >
               Cancel withdrawal
             </Button>
           )}

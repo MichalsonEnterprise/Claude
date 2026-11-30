@@ -87,7 +87,16 @@ interface VariantCopy {
   rg?: boolean;
 }
 
-function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
+/**
+ * Every statement about withdrawals / deposits on these pages is composed from the account's own flags
+ * (`paused.withdrawals` = an AML freeze, `paused.deposits`, `paused.gaming`, break / self-exclusion, region), so a
+ * sentence is only shown when it is true for THAT combination — a self-excluded player whose withdrawals are also
+ * frozen is never told to "withdraw at any time", a suspension plus a freeze never says "you can still take it out", and
+ * a deposits block never promises that pending deposits are "credited when confirmed" (P4-COPY-a). Where the real
+ * behaviour is an open owner decision (what happens to a transfer already sent during a pause) the copy points to
+ * support instead of promising anything. Exported for the unit tests (test/closeout-pass4-web.test.tsx).
+ */
+export function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
   const sus = s.restrictions.find((r) => r.type === 'account_suspended');
   // A review is any restriction short of a suspension, including an AML withdrawals freeze (gate under_review).
   const review = s.restrictions.find(
@@ -96,15 +105,13 @@ function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
       r.type === 'deposits_blocked' ||
       r.type === 'withdrawals_frozen',
   );
-  const withdrawCan: Item = s.paused.withdrawals
-    ? {
-        title: 'Withdrawals are paused too',
-        body: 'A compliance hold applies to withdrawals — support can explain what’s needed.',
-      }
-    : {
-        title: 'Withdraw your Available balance',
-        body: 'To a whitelisted address — security checks apply as usual.',
-      };
+  const held = s.paused.withdrawals;
+  /** "What still works": withdrawing — only while no withdrawals hold applies (then it is under "paused"). */
+  const withdrawCan = (title: string, body: string): Item[] => (held ? [] : [{ title, body }]);
+  /** "Paused": the withdrawals hold, when one applies. */
+  const withdrawPaused = (
+    body = 'A compliance hold applies to withdrawals. Your balance stays in your account — support can explain what’s needed.',
+  ): Item[] => (held ? [{ title: 'Withdrawals', body }] : []);
   switch (variant) {
     case 'suspended':
       return {
@@ -117,8 +124,11 @@ function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
         body: (
           <>
             Our compliance team paused your account
-            {sus ? ` on ${formatUtcDateTime(sus.since)}` : ''}. Your money is safe and you can still
-            take it out. Support can tell you exactly which documents or answers we need.
+            {sus ? ` on ${formatUtcDateTime(sus.since)}` : ''}.{' '}
+            {held
+              ? 'Your money is safe, but withdrawals are on hold too until the hold is lifted.'
+              : 'Your money is safe and you can still take it out.'}{' '}
+            Support can tell you exactly which documents or answers we need.
           </>
         ),
         meta: [
@@ -126,7 +136,10 @@ function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
           ...(sus ? [{ icon: Hash, label: sus.reference, mono: true }] : []),
         ],
         can: [
-          withdrawCan,
+          ...withdrawCan(
+            'Withdraw your Available balance',
+            'To a whitelisted address — security checks apply as usual.',
+          ),
           {
             title: 'See history and download statements',
             body: 'Every deposit, entry, prize and fee stays visible.',
@@ -137,11 +150,14 @@ function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
           },
           {
             title: 'Close your account',
-            body: 'Withdraw everything first — we never keep your balance.',
+            body: held
+              ? 'Support can close it — we never keep your balance.'
+              : 'Withdraw everything first — we never keep your balance.',
           },
         ],
         pausedTitle: 'Paused while suspended',
         paused: [
+          ...withdrawPaused(),
           { title: 'Deposits', body: 'New deposits are paused until the check is complete.' },
           {
             title: 'Games and new Global Pool entries',
@@ -206,7 +222,10 @@ function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
           ...(review ? [{ icon: Hash, label: review.reference, mono: true }] : []),
         ],
         can: [
-          withdrawCan,
+          ...withdrawCan(
+            'Withdraw your Available balance',
+            'To a whitelisted address — security checks apply as usual.',
+          ),
           {
             title: 'Keep your current entries',
             body: 'Entries already in a round stay in the draw; prizes are paid normally.',
@@ -237,8 +256,11 @@ function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
             body: 'Offers you already hold keep their expiry date plus the review time.',
           },
         ],
-        balNote:
-          'Balances keep updating during the review: pending deposits are credited when confirmed.',
+        // Deposits are only credited as usual while nothing blocks them; with a deposits block (or a suspension) the
+        // outcome of a transfer already sent is not promised here.
+        balNote: s.paused.deposits
+          ? 'Your balances don’t change because of the review. If you already sent a deposit, contact support about it.'
+          : 'Balances keep updating during the review: pending deposits are credited when confirmed.',
         stepsTitle: 'What happens next',
         steps: [
           {
@@ -285,7 +307,11 @@ function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
       // ERR-05 shared copy for a cooling-off break (24 h / 7 d / 30 d): it is not a self-exclusion.
       const coolingOff =
         s.selfExclusion.kind === 'cooling_off'
-          ? regulatoryCopy('cooling_off', { endsAt: ends, signedIn: true })
+          ? regulatoryCopy('cooling_off', {
+              endsAt: ends,
+              signedIn: true,
+              withdrawalsPaused: held,
+            })
           : null;
       return {
         tone: 'brand',
@@ -311,14 +337,16 @@ function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
           { icon: Lock, label: 'Can’t be shortened' },
         ],
         can: [
-          {
-            title: 'Withdraw your balance at any time',
-            body: 'We recommend taking it out now. Security checks apply as usual.',
-          },
+          ...withdrawCan(
+            'Withdraw your balance at any time',
+            'We recommend taking it out now. Security checks apply as usual.',
+          ),
           { title: 'Download your history', body: 'Statements and transactions stay available.' },
           {
             title: 'Close your account for good',
-            body: 'Withdraw first; closing can’t be reversed.',
+            body: held
+              ? 'Closing can’t be reversed. Support can close it for you.'
+              : 'Withdraw first; closing can’t be reversed.',
           },
           {
             title: 'Extend your break',
@@ -329,6 +357,7 @@ function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
           ? `Switched off until ${formatUtcDateTime(ends).split(',')[0]}`
           : 'Switched off',
         paused: [
+          ...withdrawPaused(),
           {
             title: 'Games, Global Pool and deposits',
             body: 'Entries bought before your break still settle; prizes go to Available.',
@@ -343,8 +372,9 @@ function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
             body: 'This break covers this account. If you have another GLOBAL POOL account, exclude it too — support can help.',
           },
         ],
-        balNote:
-          'Anything owed to you (refunds, prizes) settles to Available and can be withdrawn.',
+        balNote: held
+          ? 'Anything owed to you (refunds, prizes) settles to Available. Withdrawals are on hold — support can explain what’s needed.'
+          : 'Anything owed to you (refunds, prizes) settles to Available and can be withdrawn.',
         stepsTitle: 'When your break ends',
         // A cooling-off break (24 h / 7 d / 30 d) ends on its date; a self-exclusion never reopens by itself (API).
         steps:
@@ -425,10 +455,10 @@ function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
             : []),
         ],
         can: [
-          {
-            title: 'Withdraw your Available balance',
-            body: 'To your whitelisted address, unless local law prevents it where you are.',
-          },
+          ...withdrawCan(
+            'Withdraw your Available balance',
+            'To your whitelisted address, unless local law prevents it where you are.',
+          ),
           {
             title: 'See your account, history and settings',
             body: 'Everything stays visible while you travel.',
@@ -444,6 +474,7 @@ function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCopy {
         ],
         pausedTitle: 'Paused in this region',
         paused: [
+          ...withdrawPaused(),
           {
             title: 'Games and new Global Pool entries',
             body: 'Available again when you sign in from a permitted country.',

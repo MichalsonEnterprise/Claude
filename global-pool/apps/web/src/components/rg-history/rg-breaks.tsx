@@ -63,6 +63,7 @@ import { writeErrorText } from '@/lib/api/errors';
 import {
   rgApi,
   useActiveRounds,
+  useHistoryAvailability,
   useRgMutation,
   useWalletBalances,
   type WalletBalancesView,
@@ -201,6 +202,8 @@ function ExclusionBanner({
 
 function OpenEntriesCard() {
   const rounds = useActiveRounds();
+  // P4-DEP: before onboarding the history endpoints refuse (and are not called): say so, never an endless skeleton.
+  const availability = useHistoryAvailability();
   const open = rounds.data ?? [];
   return (
     <Card padding="l" className="gap-3">
@@ -209,7 +212,12 @@ function OpenEntriesCard() {
         <h2 className="flex-1 text-h5">Entries you already hold</h2>
         <DemoBadge size="s" />
       </div>
-      {rounds.isPending ? (
+      {availability === 'onboarding' ? (
+        <p className="text-body-s text-text-secondary">
+          Available after onboarding — you can’t hold entries before you finish setting up your
+          account, so there is nothing to list yet. Your break options below are not affected.
+        </p>
+      ) : rounds.isPending ? (
         <Skeleton className="h-10 w-full" />
       ) : open.length === 0 ? (
         <p className="text-body-s text-text-secondary">You hold no entries in an open round.</p>

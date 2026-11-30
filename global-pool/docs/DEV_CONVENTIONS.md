@@ -19,6 +19,30 @@ Repository: `/home/user/Claude` (branch `claude/keen-wozniak-q8eb3p`). The platf
    Figma impact: AUTH-01/03 show email+password. Implement the Privy flow in the same visual language: the email step then a 6-digit code (≈ AUTH-04), social/wallet options (≈ AUTH-02/09), and the onboarding consents from AUTH-01. Note deviations in your report.
 4. **Code location = `global-pool/` in this repo** (confirmed).
 
+## E2E helpers that write to the database (P4-E2E)
+- **Proving specs must not self-skip because the shared dev database has no open round.** `apps/web/e2e/helpers/open-round.ts`
+  exports `async function ensureOpenRound(): Promise<{ roundId: number }>` (`roundId` = the round NUMBER): specs call it in
+  `test.beforeAll` (and `releaseEnsuredRounds()` in `test.afterAll`), then read the round with `currentRound(request)`.
+  It makes the round the API serves as `current` (the open round that closes first) accept entries
+  (status `open` and `opensAt ≤ now < closesAt`, ≥ 20 min to spare) through the same `rounds` rows the DEMO lifecycle uses and
+  nothing else: an open round whose window is over / nearly over is extended (close = now + 12 h); with no open round the
+  next `scheduled` one is opened; with neither, a new DEMO round is opened with the rules copied from the latest round
+  (rules are immutable per round). It never creates results, winners, entries, randomness or ledger rows (the round's POOL
+  ledger account appears with the first purchase, as for every round) and there is **no HTTP endpoint** for it.
+- **Safety:** it writes only through `E2E_DATABASE_URL` (default `postgresql://postgres@127.0.0.1:5432/globalpool`, the
+  connection `integration/_journey.ts` already uses) and only after `assertDemoDatabase()` (`e2e/helpers/db-guard.ts`,
+  unit-tested): a local host, a database named `globalpool`, `globalpool_test` or `globalpool_<key>` (a name containing
+  `prod` is refused), and `REAL_MONEY_ENABLED` not `true` in the runner's environment. A round the helper created is removed
+  again by `releaseEnsuredRounds()` while nobody entered it (entered rounds stay: ledger rows are append-only); the shared
+  seed round is only ever extended, never deleted.
+- Anything else that must be proven against a specific state (a low pool, a slow `/auth/account-status`, a withdrawals
+  freeze) is stubbed in the browser (`page.route`, `page.clock`) — never by adding a back door to the API.
+- Per-agent scratch database: `createdb globalpool_<key>`, `DATABASE_URL=… pnpm --filter @gp/api db:migrate:deploy`, then the
+  DEMO seed with its credential files redirected (the seed rewrites `apps/api/.dev/demo-admins.json` / `demo-player.json`,
+  which every agent shares and which lock an admin for 15 minutes after 5 failed logins) and run the e2e with
+  `E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/globalpool_<key>` and `E2E_ADMINS_FILE=<your redirected demo-admins.json>`
+  (admin TOTP / passwords of that database; default: the shared `apps/api/.dev/demo-admins.json`).
+
 ## Stack & layout
 ```
 global-pool/

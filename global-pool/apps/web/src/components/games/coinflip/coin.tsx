@@ -120,6 +120,22 @@ export function SideDisc({
   );
 }
 
+/** Neutral disc for a legacy DEMO history row: no side was recorded, so none is shown (P4-G01). */
+export function LegacyDisc({ size = 28, className }: { size?: number; className?: string }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center rounded-full border border-dashed border-border-default bg-surface-default font-semibold text-text-tertiary',
+        className,
+      )}
+      style={{ width: size, height: size, fontSize: Math.max(10, Math.round(size * 0.42)) }}
+    >
+      –
+    </span>
+  );
+}
+
 export interface FlipCoinProps {
   /** Face to show (the pick while idle, the settled side after a flip). */
   side: CoinSide;

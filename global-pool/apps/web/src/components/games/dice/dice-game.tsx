@@ -36,6 +36,7 @@ import {
   lockStake,
   useGameGate,
   useReducedMotion,
+  useRevealGate,
   type AutoPlayDraft,
   type GameGateState,
   type HistoryColumn,
@@ -52,6 +53,7 @@ import {
   useSeeds,
   type GameBetView,
 } from '@/lib/api/games';
+import { holdRealityCheck } from '@/components/rg-history/reality-check';
 import { toast } from '@/components/ui/sonner';
 import { historyApi, rgKeys, saveCsv } from '@/lib/api/rg-history';
 import { useAuth } from '@/lib/auth';
@@ -175,7 +177,12 @@ export function DiceGame() {
   const [draft, setDraft] = React.useState<AutoPlayDraft>(EMPTY_AUTO_DRAFT);
   const [marker, setMarker] = React.useState<RollMarker | null>(null);
   const [animating, setAnimating] = React.useState(false);
-  const [lastBet, setLastBet] = React.useState<DiceBet | null>(null);
+  /**
+   * The last roll whose marker has LANDED. Everything that states the outcome of a roll (the caption under the Roll
+   * button, "Roll again", the result banner, the settled reference) reads this — never the response the server just
+   * sent — so nothing reveals the result ahead of the marker (P4-Q28).
+   */
+  const [landed, setLanded] = React.useState<DiceBet | null>(null);
   const [verifyId, setVerifyId] = React.useState<string | null>(null);
   const [seedsOpen, setSeedsOpen] = React.useState(false);
   const raf = React.useRef<number | null>(null);
@@ -186,14 +193,25 @@ export function DiceGame() {
   const pending = React.useRef<DiceBet | null>(null);
   /** Shown while a roll is in flight: the pre-roll credits minus the locked stake, loss-limit meter and gate. */
   const [locked, setLocked] = React.useState<Pick<GameGateState, 'gate' | 'credits' | 'lossLimit'> | null>(null);
+  /** Auto-play reports a roll ("N rolls · net ±X") only once its marker has landed. */
+  const reveal = useRevealGate();
+  /** A reality-check reminder never interrupts the reveal (it shows the session net): held until the marker lands. */
+  const revealHold = React.useRef<(() => void) | null>(null);
   const syncSettled = React.useCallback(() => {
     const bet = pending.current;
     pending.current = null;
-    if (bet) applySettledBet(qc, SLUG, bet);
+    if (bet) {
+      applySettledBet(qc, SLUG, bet);
+      setLanded(bet);
+    }
     setLocked(null);
-  }, [qc]);
+    reveal.end();
+    revealHold.current?.();
+    revealHold.current = null;
+  }, [qc, reveal]);
   React.useEffect(
     () => () => {
+      revealHold.current?.();
       // left the page mid-roll: the roll is settled on the server — sync balance + history now
       if (pending.current) applySettledBet(qc, SLUG, pending.current);
     },
@@ -206,7 +224,9 @@ export function DiceGame() {
   const valid = tProblem === null;
   const chance = valid ? chanceString(targetH, condition) : '—';
   const multiplier = valid ? multiplierOf(targetH, condition) : '—';
-  const balance = (locked?.credits ?? gate.credits)?.balance ?? null;
+  // Stake validation reads the LIVE balance: the locked (balance − stake) snapshot is for display only, otherwise a
+  // stake above half the balance (Max!) would show "Not enough DEMO credits" in the middle of a valid roll (P4-Q28).
+  const balance = gate.credits?.balance ?? null;
   const limits = { min: INFO.minBet, max: INFO.maxBet, balance };
   const sProblem = stakeProblem(stake, limits);
   const stakeOk = parseStake(stake);
@@ -220,6 +240,11 @@ export function DiceGame() {
       const final = toHundredths(bet.outcome.roll) ?? 0;
       const state: RollMarker['state'] = bet.win ? 'win' : 'lose';
       if (raf.current) cancelAnimationFrame(raf.current);
+      if (!reduced) {
+        reveal.begin();
+        revealHold.current?.();
+        revealHold.current = holdRealityCheck();
+      }
       if (reduced) {
         // instant result: nothing to hide
         setMarker({ valueH: final, state });
@@ -244,7 +269,7 @@ export function DiceGame() {
       };
       raf.current = requestAnimationFrame(tick);
     },
-    [reduced, marker?.valueH, targetH, syncSettled],
+    [reduced, marker?.valueH, targetH, syncSettled, reveal],
   );
   React.useEffect(() => () => void (raf.current && cancelAnimationFrame(raf.current)), []);
 
@@ -255,7 +280,6 @@ export function DiceGame() {
     {
       onSettled: (bet) => {
         pending.current = bet; // applied when the marker lands (animateTo), never before
-        setLastBet(bet);
         animateTo(bet);
       },
       onError: (e) => {
@@ -274,6 +298,8 @@ export function DiceGame() {
   const canBet = gate.gate === 'ok' && valid && sProblem === null && !busy;
   /** What the balance chip, session bar and notices show: the frozen pre-roll snapshot while a roll is in flight. */
   const shownGate: GameGateState = busy && locked ? { ...gate, ...locked } : gate;
+  /** The "Balance" label beside the amount shows what the chip shows (the frozen snapshot while a roll is in flight). */
+  const displayLimits = { ...limits, balance: shownGate.credits?.balance ?? null };
 
   /** Lock the stake on screen and place ONE roll (manual or auto-play). */
   const startRoll = React.useCallback(() => {
@@ -293,7 +319,9 @@ export function DiceGame() {
       if (bet) return { net: bet.net };
       return runner.lastError()?.kind === 'reality_check' ? { stop: 'reality_check' as const } : null;
     },
-    reduced ? 400 : ROLL_MS + 300,
+    // pause after the marker has landed (auto-play waits for the reveal, so the animation is not part of the gap)
+    reduced ? 400 : 300,
+    reveal,
   );
 
   const roll = React.useCallback(() => {
@@ -357,7 +385,7 @@ export function DiceGame() {
           ? 'Reconnecting…'
           : busy
             ? 'Rolling…'
-            : `${lastBet ? 'Roll again' : 'Roll'} ${condWord} ${fromHundredths(targetH)} · ${formatAmount(stakeOk ?? '0')} DEMO`;
+            : `${landed ? 'Roll again' : 'Roll'} ${condWord} ${fromHundredths(targetH)} · ${formatAmount(stakeOk ?? '0')} DEMO`;
 
   const cta = (className?: string) =>
     gate.gate === 'guest' ? (
@@ -479,7 +507,7 @@ export function DiceGame() {
           setStake(v);
           if (runner.phase === 'failed') runner.reset();
         }}
-        limits={limits}
+        limits={displayLimits}
         error={amountError}
         disabled={disabledInputs}
       />
@@ -560,7 +588,7 @@ export function DiceGame() {
         manualPanel
       ) : (
         <div className="flex flex-col gap-5">
-          <BetAmountField value={stake} onChange={setStake} limits={limits} error={amountError} disabled={disabledInputs} />
+          <BetAmountField value={stake} onChange={setStake} limits={displayLimits} error={amountError} disabled={disabledInputs} />
           <p className="text-caption text-text-secondary">
             Auto-play rolls {condWord} {fromHundredths(targetH)} ({chance}% · {multiplier}×). Set the target in Manual first.
           </p>
@@ -598,8 +626,8 @@ export function DiceGame() {
       {mode === 'manual' && (
         <div className="hidden flex-col gap-2 tablet:flex">
           {cta()}
-          <p className="text-center text-caption text-text-tertiary">
-            {lastBet && !lastBet.win
+          <p className="text-center text-caption text-text-tertiary" data-testid="dice-caption">
+            {landed && !landed.win
               ? `A loss doesn’t make a win “due” — the next roll is still ${chance}%.`
               : 'Space to roll · ← → moves the target by 1.00 · results settle on the server'}
           </p>
@@ -609,16 +637,16 @@ export function DiceGame() {
   );
 
   const result =
-    lastBet && marker && marker.state !== 'rolling' && !busy ? (
+    landed && marker && marker.state !== 'rolling' && !busy ? (
       <ResultBanner
-        bet={lastBet}
-        headline={lastBet.win ? undefined : 'No win this roll'}
+        bet={landed}
+        headline={landed.win ? undefined : 'No win this roll'}
         detail={
-          lastBet.win
-            ? `Pool Dice · rolled ${lastBet.outcome.roll} · ${conditionLabel(lastBet.outcome.condition, lastBet.outcome.target).toLowerCase()} · ${lastBet.outcome.multiplier}×`
-            : `Pool Dice · rolled ${lastBet.outcome.roll} · you needed ${lastBet.outcome.condition === 'over' ? `${lastBet.outcome.target} or higher` : `below ${lastBet.outcome.target}`}`
+          landed.win
+            ? `Pool Dice · rolled ${landed.outcome.roll} · ${conditionLabel(landed.outcome.condition, landed.outcome.target).toLowerCase()} · ${landed.outcome.multiplier}×`
+            : `Pool Dice · rolled ${landed.outcome.roll} · you needed ${landed.outcome.condition === 'over' ? `${landed.outcome.target} or higher` : `below ${landed.outcome.target}`}`
         }
-        onVerify={() => setVerifyId(lastBet.id)}
+        onVerify={() => setVerifyId(landed.id)}
       />
     ) : null;
 
@@ -635,7 +663,7 @@ export function DiceGame() {
       marker={marker}
       nextNonce={nextNonce}
       serverSeedHash={seeds.data?.active.serverSeedHash ?? null}
-      settledRef={runner.phase === 'reconnecting' ? null : lastBet?.ref}
+      settledRef={runner.phase === 'reconnecting' ? null : landed?.ref}
       disabled={disabledInputs}
       instant={reduced}
       result={result}

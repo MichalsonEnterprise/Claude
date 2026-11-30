@@ -18,7 +18,6 @@ import { expect, test, type Page } from '@playwright/test';
 
 import {
   API,
-  acceptsEntries,
   bearer,
   createPlayer,
   currentRound,
@@ -30,6 +29,7 @@ import {
   uniq,
   type Player,
 } from './integration/_journey';
+import { ensureOpenRound, releaseEnsuredRounds } from './helpers/open-round';
 
 const RATE_LIMITED = {
   status: 429,
@@ -68,6 +68,15 @@ function collectApiErrors(page: Page, code: string) {
 }
 
 test.describe('web-money close-out pass 2', () => {
+  test.beforeAll(async () => {
+    // P4-E2E: the proving tests below need an OPEN, entry-accepting current round — made so through the DEMO lifecycle's
+    // own rows (open / extend, nothing else) instead of skipping when the shared database's round is stale.
+    await ensureOpenRound();
+  });
+  test.afterAll(() => {
+    releaseEnsuredRounds();
+  });
+
   test('Q12 · a player who still has to onboard is redirected without 403 data requests', async ({
     page,
     request,
@@ -79,7 +88,14 @@ test.describe('web-money close-out pass 2', () => {
     expect((await request.post(`${API}/auth/session`, { headers: bearer(token) })).ok()).toBe(true);
     const refused = collectApiErrors(page, 'ONBOARDING_REQUIRED');
     await signIn(page, { did, token });
-    for (const path of ['/history/transactions', '/wallet', '/pool/entries', '/wallet/withdraw']) {
+    // P4-DEP: the deposit page too (its recent-deposits list and new-deposit watcher used to ask GET /deposits).
+    for (const path of [
+      '/history/transactions',
+      '/wallet',
+      '/pool/entries',
+      '/wallet/withdraw',
+      '/wallet/deposit',
+    ]) {
       await page.goto(path);
       await expect(page).toHaveURL(/\/onboarding\?next=/, { timeout: 30_000 });
       await page.waitForTimeout(1500);
@@ -91,6 +107,45 @@ test.describe('web-money close-out pass 2', () => {
       ),
     );
     expect(mine, mine.join(', ')).toEqual([]);
+    expect(
+      refused.filter((p) => p.startsWith('/deposits')),
+      'GET /deposits',
+    ).toEqual([]);
+
+    // P4-DEP: the responsible-gaming pages are exempt from the onboarding redirect by design — they render in full
+    // (every control stays), and their history-derived widgets ask nothing before onboarding is done.
+    const before = refused.length;
+    const rgPages: [string, string][] = [
+      ['/responsible-gaming', 'Responsible gaming'],
+      ['/responsible-gaming/deposit-limits', 'Deposit limits'],
+      ['/responsible-gaming/participation-limits', 'Participation limits'],
+      ['/responsible-gaming/time-limits', 'Time limits'],
+      ['/responsible-gaming/reality-checks', 'Reality checks'],
+      ['/responsible-gaming/cooling-off', 'Cooling-off period'],
+      ['/responsible-gaming/self-exclusion', 'Self-exclusion'],
+    ];
+    for (const [path, title] of rgPages) {
+      await page.goto(path);
+      await expect(page).toHaveURL(new RegExp(`${path}$`), { timeout: 30_000 });
+      await expect(page.getByRole('heading', { name: title }).first()).toBeVisible({
+        timeout: 30_000,
+      });
+      await page.waitForTimeout(1500);
+    }
+    const rgRefused = refused
+      .slice(before)
+      .filter((p) => /^\/(history\/|transactions|deposits|withdrawals|wallet\/|pool\/)/.test(p));
+    expect(rgRefused, rgRefused.join(', ')).toEqual([]);
+    // …and the widgets that would have shown history say so instead of an endless skeleton or an error.
+    await page.goto('/responsible-gaming/deposit-limits');
+    await expect(page.getByText(/Available after onboarding/).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByRole('heading', { name: 'Deposits counted this week' })).toBeVisible();
+    await page.goto('/responsible-gaming/cooling-off');
+    await expect(page.getByText(/Available after onboarding/).first()).toBeVisible({
+      timeout: 30_000,
+    });
   });
 
   test('Q16 · during a break the hub shows it and never offers Participate or "Take a break"', async ({
@@ -107,13 +162,12 @@ test.describe('web-money close-out pass 2', () => {
     const strip = page.getByRole('region', { name: 'Responsible gaming' });
     await expect(strip.getByText(/On a break until/)).toBeVisible();
     await expect(strip.getByRole('link', { name: 'Take a break' })).toHaveCount(0);
-    const round = await currentRound(request);
-    if (acceptsEntries(round)) {
-      await expect(page.getByRole('button', { name: 'Participate', exact: true })).toHaveCount(0);
-      await expect(
-        page.getByRole('button', { name: 'Paused during your break' }).first(),
-      ).toBeDisabled();
-    }
+    // The round is open (beforeAll), so the hub has its Participate slot: during a break it is the disabled
+    // "Paused during your break" button — asserted unconditionally, never skipped because the round is stale.
+    await expect(page.getByRole('button', { name: 'Participate', exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Paused during your break' }).first(),
+    ).toBeDisabled();
   });
 
   test('Q17 · during a break the deposit flow says deposits are paused on step 1', async ({
@@ -250,7 +304,6 @@ test.describe('web-money close-out pass 2', () => {
     request,
   }) => {
     const round = await currentRound(request);
-    test.skip(!acceptsEntries(round), `round ${round.number} is not accepting entries right now`);
     const p = await createPlayer(request, 'q26', { deposit: '50.00' });
     const buy = await request.post(`${API}/pool/rounds/${round.id}/entries`, {
       headers: bearer(p.token),
@@ -329,7 +382,6 @@ test.describe('web-money close-out pass 2', () => {
     request,
   }) => {
     const round = await currentRound(request);
-    test.skip(!acceptsEntries(round), `round ${round.number} is not accepting entries right now`);
     const p = await createPlayer(request, 'r41b', { deposit: '100.00' });
     await signIn(page, p);
     const keys: string[] = [];
@@ -434,8 +486,6 @@ test.describe('web-money close-out pass 2', () => {
     page,
     request,
   }) => {
-    const round = await currentRound(request);
-    test.skip(!acceptsEntries(round), `round ${round.number} is not accepting entries right now`);
     const p = await createPlayer(request, 'r42b', { deposit: '50.00' });
     await signIn(page, p);
     let release: () => void = () => undefined;

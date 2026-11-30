@@ -26,7 +26,13 @@ import { Card } from '@/components/ui/card';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/sonner';
-import { rgApi, useHistoryTransactions, useRgHistory, useRgMutation } from '@/lib/api/rg-history';
+import {
+  rgApi,
+  useHistoryAvailability,
+  useHistoryTransactions,
+  useRgHistory,
+  useRgMutation,
+} from '@/lib/api/rg-history';
 
 import { countdownWords, LimitSetter } from './limit-setter';
 import { dateTime, minutesLabel, num, PERIOD_WORD, ratio, signed, toneOf } from './format';
@@ -120,6 +126,9 @@ function DepositBody({ state }: { state: RgStateView }) {
     from: from.toISOString(),
     pageSize: 20,
   });
+  // P4-DEP: before onboarding the history endpoint refuses (and is not called): say so instead of a stuck skeleton or
+  // a "0.00 counted" read out of a failed request. The limit setter above is never hidden.
+  const availability = useHistoryAvailability();
   const counted = (deposits.data?.items ?? []).filter(
     (d) => !['failed', 'rejected', 'cancelled'].includes(d.status),
   );
@@ -141,7 +150,12 @@ function DepositBody({ state }: { state: RgStateView }) {
               </div>
               <DemoBadge size="s" />
             </div>
-            {deposits.isPending ? (
+            {availability === 'onboarding' ? (
+              <p className="border-t border-border-subtle py-4 text-body-s text-text-secondary">
+                Available after onboarding — deposits can only be made once your account is set up,
+                so none are counted yet. Your limit controls above work now.
+              </p>
+            ) : deposits.isPending ? (
               <Skeleton className="h-24 w-full" />
             ) : counted.length === 0 ? (
               <p className="border-t border-border-subtle py-4 text-body-s text-text-secondary">

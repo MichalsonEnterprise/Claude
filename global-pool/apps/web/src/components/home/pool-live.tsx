@@ -29,6 +29,7 @@ import { cn } from '@/lib/utils';
 
 import { TicketGlyph } from './art';
 import { useHomeView } from './home-context';
+import { MemberEntryCta } from './member-cta';
 import { PoolBalanceChart, niceCeil } from './pool-chart';
 import { HomeSection, SectionHeader, initialsOf } from './primitives';
 
@@ -243,6 +244,28 @@ function WinnersList({ round }: { round: RoundView }) {
 
 // ── threshold ───────────────────────────────────────────────────────────────────────────────────
 
+/** Share of the bar at either end where a label centred on the marker would stick out past the bar. */
+const MARKER_LABEL_EDGE = 0.16;
+
+export type MarkerLabelAlign = 'start' | 'center' | 'end';
+
+/**
+ * Where the "Min …" label sits under the threshold marker (P4-OVF). Centred on the marker while that fits; within
+ * MARKER_LABEL_EDGE of either end it is anchored to the marker with its start / end edge instead, so the label never
+ * leaves the bar's container — a pool at or below the minimum puts the marker at 100 % (a freshly opened round), and a
+ * centred label there used to stick 41 px out, which pushed the whole page 4 px wider than a 390 px screen.
+ * `marker` is a 0…1 share of the bar; out-of-range values are clamped (NaN counts as 0).
+ */
+export function markerLabelPlacement(marker: number): {
+  align: MarkerLabelAlign;
+  style: { left: string } | { right: string };
+} {
+  const m = Number.isNaN(marker) ? 0 : Math.min(1, Math.max(0, marker));
+  if (m <= MARKER_LABEL_EDGE) return { align: 'start', style: { left: `${m * 100}%` } };
+  if (m >= 1 - MARKER_LABEL_EDGE) return { align: 'end', style: { right: `${(1 - m) * 100}%` } };
+  return { align: 'center', style: { left: `${m * 100}%` } };
+}
+
 function Meter({
   label,
   value,
@@ -260,6 +283,7 @@ function Meter({
   markerLabel: string;
   met: boolean;
 }) {
+  const place = markerLabelPlacement(marker);
   return (
     <div className="flex flex-col gap-1">
       <p className="flex items-center justify-between gap-2 text-caption text-text-secondary">
@@ -278,8 +302,12 @@ function Meter({
           style={{ left: `${marker * 100}%` }}
         />
         <span
-          className="absolute top-4 -translate-x-1/2 text-caption whitespace-nowrap text-text-secondary"
-          style={{ left: `${marker * 100}%` }}
+          data-marker-label={place.align}
+          className={cn(
+            'absolute top-4 text-caption whitespace-nowrap text-text-secondary',
+            place.align === 'center' && '-translate-x-1/2',
+          )}
+          style={place.style}
         >
           {markerLabel}
         </span>
@@ -423,7 +451,7 @@ function CostRow({ label, hint, value }: { label: string; hint: React.ReactNode;
 }
 
 function ParticipatePanel() {
-  const { snapshot, restricted, viewer, signUp } = useHomeView();
+  const { snapshot, restricted, viewer, gaming = 'open', signUp } = useHomeView();
   const round = snapshot.current;
   const ref = round ?? snapshot.last;
   const participants = ref.participants ?? 0;
@@ -497,11 +525,12 @@ function ParticipatePanel() {
             Opens {formatTimeUTC(snapshot.next.opensAt)}
           </Button>
         ) : viewer === 'member' ? (
-          <Button variant="gold" size="l" asChild>
-            <Link href={ROUTES.pool}>
-              <TicketGlyph className="size-5" /> Participate
-            </Link>
-          </Button>
+          <MemberEntryCta
+            gaming={gaming}
+            label="Participate"
+            variant="gold"
+            icon={<TicketGlyph className="size-5" />}
+          />
         ) : (
           <Button
             variant="gold"

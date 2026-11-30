@@ -39,7 +39,7 @@ import { useAuth } from '@/lib/auth';
 
 import { apiRequest } from './client';
 import { invalidatePlayerFinancials } from './player-cache';
-import { usePlayerDataReady } from './player-ready';
+import { playerOnboarded, usePlayerOnboarded } from './player-ready';
 
 // ── types the API returns that are not shared schemas ─────────────────────────────────────────
 
@@ -117,6 +117,24 @@ export const historyKeys = {
   favourites: ['history', 'favourites'] as const,
 };
 
+/**
+ * Can this member's history be read yet? `onboarding`: the profile answered and the member still has to onboard — the
+ * history endpoints refuse (403 ONBOARDING_REQUIRED) and there is nothing to show; the responsible-gaming pages (open
+ * before onboarding) say so instead of waiting on a query that never runs. `loading`: the session / profile is
+ * still being read. Pure — unit-tested.
+ */
+export type HistoryAvailability = 'loading' | 'onboarding' | 'ready';
+export function historyAvailability(
+  auth: Parameters<typeof playerOnboarded>[0],
+): HistoryAvailability {
+  if (auth.status !== 'member' || auth.syncing) return 'loading';
+  return playerOnboarded(auth) ? 'ready' : 'onboarding';
+}
+
+export function useHistoryAvailability(): HistoryAvailability {
+  return historyAvailability(useAuth());
+}
+
 function useMemberQuery<T>(
   key: QueryKey,
   fn: () => Promise<T>,
@@ -125,7 +143,10 @@ function useMemberQuery<T>(
   const { status } = useAuth();
   // History and balances need a finished onboarding on the API: they wait for the profile and never fire while the
   // member is about to be sent to /onboarding (Q12). RG tools are open before onboarding (`beforeOnboarding`).
-  const ready = usePlayerDataReady();
+  // P4-DEP: the STRICT form — the responsible-gaming pages are exempt from the onboarding redirect, so the page-aware
+  // `usePlayerDataReady` would let their history widgets (active rounds, transactions, balances) fire and get a 403
+  // ONBOARDING_REQUIRED; a member who still has to onboard has no history to show there anyway.
+  const ready = usePlayerOnboarded();
   return useQuery({
     queryKey: key,
     queryFn: fn,

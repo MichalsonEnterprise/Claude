@@ -10,6 +10,7 @@ export * from './extras';
 export * from './game-layout';
 export * from './history';
 export * from './parts';
+export * from './paused-copy';
 export * from './registry';
 export * from './seeds';
 export * from './session-bar';

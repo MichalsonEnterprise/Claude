@@ -16,6 +16,7 @@ import { clearPlayerData } from '@/lib/api/player-cache';
 import { publicEnv } from '@/lib/env';
 
 import { AuthContext, useAuthCore } from './context';
+import { claimPlayerStorage, clearPlayerStorage, identityChange } from './player-storage';
 import { onboardingExempt } from './routes';
 import { initialsFrom, type AuthContextValue } from './types';
 import {
@@ -140,9 +141,12 @@ export function AuthSessionLayer({ children }: { children: React.ReactNode }) {
   // ── sign-out helpers ───────────────────────────────────────────────────────────────────────
   // Player query keys are not scoped by user, so every module's player data goes (wallet, account, RG, history,
   // pool/me, …) — not only ['auth'] — or the next account in this tab would see this player's data.
+  // The same goes for the per-player browser storage (withdrawal draft, roulette last bets, step-up token, …): one
+  // registry, cleared in the same place (P4-R38b).
   const clearAuthData = React.useCallback(() => {
     synced.current = null;
     clearPlayerData(qc);
+    clearPlayerStorage();
   }, [qc]);
 
   const signOut = React.useCallback(async () => {
@@ -215,17 +219,28 @@ export function AuthSessionLayer({ children }: { children: React.ReactNode }) {
   const prevStatus = React.useRef(core.status);
   const prevDid = React.useRef(did);
   React.useEffect(() => {
-    if (prevStatus.current === 'member' && core.status === 'guest') {
+    // Order matters: the data AND the per-player storage go first, the remount (which makes the screens read both
+    // again) second. Nothing here is written back by the screens that unmount — their cleanups never persist.
+    const change = identityChange(
+      { status: prevStatus.current, did: prevDid.current },
+      { status: core.status, did },
+    );
+    if (change === 'signed-out') {
       clearAuthData();
       remountPlayerUi();
-    } else if (prevDid.current !== null && did !== null && prevDid.current !== did) {
+    } else if (change === 'switched') {
       // Another account took over: drop the old player's data, then remount so the screens query for the new one.
       synced.current = null;
       clearPlayerData(qc);
+      clearPlayerStorage();
       remountPlayerUi();
     }
     prevStatus.current = core.status;
     if (did !== null || core.status === 'guest') prevDid.current = did;
+    // The tab's per-player storage belongs to the signed-in account. When it still belongs to another one (that
+    // account signed in from a second tab and this page was reloaded — no sign-out ran here), drop it and remount.
+    if (core.status === 'member' && did !== null && claimPlayerStorage(did) === 'replaced')
+      remountPlayerUi();
   }, [core.status, did, clearAuthData, qc, remountPlayerUi]);
 
   // Onboarding guard: members without consents go to /onboarding before anything else.

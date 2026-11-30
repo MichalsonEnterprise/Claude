@@ -7,7 +7,11 @@
  * with that reason; the parts that can run against the shared dev DB are asserted:
  *   1. a fresh player enters the open round and sees the entries on the round page + history (needs an open round);
  *   2. close → draw (mock VRF) → settle — skipped (no helper; endpoints probed → 404);
- *   3. the latest settled round shows its results and the in-browser verifier (GP-12) passes.
+ *   3. the latest settled round shows its results and the in-browser verifier (GP-12) passes. The DEMO seed makes the
+ *      latest settled history round (#1,247) verifiable end to end (P4-J63): its entry list plus a fixed, labelled
+ *      DEV-mock randomness word, loaded without any ledger row (apps/api/src/modules/pool/demo-snapshot-draw.ts; an
+ *      older database gets it from `pnpm --filter @gp/api exec tsx prisma/seed-snapshot-draw.ts`). Older snapshots
+ *      (#1,244 / #1,246) stay "DEMO snapshot — not independently verifiable". The assertions below are unchanged.
  */
 
 import {

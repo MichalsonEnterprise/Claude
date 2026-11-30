@@ -9,6 +9,8 @@
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
+import { ensureOpenRound, releaseEnsuredRounds } from './helpers/open-round';
+
 const API = process.env.E2E_API_URL ?? 'http://localhost:4000';
 const uniq = () => Math.random().toString(36).slice(2, 10);
 
@@ -67,6 +69,15 @@ async function signIn(page: Page, p: Player) {
 
 test.describe('GLOBAL POOL — participate in the open round (DEMO / testnet)', () => {
   test.setTimeout(240_000);
+
+  test.beforeAll(async () => {
+    // P4-E2E: the proving tests below need an OPEN, entry-accepting current round — made so through the DEMO lifecycle's
+    // own rows (open / extend, nothing else) instead of skipping when the shared database's round is stale.
+    await ensureOpenRound();
+  });
+  test.afterAll(() => {
+    releaseEnsuredRounds();
+  });
 
   test('a new player buys 3 entries: preview → consent → receipt → entry history; fees are their own line', async ({
     page,

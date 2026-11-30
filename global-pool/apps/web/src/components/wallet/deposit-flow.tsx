@@ -48,19 +48,25 @@ import {
   useCurrentRound,
   useDeposit,
   useDepositAddress,
+  useDeposits,
   useInvalidateWallet,
   useRg,
   useWalletStatus,
   walletApi,
-  walletKeys,
   type DepositView,
 } from '@/lib/api/wallet';
 import { useInvalidatePlayerFinancials } from '@/lib/api/player-cache';
+import { usePlayerDataReady } from '@/lib/api/player-ready';
 import { publicEnv } from '@/lib/env';
 import { statePreviewEnabled } from '@/lib/home-preview';
 import { cn } from '@/lib/utils';
 
-import { AccountPauseNotice, accountPause, type AccountPause } from './account-pause';
+import {
+  AccountPauseNotice,
+  accountPause,
+  withdrawalsLine,
+  type AccountPause,
+} from './account-pause';
 import { DepositLimitModal, MaintenanceModal, WalletStatusBanners, depositLimit } from './banners';
 import {
   FlowFooter,
@@ -297,8 +303,8 @@ function DepositsPaused({ pause }: { pause: AccountPause }) {
   return (
     <>
       <FlowHeading title="Deposits are paused on your account">
-        No deposit address is shown while deposits are paused, so nothing can be sent by mistake.
-        Your balance stays yours and withdrawals stay available.
+        No deposit address is shown while deposits are paused, so nothing can be sent by mistake.{' '}
+        {withdrawalsLine(pause)}
       </FlowHeading>
       <AccountPauseNotice pause={pause} action="deposits" />
       <FlowFooter
@@ -476,11 +482,14 @@ function useSessionStart(key: string | number): number {
 /** Poll the deposit list and report a deposit that appeared after `since` (detected on-chain by the watcher). */
 function useNewDepositWatcher(since: number, onDetected: (ref: string) => void, enabled = true) {
   const known = React.useRef<Set<string> | null>(null);
+  // P4-DEP: GET /deposits answers 403 ONBOARDING_REQUIRED until onboarding is done — wait for the same gate as every
+  // other player query (profile answered, no onboarding redirect pending).
+  const ready = usePlayerDataReady();
   const q = useQuery({
     queryKey: ['wallet', 'deposits', 'watch', since],
     queryFn: ({ signal }) => walletApi.deposits(signal),
     refetchInterval: 5_000,
-    enabled,
+    enabled: enabled && ready,
   });
   React.useEffect(() => {
     const items = q.data?.items;
@@ -1463,10 +1472,8 @@ function DepositSide({
   const c = CHAINS[network];
   const rg = useRg();
   const dep = depositLimit(rg.data);
-  const recent = useQuery({
-    queryKey: walletKeys.deposits(),
-    queryFn: ({ signal }) => walletApi.deposits(signal),
-  });
+  // P4-DEP: the gated hook (same query key, same call) instead of an ungated useQuery.
+  const recent = useDeposits();
   const pct =
     dep && !money(dep.limit).isZero()
       ? Math.min(100, money(dep.used).div(dep.limit).times(100).toNumber())

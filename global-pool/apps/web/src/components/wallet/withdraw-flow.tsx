@@ -2,7 +2,7 @@
 
 import { CHAIN_DISPLAY_ORDER, CHAINS, type ChainKey } from '@gp/shared/chains';
 import { formatDateTimeUTC, formatTimeUTC } from '@gp/shared/format';
-import { formatUSDT, gt, isUSDTAmount, isZero, lt, money, roundDown } from '@gp/shared/money';
+import { formatUSDT, gt, isUSDTAmount, isZero, lt, money } from '@gp/shared/money';
 import { isSolanaAddress, isValidAddressForChain } from '@gp/shared/schemas';
 import type { PrecheckCheck } from '@gp/shared/types';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -28,7 +28,7 @@ import { ChainMark, TokenMark } from '@/components/brand/chain-mark';
 import { AddressChip } from '@/components/domain/address-chip';
 import { AddressInput } from '@/components/domain/address-input';
 import { Amount } from '@/components/domain/amount';
-import { AmountInput } from '@/components/domain/amount-input';
+import { AmountInput, maxAmountFill } from '@/components/domain/amount-input';
 import { Alert } from '@/components/ui/alert';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -59,7 +59,12 @@ import {
 } from '@/lib/api/wallet';
 import { cn } from '@/lib/utils';
 
-import { AccountPauseNotice, accountPause, type AccountPause } from './account-pause';
+import {
+  AccountPauseNotice,
+  accountPause,
+  restrictionPause,
+  type AccountPause,
+} from './account-pause';
 import { AddAddressModal } from './addresses';
 import { InsufficientFundsModal, MaintenanceModal, WalletStatusBanners } from './banners';
 import { BalanceBreakdown } from './balance-breakdown';
@@ -73,6 +78,14 @@ import {
 } from './flow-shell';
 import { WalletOverview } from './overview';
 import { stepUpError, TwoFactorField } from './two-factor';
+import {
+  applyDraftPatch,
+  clearDraft,
+  EMPTY_DRAFT,
+  loadDraft,
+  saveDraft,
+  type Draft,
+} from './withdraw-draft';
 import { WithdrawalOutcome, phaseOf } from './withdrawal-status';
 import { KeyValueList, SectionTitle, WALLET_ROUTES } from './wallet-ui';
 
@@ -108,49 +121,35 @@ const ETA: Record<ChainKey, string> = {
   solana: '~1 min',
 };
 
-interface Draft {
-  network: ChainKey;
-  address: string;
-  amount: string;
-  confirmed: boolean;
-  /** One key per withdrawal intent, created at the review step and reused on retries. */
-  idempotencyKey: string | null;
-}
-const EMPTY: Draft = {
-  network: 'arbitrum',
-  address: '',
-  amount: '',
-  confirmed: false,
-  idempotencyKey: null,
-};
-const DRAFT_KEY = 'gp.withdrawDraft';
-
-/** Per-tab draft so a reload keeps the unsent withdrawal (never the 2FA code). */
+/** Per-tab draft so a reload keeps the unsent withdrawal (never the 2FA code) — see `withdraw-draft.ts`. */
 function useDraft(): [Draft, (patch: Partial<Draft>) => void, () => void] {
-  const [draft, setDraft] = React.useState<Draft>(EMPTY);
+  const [draft, setDraft] = React.useState<Draft>(EMPTY_DRAFT);
   React.useEffect(() => {
     try {
-      const raw = window.sessionStorage.getItem(DRAFT_KEY);
-      if (raw) setDraft({ ...EMPTY, ...(JSON.parse(raw) as Partial<Draft>) });
+      const stored = loadDraft(window.sessionStorage);
+      if (stored) setDraft(stored);
     } catch {
       /* storage unavailable */
     }
   }, []);
   const update = React.useCallback((patch: Partial<Draft>) => {
     setDraft((d) => {
-      const next = { ...d, ...patch };
-      try {
-        window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify(next));
-      } catch {
-        /* ignore */
+      // P4-R41b: while a sent request has no definite answer the withdrawal's definition is frozen.
+      const next = applyDraftPatch(d, patch);
+      if (next !== d) {
+        try {
+          saveDraft(window.sessionStorage, next);
+        } catch {
+          /* ignore */
+        }
       }
       return next;
     });
   }, []);
   const reset = React.useCallback(() => {
-    setDraft(EMPTY);
+    setDraft(EMPTY_DRAFT);
     try {
-      window.sessionStorage.removeItem(DRAFT_KEY);
+      clearDraft(window.sessionStorage);
     } catch {
       /* ignore */
     }
@@ -171,8 +170,11 @@ export function WithdrawFlow() {
   const status = useWalletStatus();
   const withdrawal = useWithdrawal(ref);
   // Q19: an AML hold (withdrawals_frozen) is said up front — not discovered as a missing quote at the amount step.
+  // P4-Q19b: also on the page of an existing withdrawal (?ref=…): the hold applies to the account, not to the step.
   const gate = useAccountGate();
-  const hold = ref ? null : accountPause(gate.data, 'withdrawals');
+  const hold = accountPause(gate.data, 'withdrawals');
+  // …and when the API (not the gate) says so — e.g. a stale gate: a restriction 403 on the withdrawal read.
+  const refHold = ref ? (hold ?? restrictionPause(withdrawal.error)) : null;
 
   let step: StepKey = (sp.get('step') as StepKey | null) ?? 'asset';
   if (IDX[step] === undefined) step = 'asset';
@@ -185,6 +187,10 @@ export function WithdrawFlow() {
   // Guard: steps after "address" need the earlier answers (e.g. after a reload in a new tab).
   if (!ref && IDX[step] > IDX.address && !draft.address) step = 'address';
   if (!ref && IDX[step] > IDX.amount && !draft.amount) step = 'amount';
+  // P4-R41b: a request that was sent without a definite answer keeps the flow on the confirmation step (same key, same
+  // amount and address) — Back, the step editors and deep links to earlier steps cannot start a second withdrawal.
+  if (!ref && draft.unresolved && draft.address && draft.amount && IDX[step] < IDX['2fa'])
+    step = '2fa';
 
   const go = React.useCallback(
     (next: StepKey, extra: Record<string, string | null> = {}) => {
@@ -226,14 +232,18 @@ export function WithdrawFlow() {
       error={step === 'done' && failed}
       context={context}
       background={<WalletOverview />}
-      side={<WithdrawSide draft={draft} step={step} />}
+      side={<WithdrawSide draft={draft} step={step} hold={hold} />}
     >
       {!ref && <WalletStatusBanners status={status.data} rg={undefined} context="withdraw" />}
       {/* Q19: the hold is said on every step; nothing can be reviewed or confirmed while it applies. */}
-      {hold && IDX[step] <= IDX.amount && (
+      {!ref && hold && IDX[step] <= IDX.amount && (
         <AccountPauseNotice pause={hold} action="withdrawals" />
       )}
-      {hold && IDX[step] > IDX.amount && <WithdrawalHold hold={hold} />}
+      {!ref && hold && IDX[step] > IDX.amount && (
+        <WithdrawalHold hold={hold} unresolved={draft.unresolved} />
+      )}
+      {/* P4-Q19b: an existing withdrawal is still shown; the notice says what the hold means for new ones. */}
+      {refHold && <AccountPauseNotice pause={refHold} action="withdrawals" existingRequest />}
       {step === 'asset' && (
         <AssetStep
           available={balances.data?.available}
@@ -294,10 +304,15 @@ export function WithdrawFlow() {
             if (!draft.idempotencyKey) update({ idempotencyKey: k });
             return k;
           }}
+          onUnresolved={(unresolved) => update({ unresolved })}
           onBack={() => go('risk')}
           onSubmitted={(reference) => {
             reset();
             go('pending', { ref: reference });
+          }}
+          onDiscard={() => {
+            reset();
+            go('asset');
           }}
           onEdit={(s) => go(s)}
         />
@@ -307,9 +322,12 @@ export function WithdrawFlow() {
         (withdrawal.data ? (
           <WithdrawalOutcome w={withdrawal.data} />
         ) : withdrawal.isError ? (
-          <Alert type="security" title="We couldn’t load this withdrawal">
-            {withdrawal.error.message}
-          </Alert>
+          // A restriction refusal is the hold (said above), not a broken page.
+          restrictionPause(withdrawal.error) ? null : (
+            <Alert type="security" title="We couldn’t load this withdrawal">
+              {withdrawal.error.message}
+            </Alert>
+          )
         ) : (
           <Skeleton className="h-80 w-full" />
         ))}
@@ -326,11 +344,13 @@ export function WithdrawFlow() {
 }
 
 /** Q19: withdrawals are on hold for this account — the reason, the case reference and the way forward. */
-function WithdrawalHold({ hold }: { hold: AccountPause }) {
+function WithdrawalHold({ hold, unresolved }: { hold: AccountPause; unresolved: boolean }) {
   return (
     <>
       <FlowHeading title="Withdrawals are on hold">
-        Nothing has been sent and nothing was deducted. Your balance stays in your account.
+        {unresolved
+          ? 'Your last request got no answer, so it may already be recorded — check your withdrawal history. Your balance stays in your account.'
+          : 'Nothing has been sent and nothing was deducted. Your balance stays in your account.'}
       </FlowHeading>
       <AccountPauseNotice pause={hold} action="withdrawals" />
       <FlowFooter
@@ -342,15 +362,6 @@ function WithdrawalHold({ hold }: { hold: AccountPause }) {
       />
     </>
   );
-}
-
-/** A restriction refusal (`403 FORBIDDEN details.restriction`, e.g. withdrawals_frozen) as an account pause. */
-function restrictionPause(err: unknown): AccountPause | null {
-  if (!(err instanceof ApiRequestError) || err.code !== 'FORBIDDEN') return null;
-  const r = (err.details as { restriction?: unknown } | undefined)?.restriction;
-  return r === 'withdrawals_frozen' || r === 'account_suspended'
-    ? { kind: 'restriction', restriction: r, reference: null }
-    : null;
 }
 
 /**
@@ -729,13 +740,21 @@ function AddressStep({
 
 // ── step 4 · amount (WAL-13) ───────────────────────────────────────────────────────────────────
 
-function useQuote(amount: string, network: ChainKey) {
-  const ok = isUSDTAmount(amount) && gt(amount, 0) && !amount.endsWith('.');
+/**
+ * `enabled: false` while withdrawals are on hold (P4-Q19b): the API refuses every quote then, so asking only adds
+ * refused calls. A quote that WAS refused for a restriction (a stale gate) is not polled again either — the refusal
+ * is the answer until the gate says otherwise.
+ */
+export function quoteEnabled(amount: string, hold: boolean): boolean {
+  return !hold && isUSDTAmount(amount) && gt(amount, 0) && !amount.endsWith('.');
+}
+
+function useQuote(amount: string, network: ChainKey, hold = false) {
   return useQuery({
     queryKey: ['wallet', 'quote', network, amount],
     queryFn: ({ signal }) => walletApi.withdrawalQuote(amount, network, signal),
-    enabled: ok,
-    refetchInterval: 15_000,
+    enabled: quoteEnabled(amount, hold),
+    refetchInterval: (q) => (restrictionPause(q.state.error) ? false : 15_000),
     placeholderData: (prev) => prev,
   });
 }
@@ -745,7 +764,7 @@ function useQuote(amount: string, network: ChainKey) {
  * filled amount can never exceed it (100.005 → 100.00; half-up rounding would give 100.01 and fail the check).
  */
 export function maxFillAmount(max: string): string {
-  return roundDown(max, 2).toFixed(2);
+  return maxAmountFill(max, undefined, 2);
 }
 
 function AmountStep({
@@ -771,7 +790,7 @@ function AmountStep({
   const min = s?.minWithdrawal ?? CHAINS[draft.network].minWithdrawal;
   const limitReached = s ? isZero(remaining) : false;
   const unchecked = failedQueries(balances, status);
-  const quote = useQuote(draft.amount, draft.network);
+  const quote = useQuote(draft.amount, draft.network, hold !== null);
   const v = draft.amount;
   const valid = v !== '' && isUSDTAmount(v) && !v.endsWith('.');
   const over = valid && balances.data !== undefined && gt(v, available);
@@ -1282,47 +1301,54 @@ function RiskAlert({ p, onEdit }: { p: WithdrawalPrecheck; onEdit: (s: StepKey) 
 function TwoFactorStep({
   draft,
   ensureKey,
+  onUnresolved,
   onBack,
   onSubmitted,
+  onDiscard,
   onEdit,
 }: {
   draft: Draft;
   ensureKey: () => string;
+  /** The request with the draft's key was sent (`true`) / got a definite answer (`false`) — persisted with the draft. */
+  onUnresolved: (unresolved: boolean) => void;
   onBack: () => void;
   onSubmitted: (reference: string) => void;
+  /** The player checked their withdrawal history and starts over: the unanswered request is dropped from the draft. */
+  onDiscard: () => void;
   onEdit: (s: StepKey) => void;
 }) {
   const [code, setCode] = React.useState('');
   const [shortfall, setShortfall] = React.useState(false);
   const [maintenance, setMaintenance] = React.useState<string | null>(null);
-  // R41b: once an attempt got no definite answer, a later refusal that says nothing about it keeps this state.
+  const [checkedHistory, setCheckedHistory] = React.useState(false);
+  // R41b: the answer of the LAST attempt of this mount. Whether an earlier attempt is still unanswered is NOT local
+  // state — it lives in the draft next to the idempotency key (P4-R41b), so a remount cannot lose it.
   const [outcome, setOutcome] = React.useState<WriteOutcome | null>(null);
-  const unresolved = React.useRef(false);
   const invalidate = useInvalidateWallet();
   const balances = useBalances();
   const me = useMe();
   const submit = useMutation({
-    mutationFn: (totpCode: string) =>
+    mutationFn: (v: { totpCode: string; key: string; pendingUnknown: boolean }) =>
       walletApi.requestWithdrawal({
         network: draft.network,
         address: draft.address,
         amount: draft.amount,
-        idempotencyKey: ensureKey(),
-        totpCode,
+        idempotencyKey: v.key,
+        totpCode: v.totpCode,
       }),
     onSuccess: (w) => {
-      unresolved.current = false;
       void invalidate();
       onSubmitted(w.reference);
     },
-    onError: (e) => {
+    onError: (e, v) => {
       setCode('');
       const o = writeOutcome(e, {
-        pendingUnknown: unresolved.current,
+        pendingUnknown: v.pendingUnknown,
         definiteCodes: WITHDRAWAL_DEFINITE_CODES,
       });
-      unresolved.current = o === 'unknown';
       setOutcome(o);
+      // Only "no definite answer" keeps the request unresolved; any definite answer releases the lock.
+      onUnresolved(o === 'unknown');
       // No definite answer: the request may have been accepted — show the real state (withdrawals, balances).
       if (o !== 'refused') void invalidate();
       if (e instanceof ApiRequestError) {
@@ -1331,11 +1357,18 @@ function TwoFactorStep({
       }
     },
   });
+  const send = () => {
+    const key = ensureKey();
+    // Whether an EARLIER attempt with this key is unanswered, read before this send marks the request as sent.
+    const pendingUnknown = draft.unresolved;
+    onUnresolved(true);
+    submit.mutate({ totpCode: code, key, pendingUnknown });
+  };
   const info = stepUpError(submit.error);
   // Network drop / 5xx / still processing — or a refusal of the retry that says nothing about the earlier attempt:
-  // never claim it "wasn't requested". The draft keeps its idempotency key, so confirming again re-sends the SAME
-  // request and the API answers with the existing withdrawal if there is one.
-  const unknown = Boolean(submit.error) && outcome === 'unknown';
+  // never claim it "wasn't requested". The draft keeps its idempotency key (and this flag), so confirming again
+  // re-sends the SAME request and the API answers with the existing withdrawal if there is one.
+  const unknown = draft.unresolved && !submit.isPending;
   const alreadyUsed = Boolean(submit.error) && outcome === 'already_used';
   const retryRefusal =
     unknown && !info && submit.error instanceof ApiRequestError && !isOutcomeUnknown(submit.error)
@@ -1391,7 +1424,8 @@ function TwoFactorStep({
         >
           The connection dropped before GLOBAL POOL answered, so this withdrawal may already be
           requested. Check your withdrawal history before you change anything. Enter a new code and
-          confirm again to re-send this same request — it can’t be requested twice.
+          confirm again to re-send this same request — it can’t be requested twice. Until it is
+          answered, the amount and address can’t be changed.
           {retryRefusal && (
             <span className="mt-1 block">
               Your retry didn’t get through: {retryRefusal.message.replace(/[.!?]?$/, '.')} We still
@@ -1399,6 +1433,25 @@ function TwoFactorStep({
             </span>
           )}
         </Alert>
+      )}
+      {unknown && (
+        <div className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-bg-secondary p-4">
+          <CheckboxField
+            checked={checkedHistory}
+            onCheckedChange={(v) => setCheckedHistory(v === true)}
+            label="I’ve checked my withdrawal history and this withdrawal isn’t there"
+            description="Only then can you drop this request and start a new withdrawal — otherwise confirm again to re-send it."
+          />
+          <Button
+            variant="secondary"
+            size="s"
+            className="self-start"
+            disabled={!checkedHistory}
+            onClick={onDiscard}
+          >
+            Discard this request and start over
+          </Button>
+        </div>
       )}
       {alreadyUsed && (
         <Alert
@@ -1454,13 +1507,14 @@ function TwoFactorStep({
         codes are not used in this build — your authenticator code is the second factor.
       </Alert>
       <FlowFooter
-        onBack={onBack}
+        // P4-R41b: no way back to the editors while the request has no answer.
+        onBack={draft.unresolved ? undefined : onBack}
         primary={
           <NextButton
             icon={<Lock />}
             loading={submit.isPending}
             disabled={code.length !== 6 || locked}
-            onClick={() => submit.mutate(code)}
+            onClick={send}
           >
             Confirm withdrawal · {formatUSDT(draft.amount)}
           </NextButton>
@@ -1484,8 +1538,16 @@ function TwoFactorStep({
 
 // ── side summary ───────────────────────────────────────────────────────────────────────────────
 
-function WithdrawSide({ draft, step }: { draft: Draft; step: StepKey }) {
-  const quote = useQuote(draft.amount, draft.network);
+function WithdrawSide({
+  draft,
+  step,
+  hold,
+}: {
+  draft: Draft;
+  step: StepKey;
+  hold: AccountPause | null;
+}) {
+  const quote = useQuote(draft.amount, draft.network, hold !== null);
   const status = useWalletStatus();
   const balances = useBalances();
   const wallets = useLinkedWallets();

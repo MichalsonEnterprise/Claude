@@ -5,10 +5,12 @@ import * as React from 'react';
 
 import {
   autoPlayProblems,
+  createRevealGate,
   nextAutoBet,
   type AutoPlayConfig,
   type AutoPlayProgress,
   type AutoStopReason,
+  type RevealGate,
 } from './autoplay';
 
 export interface AutoPlayState {
@@ -18,15 +20,27 @@ export interface AutoPlayState {
   stopped: AutoStopReason | null;
 }
 
+/** A {@link RevealGate} that lives as long as the game screen (leaving the page frees a waiting auto-play loop). */
+export function useRevealGate(): RevealGate {
+  const ref = React.useRef<RevealGate | null>(null);
+  if (!ref.current) ref.current = createRevealGate();
+  const gate = ref.current;
+  React.useEffect(() => () => gate.end(), [gate]);
+  return gate;
+}
+
 /**
  * Drives auto-play with the pure rules in ./autoplay.ts. `placeOne(stake)` places ONE ordinary bet and resolves with
  * its signed net (`payout − stake`), `{ stop: 'reality_check' }` when a reality check is due, or null when the bet was
  * not accepted (limit, balance, error).
- * `gapMs` = pause between rounds (lets the result show; 0 under reduced motion is fine).
+ * `gapMs` = pause AFTER the result is on screen, before the next round (0 under reduced motion is fine).
+ * `reveal`: a game that animates its result passes its gate; "N rolls · net ±X" is then updated when the result lands,
+ * never when the server answers (P4-Q28). A bet the player stops mid-reveal is still counted — once it has landed.
  */
 export function useAutoPlay(
   placeOne: (stake: string) => Promise<{ net: string } | { stop: AutoStopReason } | null>,
   gapMs = 900,
+  reveal?: RevealGate,
 ) {
   const [state, setState] = React.useState<AutoPlayState>({
     running: false,
@@ -37,6 +51,8 @@ export function useAutoPlay(
   const stopFlag = React.useRef(false);
   const placeRef = React.useRef(placeOne);
   placeRef.current = placeOne;
+  const revealRef = React.useRef(reveal);
+  revealRef.current = reveal;
 
   const stop = React.useCallback((reason: AutoStopReason = 'stopped') => {
     stopFlag.current = true;
@@ -70,6 +86,16 @@ export function useAutoPlay(
           return;
         }
         const res = await placeRef.current(d.stake);
+        if (res && !('stop' in res)) {
+          // a settled bet counts — also when the player pressed Stop while it was in flight — but only once its result
+          // is on screen: the line states the outcome, so it waits for the reveal animation
+          await revealRef.current?.whenRevealed();
+          progress = {
+            placed: progress.placed + 1,
+            net: money(progress.net).plus(money(res.net)).toFixed(2),
+          };
+          setState((s) => ({ ...s, progress }));
+        }
         if (stopFlag.current) return;
         if (!res || 'stop' in res) {
           stopFlag.current = true;
@@ -77,11 +103,6 @@ export function useAutoPlay(
           setState((s) => ({ ...s, running: false, stopped: reason, progress }));
           return;
         }
-        progress = {
-          placed: progress.placed + 1,
-          net: money(progress.net).plus(money(res.net)).toFixed(2),
-        };
-        setState((s) => ({ ...s, progress }));
         if (gapMs > 0) await new Promise((r) => window.setTimeout(r, gapMs));
       }
     },

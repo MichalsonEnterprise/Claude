@@ -157,6 +157,16 @@ export function isOutcomeUnknown(err: unknown): boolean {
   return err.status === 409 && err.code === 'CONFLICT';
 }
 
+/** `503 SERVICE_UNAVAILABLE` from an operational kill switch (carries `details.flag`); a proxy's 503 does not. */
+export function isKillSwitchRefusal(err: unknown): boolean {
+  return (
+    err instanceof ApiRequestError &&
+    err.status === 503 &&
+    err.code === 'SERVICE_UNAVAILABLE' &&
+    typeof (err.details as { flag?: unknown } | undefined)?.flag === 'string'
+  );
+}
+
 /**
  * How to read a failed attempt of an idempotent money write (R41b):
  * - `unknown` — no definite answer (`isOutcomeUnknown`), OR an earlier attempt of the same intent is still
@@ -174,7 +184,13 @@ export function writeOutcome(
   err: unknown,
   opts: { pendingUnknown: boolean; definiteCodes: readonly string[] },
 ): WriteOutcome {
-  if (isOutcomeUnknown(err)) return 'unknown';
+  if (isOutcomeUnknown(err)) {
+    // The API's own kill switch (`503 SERVICE_UNAVAILABLE` with `details.flag`, e.g. withdrawals / entries paused for
+    // maintenance) is raised before anything is written: for the FIRST attempt of an intent it is a definite "nothing
+    // was booked", not a lost answer — it must not lock the player's flow (P4-R41b). A retry of an unanswered attempt
+    // still says nothing about that attempt (the switch is checked before the idempotency lookup).
+    return !opts.pendingUnknown && isKillSwitchRefusal(err) ? 'refused' : 'unknown';
+  }
   const code = (err as ApiRequestError).code;
   if (code === 'IDEMPOTENCY_CONFLICT') return 'already_used';
   if (opts.pendingUnknown && !opts.definiteCodes.includes(code)) return 'unknown';

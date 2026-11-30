@@ -91,3 +91,37 @@ export function autoStopMessage(reason: AutoStopReason): string {
       return 'Auto-play stopped because you left the page.';
   }
 }
+
+/**
+ * Reveal gate. A game that shows a bet's result with an animation (marker, coin, wheel) `begin()`s when the server has
+ * settled the bet and `end()`s when the result is on screen. Auto-play waits on `whenRevealed()` before it reports the
+ * bet ("N rolls · net ±X"), so the progress line never states an outcome ahead of the animation (P4-Q28).
+ * No bet in flight (or reduced motion, where the result shows at once) = the promise is already resolved.
+ */
+export interface RevealGate {
+  revealing(): boolean;
+  begin(): void;
+  /** Idempotent: frees everyone waiting. */
+  end(): void;
+  whenRevealed(): Promise<void>;
+}
+
+export function createRevealGate(): RevealGate {
+  let active = false;
+  let waiters: (() => void)[] = [];
+  return {
+    revealing: () => active,
+    begin() {
+      active = true;
+    },
+    end() {
+      active = false;
+      const w = waiters;
+      waiters = [];
+      for (const resolve of w) resolve();
+    },
+    whenRevealed() {
+      return active ? new Promise<void>((resolve) => waiters.push(resolve)) : Promise.resolve();
+    },
+  };
+}

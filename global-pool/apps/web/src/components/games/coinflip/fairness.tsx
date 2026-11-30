@@ -113,16 +113,21 @@ function recordedLabel(bet: CoinflipBet): string {
     : 'no Double Side result recorded';
 }
 
-function Verifier({ v, onRevealed }: { v: BetVerification; onRevealed: () => void }) {
+export function Verifier({ v, onRevealed }: { v: BetVerification; onRevealed: () => void }) {
   const bet = v.bet as unknown as CoinflipBet;
   /** The server could not replay the recorded inputs with the published rules: the flip does NOT verify. */
   const unreplayable = v.replayable === false || !isCoinflipOutcome(bet.outcome);
   const rotate = useRotateSeed(SLUG);
+  // starts from the revealed pair (not null): the first render already shows the seeds, with no flash of "still secret"
   const [edit, setEdit] = React.useState<{
     serverSeed: string;
     clientSeed: string;
     nonce: string;
-  } | null>(null);
+  } | null>(() =>
+    v.verify.serverSeed
+      ? { serverSeed: v.verify.serverSeed, clientSeed: v.verify.clientSeed, nonce: String(v.verify.nonce) }
+      : null,
+  );
   React.useEffect(() => {
     setEdit(
       v.verify.serverSeed

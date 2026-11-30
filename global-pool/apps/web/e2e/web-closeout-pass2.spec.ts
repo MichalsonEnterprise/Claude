@@ -20,7 +20,6 @@ import type { Page } from '@playwright/test';
 
 import {
   API,
-  acceptsEntries,
   admin,
   adminSignIn,
   bearer,
@@ -34,6 +33,7 @@ import {
   test,
   uniq,
 } from './integration/_journey';
+import { ensureOpenRound, releaseEnsuredRounds } from './helpers/open-round';
 
 /** DEV MOCK session for an API-created player, set ONCE (no init script that re-applies it on every load). */
 async function signInOnce(page: Page, did: string) {
@@ -79,12 +79,20 @@ const skeletons = (page: Page) =>
 test.describe('web close-out pass 2', () => {
   test.setTimeout(240_000);
 
+  test.beforeAll(async () => {
+    // P4-E2E: the proving tests below need an OPEN, entry-accepting current round — made so through the DEMO lifecycle's
+    // own rows (open / extend, nothing else) instead of skipping when the shared database's round is stale.
+    await ensureOpenRound();
+  });
+  test.afterAll(() => {
+    releaseEnsuredRounds();
+  });
+
   test('R38b · a mounted keepPreviousData page never shows player A’s rows to player B', async ({
     page,
     request,
   }) => {
     const round = await currentRound(request);
-    test.skip(!acceptsEntries(round), 'the current round is not accepting entries right now');
     const a = await createPlayer(request, 'r38ba', { deposit: '100.00' });
     const buy = await request.post(`${API}/pool/rounds/${round.id}/entries`, {
       headers: bearer(a.token),

@@ -13,6 +13,11 @@ import { io, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { decryptSecret } from '../src/common/crypto';
+import {
+  DOUBLE_SIDE_PLAN,
+  LEGACY_MARKER,
+  seedDoubleSideHistory,
+} from '../prisma/seed-history-flips';
 import { AppConfig } from '../src/config/app-config';
 import { CrashEngineService } from '../src/modules/games/engine/crash.service';
 import { GameClock } from '../src/modules/games/engine/games-common';
@@ -387,6 +392,71 @@ describe('instant games: bet → rotate → verify round trip', () => {
     await post(p, '/games/double-side/seeds/rotate', {}).expect(200);
     const ok = await get(p, `/games/bets/${flip.body.id}/verify`).expect(200);
     expect(ok.body).toMatchObject({ matches: true, replayable: true, commitmentValid: true });
+  });
+
+  it('P4-G01: the seeded Double Side history (prisma/seed-history-flips.ts) are engine bets — every row verifies, legacy rows are replaced', async () => {
+    const p = await newPlayer(t);
+    const game = await t.prisma.game.findUniqueOrThrow({ where: { slug: 'double-side' } });
+    // a database seeded before the fix: one dice-shaped legacy session (what seed-history-demo wrote)
+    const legacySeed = createHash('sha256').update(`p4g01-${uid()}`).digest('hex');
+    const legacy = await t.prisma.gameSession.create({
+      data: {
+        userId: p.userId,
+        gameId: game.id,
+        status: 'finished',
+        serverSeed: legacySeed,
+        serverSeedHash: createHash('sha256').update(legacySeed).digest('hex'),
+        clientSeed: `${LEGACY_MARKER}-2-nova`,
+        nonce: 1,
+        isSimulation: true,
+        endedAt: new Date(),
+        results: {
+          create: [
+            {
+              nonce: 1,
+              userId: p.userId,
+              gameId: game.id,
+              stake: '2.50',
+              payout: '0.00',
+              outcome: { roll: '23.13', target: '49.00', condition: 'over', won: false, multiplier: '1.96' },
+            },
+          ],
+        },
+      },
+    });
+    const first = await seedDoubleSideHistory(t.prisma, { userId: p.userId, gameId: game.id });
+    expect(first).toEqual({ inserted: DOUBLE_SIDE_PLAN.picks.length, removedLegacy: 1 });
+    expect(await t.prisma.gameSession.count({ where: { id: legacy.id } })).toBe(0);
+    // idempotent
+    expect(await seedDoubleSideHistory(t.prisma, { userId: p.userId, gameId: game.id })).toEqual({
+      inserted: 0,
+      removedLegacy: 0,
+    });
+
+    const list = await get(p, '/games/double-side/bets?pageSize=50').expect(200);
+    expect(list.body.items).toHaveLength(DOUBLE_SIDE_PLAN.picks.length);
+    expect(list.body.summary.landed.heads + list.body.summary.landed.tails).toBe(DOUBLE_SIDE_PLAN.picks.length);
+    for (const bet of list.body.items as { id: string; ref: string; params: { pick: string }; outcome: Record<string, unknown> }[]) {
+      // the published outcome shape — never the dice-shaped legacy record
+      expect(bet.params).toEqual({ pick: expect.stringMatching(/^(heads|tails)$/) });
+      expect(bet.outcome).toMatchObject({
+        pick: bet.params.pick,
+        side: expect.stringMatching(/^(heads|tails)$/),
+        u32: expect.any(Number),
+        win: expect.any(Boolean),
+      });
+      const v = await get(p, `/games/bets/${bet.id}/verify`).expect(200);
+      expect(v.body, bet.ref).toMatchObject({
+        revealed: true,
+        commitmentValid: true,
+        replayable: true,
+        matches: true,
+        recomputed: { side: bet.outcome.side, u32: bet.outcome.u32 },
+      });
+    }
+    // DEMO history only: the player's DEMO credit account and USDT footprint are untouched
+    expect(await balanceOf(p)).toBe('1000.00');
+    expect(await usdtFootprint(p)).toEqual({ ledgerAccounts: 0, transactions: 0 });
   });
 });
 

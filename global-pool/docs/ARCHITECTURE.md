@@ -147,7 +147,8 @@ interface + mock, 6 checks) creating `aml_alerts`; responsible gaming enforced s
 loss limits; 24 h cool-down on increases; immediate self-exclusion that never blocks withdrawals and never reopens
 by itself — request, 24 h cool-down, deposit + loss limits, confirm; per-player lock around usage checks;
 reality-check settings); admin restrictions (`gaming_blocked`, `deposits_blocked`, `withdrawals_frozen`, `account_suspended`) with
-reason + MFA + audit. No VPN or geo-bypass hints anywhere.
+reason + MFA + audit (a `withdrawals_frozen` hold refuses quoting, pre-checking, requesting and cancelling a withdrawal,
+but the player's own withdrawal history stays readable). No VPN or geo-bypass hints anywhere.
 
 ### Background jobs (BullMQ)
 

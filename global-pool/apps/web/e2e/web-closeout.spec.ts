@@ -19,7 +19,6 @@ import {
   API,
   admin,
   adminSignIn,
-  acceptsEntries,
   bearer,
   createPlayer,
   currentRound,
@@ -28,6 +27,7 @@ import {
   signIn,
   uniq,
 } from './integration/_journey';
+import { ensureOpenRound, releaseEnsuredRounds } from './helpers/open-round';
 
 const fmt = (v: string) => Number(v).toLocaleString('en-US', { minimumFractionDigits: 2 });
 
@@ -53,6 +53,15 @@ async function expectOnSite(page: Page) {
 
 test.describe('web close-out', () => {
   test.setTimeout(180_000);
+
+  test.beforeAll(async () => {
+    // P4-E2E: the proving tests below need an OPEN, entry-accepting current round — made so through the DEMO lifecycle's
+    // own rows (open / extend, nothing else) instead of skipping when the shared database's round is stale.
+    await ensureOpenRound();
+  });
+  test.afterAll(() => {
+    releaseEnsuredRounds();
+  });
 
   test('R11 · legal, support and promotions targets render', async ({ page, context }) => {
     // /promotions is a gambling surface: a guest confirms 18+ first (PUB-22) — start as a visitor who already did.
@@ -184,7 +193,6 @@ test.describe('web close-out', () => {
     request,
   }) => {
     const round = await currentRound(request);
-    test.skip(!acceptsEntries(round), `round ${round.number} is not accepting entries right now`);
     const p = await createPlayer(request, 'r41', { deposit: '100.00' });
     await signIn(page, p);
     const keys: string[] = [];
@@ -232,8 +240,6 @@ test.describe('web close-out', () => {
     page,
     request,
   }) => {
-    const round = await currentRound(request);
-    test.skip(!acceptsEntries(round), `round ${round.number} is not accepting entries right now`);
     const p = await createPlayer(request, 'r42', { deposit: '50.00' });
     await signIn(page, p);
     await page.route('**/responsible-gaming', (route) =>

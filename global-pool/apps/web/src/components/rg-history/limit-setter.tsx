@@ -3,7 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { RgPeriod } from '@gp/shared/enums';
 import { formatCountdown } from '@gp/shared/format';
-import { eq, gt, money } from '@gp/shared/money';
+import { eq, gt, money, USDT_DECIMALS } from '@gp/shared/money';
 import { positiveUsdtAmountSchema, type RgLimitView } from '@gp/shared/schemas';
 import {
   ArrowDownToLine,
@@ -98,6 +98,15 @@ function errorText(e: unknown): string {
   );
 }
 
+/**
+ * The amount a limit save sends: what the field holds, normalised — NOT cut to 2 decimals. The field's value can come
+ * from the server (a limit with 3+ decimals), and what is sent must be what the player sees and what zod validated
+ * (P4-R59b audit: the field, the validation and the request agree). Typing still limits the field to 2 decimals.
+ */
+export function limitAmountToSave(value: string): string {
+  return sanitizeAmount(value, USDT_DECIMALS);
+}
+
 /** RG/Limit Setter — period segmented control, limit input, usage bar, pending increase/removal state. */
 export function LimitSetter({
   kind,
@@ -147,7 +156,7 @@ export function LimitSetter({
   const per = `/ ${PERIOD_WORD[period]}`;
 
   const onSubmit = form.handleSubmit(async ({ value }) => {
-    const clean = isTime ? value : sanitizeAmount(value, 2);
+    const clean = isTime ? value : limitAmountToSave(value);
     if (
       currentValue &&
       (isTime ? Number(clean) === Number(currentValue) : eq(clean, currentValue))

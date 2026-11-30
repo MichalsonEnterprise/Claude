@@ -25,6 +25,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import * as React from 'react';
 
 import { GameArt, TILE_GRADIENT_CLASS } from '@/components/brand/game-art';
+import { RegulatoryNotice } from '@/components/compliance/regulatory-state';
 import { GameTile } from '@/components/domain/game-tile';
 import { CREDITS_LABEL, GAMES_ROUTES, GAME_COPY, playStateOf } from '@/components/games/kit';
 import { useCurrentRound, useRegionStatus } from '@/components/pool/use-pool';
@@ -350,6 +351,8 @@ export function GamesLobby({ previewRestricted = false }: { previewRestricted?: 
   // dev-only preview (next dev / NEXT_PUBLIC_STATE_PREVIEW=true): /games?state=restricted
   const preview = statePreviewEnabled && sp.get('state') === 'restricted';
   const restricted = previewRestricted || preview || region.data?.permitted === false;
+  // the dev state previews (?state=restricted) name a sample country; a real restriction names the detected one
+  const regionName = preview || previewRestricted ? 'United States' : (region.data?.countryName ?? null);
 
   const f: Filters = {
     tab: (TABS.find((t) => t.id === sp.get('category'))?.id ?? 'all'),
@@ -435,21 +438,12 @@ export function GamesLobby({ previewRestricted = false }: { previewRestricted?: 
       <LobbyBanner count={games.length || 33} />
 
       {restricted && (
-        <section role="alert" className="flex flex-col gap-2 rounded-xl border border-border-danger bg-status-danger-tint p-4">
-          <p className="text-body-s-strong text-text-primary">Games aren’t available in your region</p>
-          <p className="text-body-s text-text-secondary">
-            You can still browse rules and house edges, see your history and withdraw your balance. Please don’t use a VPN
-            or proxy to get around this.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button size="s" variant="secondary" asChild>
-              <Link href={GAMES_ROUTES.wallet}>Withdraw funds</Link>
-            </Button>
-            <Button size="s" variant="ghost" asChild>
-              <Link href={GAMES_ROUTES.restrictedCountries}>Restricted countries</Link>
-            </Button>
-          </div>
-        </section>
+        // ERR-05 regional restriction — the shared compliance copy (withdraw first, restricted countries, no bypass hints)
+        <RegulatoryNotice
+          kind="region"
+          ctx={{ countryName: regionName }}
+          className="w-full"
+        />
       )}
 
       {/* category tabs */}

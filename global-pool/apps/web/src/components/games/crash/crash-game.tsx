@@ -28,6 +28,7 @@ import {
   DemoCreditsChip,
   GameHeader,
   GameNotice,
+  gateNoticeProps,
   GameSessionBar,
   KitChip,
   LicenceLine,
@@ -948,10 +949,7 @@ export function CrashGame() {
                 <GameNotice
                   kind={blockKind}
                   gameName="Orbit Rush"
-                  regionName={gate.regionName}
-                  exclusionEndsAt={gate.exclusionEndsAt}
-                  exclusionKind={gate.exclusionKind}
-                  lossLimit={gate.lossLimit}
+                  {...gateNoticeProps(gate)}
                   onRetry={gate.refetch}
                 />
               </div>
@@ -961,7 +959,7 @@ export function CrashGame() {
         </div>
 
         {gate.gate !== 'guest' && (
-          <GameSessionBar data={gate.credits} lossLimit={gate.lossLimit} loading={gate.gate === 'loading'} />
+          <GameSessionBar data={gate.credits} lossLimit={gate.lossLimit} loading={gate.gate === 'loading'} withdrawalsPaused={gate.withdrawalsPaused} />
         )}
 
         <div className="grid gap-4 laptop:grid-cols-3">

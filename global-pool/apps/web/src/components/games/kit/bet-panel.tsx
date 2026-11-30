@@ -276,7 +276,12 @@ export function AutoPlayPanel({
         </p>
       )}
       {(auto.running || auto.stopped) && (
-        <div className="flex flex-col gap-1 rounded-md bg-bg-secondary p-3 text-caption text-text-secondary" role="status" aria-live="polite">
+        <div
+          className="flex flex-col gap-1 rounded-md bg-bg-secondary p-3 text-caption text-text-secondary"
+          role="status"
+          aria-live="polite"
+          data-testid="auto-progress"
+        >
           <span>
             {auto.running ? 'Running' : autoStopMessage(auto.stopped!)} · {auto.progress.placed} {noun}s · net{' '}
             <CreditsAmount value={auto.progress.net} signed tone="net" />

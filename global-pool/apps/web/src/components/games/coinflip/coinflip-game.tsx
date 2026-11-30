@@ -44,6 +44,7 @@ import {
   useGameGate,
   useMemberPhase,
   useReducedMotion,
+  useRevealGate,
   type AutoPlayDraft,
 } from '@/components/games/kit';
 import { holdRealityCheck } from '@/components/rg-history/reality-check';
@@ -65,15 +66,17 @@ import { rgKeys } from '@/lib/api/rg-history';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
-import { SideDisc } from './coin';
+import { LegacyDisc, SideDisc } from './coin';
 import {
   HOUSE_EDGE,
   INFO,
   MULTIPLIER,
   SLUG,
   WIN_CHANCE,
+  LEGACY_FLIP_NOTE,
   describeFlipOutcome,
-  landedCounts,
+  engineFlip,
+  landedOfFlips,
   other,
   payoutOnWin,
   sideLabel,
@@ -100,11 +103,12 @@ function isTyping(el: EventTarget | null): boolean {
 }
 
 /** "Recent results · Last 12 flips" (landed sides, newest outlined) + counts; each disc opens the verifier. */
-function RecentFlips({ onVerify }: { onVerify: (b: CoinflipBet) => void }) {
+export function RecentFlips({ onVerify }: { onVerify: (b: CoinflipBet) => void }) {
   const q = useGameBets<CoinflipBet>(SLUG, 1, 12);
   const phase = useMemberPhase(q);
   const items = q.data?.items ?? [];
-  const counts = landedCounts(items.map((b) => b.outcome.side));
+  // legacy DEMO history rows have no recorded side: never shown as one, never counted
+  const counts = landedOfFlips(items);
   return (
     <section
       id="my-bets"
@@ -138,18 +142,30 @@ function RecentFlips({ onVerify }: { onVerify: (b: CoinflipBet) => void }) {
           className="no-scrollbar flex gap-2 overflow-x-auto py-1"
           aria-label="Your last flips, newest first"
         >
-          {items.map((b, i) => (
-            <li key={b.id}>
-              <button
-                type="button"
-                onClick={() => onVerify(b)}
-                className="flex size-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-border-focus"
-                aria-label={`${b.ref}: landed ${sideLabel(b.outcome.side)}, ${b.win ? 'win' : 'lose'} — verify`}
-              >
-                <SideDisc side={b.outcome.side} size={i === 0 ? 36 : 32} newest={i === 0} />
-              </button>
-            </li>
-          ))}
+          {items.map((b, i) => {
+            const o = engineFlip(b);
+            return (
+              <li key={b.id}>
+                <button
+                  type="button"
+                  onClick={() => onVerify(b)}
+                  className="flex size-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-border-focus"
+                  aria-label={
+                    o
+                      ? `${b.ref}: landed ${sideLabel(o.side)}, ${b.win ? 'win' : 'lose'} — verify`
+                      : `${b.ref}: ${LEGACY_FLIP_NOTE} — verify`
+                  }
+                  data-legacy={o ? undefined : ''}
+                >
+                  {o ? (
+                    <SideDisc side={o.side} size={i === 0 ? 36 : 32} newest={i === 0} />
+                  ) : (
+                    <LegacyDisc size={i === 0 ? 36 : 32} />
+                  )}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p className="text-body-s text-text-tertiary">
@@ -159,7 +175,11 @@ function RecentFlips({ onVerify }: { onVerify: (b: CoinflipBet) => void }) {
       <p className="flex items-start gap-1.5 text-caption text-text-tertiary">
         <Info aria-hidden className="mt-px size-3.5 shrink-0" />
         {items.length
-          ? `Heads ${counts.heads} · Tails ${counts.tails} — every flip is 50 / 50 before the house edge; a run never makes a side “due”.`
+          ? `Heads ${counts.heads} · Tails ${counts.tails}${
+              counts.legacy
+                ? ` (${counts.legacy} legacy demo record${counts.legacy > 1 ? 's' : ''} not counted)`
+                : ''
+            } — every flip is 50 / 50 before the house edge; a run never makes a side “due”.`
           : 'Every flip is 50 / 50 before the house edge; a run never makes a side “due”.'}
       </p>
     </section>
@@ -255,12 +275,15 @@ export function CoinflipGame() {
   const pending = React.useRef<CoinflipBet | null>(null);
   /** Shown while a flip is in flight: the pre-flip balance minus the locked stake (frozen snapshot). */
   const [lockedCredits, setLockedCredits] = React.useState<DemoCreditsView | null>(null);
+  /** Auto-play reports a flip ("N flips · net ±X") only once the coin has landed (P4-Q28 rule, same as Pool Dice). */
+  const reveal = useRevealGate();
   const syncSettled = React.useCallback(() => {
     const bet = pending.current;
     pending.current = null;
     if (bet) applySettledBet(qc, SLUG, bet);
     setLockedCredits(null);
-  }, [qc]);
+    reveal.end();
+  }, [qc, reveal]);
   const endReveal = React.useCallback(() => {
     setAnimating(false);
     syncSettled();
@@ -302,6 +325,7 @@ export function CoinflipGame() {
           setLockedCredits(null);
         } else {
           pending.current = bet;
+          reveal.begin();
           revealHold.current?.();
           revealHold.current = holdRealityCheck();
           setAnimating(true);
@@ -351,7 +375,9 @@ export function CoinflipGame() {
         ? { stop: 'reality_check' as const }
         : null;
     },
-    reduced ? 400 : FLIP_MS + 500,
+    // pause after the coin has landed (auto-play waits for the reveal, so the flip is not part of the gap)
+    reduced ? 400 : 500,
+    reveal,
   );
 
   const flip = React.useCallback(() => {
@@ -776,7 +802,10 @@ export function CoinflipGame() {
       />
     ) : null;
 
-  const last = (recent.data?.items ?? []).map((b) => b.outcome.side);
+  const last = (recent.data?.items ?? []).flatMap((b) => {
+    const o = engineFlip(b);
+    return o ? [o.side] : [];
+  });
 
   const stage = (
     <CoinflipStage

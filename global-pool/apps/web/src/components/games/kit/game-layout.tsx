@@ -15,7 +15,7 @@ import { DemoCreditsChip } from './credits';
 import { KitChip, LicenceLine } from './parts';
 import { GAMES_ROUTES } from './registry';
 import { GameSessionBar } from './session-bar';
-import { GameNotice, type GameNoticeKind, type GameNoticeProps } from './states';
+import { GameNotice, gateNoticeProps, type GameNoticeKind, type GameNoticeProps } from './states';
 import type { GameGateState } from './use-game-gate';
 
 /** Map the gate to the blocking notice shown over the stage (null = play allowed / still loading). */
@@ -218,6 +218,7 @@ export function GameLayout({
         data={gate.credits}
         lossLimit={gate.lossLimit}
         loading={gate.gate === 'loading'}
+        withdrawalsPaused={gate.withdrawalsPaused}
         className="hidden tablet:flex"
       />
     ) : null;
@@ -240,6 +241,7 @@ export function GameLayout({
           data={gate.credits}
           lossLimit={gate.lossLimit}
           loading={gate.gate === 'loading'}
+          withdrawalsPaused={gate.withdrawalsPaused}
           className="tablet:hidden"
         />
       )}
@@ -288,10 +290,7 @@ export function GameLayout({
               <GameNotice
                 kind={kind}
                 gameName={title}
-                regionName={gate.regionName}
-                exclusionEndsAt={gate.exclusionEndsAt}
-                exclusionKind={gate.exclusionKind}
-                lossLimit={gate.lossLimit}
+                {...gateNoticeProps(gate)}
                 onRetry={gate.refetch}
                 {...notice}
               />

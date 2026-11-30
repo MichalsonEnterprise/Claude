@@ -9,6 +9,8 @@ import { classifyGameError, useDemoCredits, type DemoCreditsView } from '@/lib/a
 import { useRgState } from '@/lib/api/rg-history';
 import { useAuth } from '@/lib/auth';
 
+import type { BlockKind } from './paused-copy';
+
 /**
  * Who may place a NEW bet right now — mirrors the server's GAMING_POLICY so the UI can explain it up front.
  * The server stays the authority: every bet is re-checked there (region, self-exclusion, limits, reality checks).
@@ -44,6 +46,10 @@ export interface GameGateState {
   exclusionEndsAt: string | null;
   /** cooling_off = a break · self_exclusion = 6m / 1y / 5y / permanent (picks the ERR-05 copy). */
   exclusionKind: 'cooling_off' | 'self_exclusion' | null;
+  /** Reason behind the `blocked` gate (null for every other gate) — picks what the notice may truthfully say. */
+  blockedKind: BlockKind | null;
+  /** An AML withdrawals hold applies (`paused.withdrawals` / `withdrawals_frozen`): copy never says "withdrawals are fine". */
+  withdrawalsPaused: boolean;
   online: boolean;
   refetch: () => void;
 }
@@ -77,6 +83,20 @@ export function accountBlocksGaming(acc: AccountStatus | undefined): boolean {
     acc.paused.gaming ||
     acc.restrictions.some((r) => r.type === 'account_suspended' || r.type === 'gaming_blocked')
   );
+}
+
+/** Why gaming is blocked by the account state (suspension wins over a gaming block); null when it is not. */
+export function accountBlockKind(acc: AccountStatus | undefined): BlockKind | null {
+  if (!accountBlocksGaming(acc)) return null;
+  const suspended =
+    acc!.gate === 'suspended' || acc!.restrictions.some((r) => r.type === 'account_suspended');
+  return suspended ? 'suspended' : 'gaming_blocked';
+}
+
+/** Does an AML withdrawals hold apply? (`GET /auth/account-status` `paused.withdrawals`, backed by the restriction.) */
+export function accountWithdrawalsPaused(acc: AccountStatus | undefined): boolean {
+  if (!acc) return false;
+  return acc.paused.withdrawals || acc.restrictions.some((r) => r.type === 'withdrawals_frozen');
 }
 
 function ratio(used: string | null, limit: string): number {
@@ -141,6 +161,8 @@ export function useGameGate(): GameGateState {
     regionName: region?.name ?? region?.code ?? null,
     exclusionEndsAt: acc?.selfExclusion.endsAt ?? rg.data?.exclusion.endsAt ?? null,
     exclusionKind: acc?.selfExclusion.kind ?? rg.data?.exclusion.kind ?? null,
+    blockedKind: gate === 'blocked' ? accountBlockKind(acc) : null,
+    withdrawalsPaused: accountWithdrawalsPaused(acc),
     online,
     refetch: () => {
       void credits.refetch();

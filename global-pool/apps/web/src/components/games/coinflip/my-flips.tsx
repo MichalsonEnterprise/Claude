@@ -35,12 +35,14 @@ import { historyApi, saveCsv } from '@/lib/api/rg-history';
 import { MQ, useMediaQuery } from '@/lib/hooks/use-media-query';
 import { cn } from '@/lib/utils';
 
-import { SideDisc } from './coin';
+import { LegacyDisc, SideDisc } from './coin';
 import { CoinflipSubpage } from './coinflip-pages';
 import {
+  LEGACY_FLIP_NOTE,
   MULTIPLIER,
   SLUG,
   WIN_CHANCE,
+  engineFlip,
   mappingLine,
   normaliseFlipSearch,
   periodFrom,
@@ -86,7 +88,9 @@ function Chip({
   );
 }
 
-function SideCell({ side }: { side: 'heads' | 'tails' }) {
+/** A side of a stored flip; a legacy DEMO history row has none recorded (P4-G01), so it shows a dash — never "Tails". */
+function SideCell({ side }: { side: 'heads' | 'tails' | null }) {
+  if (!side) return <span className="text-body-s text-text-tertiary">—</span>;
   return (
     <span className="inline-flex items-center gap-2">
       <SideDisc side={side} size={24} />
@@ -95,19 +99,22 @@ function SideCell({ side }: { side: 'heads' | 'tails' }) {
   );
 }
 
-function detailText(b: CoinflipBet): string {
+export function detailText(b: CoinflipBet): string {
+  const o = engineFlip(b);
   return [
     `Flip ${b.ref} (Double Side, DEMO credits — no cash value)`,
     `Time: ${formatDateTimeUTC(b.settledAt ?? b.createdAt, { seconds: true })}`,
-    `Pick: ${sideLabel(b.outcome.pick)} · Landed: ${sideLabel(b.outcome.side)} · ${b.win ? 'Win' : 'Lose'}`,
+    o
+      ? `Pick: ${sideLabel(o.pick)} · Landed: ${sideLabel(o.side)} · ${b.win ? 'Win' : 'Lose'}`
+      : `Result: ${b.win ? 'Win' : 'Lose'} · ${LEGACY_FLIP_NOTE}`,
     `Stake: ${b.stake} DEMO · Payout: ${b.payout} DEMO · Fee: 0.00`,
     `Server seed hash: ${b.fairness.serverSeedHash}`,
     `Client seed: ${b.fairness.clientSeed} · Nonce: ${b.fairness.nonce}`,
-    `Result: ${mappingLine(b.outcome.u32)}`,
+    ...(o ? [`Result: ${mappingLine(o.u32)}`] : []),
   ].join('\n');
 }
 
-function FlipDetail({ b, className }: { b: CoinflipBet; className?: string }) {
+export function FlipDetail({ b, className }: { b: CoinflipBet; className?: string }) {
   const kv: [string, React.ReactNode, boolean][] = [
     [
       'Server seed hash (committed before the flip)',
@@ -116,7 +123,7 @@ function FlipDetail({ b, className }: { b: CoinflipBet; className?: string }) {
     ],
     ['Client seed', b.fairness.clientSeed, true],
     ['Nonce', String(b.fairness.nonce), true],
-    ['Result', mappingLine(b.outcome.u32), false],
+    ['Result', engineFlip(b) ? mappingLine(engineFlip(b)!.u32) : LEGACY_FLIP_NOTE, false],
     ['Settled', formatDateTimeUTC(b.settledAt ?? b.createdAt, { seconds: true }), false],
     [
       'Server seed',
@@ -515,10 +522,10 @@ export function MyFlipsPage() {
                         {formatTimeUTC(b.createdAt, { seconds: true }).replace(' UTC', '')}
                       </td>
                       <td className="px-4">
-                        <SideCell side={b.outcome.pick} />
+                        <SideCell side={engineFlip(b)?.pick ?? null} />
                       </td>
                       <td className="px-4">
-                        <SideCell side={b.outcome.side} />
+                        <SideCell side={engineFlip(b)?.side ?? null} />
                       </td>
                       <td className="px-4 text-right">
                         <CreditsAmount
@@ -583,15 +590,21 @@ export function MyFlipsPage() {
                       expanded && 'bg-surface-selected',
                     )}
                   >
-                    <SideDisc side={b.outcome.side} size={36} />
+                    {engineFlip(b) ? (
+                      <SideDisc side={engineFlip(b)!.side} size={36} />
+                    ) : (
+                      <LegacyDisc size={36} />
+                    )}
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="flex items-center gap-2">
                         <span className="font-mono text-mono-s text-text-primary">{b.ref}</span>
                         <DemoBadge size="xs" />
                       </span>
                       <span className="truncate text-caption text-text-secondary">
-                        Picked {sideLabel(b.outcome.pick)} · landed {sideLabel(b.outcome.side)} ·{' '}
-                        {formatTimeUTC(b.createdAt, { seconds: true })}
+                        {engineFlip(b)
+                          ? `Picked ${sideLabel(engineFlip(b)!.pick)} · landed ${sideLabel(engineFlip(b)!.side)}`
+                          : 'Legacy demo record · not replayable'}{' '}
+                        · {formatTimeUTC(b.createdAt, { seconds: true })}
                       </span>
                     </span>
                     <span className="flex flex-col items-end">

@@ -24,6 +24,7 @@ import {
   DemoCreditsChip,
   GAME_MOTION,
   GameNotice,
+  gateNoticeProps,
   GameSessionBar,
   LicenceLine,
   MobileBetBar,
@@ -299,7 +300,7 @@ export function TwentyOneGame() {
   const extraCost = activeHand?.stake ?? (dealing ? lastStake : null) ?? stakeOk ?? '0.00';
   const affordExtra = balance !== null && money(balance).gte(money(extraCost));
   const stakeAddingBlocked = selfExcluded
-    ? 'You’re on a break: finish this hand with Hit or Stand — Double, Split and Insurance are paused.'
+    ? 'Play is paused on your account: finish this hand with Hit or Stand — Double, Split and Insurance are paused.'
     : null;
   const canAct = (a: 'hit' | 'stand' | 'double' | 'split') =>
     allowed.has(a) && !((a === 'double' || a === 'split') && (!affordExtra || !!stakeAddingBlocked));
@@ -457,7 +458,7 @@ export function TwentyOneGame() {
   const insuranceProps = {
     stake: round?.insurance?.stake ?? '0.00',
     canAfford: balance !== null && money(balance).gte(money(round?.insurance?.stake ?? '0')),
-    blockedReason: selfExcluded ? 'You’re on a break: insurance (a new stake) is paused — choose No insurance.' : null,
+    blockedReason: selfExcluded ? 'Play is paused on your account: insurance (a new stake) is paused — choose No insurance.' : null,
     busy: runner.busy,
     onAnswer: answerInsurance,
   };
@@ -466,10 +467,7 @@ export function TwentyOneGame() {
     <GameNotice
       kind={blockingKind}
       gameName="Twenty-One"
-      regionName={gate.regionName}
-      exclusionEndsAt={gate.exclusionEndsAt}
-      exclusionKind={gate.exclusionKind}
-      lossLimit={gate.lossLimit}
+      {...gateNoticeProps(gate)}
       onRetry={gate.refetch}
     />
   ) : connection && wide ? (
@@ -542,11 +540,9 @@ export function TwentyOneGame() {
         twice.
       </PanelNotice>
     ) : handOpen ? (
-      // an open hand can always be finished: keep the server's exact reason for the refused move
-      <PanelNotice tone={PAUSED_KINDS.includes(e.kind) ? 'warning' : 'danger'} title="That move wasn’t made">
-        {e.message}
-        {e.requestId ? ` · ref ${e.requestId}` : ''}
-      </PanelNotice>
+      // an open hand can always be finished: keep the server's exact reason for the refused move — except a region /
+      // self-exclusion / REAL_MONEY_DISABLED refusal of a stake-adding move, which uses the shared ERR-05 notice
+      <RefusalNotice error={e} title="That move wasn’t made" tone={PAUSED_KINDS.includes(e.kind) ? 'warning' : 'danger'} />
     ) : (
       <RefusalNotice error={e} title="This hand wasn’t dealt" tone={PAUSED_KINDS.includes(e.kind) ? 'warning' : 'danger'} />
     ));
@@ -575,7 +571,7 @@ export function TwentyOneGame() {
     handOpen && PAUSED_KINDS.includes(gate.gate) ? (
       <PanelNotice tone="warning" title="New hands are paused">
         {selfExcluded
-          ? 'You’re on a break. Finish this hand with Hit or Stand — Double, Split and Insurance add a stake, so they are paused.'
+          ? 'Play is paused on your account. Finish this hand with Hit or Stand — Double, Split and Insurance add a stake, so they are paused.'
           : 'A limit or restriction now applies to new hands. You can still finish this one — it was dealt before.'}
       </PanelNotice>
     ) : null;

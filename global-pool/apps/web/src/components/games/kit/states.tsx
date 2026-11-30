@@ -29,8 +29,15 @@ import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
 import { CreditsAmount, credits as fmt } from './parts';
+import {
+  NEUTRAL_PAUSE_COPY,
+  blockedNoticeCopy,
+  exclusionKindUnknown,
+  lossLimitFunds,
+  type BlockKind,
+} from './paused-copy';
 import { GAMES_ROUTES } from './registry';
-import type { DemoLossLimit } from './use-game-gate';
+import type { DemoLossLimit, GameGateState } from './use-game-gate';
 
 type Tone = 'info' | 'warning' | 'danger';
 
@@ -57,6 +64,7 @@ export function PromptCard({
   actions,
   className,
   live = 'polite',
+  regulatoryState,
 }: {
   icon: LucideIcon;
   tone?: Tone;
@@ -67,10 +75,13 @@ export function PromptCard({
   actions?: React.ReactNode;
   className?: string;
   live?: 'polite' | 'assertive';
+  /** Marks an ERR-05-style card that has no shared RegulatoryState kind (`data-regulatory-state`, for tests). */
+  regulatoryState?: string;
 }) {
   return (
     <div
       role={live === 'assertive' ? 'alert' : 'status'}
+      data-regulatory-state={regulatoryState}
       className={cn(
         'flex w-full max-w-[440px] flex-col gap-4 rounded-xl border border-border-subtle bg-surface-overlay p-5 shadow-elevation-4 tablet:p-6',
         className,
@@ -120,6 +131,10 @@ export interface GameNoticeProps {
   exclusionEndsAt?: string | null;
   /** From the gate: a cooling-off break or a self-exclusion (ERR-05 copy for each). */
   exclusionKind?: 'cooling_off' | 'self_exclusion' | null;
+  /** From the gate: why `blocked` applies (suspension vs a gaming block) — the copy says only what is true. */
+  blockedKind?: BlockKind | null;
+  /** From the gate: an AML withdrawals hold applies — no copy claims withdrawals are unaffected then. */
+  withdrawalsPaused?: boolean;
   lossLimit?: DemoLossLimit | null;
   /** reconnecting: attempt n of max, bet ref / stake, retry handler. */
   reconnect?: { attempt: number; max: number; stake?: string; sentAt?: string | null; onRetry: () => void };
@@ -128,6 +143,36 @@ export interface GameNoticeProps {
 }
 
 const ACTION = 'min-h-11 tablet:min-h-10';
+
+/** The gate fields every {@link GameNotice} needs — spread them (`<GameNotice kind=… {...gateNoticeProps(gate)} />`). */
+export function gateNoticeProps(
+  gate: Pick<
+    GameGateState,
+    | 'regionName'
+    | 'exclusionEndsAt'
+    | 'exclusionKind'
+    | 'blockedKind'
+    | 'withdrawalsPaused'
+    | 'lossLimit'
+  >,
+): Pick<
+  GameNoticeProps,
+  | 'regionName'
+  | 'exclusionEndsAt'
+  | 'exclusionKind'
+  | 'blockedKind'
+  | 'withdrawalsPaused'
+  | 'lossLimit'
+> {
+  return {
+    regionName: gate.regionName,
+    exclusionEndsAt: gate.exclusionEndsAt,
+    exclusionKind: gate.exclusionKind,
+    blockedKind: gate.blockedKind,
+    withdrawalsPaused: gate.withdrawalsPaused,
+    lossLimit: gate.lossLimit,
+  };
+}
 
 /** ERR-05 card over the dimmed stage (same frame as {@link PromptCard}). */
 const REGULATORY_CARD = 'w-full max-w-[520px] border-border-subtle bg-surface-overlay shadow-elevation-4 tablet:p-6';
@@ -191,6 +236,8 @@ export function GameNotice({
   regionName,
   exclusionEndsAt,
   exclusionKind,
+  blockedKind,
+  withdrawalsPaused = false,
   lossLimit,
   reconnect,
   onRetry,
@@ -238,30 +285,61 @@ export function GameNotice({
       return (
         <RegulatoryState
           kind="region"
-          ctx={{ countryName: regionName ?? null }}
+          ctx={{ countryName: regionName ?? null, withdrawalsPaused }}
           layout="card"
           className={cn(REGULATORY_CARD, className)}
         />
       );
     case 'self_excluded':
+      // The gate knows play is paused for a break / self-exclusion but not (yet) which one, nor when it ends
+      // (account-status / responsible-gaming still loading or failed): say only what is known — never "Permanently".
+      if (exclusionKindUnknown(exclusionKind, exclusionEndsAt)) {
+        return (
+          <PromptCard
+            className={cn(REGULATORY_CARD, className)}
+            icon={PauseCircle}
+            tone="warning"
+            live="assertive"
+            title={NEUTRAL_PAUSE_COPY.title}
+            body={NEUTRAL_PAUSE_COPY.body}
+            actions={
+              <>
+                {onRetry && (
+                  <Button variant="secondary" className={ACTION} onClick={onRetry} leadingIcon={<RefreshCw aria-hidden />}>
+                    Check again
+                  </Button>
+                )}
+                <Button variant="ghost" asChild className={ACTION}>
+                  <Link href={GAMES_ROUTES.wallet}>Open your wallet</Link>
+                </Button>
+                <Button variant="ghost" asChild className={ACTION}>
+                  <Link href={GAMES_ROUTES.support}>Contact support</Link>
+                </Button>
+              </>
+            }
+            regulatoryState="paused_unknown"
+          />
+        );
+      }
       // ERR-05 self-exclusion / cooling-off break (the server refuses every new bet; withdrawals stay open)
       return (
         <RegulatoryState
           kind={exclusionKind === 'cooling_off' ? 'cooling_off' : 'self_excluded'}
-          ctx={{ endsAt: exclusionEndsAt ?? null }}
+          ctx={{ endsAt: exclusionEndsAt ?? null, withdrawalsPaused }}
           layout="card"
           className={cn(REGULATORY_CARD, className)}
         />
       );
-    case 'blocked':
+    case 'blocked': {
+      const copy = blockedNoticeCopy(blockedKind, withdrawalsPaused);
       return (
         <PromptCard
           className={className}
           icon={Ban}
           tone="warning"
           live="assertive"
-          title="Games are paused on your account"
-          body="New bets are paused while your account is restricted or under review. Your balance, history and withdrawals are not affected."
+          title={copy.title}
+          body={copy.body}
           actions={
             <>
               <Button variant="secondary" asChild className={ACTION}>
@@ -274,6 +352,7 @@ export function GameNotice({
           }
         />
       );
+    }
     case 'time_limit':
       return (
         <PromptCard
@@ -307,7 +386,7 @@ export function GameNotice({
           icon={ShieldCheck}
           live="assertive"
           title="You’ve reached your loss limit"
-          body={`Play is paused in every game${lossLimit?.resetsAt ? ` until ${formatDateTimeUTC(lossLimit.resetsAt)}` : ''}. Your balance and withdrawals aren’t affected.`}
+          body={`Play is paused in every game${lossLimit?.resetsAt ? ` until ${formatDateTimeUTC(lossLimit.resetsAt)}` : ''}. ${lossLimitFunds(withdrawalsPaused)}`}
           facts={
             lossLimit
               ? [

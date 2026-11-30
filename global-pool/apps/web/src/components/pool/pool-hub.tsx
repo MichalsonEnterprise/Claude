@@ -124,6 +124,8 @@ export function PoolHub({ previewFlags = [] }: { previewFlags?: PoolPreviewFlag[
   const gate = useAccountGate();
   // Q16: a break, self-exclusion or account restriction pauses entries — say so up front, never offer Participate.
   const paused = member ? gamingPause(gate.data, rg.data) : null;
+  // P4-Q16: "not known yet" (loading) and "could not be checked" (failed) are NOT "entries are open".
+  const pauseCheck = gamingPauseCheck(member, gate, rg.data);
   const [open, setOpen] = React.useState(false);
 
   React.useEffect(() => {
@@ -136,8 +138,9 @@ export function PoolHub({ previewFlags = [] }: { previewFlags?: PoolPreviewFlag[
     Boolean(round && phase && acceptsEntries(phase)) &&
     !restricted &&
     !has('no-round') &&
-    paused === null;
-  const pausedLabel = paused ? PAUSED_LABEL[paused.kind] : null;
+    paused === null &&
+    pauseCheck === 'ready';
+  const pausedLabel = pausedLabelFor(paused, pauseCheck);
   const participate = () => {
     if (!member) {
       if (auth.openAuth) auth.openAuth('sign-in', { next: POOL_ROUTES.hub });
@@ -217,6 +220,14 @@ export function PoolHub({ previewFlags = [] }: { previewFlags?: PoolPreviewFlag[
       )}
       {member && <RefundOwedBanner />}
       {paused && !restricted && <AccountPauseNotice pause={paused} action="gaming" />}
+      {member && pauseCheck === 'failed' && !restricted && (
+        // Never an enabled Participate on a failed check: say so, with Try again (entries stay paused until it answers).
+        <QueryError
+          error={gate.error}
+          onRetry={() => void gate.refetch()}
+          title="We couldn’t check your account status"
+        />
+      )}
 
       {active && round ? (
         <ActiveHero
@@ -322,13 +333,59 @@ export function PoolHub({ previewFlags = [] }: { previewFlags?: PoolPreviewFlag[
   );
 }
 
+/** What the disabled Participate button says (hero / sticky bar) while entries are not open to this member. */
+export interface PausedLabel {
+  full: string;
+  short: string;
+  /** The check is still running: the label is a status, not a verdict. */
+  checking?: boolean;
+}
+
 /** Button label while entries are paused on the account (the notice above the hero says why). */
-const PAUSED_LABEL: Record<AccountPause['kind'], string> = {
-  cooling_off: 'Paused during your break',
-  self_excluded: 'Paused · self-excluded',
-  region: 'Not available in your region',
-  restriction: 'Paused on your account',
+const PAUSED_LABEL: Record<AccountPause['kind'], PausedLabel> = {
+  cooling_off: { full: 'Paused during your break', short: 'Paused · break' },
+  self_excluded: { full: 'Paused · self-excluded', short: 'Paused' },
+  region: { full: 'Not available in your region', short: 'Paused' },
+  restriction: { full: 'Paused on your account', short: 'Paused' },
 };
+const CHECKING_LABEL: PausedLabel = {
+  full: 'Checking your account…',
+  short: 'Checking…',
+  checking: true,
+};
+const CHECK_FAILED_LABEL: PausedLabel = {
+  full: 'Couldn’t check your account',
+  short: 'Unavailable',
+};
+
+export function pausedLabelFor(paused: AccountPause | null, check: PauseCheck): PausedLabel | null {
+  if (paused) return PAUSED_LABEL[paused.kind];
+  if (check === 'checking') return CHECKING_LABEL;
+  if (check === 'failed') return CHECK_FAILED_LABEL;
+  return null;
+}
+
+/**
+ * Is it known yet whether entries are paused on this member's account? (P4-Q16)
+ * - `ready`   — a guest (the sign-in call to action is unchanged), or the account gate answered, or the RG state
+ *               already shows a break / self-exclusion (what `gamingPause` falls back on);
+ * - `checking`— neither answered yet: Participate stays disabled ("Checking your account…"), because an unknown
+ *               pause state is not "entries are open" — a player on a break must never see an enabled button
+ *               for the ~0.5–0.9 s the requests take;
+ * - `failed`  — the gate could not be loaded and nothing else says: the hub offers Try again, never an enabled button.
+ * The API still enforces every pause on the write itself.
+ */
+export type PauseCheck = 'ready' | 'checking' | 'failed';
+export function gamingPauseCheck(
+  member: boolean,
+  gate: { data?: unknown; isError: boolean },
+  rg: Pick<RgState, 'selfExclusion'> | null | undefined,
+): PauseCheck {
+  if (!member) return 'ready';
+  if (gate.data) return 'ready';
+  if (rg?.selfExclusion.active) return 'ready';
+  return gate.isError ? 'failed' : 'checking';
+}
 
 /**
  * What pauses entries for this member: the account gate (break, self-exclusion, region, admin restriction), or —
@@ -392,7 +449,7 @@ function ActiveHero({
   member: boolean;
   canEnter: boolean;
   /** Entries are paused on the account (break, self-exclusion, restriction): disabled button with the reason. */
-  pausedLabel: string | null;
+  pausedLabel: PausedLabel | null;
   onParticipate: () => void;
 }) {
   const left = now !== null ? hmsUntil(round.closesAt, now) : null;
@@ -477,8 +534,15 @@ function ActiveHero({
               Not available in your region
             </Button>
           ) : member && pausedLabel ? (
-            <Button variant="gold" size="l" disabled leadingIcon={<Lock aria-hidden />}>
-              {pausedLabel}
+            <Button
+              variant="gold"
+              size="l"
+              disabled
+              leadingIcon={<Lock aria-hidden />}
+              aria-busy={pausedLabel.checking || undefined}
+              data-testid="participate-paused"
+            >
+              {pausedLabel.full}
             </Button>
           ) : (
             <Button
@@ -1351,7 +1415,7 @@ function StickyParticipateBar({
   restricted: boolean;
   member: boolean;
   canEnter: boolean;
-  pausedLabel: string | null;
+  pausedLabel: PausedLabel | null;
   onParticipate: () => void;
 }) {
   const left = round && active && now !== null ? hmsUntil(round.closesAt, now) : null;
@@ -1376,8 +1440,14 @@ function StickyParticipateBar({
             Not available
           </Button>
         ) : member && pausedLabel ? (
-          <Button variant="gold" size="l" disabled>
-            {pausedLabel.startsWith('Paused during') ? 'Paused · break' : 'Paused'}
+          <Button
+            variant="gold"
+            size="l"
+            disabled
+            aria-busy={pausedLabel.checking || undefined}
+            data-testid="participate-paused"
+          >
+            {pausedLabel.short}
           </Button>
         ) : (
           <Button

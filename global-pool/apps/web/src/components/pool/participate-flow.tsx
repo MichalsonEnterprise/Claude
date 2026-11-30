@@ -85,20 +85,33 @@ type PreviewForm = z.infer<typeof previewSchema>;
 
 type Phase =
   | { kind: 'preview' }
-  | { kind: 'pending'; entries: number }
+  | { kind: 'pending'; entries: number; round: PoolRoundView }
   | {
       kind: 'success';
       result: EntryPurchaseResult;
+      /** The round the purchase went into (a locked intent keeps its round across a roll-over). */
+      round: PoolRoundView;
       /** Snapshot at submit time (queries refetch after the purchase). */
       myEntriesBefore: number;
       limitsBefore: RgLimitView[] | null;
     }
-  | { kind: 'closed'; entries: number }
+  | { kind: 'closed'; entries: number; round: PoolRoundView }
   /**
    * `unknown`: no definite answer (network drop, 5xx, still processing) — the purchase may have gone through.
    * `alreadyUsed`: the key was already committed for another request (IDEMPOTENCY_CONFLICT) — something was booked.
+   * `earlierUnknown`: a standing policy refusal (self-exclusion, break, region) ended the lock of an attempt that never
+   * got an answer — it may still have been booked.
+   * `round` is the round the attempt targeted, which after a roll-over is not the hub's current round (P4-R41b).
    */
-  | { kind: 'error'; entries: number; error: unknown; unknown: boolean; alreadyUsed?: boolean };
+  | {
+      kind: 'error';
+      entries: number;
+      round: PoolRoundView;
+      error: unknown;
+      unknown: boolean;
+      alreadyUsed?: boolean;
+      earlierUnknown?: boolean;
+    };
 
 /**
  * Errors the entry endpoint raises INSIDE its idempotent transaction (after the key lookup): as the answer to a
@@ -112,11 +125,25 @@ export const ENTRY_DEFINITE_CODES = [
   'NOT_FOUND',
 ] as const;
 
+/**
+ * Standing policy refusals (ERR-05: self-exclusion, break, region). They are raised by a guard BEFORE the idempotency
+ * lookup, so as the answer to a retry of an unanswered attempt they prove nothing about it — but they also cannot be
+ * resolved by retrying: the player may not buy while they stand. The lock ends, the regulatory notice stays visible and
+ * the earlier attempt stays flagged ("may already be placed — check My entries"), never "nothing was charged" (P4-R41b).
+ */
+const POLICY_REFUSAL_KINDS: readonly string[] = ['self_excluded', 'cooling_off', 'region'];
+export function isPolicyRefusal(err: unknown): boolean {
+  const r = regulatoryFromError(err);
+  return r !== null && POLICY_REFUSAL_KINDS.includes(r.kind);
+}
+
 /** One purchase intent: its idempotency key is reused on every retry of the same intent. */
 interface Intent {
   entries: number;
   /** The round the intent buys into — a locked intent is never re-targeted at the next round (R41b). */
   roundId: string;
+  /** That round as it was when the intent started: its number / close time are what the modal says (P4-R41b). */
+  round: PoolRoundView;
   key: string;
   /** Set while the last attempt has no definite answer: the intent is locked until one arrives. */
   unknownError?: unknown;
@@ -138,6 +165,8 @@ export interface ParticipateFlowProps {
   onRetryLimits?: () => void;
   /** Entries are paused on the account (break, self-exclusion, restriction — Q16): say so and block Confirm. */
   paused?: AccountPause | null;
+  /** Whether entries are paused is not known yet (the account check is loading / failed): Confirm stays disabled (P4-Q16). */
+  pauseUnknown?: boolean;
   /** Wallet on the wrong network (GP-02 state). Entries are paid from the platform balance, so this only blocks. */
   wrongNetwork?: boolean;
   initialEntries?: number;
@@ -163,7 +192,13 @@ export function ParticipateFlow(props: ParticipateFlowProps) {
     const pending = intent.current;
     setPhase(
       pending?.unknownError !== undefined
-        ? { kind: 'error', entries: pending.entries, error: pending.unknownError, unknown: true }
+        ? {
+            kind: 'error',
+            entries: pending.entries,
+            round: pending.round,
+            error: pending.unknownError,
+            unknown: true,
+          }
         : { kind: 'preview' },
     );
   }, [open]);
@@ -182,32 +217,59 @@ export function ParticipateFlow(props: ParticipateFlowProps) {
       !intent.current ||
       (!locked && (intent.current.entries !== entries || intent.current.roundId !== round.id))
     )
-      intent.current = { entries, roundId: round.id, key: newIdempotencyKey() };
-    const attempt = { entries, roundId: intent.current.roundId, key: intent.current.key };
-    setPhase({ kind: 'pending', entries });
+      intent.current = { entries, roundId: round.id, round, key: newIdempotencyKey() };
+    const attempt = {
+      entries,
+      roundId: intent.current.roundId,
+      round: intent.current.round,
+      key: intent.current.key,
+    };
+    setPhase({ kind: 'pending', entries, round: attempt.round });
     const before = { myEntriesBefore: props.myEntries, limitsBefore: props.limits };
     try {
       const result = await enterRound(attempt.roundId, entries, attempt.key);
       intent.current = null;
-      setPhase({ kind: 'success', result, ...before });
+      setPhase({ kind: 'success', result, round: attempt.round, ...before });
       refreshAfterWrite();
     } catch (err) {
       const outcome = writeOutcome(err, {
         pendingUnknown: locked,
         definiteCodes: ENTRY_DEFINITE_CODES,
       });
+      if (outcome === 'unknown' && locked && isPolicyRefusal(err)) {
+        // A standing self-exclusion / break / region refusal of the retry: the lock cannot be resolved by retrying and
+        // must not trap the player until a reload. Release it, keep the ERR-05 notice up and flag the earlier attempt.
+        intent.current = null;
+        setPhase({
+          kind: 'error',
+          entries,
+          round: attempt.round,
+          error: err,
+          unknown: false,
+          earlierUnknown: true,
+        });
+        refreshAfterWrite();
+        return;
+      }
       if (outcome === 'unknown') {
         // Still no definite answer about this purchase (or the retry was refused before the key was looked up):
         // stay locked on the same intent and keep saying "couldn't confirm".
         intent.current = { ...attempt, unknownError: err ?? new Error('No response') };
-        setPhase({ kind: 'error', entries, error: err, unknown: true });
+        setPhase({ kind: 'error', entries, round: attempt.round, error: err, unknown: true });
         refreshAfterWrite();
         return;
       }
       if (outcome === 'already_used') {
         // The key was committed for another request: something was booked. A new purchase needs a new key.
         intent.current = null;
-        setPhase({ kind: 'error', entries, error: err, unknown: false, alreadyUsed: true });
+        setPhase({
+          kind: 'error',
+          entries,
+          round: attempt.round,
+          error: err,
+          unknown: false,
+          alreadyUsed: true,
+        });
         refreshAfterWrite();
         return;
       }
@@ -216,7 +278,7 @@ export function ParticipateFlow(props: ParticipateFlowProps) {
       const code = err instanceof ApiRequestError ? err.code : null;
       if (code === 'ROUND_NOT_OPEN') {
         intent.current = null;
-        setPhase({ kind: 'closed', entries });
+        setPhase({ kind: 'closed', entries, round: attempt.round });
         void qc.invalidateQueries({ queryKey: ['pool'] });
         return;
       }
@@ -224,9 +286,13 @@ export function ParticipateFlow(props: ParticipateFlowProps) {
         intent.current = null;
         void invalidatePlayerFinancials(qc);
       }
-      setPhase({ kind: 'error', entries, error: err, unknown: false });
+      setPhase({ kind: 'error', entries, round: attempt.round, error: err, unknown: false });
     }
   };
+
+  // What the modal says about the round: the one the attempt targets (after a roll-over a locked intent still points
+  // at the old round — its number and close time, never the new round's).
+  const shown = phase.kind === 'preview' ? round : phase.round;
 
   const title =
     phase.kind === 'success'
@@ -234,23 +300,26 @@ export function ParticipateFlow(props: ParticipateFlowProps) {
       : phase.kind === 'pending'
         ? `Confirming ${formatCount(phase.entries)} ${phase.entries === 1 ? 'entry' : 'entries'}…`
         : phase.kind === 'closed'
-          ? `Round ${formatRoundNumber(round.number)} closed before your entries were placed`
+          ? `Round ${formatRoundNumber(shown.number)} closed before your entries were placed`
           : 'Confirm your entries';
   const sub =
     phase.kind === 'success'
-      ? `Global Pool · Round ${formatRoundNumber(round.number)} · reference ${phase.result.reference}`
+      ? `Global Pool · Round ${formatRoundNumber(shown.number)} · reference ${phase.result.reference}`
       : phase.kind === 'closed'
-        ? `Entries closed at ${formatTimeUTC(round.closesAt, { seconds: true })}. Nothing was charged.`
-        : `Global Pool · Round ${formatRoundNumber(round.number)} · closes ${formatDateTimeUTC(round.closesAt)}`;
+        ? `Entries closed at ${formatTimeUTC(shown.closesAt, { seconds: true })}. Nothing was charged.`
+        : `Global Pool · Round ${formatRoundNumber(shown.number)} · closes ${formatDateTimeUTC(shown.closesAt)}`;
 
   const body = (
     <>
       {(phase.kind === 'preview' || phase.kind === 'error') && (
         <PreviewStep
           {...props}
+          round={shown}
+          staleRound={shown.id !== round.id}
           error={phase.kind === 'error' ? phase.error : null}
           unknownOutcome={phase.kind === 'error' && phase.unknown}
           alreadyUsed={phase.kind === 'error' && Boolean(phase.alreadyUsed)}
+          earlierUnknown={phase.kind === 'error' && Boolean(phase.earlierUnknown)}
           defaultEntries={phase.kind === 'error' ? phase.entries : (props.initialEntries ?? 1)}
           onCancel={() => onOpenChange(false)}
           onSubmit={submit}
@@ -259,7 +328,7 @@ export function ParticipateFlow(props: ParticipateFlowProps) {
       )}
       {phase.kind === 'pending' && (
         <PendingStep
-          round={round}
+          round={shown}
           entries={phase.entries}
           onClose={() => onOpenChange(false)}
           desktop={desktop}
@@ -267,7 +336,7 @@ export function ParticipateFlow(props: ParticipateFlowProps) {
       )}
       {phase.kind === 'success' && (
         <SuccessStep
-          round={round}
+          round={shown}
           result={phase.result}
           myEntriesBefore={phase.myEntriesBefore}
           limits={phase.limitsBefore}
@@ -277,7 +346,7 @@ export function ParticipateFlow(props: ParticipateFlowProps) {
       )}
       {phase.kind === 'closed' && (
         <ClosedStep
-          round={round}
+          round={shown}
           entries={phase.entries}
           available={props.available}
           onClose={() => onOpenChange(false)}
@@ -316,7 +385,7 @@ export function ParticipateFlow(props: ParticipateFlowProps) {
       <div className="flex min-w-0 flex-1 flex-col gap-1 pr-10">
         <div className="flex flex-wrap items-center gap-2">
           <TitleC className="text-h5 tablet:text-h4">{title}</TitleC>
-          {round.isDemo && <DemoBadge size="s" />}
+          {shown.isDemo && <DemoBadge size="s" />}
         </div>
         <DescC>{sub}</DescC>
       </div>
@@ -353,11 +422,14 @@ function PreviewStep({
   limitsStatus = 'ready',
   onRetryLimits,
   paused,
+  pauseUnknown,
   wrongNetwork,
   defaultEntries,
   error,
   unknownOutcome,
   alreadyUsed,
+  earlierUnknown,
+  staleRound,
   onCancel,
   onSubmit,
   desktop,
@@ -368,6 +440,10 @@ function PreviewStep({
   unknownOutcome: boolean;
   /** The last attempt's key had already been used for another purchase (something was booked). */
   alreadyUsed: boolean;
+  /** A standing refusal ended the lock of an attempt that never got an answer: it may still have been booked. */
+  earlierUnknown: boolean;
+  /** `round` is the round a locked attempt targeted, no longer the hub's current round (a roll-over happened). */
+  staleRound: boolean;
   onCancel: () => void;
   onSubmit: (entries: number) => Promise<void>;
   desktop: boolean;
@@ -394,7 +470,12 @@ function PreviewStep({
   // numbers (which may already include that purchase) must not lock the player out of it (R41b).
   const blocked =
     (!unknownOutcome &&
-      (check.insufficient || check.limitReached || limitsStatus !== 'ready' || Boolean(paused))) ||
+      (check.insufficient ||
+        check.limitReached ||
+        limitsStatus !== 'ready' ||
+        Boolean(paused) ||
+        // P4-Q16: whether entries are paused is not known yet (or could not be checked) — not "open".
+        Boolean(pauseUnknown))) ||
     Boolean(wrongNetwork) ||
     !isValid;
   const retryRefusal =
@@ -412,6 +493,12 @@ function PreviewStep({
     >
       <Body className="flex flex-col gap-4">
         {paused && !unknownOutcome && <AccountPauseNotice pause={paused} action="gaming" />}
+        {pauseUnknown && !paused && !unknownOutcome && (
+          <Callout tone="info" title="Checking your account…">
+            We’re checking whether entries are open on your account. Confirm switches on as soon as
+            that is answered.
+          </Callout>
+        )}
         {wrongNetwork && (
           <Callout
             tone="warning"
@@ -435,8 +522,8 @@ function PreviewStep({
             </p>
             {retryRefusal && (
               <p className="mt-1">
-                Your retry didn’t get through: {errorMessage(retryRefusal).replace(/[.!?]?$/, '.')} We
-                still don’t know whether the first attempt was placed.
+                Your retry didn’t get through: {errorMessage(retryRefusal).replace(/[.!?]?$/, '.')}{' '}
+                We still don’t know whether the first attempt was placed.
               </p>
             )}
             {error instanceof ApiRequestError && error.requestId ? (
@@ -446,11 +533,27 @@ function PreviewStep({
             ) : null}
           </Callout>
         )}
+        {earlierUnknown && (
+          <Callout
+            tone="warning"
+            icon={<TriangleAlert />}
+            title="We couldn’t confirm your earlier attempt"
+          >
+            <p>
+              Your first attempt got no answer, so {formatCount(entries)} {entryWord(entries)} may
+              already be placed. Check{' '}
+              <Link href={POOL_ROUTES.entries} className="text-text-brand hover:underline">
+                My entries
+              </Link>{' '}
+              before you buy again.
+            </p>
+          </Callout>
+        )}
         {alreadyUsed && (
           <Callout tone="warning" icon={<TriangleAlert />} title="This purchase was already sent">
             <p>
-              GLOBAL POOL had already recorded a purchase under this confirmation, so entries may have
-              been placed. Check{' '}
+              GLOBAL POOL had already recorded a purchase under this confirmation, so entries may
+              have been placed. Check{' '}
               <Link href={POOL_ROUTES.entries} className="text-text-brand hover:underline">
                 My entries
               </Link>{' '}
@@ -627,26 +730,28 @@ function PreviewStep({
           </Callout>
         )}
 
-        {/* odds disclosure (exact, prizes drawn without replacement) */}
-        <div className="flex items-start gap-3 rounded-lg border border-border-subtle p-4">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-status-info-tint text-text-info">
-            <Percent aria-hidden className="size-4" />
-          </span>
-          <div className="flex flex-col gap-1">
-            <p className="flex items-center gap-2 text-label-l text-text-primary">
-              Your odds {round.isDemo && <DemoBadge size="xs" />}
-            </p>
-            <p className="text-body-m text-text-primary">
-              Your {formatCount(odds.myEntries)} {odds.myEntries === 1 ? 'entry' : 'entries'} of{' '}
-              {formatCount(odds.totalEntries)} → {approxPercent(odds.firstPrizePercent)} chance of
-              1st prize, {approxPercent(odds.anyPrizePercent)} chance of any prize
-            </p>
-            <p className="text-caption text-text-tertiary">
-              {odds.prizes} prizes per round. Odds change as entries are added until the round
-              closes at {formatTimeUTC(round.closesAt)}.
-            </p>
+        {/* odds disclosure (exact, prizes drawn without replacement) — not for a round the hub has moved past */}
+        {!staleRound && (
+          <div className="flex items-start gap-3 rounded-lg border border-border-subtle p-4">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-status-info-tint text-text-info">
+              <Percent aria-hidden className="size-4" />
+            </span>
+            <div className="flex flex-col gap-1">
+              <p className="flex items-center gap-2 text-label-l text-text-primary">
+                Your odds {round.isDemo && <DemoBadge size="xs" />}
+              </p>
+              <p className="text-body-m text-text-primary">
+                Your {formatCount(odds.myEntries)} {odds.myEntries === 1 ? 'entry' : 'entries'} of{' '}
+                {formatCount(odds.totalEntries)} → {approxPercent(odds.firstPrizePercent)} chance of
+                1st prize, {approxPercent(odds.anyPrizePercent)} chance of any prize
+              </p>
+              <p className="text-caption text-text-tertiary">
+                {odds.prizes} prizes per round. Odds change as entries are added until the round
+                closes at {formatTimeUTC(round.closesAt)}.
+              </p>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* While entries are paused the limit meter would read as "you can buy" — the notice above says why not. */}
         {!(paused && !unknownOutcome) && (
@@ -722,6 +827,9 @@ function PreviewStep({
     </form>
   );
 }
+
+/** The modal body (GP-02), exported so the close-out tests can render it with a given pause state (P4-Q16). */
+export const ParticipatePreview = PreviewStep;
 
 function LimitCheck({
   check,

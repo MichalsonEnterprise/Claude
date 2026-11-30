@@ -7,6 +7,7 @@ import { ShellOverride } from '@/components/shell/shell-overrides';
 import { ErrorState } from '@/components/ui/error-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePlayerOnboarded } from '@/lib/api/player-ready';
+import { useAccountGate } from '@/lib/api/wallet';
 import { useAuth } from '@/lib/auth';
 import {
   useMyEntries,
@@ -24,7 +25,7 @@ import { FairnessSection } from './fairness';
 import { FaqSection } from './faq';
 import { GamesSection } from './games';
 import { HeroSection } from './hero';
-import { HomeViewProvider, type HomeView } from './home-context';
+import { HomeViewProvider, homeGamingState, type HomeView } from './home-context';
 import { HowItWorksSection, NetworksSection, SecuritySection } from './info-sections';
 import { PoolLiveSection } from './pool-live';
 import { AffiliateSection, VipSection } from './programs';
@@ -61,6 +62,16 @@ export function HomePage({
   );
   const balance = useViewerBalance(viewer === 'member' && playerData);
   const now = useServerNow(snapshot?.serverNow, snapshotQuery.dataUpdatedAt);
+  // P4-Q15b: a signed-in member's gambling CTAs stay neutral until GET /auth/account-status has answered (and for an
+  // account whose gaming is paused) — the lobby never offers "Enter round" to a player on a break for the second the
+  // check takes. A failed check keeps the documented behaviour: the page renders, the API refuses gaming.
+  const accountGate = useAccountGate();
+  const gaming = homeGamingState({
+    viewer,
+    checkAccount: DATA_SOURCE === 'api' && preview.viewer === null,
+    status: accountGate.data,
+    failed: accountGate.isError,
+  });
 
   const shellOverride = (
     <ShellOverride
@@ -102,6 +113,7 @@ export function HomePage({
 
   const view: HomeView = {
     viewer,
+    gaming,
     restricted,
     countryName: region.data?.countryName ?? null,
     scenario,

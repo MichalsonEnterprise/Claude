@@ -12,6 +12,7 @@ import {
   DemoCreditsChip,
   GameHeader,
   GameNotice,
+  gateNoticeProps,
   GameSessionBar,
   KitChip,
   LicenceLine,
@@ -834,10 +835,7 @@ export function RouletteGame() {
                 <GameNotice
                   kind={kind}
                   gameName="Pool Roulette"
-                  regionName={gate.regionName}
-                  exclusionEndsAt={gate.exclusionEndsAt}
-                  exclusionKind={gate.exclusionKind}
-                  lossLimit={gate.lossLimit}
+                  {...gateNoticeProps(gate)}
                   onRetry={gate.refetch}
                   reconnect={
                     reconnecting

@@ -190,7 +190,7 @@ test.describe('J4 — Super Admin freezes withdrawals → four-eyes → player r
           .toBeVisible({ timeout: 5_000 });
         await page.goto('/restricted');
         await expect(
-          page.getByText('No restrictions on your account').or(page.getByText(/Withdrawals are paused/i)).first(),
+          page.getByText('No restrictions on your account').or(page.getByText(/Withdrawals are (paused|on hold)/i)).first(),
         ).toBeVisible({ timeout: 30_000 });
         await shot(page, J, '05_restricted_index');
         await expect.soft(page, '/restricted routes a withdrawals_frozen player to its restricted page').toHaveURL(/\/restricted\/under-review/);
@@ -201,7 +201,9 @@ test.describe('J4 — Super Admin freezes withdrawals → four-eyes → player r
         await expect(page.locator('main')).toBeVisible();
         await page.waitForTimeout(2_000);
         await shot(page, J, '05b_restricted_under_review');
-        await expect.soft(page.locator('main'), 'under-review page lists withdrawals as paused').toContainText(/Withdrawals are paused/i);
+        // P4-COPY-a: the hold is stated in the page text and listed under "Paused during the review" — not under "What still works".
+        await expect.soft(page.locator('main'), 'under-review page says withdrawals are on hold').toContainText(/Withdrawals are (paused|on hold)/i);
+        await expect.soft(page.locator('main'), 'under-review page lists withdrawals as paused').toContainText(/Paused during the review\s*Withdrawals/i);
         await page.setViewportSize({ width: 390, height: 844 });
         await page.reload();
         await page.waitForTimeout(2_000);

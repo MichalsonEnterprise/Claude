@@ -176,8 +176,15 @@ export interface DemoAdmin {
   totpSecret: string;
   roles: string[];
 }
+/**
+ * The DEMO admin credentials of the database under test: the shared `apps/api/.dev/demo-admins.json` (written by the DEMO
+ * seed of the shared dev database), or — for a per-agent scratch database seeded with its credential files redirected —
+ * the copy named by `E2E_ADMINS_FILE`.
+ */
+const ADMINS_FILE =
+  process.env.E2E_ADMINS_FILE ?? path.join(HERE, '../../../api/.dev/demo-admins.json');
 export const ADMINS = (
-  JSON.parse(readFileSync(path.join(HERE, '../../../api/.dev/demo-admins.json'), 'utf8')) as {
+  JSON.parse(readFileSync(ADMINS_FILE, 'utf8')) as {
     admins: DemoAdmin[];
   }
 ).admins;

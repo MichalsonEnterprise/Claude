@@ -22,7 +22,9 @@ pnpm --filter @gp/api start:dev                     # http://localhost:4000 · /
   used when `PRIVY_APP_ID` is set and `PRIVY_MOCK=false`.
 - **Admins:** the seed writes the DEMO admin credentials (password + TOTP secret each) to
   `apps/api/.dev/demo-admins.json` (git-ignored). Log in with `POST /admin/auth/login {email, password, totpCode}`.
-  The @nova.k TOTP secret (for step-up) is in `apps/api/.dev/demo-player.json`.
+  The @nova.k TOTP secret (for step-up) is in `apps/api/.dev/demo-player.json`. Seeding a PRIVATE database (QA, a
+  parallel agent) with `DEMO_CREDENTIALS_DIR=<dir>` writes both files there instead, so the shared ones — and the
+  admins / players that use them — are left alone.
 - **Fresh DEMO database:** `pnpm --filter @gp/api db:reset` drops all data, re-applies the migrations and seeds. The
   seed refuses to run on a non-empty ledger, because ledger rows can never be deleted.
 - **Docker:** `docker compose --profile dev up --build` runs the DEMO stack with `NODE_ENV=development`, so the DEV
@@ -104,7 +106,10 @@ pnpm --filter @gp/api start:dev                     # http://localhost:4000 · /
 complete (all money and gaming routes — not RG tools, 2FA, account status or the profile); permitted region and not
 self-excluded (entries, NEW deposits; deposit history and tracking stay open); admin restrictions
 (`gaming_blocked`, `deposits_blocked`, `withdrawals_frozen`, `account_suspended`). Withdrawals stay available while a
-player is self-excluded or abroad (no obstruction of withdrawals).
+player is self-excluded or abroad (no obstruction of withdrawals). A `withdrawals_frozen` hold refuses only what
+quotes, pre-checks, requests or cancels a withdrawal (`403` with `details.restriction`); the player's own withdrawal
+history — `GET /withdrawals`, `/withdrawals/{id}`, `/withdrawals/ref/{reference}` — stays readable (still scoped to the
+caller).
 
 ### health
 
@@ -193,13 +198,13 @@ player is self-excluded or abroad (no obstruction of withdrawals).
 
 | Method | Path                       | Auth   | Description                                                                                             |
 | ------ | -------------------------- | ------ | ------------------------------------------------------------------------------------------------------- |
-| GET    | `/withdrawals`             | player | Your withdrawals                                                                                        |
+| GET    | `/withdrawals`             | player | Your withdrawals (read-only: also answers while `withdrawals_frozen`)                                   |
 | POST   | `/withdrawals`             | player | Request a withdrawal (idempotent): step-up 2FA, KYC daily limit, AVAILABLE → LOCKED, risk/AML screening |
-| GET    | `/withdrawals/quote`       | player | Fee breakdown: network fee (deducted), platform fee 0.00, you receive                                   |
-| GET    | `/withdrawals/{id}`        | player |                                                                                                         |
-| POST   | `/withdrawals/{id}/cancel` | player | Cancel before sending — funds return to Available                                                       |
-| GET    | `/withdrawals/precheck` | player | Read-only risk validation before 2FA (KYC, limits + balance, 2FA, AML preview, address risk / cool-down, network) → pass / review / kyc_required / blocked; writes nothing |
-| GET    | `/withdrawals/ref/{reference}` | player | One withdrawal by reference (WD-…) with its stored AML screening (status tracker) |
+| GET    | `/withdrawals/quote`       | player | Fee breakdown: network fee (deducted), platform fee 0.00, you receive (refused while `withdrawals_frozen`) |
+| GET    | `/withdrawals/{id}`        | player | One of your withdrawals (read-only: also answers while `withdrawals_frozen`)                            |
+| POST   | `/withdrawals/{id}/cancel` | player | Cancel before sending — funds return to Available (refused while `withdrawals_frozen`)                  |
+| GET    | `/withdrawals/precheck` | player | Read-only risk validation before 2FA (KYC, limits + balance, 2FA, AML preview, address risk / cool-down, network) → pass / review / kyc_required / blocked; writes nothing (refused while `withdrawals_frozen`) |
+| GET    | `/withdrawals/ref/{reference}` | player | One withdrawal by reference (WD-…) with its stored AML screening (status tracker; read-only: also answers while `withdrawals_frozen`) |
 
 ### transactions
 
@@ -317,7 +322,10 @@ transaction, so the daily time and session-length limits accrue without client h
 | DELETE | `/history/favourites/{slug}`      | player | Remove a favourite                                                                                           |
 
 DEMO simulation game history for @nova.k (idempotent, never touches the ledger):
-`DEMO_MODE=true pnpm --filter @gp/api exec tsx prisma/seed-history-demo.ts`.
+`DEMO_MODE=true pnpm --filter @gp/api exec tsx prisma/seed-history-demo.ts`. Its Double Side rows are real engine bets
+(`prisma/seed-history-flips.ts` settles them with `playInstant('double-side', …)`; params, published outcome shape, rules
+version, revealed pair) — `GET /games/bets/:id/verify` answers `replayable: true, matches: true`; re-running the seed replaces
+the dice-shaped Double Side rows an older run wrote (P4-G01).
 
 ### compliance
 
@@ -753,9 +761,22 @@ Tables: `users`, `user_profiles`, `user_wallets`, `deposit_addresses`, `sessions
   rounds it is the round that closed at the last 20:00 (`closed`, awaiting its draw) and an empty #1,249 is
   `scheduled` for the next 08:00. No seeded purchase lies in the future. History #1,244–#1,247 is seeded as snapshots:
   settled rounds carry all 13 prizes of the split (Σ = pool; 1st prize and @nova.k's #1,244 runner-up from demo-data,
-  the other handles fictional) and a DEMO participant count derived at #1,248's entries-per-participant ratio. They
-  have no entry list or VRF word, so they cannot be re-verified — draw #1,248 with the `/dev/pool/rounds` helper for a
-  fully verifiable settled round.
+  the other handles fictional) and a DEMO participant count derived at #1,248's entries-per-participant ratio.
+  **#1,244 and #1,246 stay pure snapshots** (no entry list or VRF word → `/verify` has nothing to recompute; the web
+  labels them "DEMO snapshot — not independently verifiable"). **The latest one, #1,247, is verifiable end to end**
+  (P4-J63): the seed also loads its 17,295 entries (3,166 DEMO players, one purchase block each) and a fulfilled
+  randomness request with provider `mock` and the FIXED request id `mock-demo-snapshot-1247` — its word is
+  `keccak256("GP_MOCK_VRF:" + requestId)`, recomputable by anyone and labelled mock everywhere. Which entries win is
+  computed by `selectWinners()` (the draw function the lifecycle uses) from that word; the 13 winner rows only gain
+  their `entry_id` / `entry_seq`, so `GET /pool/rounds/1247/verify` answers `recomputed.matchesStoredWinners: true` and
+  the in-browser verifier passes. The seeded handles and prize amounts are unchanged: the 13 winning purchase blocks
+  belong to the players the snapshot already names (DEMO fiction — no admin path chooses winners), and the loader
+  refuses to run if the draw function disagrees with a stored amount. It writes **no** ledger posting, transaction,
+  sub-ledger row, prize claim or balance (`src/modules/pool/demo-snapshot-draw.ts`, audited as
+  `system.demo_snapshot_draw.loaded`). A database seeded earlier gets it by re-running the seed ("DEMO data already
+  present" path) or, without touching the credential files:
+  `DEMO_MODE=true pnpm --filter @gp/api exec tsx prisma/seed-snapshot-draw.ts` (idempotent). Draw #1,248 with the
+  `/dev/pool/rounds` helper for a second, live-lifecycle settled round.
 - **RBAC + 6 DEMO admins:** S. Iyer (Super Admin), A. Marin (Finance Lead), K. Osei (Compliance Officer), R. Duarte
   (Support L2), L. Moreau (Marketing Lead), E. Lindqvist (read-only auditor).
 - Games, VIP levels, geo rules, feature flags, affiliates, notifications.

@@ -35,6 +35,12 @@ export interface RegulatoryContext {
   endsAt?: string | null;
   /** The visitor is signed in (withdraw directly) or a guest (sign in to withdraw). */
   signedIn?: boolean;
+  /**
+   * The account also has a withdrawals hold (AML freeze — `GET /auth/account-status` `paused.withdrawals`). Callers that
+   * know it pass it so the copy never says "withdraw at any time" next to a hold: the withdraw entry moves from
+   * "what still works" to "paused" and the primary action becomes support (P4-COPY-a). Unknown / false = no hold.
+   */
+  withdrawalsPaused?: boolean;
 }
 
 export interface RegulatoryAction {
@@ -76,7 +82,23 @@ export function utcDateTime(iso: string): string {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
 }
 
+const WITHDRAWALS_HELD = {
+  title: 'Withdrawals',
+  body: 'A compliance hold applies to withdrawals. Your balance stays in your account — support can explain what’s needed.',
+};
+
+/** "Still works" entries for withdrawing: omitted while a withdrawals hold applies (it is listed under paused). */
+function withdrawStillWorks(
+  ctx: RegulatoryContext,
+  entry: { title: string; body: string },
+): { title: string; body: string }[] {
+  return ctx.withdrawalsPaused ? [] : [entry];
+}
+const withdrawPaused = (ctx: RegulatoryContext) => (ctx.withdrawalsPaused ? [WITHDRAWALS_HELD] : []);
+
 function withdrawAction(ctx: RegulatoryContext, label = 'Withdraw funds'): RegulatoryAction {
+  // A hold on withdrawals: support is the way forward, never a withdraw button that leads nowhere.
+  if (ctx.withdrawalsPaused) return SUPPORT;
   return ctx.signedIn === false
     ? { label: 'Log in to withdraw', href: GATE_ROUTES.withdraw, role: 'sign_in' }
     : { label, href: GATE_ROUTES.withdraw, role: 'withdraw' };
@@ -105,11 +127,11 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
           ? `Online gambling needs a licence for each country, and ours doesn’t cover ${where}. Games, Global Pool entries, deposits and promotions are paused while you’re there. Your account and funds are not affected.`
           : 'We couldn’t confirm that you’re in a country our licence covers, so games, Global Pool entries, deposits and promotions are paused. Your account and funds are not affected.',
         stillWorks: [
-          {
+          ...withdrawStillWorks(ctx, {
             title:
               ctx.signedIn === false ? 'Log in to withdraw' : 'Withdraw your Available balance',
             body: 'To your whitelisted address, unless local law prevents it where you are.',
-          },
+          }),
           {
             title: 'See your account, history and limits',
             body: 'Entries already in a round stay in the draw and settle normally.',
@@ -120,13 +142,14 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
           },
         ],
         paused: [
+          ...withdrawPaused(ctx),
           { title: 'Games and new Global Pool entries', body: 'Not offered in this region.' },
           { title: 'Deposits and promotions', body: 'Paused while you’re in this region.' },
         ],
         actions: [
           withdrawAction(ctx),
           { label: 'Restricted countries', href: GATE_ROUTES.restrictedCountries, role: 'info' },
-          SUPPORT,
+          ...(ctx.withdrawalsPaused ? [] : [SUPPORT]),
         ],
         note: 'Travelling? Play is available again when you’re back in a permitted country. Please don’t use a VPN or proxy — it breaks our Terms and can lead to account closure.',
       };
@@ -198,10 +221,10 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
         title: 'You’re self-excluded',
         body: `${until ? `Until ${until}` : 'Permanently'} you can’t play, enter Global Pool rounds or deposit. A self-exclusion can’t be shortened or undone early — not even by support — and nothing reopens automatically.`,
         stillWorks: [
-          {
+          ...withdrawStillWorks(ctx, {
             title: 'Withdraw your balance at any time',
             body: 'We recommend taking it out now.',
-          },
+          }),
           {
             title: 'Download your history',
             body: 'Statements and transactions stay available.',
@@ -212,6 +235,7 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
           },
         ],
         paused: [
+          ...withdrawPaused(ctx),
           {
             title: 'Games, Global Pool and deposits',
             body: 'Entries bought before still settle; prizes go to Available.',
@@ -220,7 +244,9 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
         ],
         actions: [
           withdrawAction(ctx, 'Withdraw your balance'),
-          { label: 'Talk to someone', href: GATE_ROUTES.support, role: 'support' },
+          ...(ctx.withdrawalsPaused
+            ? []
+            : [{ label: 'Talk to someone', href: GATE_ROUTES.support, role: 'support' as const }]),
           { label: 'Responsible gaming', href: GATE_ROUTES.responsibleGaming, role: 'rg' },
         ],
         note: 'Free, confidential help is available 24/7 — Gambling Therapy (gamblingtherapy.org), Gamblers Anonymous (gamblersanonymous.org), GamCare (gamcare.org.uk).',
@@ -235,16 +261,18 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
         title: until ? `You’re on a break until ${until}` : 'You’re on a break',
         body: 'Games, Global Pool entries and deposits are paused until your break ends. A break can’t be shortened; when it ends, your limits stay exactly as they are.',
         stillWorks: [
-          {
+          // A break never blocks withdrawals by itself; an AML freeze on the same account does, and is listed as paused.
+          ...withdrawStillWorks(ctx, {
             title: 'Withdraw your balance',
             body: 'Withdrawals are never blocked by a break.',
-          },
+          }),
           {
             title: 'History and responsible-gaming tools',
             body: 'You can extend the break or self-exclude at any time.',
           },
         ],
         paused: [
+          ...withdrawPaused(ctx),
           {
             title: 'Games, Global Pool entries and deposits',
             body: until ? `Back on ${until}.` : 'Back when your break ends.',
@@ -253,7 +281,9 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
         actions: [
           withdrawAction(ctx, 'Withdraw your balance'),
           { label: 'Responsible gaming', href: GATE_ROUTES.responsibleGaming, role: 'rg' },
-          { label: 'Talk to someone', href: GATE_ROUTES.support, role: 'support' },
+          ...(ctx.withdrawalsPaused
+            ? []
+            : [{ label: 'Talk to someone', href: GATE_ROUTES.support, role: 'support' as const }]),
         ],
         note: null,
       };

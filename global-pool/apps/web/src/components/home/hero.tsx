@@ -45,6 +45,7 @@ import {
   TicketGlyph,
 } from './art';
 import { useHomeView, viewerIsDemoPlayer } from './home-context';
+import { MemberEntryCta } from './member-cta';
 import { ArrowLink, GoldText } from './primitives';
 
 // ── hero slides ─────────────────────────────────────────────────────────────────────────────────
@@ -146,7 +147,7 @@ function SlideBody({
 }
 
 function PoolSlide() {
-  const { snapshot, viewer, restricted, myEntries, countryName } = useHomeView();
+  const { snapshot, viewer, gaming = 'open', restricted, myEntries, countryName } = useHomeView();
   const round = snapshot.current;
   const last = snapshot.last;
   const demo = snapshot.isDemo ? <DemoBadge size="s" /> : null;
@@ -241,12 +242,21 @@ function PoolSlide() {
           </>
         ) : (
           <>
-            <Button variant="gold" size="l" asChild>
-              <Link href={ROUTES.pool}>
-                <TicketGlyph className="size-5" />
-                {viewer === 'member' ? 'Add entries' : 'Participate'}
-              </Link>
-            </Button>
+            {viewer === 'member' ? (
+              <MemberEntryCta
+                gaming={gaming}
+                label="Add entries"
+                variant="gold"
+                icon={<TicketGlyph className="size-5" />}
+              />
+            ) : (
+              <Button variant="gold" size="l" asChild>
+                <Link href={ROUTES.pool}>
+                  <TicketGlyph className="size-5" />
+                  Participate
+                </Link>
+              </Button>
+            )}
             <Button variant="ghost" size="l" asChild>
               <a href="#how-it-works">How it works</a>
             </Button>
@@ -660,8 +670,17 @@ function WelcomeArt() {
 // ── draw card (Card/Draw Countdown) ─────────────────────────────────────────────────────────────
 
 function DrawCard() {
-  const { snapshot, viewer, restricted, myEntries, balance, demoNow, signUp, countryName } =
-    useHomeView();
+  const {
+    snapshot,
+    viewer,
+    gaming = 'open',
+    restricted,
+    myEntries,
+    balance,
+    demoNow,
+    signUp,
+    countryName,
+  } = useHomeView();
   const round = snapshot.current;
   const demo = snapshot.isDemo;
 
@@ -831,11 +850,12 @@ function DrawCard() {
       ) : (
         <>
           {viewer === 'member' ? (
-            <Button size="l" block asChild>
-              <Link href={ROUTES.pool}>
-                <TicketGlyph className="size-5" /> Enter round
-              </Link>
-            </Button>
+            <MemberEntryCta
+              gaming={gaming}
+              label="Enter round"
+              block
+              icon={<TicketGlyph className="size-5" />}
+            />
           ) : (
             <Button
               size="l"

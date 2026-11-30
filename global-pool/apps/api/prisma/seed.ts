@@ -8,13 +8,16 @@
  *     · Owed 415.20 (300.00 refund #1,245 + 115.20 VIP reward) = Total 12,480.50
  * - round #1,248 with 3,412 participants / 18,640 entries / pool 186,400.00 / fees 932.00 (DEMO crowd users; open in
  *   its window, else closed + #1,249 scheduled), history #1,244–#1,247 (snapshots: 13 prizes each, DEMO participant
- *   counts), games, VIP levels, geo rules, feature flags, affiliates.
+ *   counts; the LATEST settled one, #1,247, also carries its entry list and a fixed DEV-mock randomness word so
+ *   /pool/rounds/1247/verify recomputes its winners — no ledger rows, see src/modules/pool/demo-snapshot-draw.ts),
+ *   games, VIP levels, geo rules, feature flags, affiliates.
  *
  * Every seeded record is flagged is_demo. Timestamps are the demo-data dates shifted by whole days onto the latest
  * daily window that has already opened: seeded 08:00–20:00 UTC round #1,248 is open and closes at 20:00 today;
  * seeded between rounds it closed at the last 20:00 (awaiting its draw) and #1,249 is scheduled for the next 08:00.
  * No seeded purchase lies in the future. Set DEMO_SEED_SHIFT_DAYS=0 for the exact snapshot.
- * Dev credentials (admin passwords + TOTP secrets, @nova.k TOTP) are written to apps/api/.dev/ (git-ignored).
+ * Dev credentials (admin passwords + TOTP secrets, @nova.k TOTP) are written to apps/api/.dev/ (git-ignored), or to
+ * $DEMO_CREDENTIALS_DIR when set (use it when seeding a private database so the shared files stay untouched).
  */
 import {
   type Prisma,
@@ -64,6 +67,7 @@ import {
   demoRoundSeedStatus,
   demoSeedShiftDays,
 } from '../src/modules/pool/demo-round-clock';
+import { materialiseSnapshotDraw } from '../src/modules/pool/demo-snapshot-draw';
 import { DEFAULT_PRIZE_SPLIT_BPS } from '../src/modules/randomness/selection';
 import type { PrismaService } from '../src/infra/prisma/prisma.service';
 import { findApiRoot, loadEnvFiles } from '../src/config/load-env';
@@ -500,6 +504,21 @@ async function seedHistoryRounds(tx: Tx) {
     }
     await ledger.ensureAccounts(tx, [{ type: 'pool', roundId: r.id }]);
   }
+}
+
+/**
+ * P4-J63: the latest settled history round (#1,247) gets its entry list + a fixed, labelled DEV-mock randomness word,
+ * so the public verification bundle can recompute its winners. Non-ledger rows only (see demo-snapshot-draw.ts);
+ * idempotent — a round that already has a draw record is left alone.
+ */
+async function seedSnapshotDraw(tx: Tx) {
+  const latest = DEMO.previousRounds.find((r) => r.status === 'settled');
+  if (!latest) return;
+  const res = await materialiseSnapshotDraw(tx, {
+    roundNumber: latest.number,
+    audit: new AuditService(prisma as unknown as PrismaService),
+  });
+  console.info(`Snapshot draw ${formatRoundNumber(latest.number)}: ${JSON.stringify(res)}`);
 }
 
 /** @nova.k's money history — every bucket is the sum of real, balanced postings. */
@@ -1247,6 +1266,17 @@ async function main() {
     console.info(
       '(For a fresh DEMO database run `pnpm --filter @gp/api db:reset` yourself — it drops all data.)',
     );
+    // Older DEMO databases: give the latest settled history round its verifiable draw (idempotent, no ledger rows).
+    try {
+      await prisma.$transaction((tx) => seedSnapshotDraw(tx), {
+        timeout: 300_000,
+        maxWait: 30_000,
+      });
+    } catch (err) {
+      console.warn(
+        `Snapshot draw top-up skipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     await finalize(Date.now());
     return;
   }
@@ -1267,6 +1297,7 @@ async function main() {
       await seedHistoryRounds(tx);
       await seedNovaLedger(tx);
       await seedCurrentRound(tx);
+      await seedSnapshotDraw(tx);
       await seedNotifications(tx);
       for (const t of ['deposits', 'withdrawals']) {
         await tx.$executeRawUnsafe(
@@ -1338,7 +1369,11 @@ async function finalize(started: number) {
   const novaSecret = await prisma.totpSecret.findUnique({ where: { userId: NOVA } });
   const balances = await ledger.userBalances(NOVA);
   const reconciliation = await ledger.reconcile();
-  const dir = resolve(findApiRoot(), '.dev');
+  // DEMO_CREDENTIALS_DIR redirects the two credential files (QA runs against a private database must not overwrite
+  // the ones the shared dev database's players and admins use).
+  const dir = process.env.DEMO_CREDENTIALS_DIR
+    ? resolve(process.env.DEMO_CREDENTIALS_DIR)
+    : resolve(findApiRoot(), '.dev');
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     resolve(dir, 'demo-admins.json'),

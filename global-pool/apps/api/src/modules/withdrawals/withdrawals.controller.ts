@@ -23,7 +23,12 @@ import { DemoOnly } from '../../common/demo-only.guard';
 import { CurrentUser, type AuthUser } from '../../common/request';
 import { createZodDto } from '../../common/zod';
 import { AuditService } from '../audit/audit.service';
-import { PlayerAuth, WITHDRAWAL_POLICY } from '../auth/guards';
+import {
+  PlayerAuth,
+  PlayerPolicy,
+  WITHDRAWAL_POLICY,
+  type PlayerPolicyOptions,
+} from '../auth/guards';
 import { STEP_UP_HEADER } from '../security/step-up.service';
 import { WithdrawalPrecheckService } from './withdrawal-precheck.service';
 import { WithdrawalsService } from './withdrawals.service';
@@ -35,8 +40,16 @@ class QuoteQueryDto extends createZodDto(
 class PaginationDto extends createZodDto(paginationQuerySchema) {}
 class PrecheckQueryDto extends createZodDto(withdrawalPrecheckQuerySchema) {}
 
+/**
+ * The player's own withdrawal history (list, by id, by reference) is read-only and scoped to the caller, so it stays
+ * available while a `withdrawals_frozen` hold is on the account (P4-Q19a): a frozen player must still be able to see
+ * the status of what they requested before the hold. Only the routes that quote, pre-check, request or cancel a
+ * withdrawal carry `WITHDRAWAL_POLICY` (the hold) — each is marked `@PlayerPolicy(WITHDRAWAL_POLICY)` below.
+ */
+const WITHDRAWAL_READ_POLICY: PlayerPolicyOptions = { onboarded: true };
+
 @ApiTags('withdrawals')
-@PlayerAuth(WITHDRAWAL_POLICY)
+@PlayerAuth(WITHDRAWAL_READ_POLICY)
 @Controller('withdrawals')
 export class WithdrawalsController {
   constructor(
@@ -46,6 +59,7 @@ export class WithdrawalsController {
   ) {}
 
   @Get('quote')
+  @PlayerPolicy(WITHDRAWAL_POLICY)
   @ApiOperation({
     summary: 'Fee breakdown: network fee (deducted), platform fee 0.00, you receive',
   })
@@ -54,6 +68,7 @@ export class WithdrawalsController {
   }
 
   @Get('precheck')
+  @PlayerPolicy(WITHDRAWAL_POLICY)
   @ApiOperation({
     summary:
       'Read-only risk validation before 2FA: KYC, limits, balance, account security, AML preview, address risk, network',
@@ -63,13 +78,17 @@ export class WithdrawalsController {
   }
 
   @Get('ref/:reference')
-  @ApiOperation({ summary: 'One withdrawal by its reference (WD-20931) with its screening checks' })
+  @ApiOperation({
+    summary:
+      'One withdrawal by its reference (WD-20931) with its screening checks (read-only; also available while withdrawals are frozen)',
+  })
   byReference(@CurrentUser() user: AuthUser, @Param('reference') reference: string) {
     return this.prechecks.byReference(user.id, reference);
   }
 
   @Post()
   @HttpCode(201)
+  @PlayerPolicy(WITHDRAWAL_POLICY)
   @ApiHeader({
     name: STEP_UP_HEADER,
     required: false,
@@ -105,18 +124,24 @@ export class WithdrawalsController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'Your withdrawals' })
+  @ApiOperation({
+    summary: 'Your withdrawals (read-only; also available while withdrawals are frozen)',
+  })
   list(@CurrentUser() user: AuthUser, @Query() query: PaginationDto) {
     return this.withdrawals.list(user.id, query);
   }
 
   @Get(':id')
+  @ApiOperation({
+    summary: 'One of your withdrawals (read-only; also available while withdrawals are frozen)',
+  })
   get(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.withdrawals.get(user.id, id);
   }
 
   @Post(':id/cancel')
   @HttpCode(200)
+  @PlayerPolicy(WITHDRAWAL_POLICY)
   @ApiOperation({ summary: 'Cancel before sending — funds return to Available' })
   cancel(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.withdrawals.cancel(user, id);
