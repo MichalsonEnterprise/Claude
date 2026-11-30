@@ -196,8 +196,9 @@ test.describe('Games kit — lobby → Pool Dice → roll → verify (DEMO credi
     await expect(page.getByRole('heading', { level: 1, name: 'Pool Dice' })).toBeVisible();
     await expect(page.getByRole('rowheader', { name: 'Over 50.50' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Play (DEMO credits)' }).first()).toHaveAttribute('href', '/games/pool-dice');
-    // an engine game without a play screen falls back to an honest details page
-    await page.goto('/games/skyline');
-    await expect(page.getByRole('button', { name: 'Play screen coming soon' }).first()).toBeDisabled();
+    // every engine game now has a play screen (wave 1): the details page offers it, never a dead "coming soon" button
+    await page.goto('/games/skyline/details');
+    await expect(page.getByRole('link', { name: 'Play (DEMO credits)' }).first()).toHaveAttribute('href', '/games/skyline');
+    await expect(page.getByRole('button', { name: 'Play screen coming soon' })).toHaveCount(0);
   });
 });

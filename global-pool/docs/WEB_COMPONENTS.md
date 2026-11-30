@@ -698,3 +698,144 @@ QA: `BASE_URL=http://localhost:3116 API_URL=http://localhost:4216 node scripts/g
 result variants are played from the UI until each comes up) → `test-results/visual/games/blackjack/*.png`; e2e:
 `E2E_BASE_URL=http://localhost:3116 E2E_API_URL=http://localhost:4216 pnpm --filter @gp/web exec playwright test e2e/games-blackjack.spec.ts`.
 Unit tests: `test/games-blackjack.test.ts`.
+
+### Pinfall + Skyline (key "games-instant-a") — `src/components/games/{pinfall,skyline}/*`
+
+Two instant games on the kit (GM-04 / GM-05), DEMO credits only ("DEMO credits · no cash value"), Fees 0.00, house edge
+1.00 %. **No API change**: the engine endpoints of docs/GAMES.md §3 + §5 (`POST/GET /games/{pinfall,skyline}/bets`,
+`/seeds`, `/bets/:id/verify`) are used as they are. Every path / result comes from the server's commit–reveal stream; the
+browser verifier re-derives it with `verifyBet()` (through the kit's `verifyInBrowser()`); there is no second copy of the
+maths. Both slugs are in `PLAY_SCREENS`, so the lobby tile and `/games/<slug>/details` offer "Play (DEMO credits)".
+
+| Route | Component | Notes |
+| --- | --- | --- |
+| `/games/pinfall` | `PinfallGame` (`pinfall-game.tsx`) | GM-04. Kit `GameLayout` [340 px panel \| stage]: Manual / Auto, `BetAmountField` ("Bet per ball"), Risk radiogroup (Low · Medium · High), Rows `Select` 8–16, "Drop ball · 1.00 DEMO" (Space), "N balls in play" caption, **`BeforeYouBet title="Before you drop"`** (House edge, **Board RTP** exact to 3 dp — 16·Medium is 99.016 %, every generated board 98.98 – 99.00 %, Top bucket with the chance of landing on ANY bucket that pays it, Most likely = every bucket paying ≤ 1×, limits, Fees), `FairRefRow`. Stage: tiles (Board · Balls in play · Stake at risk · Previous ball → "This ball" once landed), `BallBanner`, `PinfallBoard`. Recent results strip + "How Pinfall works" + seeds + more games. One ball at a time (a settled ball is never revealed while another is falling). |
+| (component) | `PinfallBoard` (`pinfall-board.tsx`) | SVG board (`boardGeometry(rows)`: row r has r + 3 pegs, rows + 1 buckets). Buckets show the published multiplier, coloured by `bucketTone()` (≤ 1× grey · < 4× green · < 30× amber · ≥ 30× red; the number is always printed). The ball follows the path the SERVER settled (`routePoints` / `ballAt`: one left / right per row, 110 ms per row = `dropDurationMs`), dashed trail, "Row 9 of 16 · landing in ≈ 0.6 s" is the animation's own progress. `ball.state` `dropping` → the board animates and calls `onLanded(id)`; `landed` is drawn at rest (**reduced motion goes straight to landed**). The landed bucket gets the highlight ring and the tag "Landed in 4× · paid 4.00 DEMO"; below: chance per bucket (exact, BigInt: 1 ÷ 65,536 = 0.0015 %); mobile shows the colour legend pills instead of the per-bucket numbers. |
+| (component) | `BallBanner`, `RecentBalls`, `StageTile` (`pinfall-parts.tsx`) | A bucket under 1× is **never a win**: the banner is "You won" only for profit, "Bet back" for 1×, and "X back — less than your bet" (amber) below; pills, KPIs and history filters read the NET result (`ballResult()`), not `bet.win` (which is `payout > 0` and true for every Pinfall ball). |
+| `/games/pinfall/my-bets` | `MyBallsPage` (`pinfall-pages.tsx`) | Period + outcome chips (Profit · Bet back · Less than bet → `GET …/bets?outcome=win\|push\|lose`, net based) + search (ball ID / nonce), KPIs (balls, wagered, net with the profit / bet back / less counts, returned), table ≥ 1024 / cards below, expandable detail (path L R …, bucket, chance, seeds, Verify, Copy details), CSV export. |
+| `/games/pinfall/fairness` | `PinfallFairnessPage` | `?bet=<id>` or ball ID / nonce; rotate & reveal; editable seeds; **"Every row decision"** (`RowDecisionTable`: row · HMAC block · the 4 bytes · mod 2 · Left / Right · rights so far · ✓ against the recorded ball; `rowDecisions()` reads the same `ByteStream`; a unit test pins `u32 mod 2` to the engine's path for 9 board sizes × 60 seeds). |
+| `/games/skyline` | `SkylineGame` (`skyline-game.tsx`) | GM-05. Panel: `BetAmountField`, **Target multiplier** (1.01× – 1,000.00×, integer hundredths, ↑ ↓ ±0.10×, Shift ±1.00×, invalid → message + disabled CTA), read-only **Win chance** (99 ÷ target: 49.50 % · 9.90 % · 0.099 %), "Bet 10.00 DEMO", `BeforeYouBet` (Payout on win, Win chance, limits). Stage: `SkylineScene`, `ResultBanner` (settled bet only), `LiveOdds` (win chance · multiplier · payout on win), independence note. Mobile: Target · Win chance · Payout tiles above the scene. |
+| (component) | `SkylineScene` (`skyline-scene.tsx`) | City skyline, dashed target line (log scale: 1.00× on the roof line, 100× + at the top, `sceneY`) and a rocket; the readout counts up from 1.00× to the SERVER's result in **one fixed 1.4 s** (`rollValue`: exponential in log space, ends exactly on the result — never longer or different for a win than for a loss); neutral while rolling, green / red + words + icon once landed. Reduced motion = landed at once. |
+| `/games/skyline/my-bets` · `/fairness` | `MyRoundsPage` · `SkylineFairnessPage` | Same pages as Pinfall with Wins / Losses chips and the published steps (HMAC → 52 bits H → `floor(99·2⁵² ÷ (2⁵² − H)) ÷ 100` → compare with the target; `limboDraw()` shows H and is pinned to `crash.limboResult` by a test). |
+
+**No early reveal** (same contract as Pool Dice / Double Side): the settled bet is applied (balance, session bar, history,
+nonce, recent strip, banner, toasts) only when the ball has rested / the readout has landed (`useRevealGate`,
+`freezeBet` / `presentGate` / `validationBalance`, reality check held); auto-play ("N balls · net") waits for the landing.
+
+Kit additions (additive): `BeforeYouBet` gained `title`; **`kit/instant-pages.tsx`** (import it by path,
+`@/components/games/kit/instant-pages`): `InstantGameMeta`, `InstantSubpage` + `InstantTabs` (Play · My bets · Fairness ·
+Rules & payouts), `InstantHistoryPage<B>` (config: outcome chips, columns, KPIs, detail), `InstantFairnessPage<B>` (config:
+recorded / computed wording, steps, own-tools lines, an `extra` slot), `StepsCard`, `FairRefRow`, `normaliseBetSearch`,
+`instantPeriodFrom`. Any further instant game can reuse them.
+
+Details pages (PUB-04): `pinfall/pinfall-content.ts` and `skyline/skyline-content.ts` are registered (two additive lines) in
+`lobby/game-content.ts`; their payout tables are computed (Pinfall 16·Medium with exact chances, Skyline targets with 99 ÷ target).
+
+QA: `BASE_URL=http://localhost:3122 API_URL=http://localhost:4222 node scripts/games-instant-a-qa.mjs [screen-prefix…]` →
+`test-results/visual/games-instant-a/*.png` (1440 / 390, fresh DEV MOCK players, fails on overflow / console errors); e2e:
+`E2E_BASE_URL=http://localhost:3122 E2E_API_URL=http://localhost:4222 pnpm --filter @gp/web exec playwright test e2e/games-instant-a.spec.ts`;
+unit: `test/games-instant-a.test.tsx`. Deviations from the Figma frames: DEMO credits instead of USDT (and no "≈ $" hint);
+no sound / full-screen header buttons (no audio in this build); the quick amounts are the kit's ½ · 2× · Min · Max;
+"Top multiplier … per ball" counts both edge buckets (0.0031 %, the Figma 0.0015 % is one bucket); "Most likely" is the exact
+chance of the ≤ 1× buckets (78.99 %; Figma 79.6 %); "Balls in play" is 0 or 1.
+
+### Vault Sweeper + High Card (key "games-stateful") — `src/components/games/{vault-sweeper,high-card}/*`
+
+Two **server-held round** games on the kit (GM-03 mines 5×5, GM-08 hi-lo), DEMO credits only ("DEMO credits · no cash value"),
+Fees 0.00, house edge 1.00 % (per cash-out / per call), max payout 100,000.00, limits 0.10 – 1,000.00. **No API change**: the
+engine endpoints of docs/GAMES.md §3 + §5 are used as they are (`POST/GET /games/{vault-sweeper,high-card}/rounds[/current]`,
+`…/rounds/:id/{reveal,action,cashout}`, `/seeds`, `/bets`, `/bets/:id/verify`). Every move is ONE request with ONE idempotency
+key (kit `useBetRunner`, retried with the same key after a dropped connection), only what the server says is shown (the mine
+layout is `null` until the round is settled; High Card shows only the cards already drawn) and every sure call is refused by the
+server as well (Ace "higher or same", King "lower or same" are never offered). The browser verifier re-derives the mines / the
+cards with `verifyBet()` from `@gp/shared/fair` (kit `verifyInBrowser()`) — no second copy of the maths. API wrappers + hooks:
+**`src/lib/api/vault-sweeper.ts`** (`vaultSweeperApi`, `vaultSweeperKeys`, `useSweeperCurrent`, `MinesBetView`) and
+**`src/lib/api/high-card.ts`** (`highCardApi`, `highCardKeys`, `useHiloCurrent`, `HiloBetView`); the open-round caches live under
+`['games-kit', slug, 'current']` so sign-out clears them. Both slugs are in `PLAY_SCREENS`, so the lobby tile and
+`/games/<slug>/details` offer "Play (DEMO credits)"; the details payout tables are computed from the shared rules
+(`vault-sweeper/sweeper-content.ts`, `high-card/hilo-content.ts`, registered in `lobby/game-content.ts`).
+
+| Route | Component | Notes |
+| --- | --- | --- |
+| `/games/vault-sweeper` | `VaultSweeperGame` (`sweeper-game.tsx`) | GM-03 on `StatefulGameLayout`: [340 px panel \| stage] ≥ 1024, the stage first on mobile (stats → board → recent strip → panel → session bar → round line, sticky Cash out bar). Panel: Manual / Auto, `BetAmountField` (locked while a round is in play), **Mines 1 – 24** (`Select`) + derived **Gems** (25 − mines), the "Total profit" tile (what a cash-out pays right now / what the first gem would pay / how the last round ended), the CTA **Bet · 10.00 DEMO → Cash out 17.10 DEMO** (disabled until the first gem), "Pick a random tile" (the player's own tap — crypto-random over UNREVEALED tiles; the mines are fixed by the seeds before the first pick), `BeforeYouBet` (house edge, "With 3 mines · first gem pays 1.12×" → "Next tile 1.99× · 85.71% safe", limits, max payout, Fees 0.00), the round line "Round VS-30418 · nonce 418 · seeds committed · Verify". Stage: `StatTiles` (multiplier · cash-out value · next safe tile · board; after the round: round result · paid to balance · net · what ended it), `SweeperBoard` (`sweeper-board.tsx`: 25 buttons, one roving tab stop, arrows / Home / End move, Enter / Space reveals, `aria-label` "Row 3 · column 4, gem"; tiles settle in `base` 240 ms), status line, `BoardLegend`, `ResultBanner`. A mine reveals the whole board (hit mine red, other mines and gems you did not pick dimmed). Keys: Space bet / cash out. |
+| `/games/vault-sweeper/my-bets` | `SweeperHistoryPage` (`sweeper-pages.tsx`) | My rounds on `RoundSubpage`: kit `BetHistory` (KPIs in DEMO credits, All / Wins / Losses, table ≥ 1024 / cards below, a round still in play is "In play" — never a loss), Verify per round, **Export CSV** (`/history/game-rounds/export?game=vault-sweeper`), seeds card. |
+| `/games/vault-sweeper/fairness` | `SweeperFairnessPage` | `?bet=<id>`, the latest settled rounds, or a round ID / nonce; rotate & reveal; editable seeds; the **mine positions re-derived from the revealed seed** drawn on a miniature board next to the server's record ("Identical mine positions" / a failed verification). |
+| `/games/high-card` | `HighCardGame` (`hilo-game.tsx`) | GM-08 on `StatefulGameLayout`. Panel: Manual / Auto, bet amount (locked while the run is open), **Higher or same · 1.28× / Lower or same · 3.21× / Skip this card (free)** (≥ 1024 here, below 1024 in the stage — exactly one set of buttons per viewport), "Run profit", CTA **Start run · 5.00 DEMO → Cash out 10.75 DEMO**, `BeforeYouBet` (house edge per call, the chance · multiplier of both calls). Stage: `StatTiles` (run multiplier · cash-out value · right calls · skips "Free · no payout change"), `HiloCardStage` (`hilo-table.tsx`: the fresh-deck stack, the card showing in big `PlayingCard` from the Twenty-One module — Ace low, King high —, `CallCard`s with chance, multiplier and "If right: 13.80 DEMO"; a sure call is dimmed "Not offered — every card is the same or higher than an Ace, so the call can’t lose"; after a wrong call the drawn card sits in the big face and the called side says "Your call · wrong"), `RunStrip` ("This run": every card with the call that led to it, ✓ / ✗, skips), status line, `ResultBanner`. Keys: Space start / cash out · H higher · L lower · S skip. "If right" is stake × truncated(exact run multiplier × step), the exact multiplier being re-derived from the shown cards with `hilo.hiloStepMultiplier` (`runExact`, unit-tested against the server's `hiloPlay` over replayed runs). |
+| `/games/high-card/my-bets` · `/fairness` | `HiloHistoryPage` · `HiloFairnessPage` | The same pages for runs; the fairness proof is a table of every draw (n 0 – 51 → card, your move, right / wrong) re-derived in the browser. |
+
+**Recovery** (`useStatefulRound`): an open round from `GET …/rounds/current` is restored after a reload / reconnect / in another tab
+("Reconnected — round VS-… restored", the stake stays locked, the board shows exactly what the server holds); a round finished in
+another tab is loaded as settled; back online with an open round resyncs; **Connection lost — your round is safe** (attempt n of 5,
+Retry now) while the same key is retried, or "Reload round" when an answer never arrived (the server may already have applied it —
+a move is never applied twice). A round that is open is never covered by a gate notice: self-exclusion, a limit or a region block
+only refuse NEW rounds ("New rounds are paused"), guest / onboarding still block. **No early reveal** (same contract as Twenty-One):
+a settling response is held until the tile / card has landed (`landMs` 390 ms / 350 ms; instant under reduced motion) — only then
+the balance, session bar, history, result card and toasts move, the stats keep what they showed, the mines stay hidden, and
+everything that states a balance is the snapshot taken when the move started (`freezeBet` / `presentGate`, P5-Q28); a reality check
+is held from the start to the landed result.
+
+**Auto-play** (kit `AutoPlayPanel` + `useAutoPlay`: required stop-loss, UNTICKED confirmation, constant stake — never raised after a
+loss —, stops on stop-loss / profit / count / error / reality check / hidden tab): every auto round is an ordinary round with one
+request per step. Vault Sweeper: *gems per round* N → start, N random tiles, cash out (a mine ends the round). High Card: *right calls
+per run* N → start, the likelier side each card (a tie → higher or same, never a sure call, never a skip), cash out after N right calls.
+A Stop mid-round finishes the round safely (first gem / right call, then cash out). "N rounds · net" waits for the landing.
+
+Kit additions (additive, import from `@/components/games/kit`): **`useStatefulRound`** (the recovery / no-early-reveal engine above),
+**`StatefulGameLayout`** + `roundBlockingKind`, **`StatTiles`**, `RoundRefLine`, `RoundRestoredBanner`, `RoundConnectionCard`,
+`useRetryIn`, `RoundTabs`, **`RoundSubpage`** + `roundRoutes` / `roundTabs`, `ExportRoundsButton`, **`RoundVerifier`** +
+`RoundFairnessBody` (`derivation` slot for the game-specific proof). `BetHistory` / `RecentResults` now treat `status: 'active'` rows
+as "In play" (no win / loss verdict, no profit) — behaviour-preserving for instant games.
+
+QA: `BASE_URL=http://localhost:3121 API_URL=http://localhost:4221 node scripts/games-stateful-qa.mjs [screen-prefix…]` →
+`test-results/visual/games-stateful/*.png` (1440 / 390, fresh DEV MOCK players, real rounds, fails on overflow / console errors); e2e:
+`E2E_BASE_URL=http://localhost:3121 E2E_API_URL=http://localhost:4221 pnpm --filter @gp/web exec playwright test e2e/games-stateful.spec.ts`;
+unit: `test/games-stateful.test.tsx`. Deviations from the Figma frames: DEMO credits instead of USDT (no "≈ $" hint, no Deposit); no
+sound / full-screen header buttons (no audio in this build); the quick amounts are the kit's ½ · 2× · Min · Max; the "Gems" field is
+a derived read-only value; the recent-results strip is the kit's (last 10, newest first); "Max payout per bet" reads "Max payout";
+High Card's "If right" follows the server's truncation (13.80 where the frame shows 13.75).
+
+### Fortune Ring + Pool Keno (key "games-instant-b") — `src/components/games/{fortune-ring,pool-keno}/*`
+
+Two instant games on the kit (GM-06 wheel, GM-07 keno), DEMO credits only ("DEMO credits · no cash value"), Fees 0.00, house edge
+1.00 % (Fortune Ring exactly on every ring; Pool Keno 1.00 – 1.35 % per table — the panel shows the exact edge and RTP of the
+table you picked, e.g. 6 picks · Classic = RTP 98.997 %, edge 1.003 %). **No API change**: the engine endpoints of docs/GAMES.md
+§3 + §5 are used as they are (`POST/GET /games/{fortune-ring,pool-keno}/bets`, `/seeds`, `/bets/:id/verify`). Every segment /
+drawn number comes from the server's commit–reveal stream; the browser verifier re-derives it with `verifyBet()` (kit
+`verifyInBrowser()`); there is no second copy of the maths — the "how it is drawn" tables only SHOW the published arithmetic and a
+unit test pins them to `wheel.playWheel` / `keno.kenoDraw` over hundreds of seeds. Both slugs are in `PLAY_SCREENS`, so the lobby
+tile and `/games/<slug>/details` offer "Play (DEMO credits)"; the details payout tables are computed from the shared rules
+(`fortune-ring/ring-content.ts`, `pool-keno/keno-content.ts`, registered in `lobby/game-content.ts`).
+
+| Route | Component | Notes |
+| --- | --- | --- |
+| `/games/fortune-ring` | `FortuneRingGame` (`ring-game.tsx`) | GM-06 on `GameLayout` [340 px panel \| stage]: Manual / Auto, `BetAmountField` ("Bet per spin"), Risk radiogroup (Low · Medium · High, arrow keys), Segments `Select` 10 · 20 · 30 · 40 · 50, "Spin · 10.00 DEMO" (Space), **`BeforeYouBet title="Before you spin"`** (House edge, Return to player exact to 3 dp = 99.000 % on every ring, Top multiplier with the exact chance of landing on ANY segment that pays it, No-win segments "15 of 30 · 50.00%", limits, Fees). Stage: tiles (Ring · Stake · Status → Result · Previous spin → Paid to balance), `InstantResultBanner` (landed spin only), `FortuneWheel`, `RingLegend` (every multiplier of the ring with segment count and exact chance), recent results (under the wheel on mobile, in the lower row ≥ 768). |
+| (component) | `FortuneWheel` (`ring-wheel.tsx`) | SVG ring of 10–50 sectors coloured by `ringTiers()` (rank among the paying multipliers: lowest green · … · highest gold, 0× grey — Medium · 30 reads grey · green · sky · violet · gold like GM-06), fixed pointer, centre readout (Ready · Spinning… "Result already fixed by your seeds" · "3.00×  You won 30.00 DEMO" / "No win this spin"). The ring turns **5 full turns in 4 500 ms (`wheel-spin` token, `--ease-wheel`)** and lands on the CENTRE of the segment the server settled (`landingRotation()`; the same turns and time for a win and a loss, never a near-miss stop); reduced motion = at rest at once. The pill "Spinning · lands in ≈ N s" is the animation's own clock, never a server deadline. |
+| `/games/fortune-ring/my-bets` · `/fairness` | `MyRingSpinsPage` · `FortuneRingFairnessPage` | The kit's instant history / verifier pages (`InstantHistoryPage`, `InstantFairnessPage`): Profit · No win chips (net result) and the segment pill; the verifier adds **"How the segment is drawn"** (`SegmentDerivationTable`: the first 4 bytes, rejected values, value mod n, segment, published multiplier, ✓ against the recorded spin). |
+| `/games/pool-keno` | `PoolKenoGame` (`keno-game.tsx`) | GM-07 on `GameLayout`: Manual / Auto, "Bet per draw", Risk `Select` (Low · Classic · Medium · High), **Quick pick** (the player's OWN numbers: crypto-random integers with rejection sampling, `quickPick()`; 6 when the board is empty, otherwise the same count) and **Clear**, "Your picks N of 10" (progress, sorted list; "Drawn: …" after the draw), "Bet 1.00 DEMO · 6 picks" (disabled with "Pick 1–10 numbers to bet" until a ticket is valid), `BeforeYouBet` (Return to player and house edge of THIS table, Draw "10 numbers from 40", Top payout, "With 6 picks, 0 or 1 hit (52.60% of draws) pays nothing."). Stage: tiles (Picks → Draw n of 10 → Hits "3 of 6" · Risk · Stake · Top payout → Payout), `InstantResultBanner`, `KenoBoard`, `KenoPayTable` ("Payout for 6 picks · Classic risk": every hit count with its multiplier and exact hypergeometric chance, the landed row marked), `KenoLegend`. |
+| (component) | `KenoBoard` (`keno-board.tsx`) | 1–40 grid (8 columns ≥ 768, 5 on a phone, cells ≥ 44 px): `aria-pressed` toggles, one roving tab stop, arrows / Home / End move, Enter / Space picks. An 11th number is refused with a message (never swapped). After a bet the server's 10 numbers appear **one by one in draw order (240 ms each = `base` token)**: a drawn pick is a HIT (check + "HIT"), a drawn number you did not pick is "DRAWN", a pick that never came up is "NOT DRAWN" only once the whole draw is on the board — state is always words + icon, never colour alone. Changing a pick / the risk after a draw starts a new ticket (the overlay and banner go away). |
+| `/games/pool-keno/my-bets` · `/fairness` | `MyKenoDrawsPage` · `PoolKenoFairnessPage` | Profit · Bet back · No win chips; detail rows list your picks and the drawn numbers with hits marked. The verifier adds **"How the 10 numbers are drawn"** (`DrawStepsTable`: for each of the first 10 shuffle steps the 4 bytes, numbers left, value mod left, swap position, number drawn, ✓ against the recorded draw). |
+
+**No early reveal** (same contract as Pool Dice / Pinfall): the settled bet is applied (balance, session bar, history, nonce, recent
+strip, banner, toasts) only when the ring has stopped / the last number is on the board (`useRevealGate`, `freezeBet` /
+`presentGate` / `validationBalance`, reality check held); auto-play ("N spins / draws · net") waits for the landing. Auto-play is the
+kit's (required stop-loss, UNTICKED confirmation, constant stake — never raised after a loss; Keno plays the same ticket every draw).
+
+Kit additions (additive): **`kit/instant-stage.tsx`** (import it by path, `@/components/games/kit/instant-stage`): `StageTile`,
+`InstantResultBanner` (profit "You won" · "Bet back" · "No win this spin" · "X back — less than your bet", always icon + words + net),
+`RecentStrip<B>` (the pills of the player's last bets coloured by net, with a note and "View all"; members only, never a skeleton for
+a guest), `netClassOf` / `netWord` / `netTone`, `returnedOf`. `InstantGameMeta` (`kit/instant-pages.tsx`) gained the optional
+`artNode` + `gradient` for a title without a `GameArt` key (`art` is now optional) — Pool Keno uses the lobby's ball-grid tile art.
+Multipliers are printed with grouping (`9,140.00×`). Because Pool Keno's edge differs per table (1.00 – 1.35 %), three
+optional, additive props state it honestly instead of the catalogue's nominal 1.00 % / 99.00 %: `GameLayout` / `GameHeader`
+`edgeLabel` (header chip), `HowItWorksCard` `edge`, and `GameContent.rail` (the details page's "Play" rail).
+
+QA: `BASE_URL=http://localhost:3123 API_URL=http://localhost:4223 node scripts/games-instant-b-qa.mjs [screen-prefix…]` →
+`test-results/visual/games-instant-b/*.png` (1440 / 390, fresh DEV MOCK players, fails on overflow / console errors); e2e:
+`E2E_BASE_URL=http://localhost:3123 E2E_API_URL=http://localhost:4223 pnpm --filter @gp/web exec playwright test e2e/games-instant-b.spec.ts`;
+unit: `test/games-instant-b.test.tsx`. Deviations from the Figma frames: DEMO credits instead of USDT (no "≈ $" hint, no Deposit); no
+sound / full-screen header buttons (no audio in this build); the quick amounts are the kit's ½ · 2× · Min · Max (the frames show
+½ · 2× · 1.00 · 10.00); "Quick pick" / "Clear" (frame: "Auto pick" / "Clear table" — "Auto pick" would read like auto-play); the
+Pool Keno frame's header chip says "Keno · 10 drawn from 40" and the House edge row shows the exact edge of the chosen table
+(1.003 % for 6 picks · Classic, the frame says 1.00 %); RTP is printed to 3 dp (98.997 %, 99.000 %) instead of 99.0 %; the recent
+strip is the kit's (last 10, newest first) with an extra "returned X on Y staked" figure; "Previous spin" starts as "—" (this
+session's last landed spin, never fabricated).

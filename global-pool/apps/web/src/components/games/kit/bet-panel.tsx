@@ -144,17 +144,20 @@ export function BeforeYouBet({
   rows,
   limits,
   className,
+  title = 'Before you bet',
 }: {
   houseEdge: string;
   rows: { label: string; value: React.ReactNode; tone?: string }[];
   limits: string;
   className?: string;
+  /** Card title ("Before you drop" on Pinfall). */
+  title?: string;
 }) {
   return (
     <div className={cn('flex flex-col gap-3', className)}>
       <div className="flex flex-col gap-2.5 rounded-lg border border-border-subtle bg-bg-secondary p-4">
         <div className="flex items-center justify-between">
-          <p className="text-body-s-strong text-text-primary">Before you bet</p>
+          <p className="text-body-s-strong text-text-primary">{title}</p>
           <DemoBadge size="xs" />
         </div>
         <KvRow label="House edge" value={`${houseEdge}%`} />

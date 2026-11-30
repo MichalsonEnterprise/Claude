@@ -21,6 +21,12 @@ export const PLAY_SCREENS: ReadonlySet<string> = new Set([
   'pool-roulette',
   'orbit-rush',
   'twenty-one',
+  'pinfall',
+  'skyline',
+  'vault-sweeper',
+  'high-card',
+  'fortune-ring',
+  'pool-keno',
 ]);
 
 export const GAMES_ROUTES = {

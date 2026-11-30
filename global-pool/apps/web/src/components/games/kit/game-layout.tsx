@@ -66,6 +66,7 @@ export function GameHeader({
   onFairness,
   aside,
   chips,
+  edgeLabel,
 }: {
   slug: string;
   title: string;
@@ -76,6 +77,8 @@ export function GameHeader({
   aside?: React.ReactNode;
   /** Extra game-specific chips after "House edge" (e.g. "Payout 1.96×", bet limits). */
   chips?: React.ReactNode;
+  /** Overrides the "House edge" chip text for a game whose edge differs per table (Pool Keno: "1.00–1.35%"). */
+  edgeLabel?: string;
 }) {
   const info = fairGame(slug);
   return (
@@ -108,7 +111,7 @@ export function GameHeader({
             Provably fair
           </KitChip>
           {info && (
-            <KitChip icon={Percent}>House edge {info.houseEdgePercent}%</KitChip>
+            <KitChip icon={Percent}>House edge {edgeLabel ?? `${info.houseEdgePercent}%`}</KitChip>
           )}
         </div>
         {chips && <div className="flex flex-wrap items-center gap-2">{chips}</div>}
@@ -182,6 +185,8 @@ export interface GameLayoutProps {
   panelCredits?: boolean;
   /** Extra header chips (see {@link GameHeader}). */
   headerChips?: React.ReactNode;
+  /** Overrides the header's "House edge" chip text (see {@link GameHeader}). */
+  edgeLabel?: string;
 }
 
 /**
@@ -208,6 +213,7 @@ export function GameLayout({
   sessionBarPosition = 'below',
   panelCredits = true,
   headerChips,
+  edgeLabel,
 }: GameLayoutProps) {
   const kind = notice?.kind ?? noticeKindOf(gate.gate);
   const blocked = kind !== null && kind !== 'reconnecting';
@@ -232,6 +238,7 @@ export function GameLayout({
         icon={icon}
         onFairness={onFairness}
         chips={headerChips}
+        edgeLabel={edgeLabel}
       />
       {gate.gate !== 'guest' && (
         <DemoCreditsChip data={gate.credits} loading={gate.gate === 'loading'} disabled={busy} compact className="tablet:hidden" />

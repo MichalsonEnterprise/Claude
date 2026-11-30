@@ -7,6 +7,12 @@ import { FAIR_GAMES, dice, percentString } from '@gp/shared/fair';
 import { formatAmount, money } from '@gp/shared/money';
 
 import { payoutPreview } from '@/components/games/kit/amount';
+import { RING_CONTENT } from '@/components/games/fortune-ring/ring-content';
+import { HILO_CONTENT } from '@/components/games/high-card/hilo-content';
+import { PINFALL_CONTENT } from '@/components/games/pinfall/pinfall-content';
+import { KENO_CONTENT } from '@/components/games/pool-keno/keno-content';
+import { SKYLINE_CONTENT } from '@/components/games/skyline/skyline-content';
+import { SWEEPER_CONTENT } from '@/components/games/vault-sweeper/sweeper-content';
 
 export interface GameContent {
   tagline: string;
@@ -16,6 +22,8 @@ export interface GameContent {
   rules: string[];
   payouts?: { headers: [string, string, string, string]; unit: string; rows: string[][]; foot: string };
   pf: { title: string; body: string; steps: string[]; noun: string };
+  /** Optional override of the rail's "House edge" / "RTP" rows for a game whose edge differs per table (Pool Keno). */
+  rail?: { houseEdge: string; rtp: string };
 }
 
 const fmt = (v: string) => formatAmount(v);
@@ -57,6 +65,8 @@ const PF_STEPS = (noun: string, what: string) => [
 ];
 
 export const GAME_CONTENT: Record<string, GameContent> = {
+  pinfall: PINFALL_CONTENT,
+  skyline: SKYLINE_CONTENT,
   'pool-dice': {
     tagline:
       'Pick a target between 0.00 and 99.99, choose Roll over or Roll under, and see your exact win chance, multiplier and payout before you roll.',
@@ -243,6 +253,10 @@ export const GAME_CONTENT: Record<string, GameContent> = {
       noun: 'hand',
     },
   },
+  'vault-sweeper': SWEEPER_CONTENT,
+  'high-card': HILO_CONTENT,
+  'fortune-ring': RING_CONTENT,
+  'pool-keno': KENO_CONTENT,
 };
 
 /** Generic details for engine games without designed copy, and for catalogue titles without an engine. */

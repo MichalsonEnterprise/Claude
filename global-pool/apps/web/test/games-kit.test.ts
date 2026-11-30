@@ -218,7 +218,9 @@ describe('catalogue: play states, filters, honest "coming soon"', () => {
   const cat: CatalogueGame[] = DEMO_GAMES.map((g) => ({ ...g, play: playInfoOf(g.slug) }));
   it('only engine games with a play screen are playable', () => {
     expect(playStateOf('pool-dice')).toBe('playable');
-    expect(playStateOf('skyline')).toBe('engine-only');
+    // Skyline and Pinfall have play screens (key games-instant-a)
+    expect(playStateOf('skyline')).toBe('playable');
+    expect(playStateOf('pinfall')).toBe('playable');
     expect(playStateOf('neon-koi')).toBe('coming-soon');
     for (const s of PLAY_SCREENS) expect(playInfoOf(s).playable).toBe(true);
     expect(tileHref(cat.find((g) => g.slug === 'neon-koi')!)).toBe('/games/neon-koi/details');

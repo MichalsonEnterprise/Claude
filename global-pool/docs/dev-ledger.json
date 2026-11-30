@@ -1,5 +1,5 @@
 {
- "generated": "2026-11-28T13:10Z",
+ "generated": "2026-11-30T23:10Z",
  "legend": "dev = status reported by the module agent after its own typecheck/lint/test/build/screenshots/e2e; orchestrator integration verification is tracked in PROJECT_STATUS.md",
  "rows": [
   {
@@ -1151,6 +1151,66 @@
    "module": "games-kit",
    "note": "Catalogue tiles for all 33 titles in Originals, Table, Slots, Live and Draws & bingo. Only games with an engine and a play screen can be played; the rest show an honest 'Soon' tag, 'Coming soon · Details' on hover and in the accessible name. Default, category view and restricted checked at 1440 and ",
    "report": "reports-p1-games-kit.json"
+  },
+  {
+   "id": "GM-03",
+   "name": "Vault Sweeper (mines) — game screen + result",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "games-stateful",
+   "note": "Play, cash-out and mine-hit states plus 390 checked against Figma. 5x5 board, mines 1-24, formula-driven current/next multiplier, cash out after one gem, mine reveals the layout, round restored after reload, auto-play (random tiles), browser re-derivation of mine positions. DEMO credits instead of USDT; no sound/fullscreen buttons.",
+   "report": "reports-p1-interfaces-games.json"
+  },
+  {
+   "id": "GM-04",
+   "name": "Pinfall (plinko) — game screen + result",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "games-instant-a",
+   "note": "Dropping and result at 1440 and 390 (100 screenshots, 12 e2e). One ball at a time so a settled ball is never revealed while another falls. Results are classified by NET, not by bet.win (every plinko payout is > 0). Board RTP shown exact to 3 dp (16·Medium 99.016 %: owner decision on 100x vs 94x still open).",
+   "report": "reports-p1-interfaces-games.json"
+  },
+  {
+   "id": "GM-05",
+   "name": "Skyline (limbo) — game screen + result",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "games-instant-a",
+   "note": "Win and lose states at 1440 and 390, target multiplier 1.01x-1,000.00x in integer hundredths, win chance 99/target shown with 3 decimals below 1 %, fixed 1.4 s animation for every result.",
+   "report": "reports-p1-interfaces-games.json"
+  },
+  {
+   "id": "GM-06",
+   "name": "Fortune Ring (wheel) — game screen + result",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "games-instant-b",
+   "note": "Spinning and result at 1440 and 390 (12 e2e). The wheel always makes the same 5 turns in 4,500 ms; result, balance and history only after it lands. Segment colours follow the rank of the paying multipliers; legend always prints the numbers.",
+   "report": "reports-p1-interfaces-games.json"
+  },
+  {
+   "id": "GM-07",
+   "name": "Pool Keno — game screen + draw",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "games-instant-b",
+   "note": "Picking and drawn states at 1440 and 390. Quick pick only fills the player's own numbers (crypto-random, rejection sampling); drawn numbers revealed at a fixed 240 ms each, only from the settled bet. Exact per-table edge/RTP printed (6 picks Classic 1.003 % / 98.997 %); catalogue wording 1.00 % vs 1.00-1.35 % is an open owner decision.",
+   "report": "reports-p1-interfaces-games.json"
+  },
+  {
+   "id": "GM-08",
+   "name": "High Card (hi-lo) — game screen",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "games-stateful",
+   "note": "Playing and result (wrong call) at 1440 and 390. Ace low / King high, calls that cannot lose are shown dimmed and are never buttons, free skip, run strip, round restored after reload, auto-play calls the likelier side and never skips (owner to confirm strategy). 'If right' uses the server's truncation (13.80 vs 13.75 in the frame).",
+   "report": "reports-p1-interfaces-games.json"
   },
   {
    "id": "GP-01",

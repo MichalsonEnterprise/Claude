@@ -405,8 +405,8 @@ export function GameDetails({ slug, fallback = false }: { slug: string; fallback
                   ]
                 : info
                   ? [
-                      ['House edge', `${info.houseEdgePercent}%`],
-                      ['RTP', `${info.rtpPercent}%`],
+                      ['House edge', c.rail?.houseEdge ?? `${info.houseEdgePercent}%`],
+                      ['RTP', c.rail?.rtp ?? `${info.rtpPercent}%`],
                       ['Bet', `${formatAmount(info.minBet)}–${formatAmount(info.maxBet)} DEMO`],
                       ...(info.tableMax ? [['Table max', `${formatAmount(info.tableMax)} DEMO`]] : []),
                       ...(info.maxPayout ? [['Max payout', `${formatAmount(info.maxPayout)} DEMO`]] : []),

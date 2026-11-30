@@ -93,11 +93,14 @@ export function HowItWorksCard({
   slug,
   intro,
   rows = [],
+  edge,
   className,
 }: {
   slug: string;
   intro?: string;
   rows?: { label: string; value: string }[];
+  /** Overrides the "House edge" row text for a game whose edge differs per table (Pool Keno). */
+  edge?: string;
   className?: string;
 }) {
   const info = fairGame(slug);
@@ -123,7 +126,7 @@ export function HowItWorksCard({
         ))}
       </ul>
       <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-3">
-        <KvRow label="House edge" value={`${info.houseEdgePercent}% · RTP ${info.rtpPercent}%`} />
+        <KvRow label="House edge" value={edge ?? `${info.houseEdgePercent}% · RTP ${info.rtpPercent}%`} />
         {rows.map((r) => (
           <KvRow key={r.label} label={r.label} value={r.value} />
         ))}

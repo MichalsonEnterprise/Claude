@@ -1,7 +1,7 @@
 'use client';
 
 import { formatTimeUTC } from '@gp/shared/format';
-import { CircleCheck, CircleX, ShieldCheck } from 'lucide-react';
+import { CircleCheck, CircleX, ShieldCheck, Timer } from 'lucide-react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -71,7 +71,7 @@ export function BetHistory<B extends GameBetView>({
   const phase = useMemberPhase(q);
   const wide = useMediaQuery(MQ.lg, true);
   const items = (q.data?.items ?? []).filter((b) =>
-    filter === 'all' ? true : filter === 'wins' ? won(b) : !won(b),
+    filter === 'all' ? true : filter === 'wins' ? won(b) : b.status !== 'active' && !won(b),
   );
   const s = q.data?.summary;
 
@@ -187,10 +187,10 @@ export function BetHistory<B extends GameBetView>({
                     </TableCell>
                   ))}
                   <TableCell align="right" className="tabular-nums text-text-secondary">
-                    {multiplier(b) ? `${multiplier(b)}×` : '—'}
+                    {b.status === 'active' ? 'In play' : multiplier(b) ? `${multiplier(b)}×` : '—'}
                   </TableCell>
-                  <TableCell align="right" className={cn('tabular-nums', toneOfNet(b.net))}>
-                    <CreditsAmount value={b.net} signed unit={false} />
+                  <TableCell align="right" className={cn('tabular-nums', b.status === 'active' ? 'text-text-secondary' : toneOfNet(b.net))}>
+                    {b.status === 'active' ? '—' : <CreditsAmount value={b.net} signed unit={false} />}
                   </TableCell>
                   <TableCell>
                     <Button variant="link" size="s" onClick={() => onVerify(b)} leadingIcon={<ShieldCheck aria-hidden />}>
@@ -214,10 +214,20 @@ export function BetHistory<B extends GameBetView>({
                 <span
                   className={cn(
                     'flex size-10 shrink-0 items-center justify-center rounded-md',
-                    won(b) ? 'bg-brand-tint text-icon-brand' : 'bg-status-danger-tint text-text-danger',
+                    b.status === 'active'
+                      ? 'bg-surface-raised text-text-secondary'
+                      : won(b)
+                        ? 'bg-brand-tint text-icon-brand'
+                        : 'bg-status-danger-tint text-text-danger',
                   )}
                 >
-                  {won(b) ? <CircleCheck aria-hidden className="size-5" /> : <CircleX aria-hidden className="size-5" />}
+                  {b.status === 'active' ? (
+                    <Timer aria-hidden className="size-5" />
+                  ) : won(b) ? (
+                    <CircleCheck aria-hidden className="size-5" />
+                  ) : (
+                    <CircleX aria-hidden className="size-5" />
+                  )}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="font-mono text-mono-s text-text-primary">{b.ref}</span>
@@ -226,11 +236,11 @@ export function BetHistory<B extends GameBetView>({
                   </span>
                 </span>
                 <span className="flex flex-col items-end">
-                  <span className={cn('text-label-m', won(b) ? 'text-text-brand' : 'text-text-danger')}>
-                    {won(b) ? 'Win' : 'Lose'}
+                  <span className={cn('text-label-m', b.status === 'active' ? 'text-text-secondary' : won(b) ? 'text-text-brand' : 'text-text-danger')}>
+                    {b.status === 'active' ? 'In play' : won(b) ? 'Win' : 'Lose'}
                   </span>
-                  <span className={cn('text-number-s', toneOfNet(b.net))}>
-                    <CreditsAmount value={b.net} signed unit={false} />
+                  <span className={cn('text-number-s', b.status === 'active' ? 'text-text-secondary' : toneOfNet(b.net))}>
+                    {b.status === 'active' ? '—' : <CreditsAmount value={b.net} signed unit={false} />}
                   </span>
                 </span>
                 <span className="sr-only">Verify {b.ref}</span>
@@ -281,7 +291,8 @@ export function RecentResults<B extends GameBetView>({
 }) {
   const q = useGameBets<B>(slug, 1, 10);
   const phase = useMemberPhase(q);
-  const items = q.data?.items ?? [];
+  // a round still in play (stateful games) is not a result yet
+  const items = (q.data?.items ?? []).filter((b) => b.status !== 'active');
   return (
     <div className={cn('flex min-w-0 flex-col gap-2', className)}>
       <div className="flex items-center gap-2">
