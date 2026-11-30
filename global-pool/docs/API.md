@@ -185,9 +185,9 @@ player is self-excluded or abroad (no obstruction of withdrawals).
 
 | Method | Path                | Auth   | Description                                                            |
 | ------ | ------------------- | ------ | ---------------------------------------------------------------------- |
-| GET    | `/deposits`         | player | Your deposits with confirmation progress (stays available during a break / abroad) |
+| GET    | `/deposits`         | player | Your deposits with confirmation progress (stays available during a break / abroad); `held` = why a confirmed deposit is kept in Pending right now, else `null` |
 | GET    | `/deposits/address` | player | Your per-user deposit address (HD-derived, Arbitrum Sepolia test-USDT) — deposit policy: permitted region, not self-excluded, no `deposits_blocked` |
-| GET    | `/deposits/ref/{reference}` | player | One deposit by reference (DP-…) with confirmation progress (polled by the pending step) |
+| GET    | `/deposits/ref/{reference}` | player | One deposit by reference (DP-…) with confirmation progress and `held` (polled by the pending step) |
 
 ### withdrawals
 
@@ -372,7 +372,7 @@ SHA-256 and check results in `kyc_records.details` — never the files.
 | Method | Path                                     | Auth   | Description                                                                                        |
 | ------ | ---------------------------------------- | ------ | -------------------------------------------------------------------------------------------------- |
 | POST   | `/dev/deposits/simulate`                 | player | DEMO only: simulate a confirmed test-USDT deposit (same ledger postings as a real one; idempotent) |
-| POST   | `/dev/deposits/{reference}/confirmations` | player | DEMO only: add simulated confirmations to a `mode: "progressive"` DEMO deposit; credited by the regular posting at N — or kept in Pending by the same holds as an on-chain deposit (restriction, break, kill switch, RG limit; advance again once lifted) |
+| POST   | `/dev/deposits/{reference}/confirmations` | player | DEMO only: add simulated confirmations to a `mode: "progressive"` DEMO deposit; credited by the regular posting at N — or kept in Pending (`held` set) while an admin restriction applies (`account_suspended` / `deposits_blocked`); advance again once lifted. A break or self-exclusion does **not** hold it: the player finishes a deposit already sent and its funds stay withdrawable |
 | POST   | `/dev/kyc/approve`                       | player | DEMO only: mock-provider approval of your KYC level                                                |
 | POST   | `/dev/withdrawals/{id}/simulate-confirm` | player | DEMO only: simulate broadcast + on-chain confirmation of a QUEUED withdrawal                       |
 | POST   | `/dev/pool/rounds/{number}/close` · `/draw` · `/settle` | player | DEMO only, DEMO rounds only (QA): run the next REAL lifecycle step now — close (freeze entries + thresholds) → draw (mock VRF request, or cancel with refunds below the thresholds) → settle (winners = `selectWinners(word, entries)`, prizes to Owed). Refused for real rounds (403), on-chain-mirrored rounds and a non-mock provider (409); audited (`dev.round.*`) |
@@ -546,8 +546,10 @@ reads test-USDT `Transfer` logs to assigned addresses (block cursor in `chain_cu
 `DEPOSIT_CONFIRMATIONS_ARBITRUM` (20) confirmations (`deposit_credited`, PENDING → AVAILABLE). Without an RPC URL or
 token address it skips. DEMO: `POST /dev/deposits/simulate` posts the same two postings at once; with
 `mode: "progressive"` it records the deposit as detected (0 / 20) and `POST /dev/deposits/:reference/confirmations`
-adds simulated blocks until it is credited (wallet deposit-flow QA); at N the same holds as for an on-chain deposit
-apply, so a held DEMO deposit stays in Pending until it is advanced again after the hold ends.
+adds simulated blocks until it is credited (wallet deposit-flow QA); at N an admin restriction (`account_suspended` /
+`deposits_blocked`) keeps it in Pending until it is advanced again after the restriction is lifted. A break,
+self-exclusion, the kill switch and RG limits do not hold a DEMO deposit (they refused the simulation up front), so a
+player on a break finishes a deposit already sent and can withdraw it (P3-R27).
 
 **Re-org safety.** Idempotent by `(network, txHash, logIndex)` (unique index + posting event keys). Each pass first
 re-checks every unconfirmed deposit against the canonical chain through its receipt, then scans; the scan always
@@ -572,7 +574,10 @@ credited the same server-side rules as the deposit routes apply: `account_suspen
 break or self-exclusion, the `deposits.enabled` kill switch and the player's RG deposit limits (counted on deposits
 credited in the period). While one applies the deposit stays in **Pending** (never stakeable) and is credited by the
 normal path once it no longer applies. A deposit that would exceed a limit is held as a whole. DEMO simulations keep
-refusing up front.
+refusing up front and are held for the two admin restrictions only (see above); the hold of on-chain money during a
+break or self-exclusion, and how held money is returned, remain the open R03 owner decision and are not extended to
+DEMO. `GET /deposits` and `/deposits/ref/{reference}` return `held` (the reason, or `null`) for a deposit that is on
+hold, so the tracker can say so.
 
 ### Enter a round
 

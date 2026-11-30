@@ -4,7 +4,7 @@ import { money } from '@gp/shared/money';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 
-import { authApi, authKeys } from '@/lib/api/auth';
+import { authApi, authKeys, type AccountStatus } from '@/lib/api/auth';
 import { classifyGameError, useDemoCredits, type DemoCreditsView } from '@/lib/api/games';
 import { useRgState } from '@/lib/api/rg-history';
 import { useAuth } from '@/lib/auth';
@@ -64,6 +64,21 @@ export function useOnline(): boolean {
   );
 }
 
+/**
+ * Does the account's admin state stop NEW bets? Mirrors the server: GAMING_POLICY blocks only `account_suspended` and
+ * `gaming_blocked` (region and self-exclusion are separate gates, handled before this one). A review hold that does not
+ * touch gaming — `withdrawals_frozen`, `deposits_blocked` — gives the account gate `under_review` but must never
+ * disable DEMO play (P3-Q18). `paused.gaming` is the API's own answer; the restriction kinds back it up.
+ */
+export function accountBlocksGaming(acc: AccountStatus | undefined): boolean {
+  if (!acc) return false;
+  return (
+    acc.gate === 'suspended' ||
+    acc.paused.gaming ||
+    acc.restrictions.some((r) => r.type === 'account_suspended' || r.type === 'gaming_blocked')
+  );
+}
+
 function ratio(used: string | null, limit: string): number {
   try {
     if (used === null) return 0;
@@ -110,8 +125,7 @@ export function useGameGate(): GameGateState {
   else if (acc?.gate === 'region' || acc?.region.permitted === false) gate = 'region';
   else if (acc?.gate === 'self_excluded' || acc?.selfExclusion.active || blocked === 'excluded')
     gate = 'self_excluded';
-  else if (acc?.gate === 'suspended' || acc?.gate === 'under_review' || acc?.paused.gaming)
-    gate = 'blocked';
+  else if (accountBlocksGaming(acc)) gate = 'blocked';
   else if (!online) gate = 'offline';
   else if (blocked) gate = 'time_limit';
   else if (lossLimit && lossLimit.used !== null && lossLimit.share >= 1) gate = 'loss_limit';

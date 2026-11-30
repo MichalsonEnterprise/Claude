@@ -15,6 +15,7 @@ import {
   ChevronRight,
   CircleHelp,
   Download,
+  Info,
   ShieldCheck,
   TriangleAlert,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { EntryHistoryItem, EntryResultKind, PoolRoundView } from '@/lib/api/pool';
 import { cn } from '@/lib/utils';
 
+import { hasVerifiableDraw, isSnapshotRound } from './logic';
 import {
   LicenceStrip,
   POOL_ROUTES,
@@ -36,6 +38,7 @@ import {
   PoolTabs,
   QueryError,
   RoundStatusBadge,
+  SnapshotNote,
   cardCls,
 } from './parts';
 import { useCurrentRound, useEntryHistory, useRounds, useViewer } from './use-pool';
@@ -358,13 +361,20 @@ export function HistoryPage() {
                       </td>
                     )}
                     <td className="px-4 py-3 text-right">
-                      {r.status === 'settled' ? (
+                      {hasVerifiableDraw(r) ? (
                         <Link
                           href={POOL_ROUTES.verify(r.number)}
                           className="inline-flex items-center gap-1 text-label-m text-text-brand hover:underline"
                         >
                           <ShieldCheck aria-hidden className="size-4" /> Verify
                         </Link>
+                      ) : isSnapshotRound(r) ? (
+                        <span
+                          className="inline-flex items-center gap-1 text-caption text-text-tertiary"
+                          title="DEMO snapshot — not independently verifiable (no random word or entry list was recorded)"
+                        >
+                          <Info aria-hidden className="size-3.5" /> DEMO snapshot
+                        </span>
                       ) : (
                         <Link
                           href={POOL_ROUTES.round(r.number)}
@@ -415,14 +425,15 @@ export function HistoryPage() {
                 <Button variant="secondary" size="m" asChild>
                   <Link
                     href={
-                      r.status === 'settled'
+                      hasVerifiableDraw(r)
                         ? POOL_ROUTES.verify(r.number)
                         : POOL_ROUTES.round(r.number)
                     }
                   >
-                    {r.status === 'settled' ? 'Verify draw' : 'Round details'}
+                    {hasVerifiableDraw(r) ? 'Verify draw' : 'Round details'}
                   </Link>
                 </Button>
+                {isSnapshotRound(r) && <SnapshotNote />}
               </li>
             ))}
           </ul>

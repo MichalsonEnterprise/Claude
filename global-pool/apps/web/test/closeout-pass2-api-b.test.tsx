@@ -132,7 +132,8 @@ describe('R27b the deposit tracker stays open from a restricted location', () =>
     };
     expect(gateView({ ...base, search: 'ref=DP-77412' })).toBe('page');
     expect(gateView({ ...base, search: 'step=address' })).toBe('geo');
-    expect(gateView({ ...base, search: null })).toBe('geo');
+    // Query not read yet: held (skeleton), never a flash of the interstitial over the tracker (P3-R27).
+    expect(gateView({ ...base, search: null })).toBe('hold');
   });
 });
 

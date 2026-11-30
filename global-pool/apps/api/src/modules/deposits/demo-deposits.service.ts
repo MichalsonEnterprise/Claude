@@ -18,7 +18,9 @@ const DEFAULT_STEP = 4;
  * DEMO-only progressive deposits (wallet deposit flow QA): a simulated test-USDT transfer is recorded as DETECTED with
  * 0 confirmations (posting CHAIN_CLEARING → PENDING, exactly like the watcher), then simulated blocks are added until
  * the required confirmations are reached and it is credited (PENDING → AVAILABLE) with the regular credit path — or
- * kept in Pending by the same credit hold as a real deposit (account restriction, break, kill switch, RG limit).
+ * kept in Pending while an admin restriction applies (`account_suspended` / `deposits_blocked`), like a real deposit.
+ * A break, self-exclusion, the kill switch and RG limits do not hold it: they refused the simulation up front, and a
+ * player on a break keeps tracking and finishing a deposit already sent so its funds stay withdrawable.
  * Never available outside DEMO mode (the controller is @DemoOnly()).
  */
 @Injectable()
@@ -73,8 +75,8 @@ export class DemoDepositsService {
       if (d.status !== 'detected' && d.status !== 'confirming')
         throw new AppError('CONFLICT', `Deposit is ${d.status}`);
       const next = Math.min(d.requiredConfirmations, d.confirmations + step);
-      // At N confirmations the same holds as for an on-chain deposit apply (restriction, break, kill switch, RG
-      // deposit limit): it stays in Pending, and advancing again once the hold no longer applies credits it.
+      // At N confirmations an admin restriction holds the deposit in Pending (as for an on-chain deposit); advancing
+      // again once it is lifted credits it. A break / self-exclusion does not (see creditHold).
       const hold =
         next >= d.requiredConfirmations
           ? await this.deposits.creditHold(tx, d, new Date(), { includeDemo: true })
@@ -94,7 +96,8 @@ export class DemoDepositsService {
       }
       return tx.deposit.findUniqueOrThrow({ where: { id: d.id } });
     });
-    return this.deposits.view(result);
+    const held = await this.deposits.heldReasons([result.id]);
+    return this.deposits.view(result, held.get(result.id) ?? null);
   }
 
   /** One deposit by its public reference (DP-77412), for the pending / confirmation screens. */
@@ -103,8 +106,9 @@ export class DemoDepositsService {
       where: { userId, number: parseReference(reference) },
     });
     if (!d) throw notFound('Deposit');
+    const held = await this.deposits.heldReasons([d.id]);
     return {
-      ...this.deposits.view(d),
+      ...this.deposits.view(d, held.get(d.id) ?? null),
       requiredConfirmations: this.blockchain.requiredConfirmations(d.network),
     };
   }

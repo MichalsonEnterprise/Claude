@@ -669,7 +669,9 @@ function WalletView({ intent }: { intent: 'sign-in' | 'sign-up' }) {
     setError(null);
     setPending(provider);
     try {
-      if (core.mode === 'privy' && provider !== 'browser') ui.closeDialog('done');
+      // Privy's own wallet modal takes over: this dialog closes like a dismissal (on /sign-in that also leaves the route,
+      // so the lobby behind is not left on screen under a signed-in member — the account-gate guard handles the rest).
+      if (core.mode === 'privy' && provider !== 'browser') ui.closeDialog('dismiss');
       await core.flow.loginWithWallet(provider);
       if (core.mode === 'mock' || provider === 'browser') ui.setView('success');
     } catch (err) {

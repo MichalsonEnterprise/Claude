@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import * as React from 'react';
 
 import { AuthDialog } from '@/components/auth/auth-dialog';
+import { gateGuardTarget, isGateGuarded } from '@/components/auth/landing';
 import { NewDeviceAlertHost } from '@/components/auth/new-device-dialog';
 import { SessionExpiredDialog } from '@/components/auth/session-expired-dialog';
 import { StepUpProvider } from '@/components/auth/step-up';
@@ -233,6 +234,29 @@ export function AuthSessionLayer({ children }: { children: React.ReactNode }) {
     if (onboardingExempt(pathname)) return;
     router.replace(`/onboarding?next=${encodeURIComponent(pathname)}`);
   }, [profile?.onboardingRequired, pathname, router, dialog]);
+
+  // Account-gate guard (P3-Q15): a member whose gaming is paused (break / self-exclusion, suspension, gaming hold) never
+  // stays on the lobby and its gambling CTAs — however they got there (Escape / outside click on the sign-in dialog,
+  // the topbar's Sign in, opening /sign-in while signed in, an OAuth return, the Privy wallet modal). Same shape as the
+  // onboarding guard above: it waits while the sign-in dialog is open (the dialog's own Continue / X lands the member)
+  // and decides on a fresh GET /auth/account-status, never on a stale cached one. A failed status check lets the page
+  // render — the API still refuses every gaming request.
+  const gateGuarded =
+    member && profile !== null && !profile.onboardingRequired && isGateGuarded(pathname ?? '/');
+  const gate = useQuery({
+    queryKey: authKeys.accountStatus,
+    queryFn: authApi.accountStatus,
+    enabled: gateGuarded,
+    retry: false,
+  });
+  const gateTarget = gateGuarded
+    ? gateGuardTarget({ pathname: pathname ?? '/', status: gate.data })
+    : null;
+  const gateSettled = !gate.isFetching;
+  React.useEffect(() => {
+    if (!gateTarget || !gateSettled || dialog) return;
+    router.replace(gateTarget);
+  }, [gateTarget, gateSettled, dialog, router]);
 
   const value = React.useMemo<AuthContextValue>(() => {
     const user = core.user

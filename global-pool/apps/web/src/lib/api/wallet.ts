@@ -134,6 +134,8 @@ export interface DepositView {
   detectedAt: string;
   creditedAt: string | null;
   isDemo: boolean;
+  /** Why a confirmed deposit is kept in Pending right now (restriction, break, limit…); null / absent = not on hold. */
+  held?: string | null;
   requiredConfirmations?: number;
   simulated?: boolean;
   replayed?: boolean;

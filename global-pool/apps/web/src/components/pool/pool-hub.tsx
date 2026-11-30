@@ -49,11 +49,15 @@ import {
   approxPercent,
   clock,
   clockWords,
+  hasVerifiableDraw,
   hmsUntil,
+  isSnapshotRound,
   relativeTime,
   roundPhase,
   type RoundPhase,
   oddsFor,
+  winnerCount,
+  winningEntries,
 } from './logic';
 import { ParticipateFlow } from './participate-flow';
 import {
@@ -71,6 +75,7 @@ import {
   RiskLine,
   RoundStatusBadge,
   SectionTitle,
+  SnapshotNote,
   ThresholdCard,
   VrfExplainerCard,
   cardCls,
@@ -273,7 +278,7 @@ export function PoolHub({ previewFlags = [] }: { previewFlags?: PoolPreviewFlag[
           />
           <VrfExplainerCard
             closesAt={shown.closesAt}
-            verifyRound={last?.status === 'settled' ? last.number : null}
+            verifyRound={last && hasVerifiableDraw(last) ? last.number : null}
           />
         </div>
       )}
@@ -578,7 +583,7 @@ function DrawingHero({ round }: { round: PoolRoundView }) {
   );
 }
 
-function NextRoundHero({
+export function NextRoundHero({
   round,
   phase,
   last,
@@ -613,7 +618,7 @@ function NextRoundHero({
           </h2>
           <p className="max-w-[560px] text-body-s text-text-secondary">
             {settled
-              ? `Round ${formatRoundNumber(settled.number)} settled${settled.settledAt ? ` at ${formatTimeUTC(settled.settledAt, { seconds: true })}` : ''} — 13 winning entries shared the ${formatUSDT(settled.poolBalance)} pool and prizes are in winners’ Owed balances. `
+              ? `Round ${formatRoundNumber(settled.number)} settled${settled.settledAt ? ` at ${formatTimeUTC(settled.settledAt, { seconds: true })}` : ''} — ${winnerCount(settled) > 0 ? `${winningEntries(winnerCount(settled))} shared` : 'its winners shared'} the ${formatUSDT(settled.poolBalance)} pool and prizes are in winners’ Owed balances. `
               : ''}
             {upcoming
               ? `Entries for ${formatRoundNumber(upcoming.number)} open at ${formatTimeUTC(upcoming.opensAt)}; nothing can be bought before then.`
@@ -627,7 +632,7 @@ function NextRoundHero({
                 </Link>
               </Button>
             )}
-            {settled && (
+            {settled && hasVerifiableDraw(settled) && (
               <Button
                 variant="secondary"
                 size="l"
@@ -638,6 +643,7 @@ function NextRoundHero({
               </Button>
             )}
           </div>
+          {settled && isSnapshotRound(settled) && <SnapshotNote />}
           <RiskLine>{FEE_LINE}</RiskLine>
         </div>
         {upcoming && (
@@ -1314,7 +1320,7 @@ export function RoundCard({ round }: { round: PoolRoundView }) {
           )}
         </div>
       )}
-      {!cancelled && (
+      {hasVerifiableDraw(round) && (
         <Link
           href={POOL_ROUTES.verify(round.number)}
           className="flex items-center gap-1 self-end text-label-m text-text-brand hover:underline"
@@ -1322,6 +1328,7 @@ export function RoundCard({ round }: { round: PoolRoundView }) {
           Verify draw <ArrowRight aria-hidden className="size-3.5" />
         </Link>
       )}
+      {isSnapshotRound(round) && <SnapshotNote />}
     </article>
   );
 }

@@ -74,9 +74,22 @@ signOut(), openAuth(view?, { next }), getAccessToken() }`. `profile` is the API 
   before onboarding. Money writes classify failures with `writeOutcome()` (`lib/api/client.ts`): `unknown` keeps the
   intent (same idempotency key) locked even when a retry is refused before the key lookup (429, 401, policy 403),
   `already_used` = IDEMPOTENCY_CONFLICT, `refused` = nothing was booked.
+  Chrome that is on every page uses the strict `playerOnboarded()` / `usePlayerOnboarded()` (no exempt pages: member +
+  profile answered + onboarding done) — the shell's balance pill, unread count and entries chip (`shellMemberData()` in
+  `shell/app-shell.tsx`; "—" instead of a skeleton for a member who still has to onboard), the homepage's member data and
+  every `lib/api/account.ts` query (`/kyc/application`, `/transactions`, `/deposits`, `my-entries`, …; P3-Q12). A member
+  who still has to onboard therefore triggers no 403 ONBOARDING_REQUIRED.
   After sign-in the dialog lands via `postSignInLanding()` (`components/auth/landing.ts`): onboarding first; with
   gaming paused by the account gate (self-exclusion / break, suspension, region, gaming hold) a gambling destination
   becomes the matching `/restricted/*` page, while withdraw / wallet / history / account / RG destinations are kept.
+  That landing only covers the dialog's own Continue / X buttons, so the session layer also runs an **account-gate
+  guard** (`gateGuardTarget()` in the same file; P3-Q15): a signed-in, onboarded member whose gaming is paused by a break /
+  self-exclusion, suspension or gaming hold is moved from the lobby (`/`) to the matching `/restricted/*` page however
+  they got there — Escape or an outside click on the dialog, the topbar's Sign in, opening `/sign-in` while signed in,
+  an OAuth return, the Privy wallet modal. It waits while the dialog is open, decides on a fresh
+  `GET /auth/account-status` (a failed check lets the page render — the API still refuses gaming) and leaves a
+  restricted REGION (the lobby's PUB-01 variant), a withdrawals-only hold and every page that renders its own pause
+  (Global Pool, games, deposit) alone.
   Writes whose response is lost (`isOutcomeUnknown()`) are shown as "couldn't confirm" and retried with the same key.
 - **Onboarding** `/onboarding` (`<OnboardingScreen>`): handle, country (prefilled from `GET /compliance/region`), date of
   birth (18+), consents never pre-checked (Terms + Privacy · 18+ + jurisdiction · optional marketing) →
@@ -134,7 +147,9 @@ control. No VPN / proxy / bypass hints anywhere (Figma decision #26 keeps one ex
   `gateView()` (pure, unit-tested) picks: `geo` → **PUB-21 `<GeoBlockInterstitial>`** INSTEAD of shell + page (no
   sidebar / tab bar) on gaming & financial pages (`isGeoGated`: `/games`, `/pool`, `/promotions`, `/favourites`,
   `/recently-played`, `/wallet/deposit` — NEW deposits only: the `?ref=DP-…` tracker of a deposit already sent stays open,
-  read from the query string by a Suspense-wrapped probe); `hold` → skeleton while the decision loads on such a page (no gaming UI first;
+  read from the query string by a Suspense-wrapped probe); `hold` → skeleton while the decision loads on such a page — and, on
+  `/wallet/deposit`, until the probe has read the query string, so a cached restricted decision never flashes the
+  interstitial over the tracker (`geoGateWaitsForQuery`) (no gaming UI first;
   an unreachable API shows the page — the server still refuses); `age` → **PUB-22 `<AgeGateDialog>`** (modal ≥ 768,
   bottom sheet < 768; no close icon, Esc / outside ignored) for guests on gambling surfaces (`isAgeGated` = `/` + the
   geo-gated pages) without a valid confirmation; `exit` → `/age-restricted` after "I am under 18" (this browser session).
@@ -408,8 +423,8 @@ round detail, cancelled → refunds, GP-13) · `/pool/rounds/[number]/verify` (G
 | File                     | Exports                                                                                                                         |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
 | `use-pool.ts`            | `poolKeys`, `useCurrentRound`, `useRound`, `useRounds`, `useRoundFeed`, `useVerification`, `useMyRoundEntries`, `useEntryHistory`, `useViewerBalances`, `useViewerRg`, `useNow` (real clock), `useLivePool` (socket.io `/pool`: patches round + feed caches) |
-| `logic.ts`               | `checkParticipation` (balance + RG participation/loss limits → insufficient / limit reached / max entries), `oddsAfter`, `roundPhase` (incl. `not_open_yet`, `delayed`), `relativeTime`, `verifyDraw` (re-derives winners + prizes in the browser with `@gp/contracts/verify`) |
-| `parts.tsx`              | `PoolPageHeader`, `PoolTabs`, `CardHeading`, `Meter`, `KV`, `RiskLine`, `LicenceCard`, `RoundStatusBadge`, `Steps`, `PrizeDistributionCard`, `ThresholdCard`, `VrfExplainerCard`, `QueryError`, `Callout`, `POOL_ROUTES` |
+| `logic.ts`               | `checkParticipation` (balance + RG participation/loss limits → insufficient / limit reached / max entries), `oddsAfter`, `roundPhase` (incl. `not_open_yet`, `delayed`), `relativeTime`, `verifyDraw` (re-derives winners + prizes in the browser with `@gp/contracts/verify`), `hasVerifiableDraw` / `isSnapshotRound` (is "Verify this draw" offered? only for a settled round with a fulfilled randomness request and entries — DEMO history snapshots carry winners but no random word / entry list and show a "DEMO snapshot — not independently verifiable" note instead, P3-Q06), `winnerCount` / `winningEntries` (the winner count comes from the round's data, not a constant) |
+| `parts.tsx`              | `PoolPageHeader`, `PoolTabs`, `CardHeading`, `Meter`, `KV`, `RiskLine`, `LicenceCard`, `RoundStatusBadge`, `Steps`, `PrizeDistributionCard`, `ThresholdCard`, `VrfExplainerCard`, `QueryError`, `Callout`, `SnapshotNote`, `POOL_ROUTES` |
 | `participate-flow.tsx`   | `ParticipateFlow` — GP-02 preview (RHF + zod `enterRoundSchema`, unchecked consent, fee lines, odds, RG check, licence) → GP-03 pending → GP-04 receipt, GP-13 "round closed" outcome; dialog ≥ 768 / bottom sheet < 768; one idempotency key per intent |
 | `pool-hub.tsx`           | `PoolHub`, `RoundCard`                                                                                                          |
 | `round-page.tsx` · `verify-page.tsx` · `history-page.tsx` · `entries-page.tsx` · `prizes-page.tsx` · `provably-fair-page.tsx` | one page component each |
@@ -434,7 +449,7 @@ bottom sheet over the wallet page (MOB-06 / MOB-07). API wrappers + TanStack hoo
 | `wallet-ui.tsx`            | `WALLET_ROUTES`, `WalletTabs`, `WalletPageHeader`, `TxStatusBadge`, `TxIcon`, `KeyValueList`, `QueryError`, `MemberGate`, `SectionTitle`, `ConfirmationRing`, `ConfirmationBar` |
 | `balance-breakdown.tsx`    | `BalanceBreakdown` (total + share bar + 4 buckets, `compact`), `BalanceGlossary`, `composition()`                               |
 | `flow-shell.tsx`           | `FlowShell` (page ≥ 768 / bottom sheet < 768), `FlowStepper`, `FlowFooter`, `NextButton`, `FlowHeading`, `OptionRow` (radio row) |
-| `deposit-flow.tsx`         | `DepositFlow` — network → token → address (+ session re-check, wrong-network via EIP-1193 `eth_chainId`) → QR (`qr-code.tsx`, client-side `qrcode`) → pending n / 20 (polled) → confirmation → receipt; DEMO controls "Simulate testnet deposit" + "Add 5 confirmations" |
+| `deposit-flow.tsx`         | `DepositFlow` — network → token → address (+ session re-check, wrong-network via EIP-1193 `eth_chainId`) → QR (`qr-code.tsx`, client-side `qrcode`) → pending n / 20 (polled; a confirmed deposit the API reports as `held` shows "Deposit on hold" + the reason, an "On hold" badge and a review step instead of "Confirming"; the DEMO control then stops auto-advance and offers "Check the hold again") → confirmation → receipt; DEMO controls "Simulate testnet deposit" + "Add 5 confirmations" |
 | `withdraw-flow.tsx`        | `WithdrawFlow` — asset → network → address (whitelist / new, format checks) → amount (quote every 15 s) → fees + unchecked confirmation → risk check (`GET /withdrawals/precheck`) → 2FA (authenticator `totpCode`, anti-phishing code) → pending / done |
 | `withdrawal-status.tsx`    | `WithdrawalOutcome` (WAL-17/18/19), `WithdrawalTracker` (WAL-22), `phaseOf`, `withdrawalTimeline`                               |
 | `history.tsx` · `tx-list.tsx` · `tx-detail.tsx` | `WalletHistory` (table ≥ 1280, cards below, CSV export of the page), `TxList`, `TxDetailDrawer` (right drawer / bottom sheet), `TxHash` |
@@ -465,7 +480,7 @@ payouts" there). When your play page lands, keep its slug in `PLAY_SCREENS` (`re
 | Export | What it does |
 | --- | --- |
 | `GameLayout` | Whole game screen: `ShellOverride collapseSidebar` (72 px rail ≥ 1024, burger expands for the visit), `GameHeader` (breadcrumb, title, mechanic / Provably fair / House edge chips, favourite, Provably fair, Rules & payouts), `DemoCreditsChip`, `[panel 340 \| stage]` card, **GM-01** `GameSessionBar`, `below` / `aside` columns, `children` (history, seeds, rail), licence line, `mobileBar`. Props: `slug, title, mechanic, icon, gate, busy, notice, panel, stage, mobileBar, below, aside, onFairness`. Blocking states render `GameNotice` over the dimmed, `inert` stage. |
-| `useGameGate()` | `{ gate: loading·guest·onboarding·region·self_excluded·blocked·time_limit·loss_limit·offline·ok, credits, lossLimit (DEMO, daily used from /games/credits), regionName, exclusionEndsAt, online, refetch }` — mirrors the server's GAMING_POLICY (server re-checks every bet). |
+| `useGameGate()` | `{ gate: loading·guest·onboarding·region·self_excluded·blocked·time_limit·loss_limit·offline·ok, credits, lossLimit (DEMO, daily used from /games/credits), regionName, exclusionEndsAt, online, refetch }` — mirrors the server's GAMING_POLICY (server re-checks every bet). `blocked` comes from `accountBlocksGaming(status)` = suspended / `paused.gaming` / a `gaming_blocked` · `account_suspended` restriction only: a withdrawals freeze or a deposits block makes the account gate `under_review` but does NOT stop DEMO play (P3-Q18). |
 | `useBetRunner(send, { maxAttempts, onSettled, onError })` | One idempotency key per intent; network/5xx failures **retry with the same key** (DI-07 "Connection lost — bet held on the server"; `phase` placing·reconnecting·settled·failed, `attempt`, `retryNow`); holds the reality check while in flight; a `409 REALITY_CHECK_DUE` refusal asks the RG host to show the reminder. |
 | `BetPanel` (Manual/Auto radiogroup) · `BetAmountField` (½ · 2× · Min · Max; Max ≤ balance and table max) · `BeforeYouBet` (house edge, rows, **Fees 0.00 DEMO**, `StakeRiskNote`) · `AutoPlayPanel` + `useAutoPlay(placeOne)` | Auto-play: required stop-loss, **unticked** confirmation, constant stake (never raised after a loss), stops on stop-loss / profit / count / error / reality check / tab hidden (`autoplay.ts` pure rules, unit-tested). |
 | `amount.ts` | `sanitizeStakeInput`, `parseStake`, `applyPreset`, `stakeCeiling`, `stakeProblem` + `stakeProblemMessage`, `payoutPreview`, `profitPreview` (decimal.js via @gp/shared/money). |

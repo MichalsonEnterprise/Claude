@@ -254,6 +254,38 @@ export interface VerifyReport {
 
 const HEX_WORD = /^0x[0-9a-fA-F]{1,64}$/;
 
+/**
+ * Can the draw of this round be re-derived on /verify (P3-Q06)? Only a settled round with a fulfilled randomness
+ * request (a recorded random word) and an entry count to map it onto. The DEMO history snapshots (#1,244 · #1,246 ·
+ * #1,247 …) carry their winners but neither a random word nor an entry list, so offering "Verify this draw" for them
+ * leads to a dead end ("No random word is recorded") — they are labelled as snapshots instead. Mirrors the
+ * `unavailable` branches of `verifyDraw()` without fetching the bundle.
+ */
+export function hasVerifiableDraw(
+  round: Pick<PoolRoundView, 'status' | 'draw' | 'entries'>,
+): boolean {
+  return round.status === 'settled' && Boolean(round.draw?.fulfilledAt) && round.entries > 0;
+}
+
+/** A settled round that is shown for its result only: no random word / entry list to re-derive it from. */
+export const isSnapshotRound = (round: Pick<PoolRoundView, 'status' | 'draw' | 'entries'>) =>
+  round.status === 'settled' && !hasVerifiableDraw(round);
+
+/**
+ * Winning entries of a round, from its data: the recorded winner rows once it is settled (0 = none recorded), else
+ * the prize split's winner count (what the round will pay). Never a constant copied into prose.
+ */
+export function winnerCount(
+  round: Pick<PoolRoundView, 'status' | 'winners' | 'prizeDistribution'>,
+): number {
+  return round.status === 'settled'
+    ? round.winners.length
+    : round.prizeDistribution.reduce((n, t) => n + t.winners, 0);
+}
+
+/** "1 winning entry" / "13 winning entries". */
+export const winningEntries = (n: number) => `${n} winning ${n === 1 ? 'entry' : 'entries'}`;
+
 /** Mock VRF word as the API's MockVrfProvider derives it (DEV only — always labelled mock). */
 export const mockVrfWord = (requestId: string) =>
   keccak256(stringToHex(`GP_MOCK_VRF:${requestId}`));

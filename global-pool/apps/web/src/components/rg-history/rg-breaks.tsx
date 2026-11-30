@@ -526,7 +526,8 @@ function Progress({ step }: { step: 1 | 2 | 3 }) {
   );
 }
 
-function MoneyCard({
+/** Step 2 of self-exclusion: what happens to each balance (exported for the copy test). */
+export function MoneyCard({
   balances,
   title,
 }: {
@@ -565,7 +566,7 @@ function MoneyCard({
           )}
           {balances.pending !== '0.00' && (
             <KV
-              label="Pending deposits · withdrawable once confirmed"
+              label="Pending deposits · never played"
               value={`${num(balances.pending)} USDT`}
               demo={false}
             />
@@ -593,14 +594,15 @@ interface Breakdown {
   lockedWithdrawals?: string;
 }
 
-function ChangesCard() {
+/** Step 2 of self-exclusion: what else changes at once (exported for the copy test). */
+export function ChangesCard() {
   return (
     <Card padding="l" className="gap-5">
       <h2 className="text-h5">Also changes straight away</h2>
       <Bullet
         icon={Ban}
         title="Games, Global Pool and deposits close"
-        body="Deposit addresses are hidden; transfers sent to old addresses are held for withdrawal, never played."
+        body="Deposit addresses are hidden. A simulated DEMO deposit that is already confirming still finishes and can be withdrawn. A test-chain transfer that reaches an old address stays in Pending until the pause is lifted and is never played; support can explain a held transfer."
       />
       <Bullet
         icon={Megaphone}

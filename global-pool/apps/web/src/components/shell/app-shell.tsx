@@ -13,9 +13,10 @@ import { SecurityWarning } from '@/components/ui/security-warning';
 import { toast } from '@/components/ui/sonner';
 import { accountApi, accountKeys } from '@/lib/api/account';
 import { useApiConnectivity } from '@/lib/api/connectivity';
+import { playerOnboarded } from '@/lib/api/player-ready';
 import { getCurrentRound, getMyRoundEntries } from '@/lib/api/pool';
 import { walletApi, walletKeys } from '@/lib/api/wallet';
-import { useAuth } from '@/lib/auth';
+import { useAuth, type AuthContextValue } from '@/lib/auth';
 import { DATA_SOURCE } from '@/lib/data/source';
 import { publicEnv } from '@/lib/env';
 import { MQ } from '@/lib/hooks/use-media-query';
@@ -328,13 +329,34 @@ export function shellHandle(
 }
 
 /**
+ * May the shell ask for the member's own figures yet (P3-Q12)? Not before the profile has answered and the member has
+ * finished onboarding: until then every one of these calls is refused or has nothing to show (`my-entries` answers
+ * 403 ONBOARDING_REQUIRED), and the session layer is about to send the member to /onboarding — on the pages it
+ * exempts from that redirect too. While not live, Available is a skeleton (`null`) only while the profile is still
+ * loading, else "—" (`false`) — never a skeleton that never resolves. The public pool amount never waits.
+ */
+export function shellMemberData({
+  api,
+  member,
+  auth,
+}: {
+  api: boolean;
+  member: boolean;
+  auth: Pick<AuthContextValue, 'status' | 'profile' | 'syncing'>;
+}): { live: boolean; idleAvailable: null | false } {
+  const live = api && member && playerOnboarded(auth);
+  return { live, idleAvailable: member && auth.syncing ? null : false };
+}
+
+/**
  * The signed-in member's own shell data in API mode — Available (GET /wallet/balances, shared with the wallet
  * pages), entries in the open round, unread notifications — and the live pool amount for everyone. Keys are the
  * modules' own, so every financial write that refreshes them (player-cache.ts) refreshes the shell too.
  */
 function useLiveShell(member: boolean) {
   const api = DATA_SOURCE === 'api';
-  const live = api && member;
+  const auth = useAuth();
+  const { live, idleAvailable } = shellMemberData({ api, member, auth });
   const round = useQuery({
     queryKey: SHELL_POOL_KEYS.current(),
     queryFn: getCurrentRound,
@@ -362,7 +384,7 @@ function useLiveShell(member: boolean) {
     api,
     // no round yet (null) → 0.00, never an endless skeleton
     poolAmount: api ? shellValue(round, (r) => r?.poolBalance ?? '0.00') : undefined,
-    available: shellValue(balances, (b) => b.available),
+    available: live ? shellValue(balances, (b) => b.available) : idleAvailable,
     activeEntries: open ? (mine.data?.entries ?? 0) : 0,
     notifications: unread.data?.unread ?? 0,
   };

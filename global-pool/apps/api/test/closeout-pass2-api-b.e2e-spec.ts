@@ -342,25 +342,8 @@ describe('R27b deposits already sent stay trackable abroad; DEMO credits follow 
     expect(bal.body).toMatchObject({ available: '25.00', pending: '0.00' });
   });
 
-  it('during a break a progressive DEMO deposit is held like an on-chain one (never credited to Available)', async () => {
-    const p = await newPlayer(t);
-    const ref = await progressiveDeposit(t, p, '15.00');
-    await t
-      .http()
-      .post('/responsible-gaming/cooling-off')
-      .set(bearer(p.token))
-      .send({ duration: '24h', confirm: true })
-      .expect(200);
-    const res = await t
-      .http()
-      .post(`/dev/deposits/${ref}/confirmations`)
-      .set(bearer(p.token))
-      .send({ confirmations: 100 })
-      .expect(200);
-    expect(res.body.status).not.toBe('credited');
-    const bal = await t.http().get('/wallet/balances').set(bearer(p.token)).expect(200);
-    expect(bal.body).toMatchObject({ available: '0.00', pending: '15.00' });
-  });
+  // P3-R27: the break case was reversed — a player on a break finishes a DEMO deposit already sent (credited and
+  // withdrawable); only the admin restrictions above hold it. Covered in closeout-pass3-money.e2e-spec.ts.
 });
 
 describe('R50b an unknown admin email gives the same sequence as a real one, also in parallel', () => {

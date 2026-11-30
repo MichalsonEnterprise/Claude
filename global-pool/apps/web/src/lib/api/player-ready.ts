@@ -29,3 +29,23 @@ export function usePlayerDataReady(): boolean {
   const pathname = usePathname();
   return playerDataReady(auth, pathname);
 }
+
+/**
+ * Strict form for chrome that is on every page (the shell's balance pill, unread count and entries chip, the
+ * homepage's member data): a member whose profile has answered and who has finished onboarding — on EVERY path,
+ * including the pages `playerDataReady` exempts. Before that a member only gets 403 ONBOARDING_REQUIRED back
+ * (Global Pool `my-entries`, `/kyc/*`, …) or has nothing to show (P3-Q12). A failed profile load lets the queries
+ * run (and show their own errors) instead of waiting forever, exactly like `playerDataReady`.
+ */
+export function playerOnboarded(
+  auth: Pick<AuthContextValue, 'status' | 'profile' | 'syncing'>,
+): boolean {
+  if (auth.status !== 'member') return false;
+  if (auth.syncing) return false;
+  return !auth.profile?.onboardingRequired;
+}
+
+/** Hook form of `playerOnboarded`. */
+export function usePlayerOnboarded(): boolean {
+  return playerOnboarded(useAuth());
+}

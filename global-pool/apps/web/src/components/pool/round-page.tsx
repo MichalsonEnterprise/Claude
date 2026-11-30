@@ -7,7 +7,7 @@ import {
   formatTimeUTC,
 } from '@gp/shared/format';
 import { formatUSDT, money } from '@gp/shared/money';
-import { prizeBreakdown } from '@gp/shared/pool';
+import { PRIZES_PER_ROUND, prizeBreakdown } from '@gp/shared/pool';
 import {
   Activity,
   ArrowLeft,
@@ -55,7 +55,10 @@ import {
   roundPhase,
   shortHash,
   type RoundPhase,
+  hasVerifiableDraw,
   oddsFor,
+  winnerCount,
+  winningEntries,
 } from './logic';
 import {
   Callout,
@@ -178,9 +181,12 @@ export function RoundPage({ number }: { number: number }) {
           r.status === 'settled' ? (
             <>
               <CopyLinkButton />
-              <Button variant="secondary" asChild leadingIcon={<ShieldCheck aria-hidden />}>
-                <Link href={POOL_ROUTES.verify(r.number)}>Verify this draw</Link>
-              </Button>
+              {/* DEMO history snapshots have no random word / entry list: no dead-end link (P3-Q06) */}
+              {hasVerifiableDraw(r) && (
+                <Button variant="secondary" asChild leadingIcon={<ShieldCheck aria-hidden />}>
+                  <Link href={POOL_ROUTES.verify(r.number)}>Verify this draw</Link>
+                </Button>
+              )}
             </>
           ) : (
             <Button variant="secondary" asChild leadingIcon={<ArrowLeft aria-hidden />}>
@@ -386,8 +392,8 @@ function drawSteps(
       title: settled ? 'Round settled' : 'Settling winners',
       meta: settled ? t(round.settledAt) : d?.fulfilledAt ? 'in progress' : undefined,
       description: settled
-        ? '13 winning entries selected from the random word; prizes credited to Owed.'
-        : 'The random word is mapped to 13 winning entries and prizes are credited.',
+        ? `${winnerCount(round) > 0 ? winningEntries(winnerCount(round)) : 'Winning entries'} selected from the random word; prizes credited to Owed.`
+        : `The random word is mapped to ${winningEntries(winnerCount(round))} and prizes are credited.`,
     },
   ];
 }
@@ -566,7 +572,7 @@ function WhatHappensNext() {
   const items: [string, string][] = [
     [
       'Winners are settled',
-      'The random word is mapped to 13 winning entries with the published algorithm — usually within a minute or two of fulfilment.',
+      `The random word is mapped to ${PRIZES_PER_ROUND} winning entries with the published algorithm — usually within a minute or two of fulfilment.`,
     ],
     [
       'Prizes are credited',
@@ -1156,8 +1162,9 @@ function ProvablyFairCard({
               />
             </dl>
             <p className="text-caption text-text-tertiary">
-              The algorithm maps the random word to 13 distinct positions in the entry list; nobody
-              — including GLOBAL POOL — can choose or change winners.
+              The algorithm maps the random word to{' '}
+              {verify?.algorithm.prizeSplitBps.length ?? PRIZES_PER_ROUND} distinct positions in the
+              entry list; nobody — including GLOBAL POOL — can choose or change winners.
             </p>
             <div className="flex flex-wrap gap-3">
               <Button variant="primary" asChild leadingIcon={<ShieldCheck aria-hidden />}>
@@ -1167,10 +1174,10 @@ function ProvablyFairCard({
           </div>
         </div>
       ) : (
-        <Callout tone="info" title="No randomness record for this round">
+        <Callout tone="info" title="DEMO snapshot — not independently verifiable">
           This round is part of the DEMO history snapshot: its winners were imported without a
-          random word, so there is nothing to re-derive. Rounds drawn by this platform publish their
-          request ID and random word here.
+          random word or an entry list, so there is nothing to re-derive. Rounds drawn by this
+          platform publish their request ID and random word here.
         </Callout>
       )}
       <p className="flex items-start gap-2 text-caption text-text-tertiary">

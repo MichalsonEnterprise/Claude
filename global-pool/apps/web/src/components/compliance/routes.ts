@@ -64,6 +64,15 @@ export function isGeoGated(pathname: string, search?: string | null): boolean {
   return !isDepositTracker(p, query);
 }
 
+/**
+ * `/wallet/deposit` is the one geo-gated page whose gate depends on the query string (`?ref=DP-…` = tracking a deposit
+ * already sent). While the query is not read yet (`search` = `null`) a restricted decision must not show the
+ * interstitial for a render — the page is held instead (skeleton), then the query decides.
+ */
+export function geoGateWaitsForQuery(pathname: string, search?: string | null): boolean {
+  return search === null && !pathname.includes('?') && normalise(pathname) === '/wallet/deposit';
+}
+
 /** PUB-22: a gambling surface that needs the 18+ confirmation on first visit. */
 export function isAgeGated(pathname: string): boolean {
   const p = normalise(pathname);

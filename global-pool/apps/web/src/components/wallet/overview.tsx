@@ -361,11 +361,17 @@ export function InProgressCard({ balances }: { balances: WalletBalances | undefi
                 />
                 <div className="min-w-0 flex-1">
                   <p className="text-body-s-strong text-text-primary">
+                    {d.held ? 'On hold · ' : ''}
                     {d.confirmations.current} / {d.confirmations.required} confirmations
                   </p>
                   <p className="truncate text-caption text-text-tertiary">
                     {formatUSDT(d.amount)} · {chainName(d.network)} · {d.reference}
                   </p>
+                  {d.held && (
+                    <p className="text-caption text-text-warning">
+                      Stays in Pending because {d.held}.
+                    </p>
+                  )}
                 </div>
                 {d.isDemo && <DemoBadge size="xs" />}
               </div>

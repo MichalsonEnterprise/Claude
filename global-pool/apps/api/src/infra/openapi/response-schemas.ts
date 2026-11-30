@@ -255,6 +255,8 @@ export const DepositView = z.looseObject({
   detectedAt: iso,
   creditedAt: iso.nullable(),
   isDemo: z.boolean(),
+  /** Why a confirmed deposit is kept in Pending right now (restriction, break for on-chain deposits, kill switch, RG limit); null = not on hold. */
+  held: z.string().nullable().optional(),
 });
 
 export const WithdrawalView = z.looseObject({

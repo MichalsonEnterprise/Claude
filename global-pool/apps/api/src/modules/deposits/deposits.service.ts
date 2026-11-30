@@ -69,14 +69,17 @@ export class DepositsService {
       }),
       this.prisma.deposit.count({ where: { userId } }),
     ]);
+    const held = await this.heldReasons(
+      rows.filter((d) => d.status === 'confirming' || d.status === 'detected').map((d) => d.id),
+    );
     return paginate(
-      rows.map((d) => this.view(d)),
+      rows.map((d) => this.view(d, held.get(d.id) ?? null)),
       total,
       query,
     );
   }
 
-  view(d: Deposit) {
+  view(d: Deposit, held: string | null = null) {
     return {
       id: d.id,
       reference: `DP-${d.number}`,
@@ -89,7 +92,27 @@ export class DepositsService {
       detectedAt: d.detectedAt.toISOString(),
       creditedAt: d.creditedAt?.toISOString() ?? null,
       isDemo: d.isDemo,
+      /** Why a confirmed deposit is kept in Pending right now (see `creditHold`); null = not on hold. */
+      held,
     };
+  }
+
+  /**
+   * Hold reasons of the given deposits that are on hold right now, by deposit id (the reason `markHeld` wrote on the
+   * deposit's transaction, whose status is `under_review` while it applies). Credited / rejected deposits never show one.
+   */
+  async heldReasons(depositIds: string[]): Promise<Map<string, string>> {
+    const held = new Map<string, string>();
+    if (depositIds.length === 0) return held;
+    const rows = await this.prisma.transaction.findMany({
+      where: { depositId: { in: depositIds }, status: 'under_review' },
+      select: { depositId: true, metadata: true },
+    });
+    for (const r of rows) {
+      const reason = (r.metadata as Record<string, unknown> | null)?.held;
+      if (r.depositId && typeof reason === 'string') held.set(r.depositId, reason);
+    }
+    return held;
   }
 
   /** Record a detected transfer (idempotent on network + txHash + logIndex) and post CHAIN_CLEARING → PENDING. */
@@ -209,8 +232,13 @@ export class DepositsService {
    * refused, but the same server-side rules as the deposit routes apply before they reach Available: account
    * restrictions (`account_suspended`, `deposits_blocked`), a break / self-exclusion, the `deposits.enabled` kill
    * switch and the player's RG deposit limits. Deposit limits count deposits CREDITED in the current period (in
-   * credit order, so a deposit held over into a new period counts there). Instant DEMO simulations check before
-   * recording; a progressive DEMO deposit credited later passes `includeDemo` so it is held exactly like a real one.
+   * credit order, so a deposit held over into a new period counts there).
+   *
+   * DEMO simulations already passed the deposit rules (break, kill switch, limits) when they were recorded, and a
+   * simulated transfer is not on-chain money that cannot be refused. A progressive DEMO deposit credited later
+   * passes `includeDemo`, which holds it for the two admin restrictions only: during a break or self-exclusion it
+   * is credited, so its funds stay withdrawable (history and tracking stay open for such a player; what happens to
+   * on-chain money held for a break is the open R03 owner decision and is not extended to DEMO).
    */
   async creditHold(
     tx: Tx,
@@ -222,6 +250,8 @@ export class DepositsService {
     const restrictions = await this.restrictions.active(deposit.userId, tx);
     if (restrictions.includes('account_suspended')) return 'the account is suspended';
     if (restrictions.includes('deposits_blocked')) return 'deposits are blocked on this account';
+    // DEMO: admin restrictions only (see above) — a break, the kill switch and RG limits were applied at recording.
+    if (deposit.isDemo) return null;
     try {
       await this.rg.assertNotSelfExcluded(deposit.userId, tx);
     } catch (err) {
@@ -293,6 +323,7 @@ export class DepositsService {
         title: 'Deposit on hold',
         body: `${usdt(deposit.amount)} USDT (${reference}) arrived but is on hold because ${reason}. It is not available for play and stays in Pending until this no longer applies. Contact support with any questions.`,
         data: { reference },
+        isDemo: deposit.isDemo,
       });
     }
     return changed;

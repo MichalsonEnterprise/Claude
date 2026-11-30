@@ -19,7 +19,7 @@ import {
   demoId,
 } from '@gp/shared/demo';
 import { formatCount, formatRoundNumber } from '@gp/shared/format';
-import { ROUND_THRESHOLDS } from '@gp/shared/pool';
+import { PRIZES_PER_ROUND, ROUND_THRESHOLDS } from '@gp/shared/pool';
 import type { Round } from '@gp/shared/types';
 
 import { demoBetweenRoundsShiftDays, demoShiftDays, shiftIso } from './demo-clock';
@@ -390,7 +390,7 @@ export const mockDrawRandomness = (scenario: HomeScenario): DrawRandomnessView =
       {
         id: 'settled',
         title: 'Round settled',
-        description: '13 winning entries selected by the contract; prizes credited to Owed.',
+        description: `${PRIZES_PER_ROUND} winning entries selected by the contract; prizes credited to Owed.`,
         meta: '20:02:10 UTC',
       },
     ],

@@ -3,7 +3,7 @@
 import type { RoundStatus } from '@gp/shared/enums';
 import { formatCount, formatRoundNumber, formatTimeUTC } from '@gp/shared/format';
 import { formatUSDT, money } from '@gp/shared/money';
-import { ROUND_THRESHOLDS, type PrizeTierAmount } from '@gp/shared/pool';
+import { PRIZES_PER_ROUND, ROUND_THRESHOLDS, type PrizeTierAmount } from '@gp/shared/pool';
 import {
   ArrowRight,
   Check,
@@ -257,6 +257,25 @@ export function RiskLine({
     <p className={cn('flex items-start gap-2 text-caption text-text-tertiary', className)}>
       <AgeBadge className="mt-px shrink-0" />
       <span>{children}</span>
+    </p>
+  );
+}
+
+/**
+ * Replaces "Verify this draw" for a settled round that has no random word / entry list to re-derive it from — the DEMO
+ * history snapshots (P3-Q06). Honest label instead of a link to a dead end.
+ */
+export function SnapshotNote({ className }: { className?: string }) {
+  return (
+    <p
+      className={cn('flex items-start gap-1.5 text-caption text-text-tertiary', className)}
+      data-testid="snapshot-note"
+    >
+      <Info aria-hidden className="mt-px size-3.5 shrink-0" />
+      <span>
+        DEMO snapshot — not independently verifiable: no random word or entry list was recorded for
+        this round.
+      </span>
     </p>
   );
 }
@@ -610,7 +629,7 @@ export function VrfExplainerCard({
       'Requested on Arbitrum with a cryptographic proof anyone can check on-chain.',
     ],
     [
-      'The contract picks 13 winning entries',
+      `The contract picks ${PRIZES_PER_ROUND} winning entries`,
       'Prizes settle automatically. Nobody at GLOBAL POOL can choose or change winners.',
     ],
   ];

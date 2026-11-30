@@ -6,6 +6,7 @@ import * as React from 'react';
 import { ShellOverride } from '@/components/shell/shell-overrides';
 import { ErrorState } from '@/components/ui/error-state';
 import { Skeleton } from '@/components/ui/skeleton';
+import { usePlayerOnboarded } from '@/lib/api/player-ready';
 import { useAuth } from '@/lib/auth';
 import {
   useMyEntries,
@@ -49,8 +50,10 @@ export function HomePage({
   const snapshotQuery = usePoolSnapshot(scenario);
   const snapshot = snapshotQuery.data;
   const roundNumber = snapshot?.current?.number ?? 0;
-  // API mode: the viewer's own entries and balance (player token) — only for a real session, never a preview.
-  const playerData = DATA_SOURCE !== 'api' || auth.status === 'member';
+  // API mode: the viewer's own entries and balance (player token) — only for a real session, never a preview, and not
+  // before the member has finished onboarding (my-entries answers 403 ONBOARDING_REQUIRED until then — P3-Q12).
+  const onboarded = usePlayerOnboarded();
+  const playerData = DATA_SOURCE !== 'api' || onboarded;
   const myEntries = useMyEntries(
     roundNumber,
     viewer === 'member' && roundNumber > 0 && playerData,

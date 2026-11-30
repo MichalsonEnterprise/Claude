@@ -9,15 +9,16 @@ import { useAuth, useAuthUi } from '@/lib/auth';
 
 import { AgeGateDialog } from './age-gate';
 import { GeoBlockInterstitial } from './geo-block';
-import { GATE_ROUTES, isAgeGated, isGeoGated } from './routes';
+import { GATE_ROUTES, geoGateWaitsForQuery, isAgeGated, isGeoGated } from './routes';
 import { markUnderAge, readAgeConfirmation, readUnderAge, saveAgeConfirmation } from './storage';
 import { useGeoDecision } from './use-geo';
 
 /**
  * Pure decision of the compliance gates for one render (unit-tested in test/gates.test.tsx):
  * - `geo`  — PUB-21 interstitial instead of the page: a gaming / financial page and the API says the location is
- *   restricted. While the decision loads on such a page the content is held (no gaming UI flashes first); an
- *   unreachable API shows the page — the server refuses every gaming / deposit request anyway.
+ *   restricted. While the decision loads on such a page the content is held (no gaming UI flashes first), and so is
+ *   `/wallet/deposit` until its query string is read (the `?ref=DP-…` tracker is not gated); an unreachable API
+ *   shows the page — the server refuses every gaming / deposit request anyway.
  * - `age`  — PUB-22 modal over the page: a gambling surface, a guest (a member's onboarding `ageConfirmed` consent
  *   is authoritative), no valid browser confirmation and a permitted (or unknown) location. Members still needing
  *   onboarding are sent to /onboarding by the session layer, which asks for 18+ itself.
@@ -40,7 +41,10 @@ export function gateView(input: {
   const ageGated = isAgeGated(input.pathname);
   if (geoGated) {
     if (input.geo.status === 'pending') return 'hold';
-    if (input.geo.status === 'success' && input.geo.permitted === false) return 'geo';
+    if (input.geo.status === 'success' && input.geo.permitted === false) {
+      // A cached restricted decision must not flash the interstitial over a deposit tracker whose query is unread.
+      return geoGateWaitsForQuery(input.pathname, input.search) ? 'hold' : 'geo';
+    }
   }
   if (!ageGated || input.auth !== 'guest') return 'page';
   if (input.underAge) return 'exit';

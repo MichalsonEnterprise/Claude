@@ -8,7 +8,7 @@ import {
   formatTimeUTC,
 } from '@gp/shared/format';
 import { formatUSDT, money } from '@gp/shared/money';
-import { ROUND_THRESHOLDS, prizeBreakdown } from '@gp/shared/pool';
+import { PRIZES_PER_ROUND, ROUND_THRESHOLDS, prizeBreakdown } from '@gp/shared/pool';
 import { ArrowRight, Coins, History, Percent, ShieldCheck, TriangleAlert } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
@@ -19,7 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { PoolRoundView } from '@/lib/api/pool';
 import { cn } from '@/lib/utils';
 
-import { approxPercent, clock, hmsUntil, oddsFor } from './logic';
+import { approxPercent, clock, hmsUntil, oddsFor, winnerCount } from './logic';
 import {
   CardHeading,
   KV,
@@ -57,8 +57,8 @@ export function PrizesPage() {
         badges={round?.isDemo ? <DemoBadge size="s" /> : undefined}
         description={
           round
-            ? `How the pool of round ${formatRoundNumber(round.number)} is split between 13 winning entries. Shares are fixed in the round rules when the round opens; amounts follow the live pool until entries close at ${formatTimeUTC(round.closesAt)}.`
-            : 'How every Global Pool round is split between 13 winning entries.'
+            ? `How the pool of round ${formatRoundNumber(round.number)} is split between ${winnerCount(round) || PRIZES_PER_ROUND} winning entries. Shares are fixed in the round rules when the round opens; amounts follow the live pool until entries close at ${formatTimeUTC(round.closesAt)}.`
+            : `How every Global Pool round is split between ${PRIZES_PER_ROUND} winning entries.`
         }
         actions={
           <>

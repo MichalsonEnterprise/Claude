@@ -933,7 +933,8 @@ function WaitingStep({
   );
 }
 
-function PendingStep({
+/** WAL-06 tracker of a deposit already sent (exported for the hold-state test). */
+export function PendingStep({
   deposit,
   loading,
   error,
@@ -973,19 +974,32 @@ function PendingStep({
   const availableAfter = balances.data
     ? add(balances.data.available, deposit.amount).toFixed(2)
     : null;
+  // R27b / P3-R27: a confirmed deposit the server keeps in Pending says so (reason from the API), never "Confirming".
+  const held = deposit.held ?? null;
   return (
     <>
       <div className="flex items-start gap-4">
         <span
           aria-hidden
-          className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-status-info-tint text-text-info"
+          className={cn(
+            'flex size-12 shrink-0 items-center justify-center rounded-lg',
+            held
+              ? 'bg-status-warning-tint text-text-warning'
+              : 'bg-status-info-tint text-text-info',
+          )}
         >
-          <Clock className="size-6" />
+          {held ? <TriangleAlert className="size-6" /> : <Clock className="size-6" />}
         </span>
-        <FlowHeading title={delayed ? 'Taking longer than usual' : 'Deposit detected'}>
-          {delayed
-            ? `Your transaction is on ${chainName(deposit.network)}, but confirmations are slower than usual. Nothing is lost — it’s credited automatically once it reaches ${c.required} confirmations.`
-            : `We’ve seen your transaction on ${chainName(deposit.network)}. It’s credited to your balance after ${c.required} confirmations.`}
+        <FlowHeading
+          title={
+            held ? 'Deposit on hold' : delayed ? 'Taking longer than usual' : 'Deposit detected'
+          }
+        >
+          {held
+            ? `Your transaction reached ${c.required} confirmations on ${chainName(deposit.network)}, but it can’t be credited yet because ${held}. It stays in Pending and is never available for play meanwhile.`
+            : delayed
+              ? `Your transaction is on ${chainName(deposit.network)}, but confirmations are slower than usual. Nothing is lost — it’s credited automatically once it reaches ${c.required} confirmations.`
+              : `We’ve seen your transaction on ${chainName(deposit.network)}. It’s credited to your balance after ${c.required} confirmations.`}
         </FlowHeading>
       </div>
       <div className="flex items-center justify-between gap-3">
@@ -995,7 +1009,22 @@ function PendingStep({
           {deposit.isDemo && <DemoBadge size="s" />}
         </span>
       </div>
-      {delayed && (
+      {held && (
+        <Alert
+          type="warning"
+          title="On hold — not available for play"
+          actions={
+            <Button asChild variant="ghost" size="s" leadingIcon={<LifeBuoy />}>
+              <Link href="/support">Contact support</Link>
+            </Button>
+          }
+        >
+          It’s credited automatically once this no longer applies. Your balance is safe, and
+          withdrawals and history stay open. Quote reference {deposit.reference} if you contact
+          support.
+        </Alert>
+      )}
+      {delayed && !held && (
         <Alert
           type="warning"
           title="Delayed — no action needed"
@@ -1033,7 +1062,11 @@ function PendingStep({
               {formatDateTimeUTC(deposit.detectedAt)}
             </p>
           </div>
-          <StatusBadge status="processing" label="Confirming" />
+          {held ? (
+            <StatusBadge status="under_review" label="On hold" />
+          ) : (
+            <StatusBadge status="processing" label="Confirming" />
+          )}
         </div>
         <StatusTimeline
           items={[
@@ -1046,17 +1079,24 @@ function PendingStep({
             },
             {
               id: 'conf',
-              title: 'Confirming',
+              title: held ? 'Confirmed' : 'Confirming',
               detail: `${c.current} / ${c.required} confirmations`,
-              state: 'current',
+              state: held ? 'done' : 'current',
               extra: <ConfirmationBar current={c.current} required={c.required} />,
             },
-            {
-              id: 'cred',
-              title: 'Credited',
-              detail: `Shown as Pending until ${c.required} confirmations`,
-              state: 'todo',
-            },
+            held
+              ? {
+                  id: 'cred',
+                  title: 'On hold',
+                  detail: `Stays in Pending because ${held}`,
+                  state: 'review',
+                }
+              : {
+                  id: 'cred',
+                  title: 'Credited',
+                  detail: `Shown as Pending until ${c.required} confirmations`,
+                  state: 'todo',
+                },
           ]}
         />
         {deposit.txHash && (
@@ -1074,7 +1114,9 @@ function PendingStep({
             value: <span className="text-text-info">+{formatUSDT(deposit.amount)}</span>,
           },
           {
-            label: `Available after ${c.required} / ${c.required}`,
+            label: held
+              ? 'Available once the hold ends'
+              : `Available after ${c.required} / ${c.required}`,
             value: availableAfter ? formatUSDT(availableAfter) : '—',
           },
         ]}
@@ -1112,13 +1154,18 @@ function DemoAdvance({ deposit }: { deposit: DepositView }) {
     },
   });
   const { mutate, isPending } = adv;
+  const held = deposit.held ?? null;
+  // A hold is not lifted by more blocks: auto-advance stops (no silent polling) and one explicit re-check is offered.
   React.useEffect(() => {
-    if (!auto) return;
+    if (held) setAuto(false);
+  }, [held]);
+  React.useEffect(() => {
+    if (!auto || held) return;
     const t = window.setInterval(() => {
       if (!isPending) mutate(2);
     }, 2_500);
     return () => window.clearInterval(t);
-  }, [auto, isPending, mutate]);
+  }, [auto, held, isPending, mutate]);
   if (!publicEnv.demoMode || !deposit.isDemo) return null;
   return (
     <div
@@ -1129,22 +1176,30 @@ function DemoAdvance({ deposit }: { deposit: DepositView }) {
         <FlaskConical aria-hidden className="size-4" /> DEMO control — simulated blocks
       </p>
       <p className="text-caption text-text-secondary">
-        On a real network each new block adds a confirmation. Here you can add simulated
-        confirmations; the deposit is credited by the same ledger posting once it reaches{' '}
-        {deposit.confirmations.required}.
+        {held
+          ? 'This deposit has all its confirmations but is on hold (see above). More blocks do not lift a hold; check again after it no longer applies and it is credited by the same ledger posting.'
+          : `On a real network each new block adds a confirmation. Here you can add simulated confirmations; the deposit is credited by the same ledger posting once it reaches ${deposit.confirmations.required}.`}
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" size="s" loading={isPending} onClick={() => mutate(5)}>
-          Add 5 confirmations
-        </Button>
-        <Button
-          variant={auto ? 'primary' : 'ghost'}
-          size="s"
-          aria-pressed={auto}
-          onClick={() => setAuto((a) => !a)}
-        >
-          {auto ? 'Stop auto-advance' : 'Auto-advance'}
-        </Button>
+        {held ? (
+          <Button variant="secondary" size="s" loading={isPending} onClick={() => mutate(1)}>
+            Check the hold again
+          </Button>
+        ) : (
+          <>
+            <Button variant="secondary" size="s" loading={isPending} onClick={() => mutate(5)}>
+              Add 5 confirmations
+            </Button>
+            <Button
+              variant={auto ? 'primary' : 'ghost'}
+              size="s"
+              aria-pressed={auto}
+              onClick={() => setAuto((a) => !a)}
+            >
+              {auto ? 'Stop auto-advance' : 'Auto-advance'}
+            </Button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -1554,14 +1609,18 @@ function DepositSide({
                           ? 'confirmed'
                           : d.status === 'rejected'
                             ? 'failed'
-                            : 'processing'
+                            : d.held
+                              ? 'under_review'
+                              : 'processing'
                       }
                       label={
                         d.status === 'credited'
                           ? 'Credited'
                           : d.status === 'rejected'
                             ? 'Failed'
-                            : 'Confirming'
+                            : d.held
+                              ? 'On hold'
+                              : 'Confirming'
                       }
                     />
                   </span>

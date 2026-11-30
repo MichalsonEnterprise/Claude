@@ -28,6 +28,7 @@ import { useAuth } from '@/lib/auth';
 
 import { apiRequest, newIdempotencyKey } from './client';
 import { invalidatePlayerFinancials } from './player-cache';
+import { usePlayerDataReady } from './player-ready';
 
 // ── view types (shapes of the API responses) ───────────────────────────────────────────────────
 
@@ -548,22 +549,28 @@ export const accountKeys = {
 
 type Opts<T> = Omit<UseQueryOptions<T, Error, T, readonly unknown[]>, 'queryKey' | 'queryFn'>;
 
-/** Player queries run only for signed-in members (guests see the sign-in prompt instead). */
+/** True for a signed-in member (guests see the sign-in prompt instead). */
 export function useIsMember(): boolean {
   return useAuth().status === 'member';
 }
 
+/**
+ * Account queries run only for signed-in members, and not before the session layer knows the profile / while it is
+ * about to send the member to /onboarding (P3-Q12): `/kyc/application`, `/transactions`, `/deposits` and the Global
+ * Pool `my-entries` call answer 403 ONBOARDING_REQUIRED until then. Every account page is a non-exempt page, so the
+ * wait ends with the redirect (not-onboarded) or the profile (onboarded).
+ */
 function useMemberQuery<T>(
   queryKey: readonly unknown[],
   queryFn: (signal: AbortSignal) => Promise<T>,
   opts: Opts<T> = {},
 ) {
-  const member = useIsMember();
+  const ready = usePlayerDataReady();
   return useQuery({
     queryKey,
     queryFn: ({ signal }) => queryFn(signal),
     ...opts,
-    enabled: member && (opts.enabled ?? true),
+    enabled: ready && (opts.enabled ?? true),
   });
 }
 
