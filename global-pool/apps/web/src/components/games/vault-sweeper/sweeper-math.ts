@@ -269,7 +269,7 @@ export function resultCopy(bet: MinesBetView): { headline: string; detail: strin
   const board = gems === gemsTotal(Number(mineCount));
   return {
     headline: `${board ? 'Board cleared' : 'Cashed out'} at ${x(m)} — ${returnWords(bet.payout, bet.net)}`,
-    detail: `Vault Sweeper · ${mineCount} mines · ${gems} gem${gems === 1 ? '' : 's'}${board ? ' — every gem found' : ''}`,
+    detail: `Vault Sweeper · ${mineCount} mine${Number(mineCount) === 1 ? '' : 's'} · ${gems} gem${gems === 1 ? '' : 's'}${board ? ' — every gem found' : ''}`,
   };
 }
 
@@ -284,7 +284,7 @@ export function roundSummary(bet: MinesBetView): string {
   const o = bet.outcome ?? {};
   const gems = o.revealed?.length ?? 0;
   const mineCount = o.mines ?? bet.params?.mines ?? '?';
-  return `${mineCount} mines · ${gems} gem${gems === 1 ? '' : 's'} · ${multiplierLabel(bet)}`;
+  return `${mineCount} mine${Number(mineCount) === 1 ? '' : 's'} · ${gems} gem${gems === 1 ? '' : 's'} · ${multiplierLabel(bet)}`;
 }
 
 /** How the round ended ("Cashed out" / "Mine hit" / "Open"). */
