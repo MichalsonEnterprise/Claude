@@ -12,6 +12,12 @@ export interface ShellOverrides {
   restricted?: boolean;
   /** Country the region gate is about (shown in the banner); omitted → the banner names no country. */
   regionName?: string | null;
+  /**
+   * The account also has a withdrawals hold (`paused.withdrawals` of GET /auth/account-status): the region banner then
+   * never says "you can still … withdraw funds" and swaps its Withdraw action for Contact support (P5-COPY-a).
+   * Pages that don't know the account state leave it out (= no hold).
+   */
+  withdrawalsPaused?: boolean;
   /** Preview the shell as the DEMO member (dev-only state preview). */
   previewMember?: boolean;
   /** Preview the shell as a guest even when signed in (dev-only state preview). */
@@ -47,6 +53,7 @@ const useIsomorphicLayoutEffect =
 export function ShellOverride({
   restricted,
   regionName,
+  withdrawalsPaused,
   previewMember,
   previewGuest,
   collapseSidebar,
@@ -54,8 +61,23 @@ export function ShellOverride({
   const set = React.useContext(ShellOverridesContext)?.setOverrides;
   useIsomorphicLayoutEffect(() => {
     if (!set) return;
-    set({ restricted, regionName, previewMember, previewGuest, collapseSidebar });
+    set({
+      restricted,
+      regionName,
+      withdrawalsPaused,
+      previewMember,
+      previewGuest,
+      collapseSidebar,
+    });
     return () => set({});
-  }, [set, restricted, regionName, previewMember, previewGuest, collapseSidebar]);
+  }, [
+    set,
+    restricted,
+    regionName,
+    withdrawalsPaused,
+    previewMember,
+    previewGuest,
+    collapseSidebar,
+  ]);
   return null;
 }

@@ -204,7 +204,7 @@ export function BjSubpage({
       <ShellOverride collapseSidebar restricted={gate.gate === 'region'} />
       <BjHeader tab={tab} crumb={crumb} />
       {gate.gate !== 'guest' && gate.gate !== 'loading' && tab === 'my-hands' && (
-        <GameSessionBar data={gate.credits} lossLimit={gate.lossLimit} withdrawalsPaused={gate.withdrawalsPaused} />
+        <GameSessionBar data={gate.credits} lossLimit={gate.lossLimit} withdrawals={gate.withdrawals} />
       )}
       {membersOnly && auth.status === 'guest' ? (
         <div className="flex justify-center py-10">

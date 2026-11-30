@@ -32,6 +32,7 @@
     "next-env.d.ts",
     "next.config.ts",
     "playwright.config.ts",
+    "scripts/lib/**/*.d.mts",
     "src/**/*.ts",
     "src/**/*.tsx",
     "test/**/*.ts",

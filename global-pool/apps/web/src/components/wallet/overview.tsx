@@ -41,6 +41,7 @@ import {
 } from '@/lib/api/wallet';
 import { cn } from '@/lib/utils';
 
+import { byWithdrawals, useWithdrawalsState, type WithdrawalsState } from './account-pause';
 import { WalletStatusBanners } from './banners';
 import { BalanceBreakdown, BalanceBreakdownSkeleton } from './balance-breakdown';
 import { TxList, TxListSkeleton } from './tx-list';
@@ -128,13 +129,21 @@ export function WalletOverview() {
   );
 }
 
+/** P5-Q19b: the Available balance is called "Withdrawable now" only while nothing holds withdrawals. */
+function withdrawableLabel(state: WithdrawalsState): string {
+  return state === 'open' ? 'Withdrawable now' : 'Available balance';
+}
+
 function WithdrawableCard({ balances }: { balances: WalletBalances | undefined }) {
   const status = useWalletStatus();
+  const withdrawals = useWithdrawalsState();
   const s = status.data?.withdrawal;
   return (
     <Card radius="xl" padding="l" className="hidden gap-5 tablet:flex">
       <div className="flex flex-col gap-1">
-        <p className="text-overline text-text-tertiary uppercase">Withdrawable now</p>
+        <p className="text-overline text-text-tertiary uppercase">
+          {withdrawableLabel(withdrawals)}
+        </p>
         {balances ? (
           <div className="flex items-center gap-2">
             <Amount value={balances.available} className="text-number-l text-balance-available" />
@@ -144,8 +153,12 @@ function WithdrawableCard({ balances }: { balances: WalletBalances | undefined }
           <Skeleton className="h-10 w-48" />
         )}
         <p className="text-body-s text-text-secondary">
-          Equals your Available balance. Locked, pending and owed funds become withdrawable as soon
-          as they settle.
+          {byWithdrawals(withdrawals, {
+            open: 'Equals your Available balance. Locked, pending and owed funds become withdrawable as soon as they settle.',
+            held: 'Withdrawals are on hold while we review your account. Your balance stays in your account.',
+            unknown:
+              'Equals your Available balance. Locked, pending and owed funds join it as soon as they settle.',
+          })}
         </p>
       </div>
       <div className="grid grid-cols-3 gap-2 tablet:gap-3">
@@ -207,6 +220,7 @@ function WithdrawableCard({ balances }: { balances: WalletBalances | undefined }
 /** MOB-05: action tiles + a compact "Withdrawable now" strip (< 768 px). */
 function MobileActions({ balances }: { balances: WalletBalances | undefined }) {
   const status = useWalletStatus();
+  const withdrawals = useWithdrawalsState();
   const s = status.data?.withdrawal;
   return (
     <div className="flex flex-col gap-3 tablet:hidden">
@@ -222,7 +236,7 @@ function MobileActions({ balances }: { balances: WalletBalances | undefined }) {
       </div>
       <div className="flex flex-col gap-1 rounded-lg border border-border-subtle bg-surface-default p-4">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-body-s text-text-secondary">Withdrawable now</span>
+          <span className="text-body-s text-text-secondary">{withdrawableLabel(withdrawals)}</span>
           {balances ? (
             <span className="flex items-center gap-1.5">
               <Amount

@@ -85,6 +85,17 @@ export function restrictionCopy(status: AccountStatusView | undefined, preview: 
   };
 }
 
+/**
+ * Body of the restricted banner, composed from the account's holds: "withdraw your funds" is only promised while no AML
+ * withdrawals hold (`paused.withdrawals`) applies — with one it names the hold instead (P5-COPY-a).
+ */
+export function restrictedBannerBody(country: string | null, withdrawalsHeld: boolean): string {
+  const paused = `Games, deposits and new Global Pool entries are paused${country ? ' in your region' : ''}.`;
+  return withdrawalsHeld
+    ? `${paused} You can still view your account, change your limits and contact support. Withdrawals are on hold — support can explain what’s needed. Entries you already hold stay in their round.`
+    : `${paused} You can still view your account, withdraw your funds, change your limits and contact support. Entries you already hold stay in their round.`;
+}
+
 /** USR-01 Dashboard overview: Active, New user (checklist) and Restricted states from live API data. */
 export function DashboardOverview() {
   const me = useMe();
@@ -107,6 +118,7 @@ export function DashboardOverview() {
   const gate = restrictionCopy(status.data, previewRestricted);
   const restricted = gate.restricted;
   const depositsPaused = previewRestricted || (status.data?.paused.deposits ?? false);
+  const withdrawalsHeld = !previewRestricted && (status.data?.paused.withdrawals ?? false);
   const hasDeposit = (deposits.data?.total ?? 0) > 0 || money(lifetime.data?.deposits ?? '0').gt(0);
   const isNew =
     Boolean(balances.data && lifetime.data && deposits.data) &&
@@ -188,9 +200,11 @@ export function DashboardOverview() {
       }
       actions={
         <>
-          <Button size="s" variant="secondary" asChild>
-            <Link href={`${ROUTES.wallet}/withdraw`}>Withdraw funds</Link>
-          </Button>
+          {!withdrawalsHeld && (
+            <Button size="s" variant="secondary" asChild>
+              <Link href={`${ROUTES.wallet}/withdraw`}>Withdraw funds</Link>
+            </Button>
+          )}
           <Button size="s" variant="ghost" asChild>
             <Link href={ROUTES.responsibleGaming}>Limits &amp; self-exclusion</Link>
           </Button>
@@ -200,9 +214,7 @@ export function DashboardOverview() {
         </>
       }
     >
-      Games, deposits and new Global Pool entries are paused
-      {gate.country ? ' in your region' : ''}. You can still view your account, withdraw your funds,
-      change your limits and contact support. Entries you already hold stay in their round.
+      {restrictedBannerBody(gate.country, withdrawalsHeld)}
     </Alert>
   ) : null;
 
@@ -217,7 +229,9 @@ export function DashboardOverview() {
       banner={banner}
       failure={{ ...failedQueries(me, balances), what: 'your dashboard' }}
     >
-      {restricted && <ShellOverride restricted regionName={gate.country} />}
+      {restricted && (
+        <ShellOverride restricted regionName={gate.country} withdrawalsPaused={withdrawalsHeld} />
+      )}
       {partial.failed && (
         <ErrorState
           variant="inline"

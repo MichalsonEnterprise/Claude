@@ -41,11 +41,15 @@ import {
   stakeProblemMessage,
   useAutoPlay,
   useBetRunner,
+  freezeBet,
+  presentGate,
   useGameGate,
   useMemberPhase,
   useReducedMotion,
   useRevealGate,
+  validationBalance,
   type AutoPlayDraft,
+  type BetFreeze,
 } from '@/components/games/kit';
 import { holdRealityCheck } from '@/components/rg-history/reality-check';
 import { AgeBadge } from '@/components/ui/badge';
@@ -60,7 +64,6 @@ import {
   useGameBets,
   useResetCredits,
   useSeeds,
-  type DemoCreditsView,
 } from '@/lib/api/games';
 import { rgKeys } from '@/lib/api/rg-history';
 import { useAuth } from '@/lib/auth';
@@ -273,15 +276,18 @@ export function CoinflipGame() {
    * early by the balance chip, the session bar or the recent-results strip (same pattern as Pool Roulette).
    */
   const pending = React.useRef<CoinflipBet | null>(null);
-  /** Shown while a flip is in flight: the pre-flip balance minus the locked stake (frozen snapshot). */
-  const [lockedCredits, setLockedCredits] = React.useState<DemoCreditsView | null>(null);
+  /**
+   * Taken when a flip starts, shown while it is in flight and the coin turns: the pre-flip credits minus the locked stake,
+   * the loss-limit meter, the gate — and the balance the stake was validated against (P5-Q28).
+   */
+  const [locked, setLocked] = React.useState<BetFreeze | null>(null);
   /** Auto-play reports a flip ("N flips · net ±X") only once the coin has landed (P4-Q28 rule, same as Pool Dice). */
   const reveal = useRevealGate();
   const syncSettled = React.useCallback(() => {
     const bet = pending.current;
     pending.current = null;
     if (bet) applySettledBet(qc, SLUG, bet);
-    setLockedCredits(null);
+    setLocked(null);
     reveal.end();
   }, [qc, reveal]);
   const endReveal = React.useCallback(() => {
@@ -299,13 +305,7 @@ export function CoinflipGame() {
     [qc],
   );
 
-  const balance = gate.credits?.balance ?? null;
-  const limits = { min: INFO.minBet, max: INFO.maxBet, balance };
-  const sProblem = stakeProblem(stake, limits);
   const stakeOk = parseStake(stake);
-  const stakeValid = stakeOk !== null && (sProblem === null || sProblem.kind === 'insufficient');
-  const payout = stakeValid && stakeOk ? payoutOnWin(stakeOk) : null;
-  const profit = payout && stakeOk ? money(payout).minus(money(stakeOk)).toFixed(2) : null;
 
   // ── bet runner: one idempotency key per flip; network failures retry with the SAME key ──────────
   const runner = useBetRunner<CoinflipBet>(
@@ -322,7 +322,7 @@ export function CoinflipGame() {
         if (reduced) {
           // instant result: nothing to hide
           applySettledBet(qc, SLUG, bet);
-          setLockedCredits(null);
+          setLocked(null);
         } else {
           pending.current = bet;
           reveal.begin();
@@ -334,7 +334,7 @@ export function CoinflipGame() {
         setFlipId((n) => n + 1);
       },
       onError: (e) => {
-        setLockedCredits(null);
+        setLocked(null);
         if (['loss_limit', 'time_limit', 'self_excluded', 'region', 'blocked'].includes(e.kind)) {
           void qc.invalidateQueries({ queryKey: rgKeys.all });
           void qc.invalidateQueries({ queryKey: authKeys.accountStatus });
@@ -346,26 +346,34 @@ export function CoinflipGame() {
   );
 
   const busy = runner.busy || animating;
+  /** The snapshot of the flip in flight (null between flips): everything below that states a balance or a gate reads it, not the live credits. */
+  const frozen = busy ? locked : null;
+  /**
+   * What the balance chip, session bar, gate notices and every stake message show: the frozen in-flight snapshot while a
+   * flip is on its way / landing — the LIVE credits may already carry the settled flip (a refetch lands mid-turn), which
+   * would show the outcome early (a loss-limit gate, "Not enough DEMO credits") — the real balance appears once the coin
+   * has landed (P5-Q28).
+   */
+  const shownGate = presentGate(gate, frozen);
+  const shownCredits = shownGate.credits;
+  // Stake validation reads the balance captured when the flip started while it is in flight, the live one otherwise.
+  const balance = validationBalance(gate.credits, frozen);
+  const limits = { min: INFO.minBet, max: INFO.maxBet, balance };
+  const sProblem = stakeProblem(stake, limits);
+  const stakeValid = stakeOk !== null && (sProblem === null || sProblem.kind === 'insufficient');
+  const payout = stakeValid && stakeOk ? payoutOnWin(stakeOk) : null;
+  const profit = payout && stakeOk ? money(payout).minus(money(stakeOk)).toFixed(2) : null;
   /** The credits request failed with a server error (a network failure is the kit's "offline" gate). */
-  const creditsDown = gate.gate === 'ok' && gate.creditsError && !gate.credits;
-  const canBet = gate.gate === 'ok' && !creditsDown && sProblem === null && !busy;
-  /** What the balance chip and session bar show: the frozen in-flight snapshot while a flip is on its way / landing. */
-  const shownCredits = (busy && lockedCredits) || gate.credits;
-  const shownGate = shownCredits === gate.credits ? gate : { ...gate, credits: shownCredits };
+  const creditsDown = shownGate.gate === 'ok' && gate.creditsError && !gate.credits;
+  const canBet = shownGate.gate === 'ok' && !creditsDown && sProblem === null && !busy;
 
   /** Lock the stake on screen and place ONE flip (manual or auto-play). */
   const startFlip = React.useCallback(() => {
     const prev = pending.current;
     if (prev) syncSettled(); // a previous reveal never finished (throttled tab): apply it first
-    const c = gate.credits;
-    const base = prev?.balance ?? c?.balance;
-    setLockedCredits(
-      c && base !== undefined && stakeOk
-        ? { ...c, balance: money(base).minus(money(stakeOk)).toFixed() }
-        : null,
-    );
+    setLocked(freezeBet(gate, stakeOk, prev?.balance));
     return runner.run();
-  }, [gate.credits, stakeOk, runner, syncSettled]);
+  }, [gate, stakeOk, runner, syncSettled]);
 
   const auto = useAutoPlay(
     async () => {
@@ -413,7 +421,7 @@ export function CoinflipGame() {
   }, [choose, flip, mode]);
 
   const phase: FlipPhase =
-    gate.gate === 'loading' && !gate.credits
+    shownGate.gate === 'loading' && !shownGate.credits
       ? 'loading'
       : runner.phase === 'reconnecting'
         ? 'reconnecting'
@@ -434,7 +442,7 @@ export function CoinflipGame() {
       time_limit: 'Play-time limit reached',
       loss_limit: 'Loss limit reached',
       offline: 'Offline — flipping paused',
-    }[gate.gate as string] ?? null;
+    }[shownGate.gate as string] ?? null;
   const ctaLabel = pausedLabel
     ? pausedLabel
     : creditsDown
@@ -452,7 +460,7 @@ export function CoinflipGame() {
                 : `${lastBet ? 'Flip again' : 'Flip'} for ${sideLabel(pick)} · ${formatAmount(stakeOk ?? '0')} DEMO`;
 
   const cta = (className?: string) =>
-    gate.gate === 'guest' ? (
+    shownGate.gate === 'guest' ? (
       <Button
         size="l"
         block
@@ -524,7 +532,7 @@ export function CoinflipGame() {
     ));
 
   const stakeNotice =
-    sProblem?.kind === 'insufficient' && gate.gate === 'ok' ? (
+    sProblem?.kind === 'insufficient' && shownGate.gate === 'ok' ? (
       <PanelNotice
         tone="warning"
         title="Not enough DEMO credits for this flip"
@@ -566,12 +574,12 @@ export function CoinflipGame() {
           ? `Max bet is ${formatAmount(INFO.maxBet)} DEMO per flip. Set ${formatAmount(INFO.maxBet)} or less to continue.`
           : stakeProblemMessage(sProblem)
       : null;
-  const stageLocked = gate.gate !== 'ok';
+  const stageLocked = shownGate.gate !== 'ok';
   const disabledInputs = busy || auto.running || stageLocked;
 
   // stage copy for the CF-06 stake states (nothing is charged)
   const stageTitle =
-    phase === 'idle' && gate.gate === 'ok'
+    phase === 'idle' && shownGate.gate === 'ok'
       ? sProblem?.kind === 'insufficient'
         ? 'Not enough DEMO credits for this flip'
         : sProblem?.kind === 'above_max'
@@ -654,10 +662,10 @@ export function CoinflipGame() {
     <div className="flex min-w-0 flex-col gap-5">
       <div className="flex flex-wrap items-center gap-3">
         {modeSwitch}
-        {gate.gate !== 'guest' && (
+        {shownGate.gate !== 'guest' && (
           <DemoCreditsChip
             data={shownCredits}
-            loading={gate.gate === 'loading'}
+            loading={shownGate.gate === 'loading'}
             disabled={busy || auto.running}
             compact
             className="ml-auto hidden min-w-0 tablet:flex"

@@ -217,11 +217,18 @@ export class CrashLiveClient {
     void this.loadRest();
   }
 
+  /** "Check again" (the stage says no live round yet): reload the live state, reconnecting a dropped socket first. */
+  refresh(): void {
+    if (!this.socket || !this.socket.connected) return this.retryNow();
+    void this.loadRest();
+  }
+
   private async loadRest(): Promise<void> {
     try {
       const snap = await orbitRushApi.state();
-      // the socket snapshot wins when it arrived first
-      if (!this.disposed && !this.state.loaded) this.applySnapshot(snap);
+      // the socket snapshot wins when it arrived first; REST only fills what is still missing (no snapshot yet, or one
+      // that held no round — a later "Check again" can find the round the loop has started since)
+      if (!this.disposed && (!this.state.loaded || !this.state.round)) this.applySnapshot(snap);
     } catch {
       if (!this.disposed && !this.state.loaded) this.set({ loadError: true });
     }

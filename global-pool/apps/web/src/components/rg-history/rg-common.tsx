@@ -5,6 +5,7 @@ import { Hourglass, Info, ShieldCheck, TrendingDown } from 'lucide-react';
 import * as React from 'react';
 
 import { Card } from '@/components/ui/card';
+import { byWithdrawals, useWithdrawalsState } from '@/components/wallet/account-pause';
 import { useRgState } from '@/lib/api/rg-history';
 
 import { MemberOnly, PageShell, PageSkeleton, QueryError, type SubNavItem } from './page-shell';
@@ -35,8 +36,8 @@ export function RgPage({
 }: {
   href: string;
   title?: string;
-  sub?: string;
-  mobileSub?: string;
+  sub?: React.ReactNode;
+  mobileSub?: React.ReactNode;
   banner?: (state: RgStateView) => React.ReactNode;
   children: (state: RgStateView) => React.ReactNode;
 }) {
@@ -75,6 +76,8 @@ export function RgPage({
 
 /** "How limit changes work" (RG1 rules card). */
 export function LimitRulesCard() {
+  // P5-Q19b: what the card says about withdrawals comes from the account gate.
+  const withdrawals = useWithdrawalsState();
   return (
     <Card padding="l" className="gap-5">
       <h2 className="text-h5">How limit changes work</h2>
@@ -92,7 +95,12 @@ export function LimitRulesCard() {
       <Bullet
         icon={ShieldCheck}
         title="Breaks and self-exclusion — fixed once started"
-        body="They cannot be shortened or cancelled early. Withdrawals, history and support stay available throughout."
+        body={byWithdrawals(withdrawals, {
+          open: 'They cannot be shortened or cancelled early. Withdrawals, history and support stay available throughout.',
+          held: 'They cannot be shortened or cancelled early. History and support stay available throughout; withdrawals are on hold while we review your account.',
+          unknown:
+            'They cannot be shortened or cancelled early. History and support stay available throughout.',
+        })}
       />
       <Bullet
         icon={Info}

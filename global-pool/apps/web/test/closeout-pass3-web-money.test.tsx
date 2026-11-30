@@ -18,6 +18,7 @@ import { ChangesCard, MoneyCard } from '@/components/rg-history/rg-breaks';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { PendingStep } from '@/components/wallet/deposit-flow';
 import { InProgressCard } from '@/components/wallet/overview';
+import { authKeys, type AccountStatus } from '@/lib/api/auth';
 import { walletKeys, type DepositView, type WalletBalances } from '@/lib/api/wallet';
 import { AuthContext } from '@/lib/auth/context';
 import type { AuthContextValue } from '@/lib/auth/types';
@@ -189,6 +190,23 @@ describe('P3-R27 no geo-interstitial flash over the deposit tracker', () => {
   });
 });
 
+/**
+ * P5-Q19b: the self-exclusion copy about withdrawals is composed from the account gate, so these two tests describe an
+ * account WITHOUT a withdrawals hold (the gate answered "nothing paused"); the held / unknown wording is covered by
+ * test/closeout-pass5-web-money.test.tsx. The assertions are unchanged.
+ */
+const noHold = (qc: QueryClient) =>
+  qc.setQueryData(authKeys.accountStatus, {
+    gate: 'ok',
+    onboarded: true,
+    status: 'active',
+    restrictions: [],
+    paused: { gaming: false, deposits: false, withdrawals: false },
+    selfExclusion: { active: false, startsAt: null, endsAt: null, kind: null, reopen: null },
+    region: { current: null, declared: null, permitted: true },
+    isDemo: true,
+  } satisfies AccountStatus);
+
 describe('P3-R27 the self-exclusion screen is truthful about deposits', () => {
   it('pending deposits are "never played", not promised as withdrawable once confirmed', () => {
     const t = text(
@@ -203,6 +221,7 @@ describe('P3-R27 the self-exclusion screen is truthful about deposits', () => {
             total: '145.00',
           }}
         />,
+        noHold,
       ),
     );
     expect(t).toContain('Pending deposits · never played');
@@ -211,7 +230,7 @@ describe('P3-R27 the self-exclusion screen is truthful about deposits', () => {
   });
 
   it('old-address transfers are not "held for withdrawal"; DEMO and test-chain deposits are told apart', () => {
-    const t = text(render(<ChangesCard />));
+    const t = text(render(<ChangesCard />, noHold));
     expect(t).not.toContain('held for withdrawal');
     expect(t).toContain('Deposit addresses are hidden');
     expect(t).toContain('already confirming still finishes and can be withdrawn');

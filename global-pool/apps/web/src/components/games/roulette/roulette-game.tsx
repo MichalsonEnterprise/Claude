@@ -819,7 +819,12 @@ export function RouletteGame() {
         />
         <GameTabs />
         {gate.gate !== 'guest' && (
-          <GameSessionBar data={shownCredits} lossLimit={shownLossLimit} loading={shownGate === 'loading'} />
+          <GameSessionBar
+            data={shownCredits}
+            lossLimit={shownLossLimit}
+            loading={shownGate === 'loading'}
+            withdrawals={gate.withdrawals}
+          />
         )}
         {gate.gate !== 'guest' && (
           <DemoCreditsChip data={shownCredits} loading={gate.gate === 'loading'} disabled={busy} compact className="tablet:hidden" />

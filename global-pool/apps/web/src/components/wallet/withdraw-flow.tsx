@@ -63,6 +63,7 @@ import {
   AccountPauseNotice,
   accountPause,
   restrictionPause,
+  useWithdrawalsState,
   type AccountPause,
 } from './account-pause';
 import { AddAddressModal } from './addresses';
@@ -389,6 +390,7 @@ function AssetStep({
   onNext: () => void;
 }) {
   const empty = available !== undefined && isZero(available);
+  const withdrawals = useWithdrawalsState();
   return (
     <>
       <FlowHeading title="What do you want to withdraw?">
@@ -403,7 +405,11 @@ function AssetStep({
           onSelect={() => undefined}
           icon={<TokenMark size={32} />}
           title="USDT · Tether USD"
-          subtitle="Your platform balance — withdrawable now"
+          subtitle={
+            withdrawals === 'open'
+              ? 'Your platform balance — withdrawable now'
+              : 'Your platform balance'
+          }
           aside={
             available !== undefined ? (
               <span className="flex items-center gap-1.5">

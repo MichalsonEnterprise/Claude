@@ -32,6 +32,8 @@ import { ShellOverride } from '@/components/shell/shell-overrides';
 import {
   AccountPauseNotice,
   accountPause,
+  byWithdrawals,
+  useWithdrawalsState,
   type AccountPause,
 } from '@/components/wallet/account-pause';
 import { Alert } from '@/components/ui/alert';
@@ -744,6 +746,8 @@ function RestrictedNotice({
   myEntries: number;
   round: PoolRoundView | null;
 }) {
+  // P5-Q19b: "withdraw your balance" is only offered in words when nothing holds withdrawals.
+  const withdrawals = useWithdrawalsState();
   return (
     <Alert
       type="restricted"
@@ -764,8 +768,12 @@ function RestrictedNotice({
       {myEntries > 0 && round
         ? ` Your ${formatCount(myEntries)} entries already in round ${formatRoundNumber(round.number)} stay in the draw.`
         : ''}{' '}
-      You can still view rounds, verify draws and withdraw your balance. If your location was
-      detected incorrectly, contact support.
+      {byWithdrawals(withdrawals, {
+        open: 'You can still view rounds, verify draws and withdraw your balance.',
+        held: 'You can still view rounds and verify draws. Withdrawals are on hold while we review your account.',
+        unknown: 'You can still view rounds and verify draws.',
+      })}{' '}
+      If your location was detected incorrectly, contact support.
     </Alert>
   );
 }

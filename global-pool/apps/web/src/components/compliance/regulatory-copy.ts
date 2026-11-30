@@ -123,9 +123,17 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
         tone: 'warning',
         overline: `Regional restriction${where ? ` · ${where}` : ''}`,
         title: 'GLOBAL POOL isn’t available in your region',
-        body: where
-          ? `Online gambling needs a licence for each country, and ours doesn’t cover ${where}. Games, Global Pool entries, deposits and promotions are paused while you’re there. Your account and funds are not affected.`
-          : 'We couldn’t confirm that you’re in a country our licence covers, so games, Global Pool entries, deposits and promotions are paused. Your account and funds are not affected.',
+        // "Your account and funds are not affected" only while no withdrawals hold applies; with one, the sentence gives way
+        // to what stays true (the balance stays in the account — the hold itself is listed under "paused", P5-COPY-a).
+        body: `${
+          where
+            ? `Online gambling needs a licence for each country, and ours doesn’t cover ${where}. Games, Global Pool entries, deposits and promotions are paused while you’re there.`
+            : 'We couldn’t confirm that you’re in a country our licence covers, so games, Global Pool entries, deposits and promotions are paused.'
+        } ${
+          ctx.withdrawalsPaused
+            ? 'Your balance stays in your account.'
+            : 'Your account and funds are not affected.'
+        }`,
         stillWorks: [
           ...withdrawStillWorks(ctx, {
             title:
@@ -167,12 +175,19 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
             title: 'DEMO games with DEMO credits',
             body: 'No cash value — you can’t win or lose real money.',
           },
-          {
-            title: 'Your account, history and withdrawals',
-            body: 'Nothing changes for funds you already hold.',
-          },
+          // Withdrawals are only listed among what still works while no hold applies (P5-COPY-a).
+          ctx.withdrawalsPaused
+            ? {
+                title: 'Your account and history',
+                body: 'The licence gap doesn’t change funds you already hold.',
+              }
+            : {
+                title: 'Your account, history and withdrawals',
+                body: 'Nothing changes for funds you already hold.',
+              },
         ],
         paused: [
+          ...withdrawPaused(ctx),
           { title: product, body: 'Not available until it is licensed for your jurisdiction.' },
         ],
         actions: [

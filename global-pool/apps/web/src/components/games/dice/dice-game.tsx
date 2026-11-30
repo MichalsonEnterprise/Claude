@@ -33,12 +33,14 @@ import {
   stakeProblemMessage,
   useAutoPlay,
   useBetRunner,
-  lockStake,
+  freezeBet,
+  presentGate,
   useGameGate,
   useReducedMotion,
   useRevealGate,
+  validationBalance,
   type AutoPlayDraft,
-  type GameGateState,
+  type BetFreeze,
   type HistoryColumn,
 } from '@/components/games/kit';
 import { Button } from '@/components/ui/button';
@@ -191,8 +193,11 @@ export function DiceGame() {
    * revealed early by the balance chip, the session bar or the history (same pattern as Double Side / Pool Roulette).
    */
   const pending = React.useRef<DiceBet | null>(null);
-  /** Shown while a roll is in flight: the pre-roll credits minus the locked stake, loss-limit meter and gate. */
-  const [locked, setLocked] = React.useState<Pick<GameGateState, 'gate' | 'credits' | 'lossLimit'> | null>(null);
+  /**
+   * Taken when a roll starts, shown while it is in flight and its marker rolls: the pre-roll credits minus the locked
+   * stake, the loss-limit meter, the gate — and the balance the stake was validated against (P5-Q28).
+   */
+  const [locked, setLocked] = React.useState<BetFreeze | null>(null);
   /** Auto-play reports a roll ("N rolls · net ±X") only once its marker has landed. */
   const reveal = useRevealGate();
   /** A reality-check reminder never interrupts the reveal (it shows the session net): held until the marker lands. */
@@ -224,15 +229,7 @@ export function DiceGame() {
   const valid = tProblem === null;
   const chance = valid ? chanceString(targetH, condition) : '—';
   const multiplier = valid ? multiplierOf(targetH, condition) : '—';
-  // Stake validation reads the LIVE balance: the locked (balance − stake) snapshot is for display only, otherwise a
-  // stake above half the balance (Max!) would show "Not enough DEMO credits" in the middle of a valid roll (P4-Q28).
-  const balance = gate.credits?.balance ?? null;
-  const limits = { min: INFO.minBet, max: INFO.maxBet, balance };
-  const sProblem = stakeProblem(stake, limits);
   const stakeOk = parseStake(stake);
-  const stakeValid = stakeOk !== null && (sProblem === null || sProblem.kind === 'insufficient');
-  const payout = valid && stakeValid ? payoutPreview(stakeOk, multiplier) : null;
-  const profit = valid && stakeValid ? profitPreview(stakeOk, multiplier) : null;
 
   // ── bet runner (one idempotency key per roll; network failures retry with the SAME key) ───
   const animateTo = React.useCallback(
@@ -295,9 +292,21 @@ export function DiceGame() {
   );
 
   const busy = runner.busy || animating;
+  /** The snapshot of the roll in flight (null between rolls): everything below that states a balance reads it, not the live credits. */
+  const frozen = busy ? locked : null;
+  // Stake validation (Not enough DEMO credits, the amount error, Reset, the Roll label) reads the balance captured when the
+  // roll started while it is in flight: the LIVE credits may already be the post-roll balance — a refetch lands ~700 ms into
+  // the marker's run — and a Max stake that just lost would flip to "Not enough DEMO credits" before the result (P5-Q28).
+  // Before and after the roll it is the live balance (the real refetch still happens once the marker has landed).
+  const balance = validationBalance(gate.credits, frozen);
+  const limits = { min: INFO.minBet, max: INFO.maxBet, balance };
+  const sProblem = stakeProblem(stake, limits);
+  const stakeValid = stakeOk !== null && (sProblem === null || sProblem.kind === 'insufficient');
+  const payout = valid && stakeValid ? payoutPreview(stakeOk, multiplier) : null;
+  const profit = valid && stakeValid ? profitPreview(stakeOk, multiplier) : null;
   const canBet = gate.gate === 'ok' && valid && sProblem === null && !busy;
   /** What the balance chip, session bar and notices show: the frozen pre-roll snapshot while a roll is in flight. */
-  const shownGate: GameGateState = busy && locked ? { ...gate, ...locked } : gate;
+  const shownGate = presentGate(gate, frozen);
   /** The "Balance" label beside the amount shows what the chip shows (the frozen snapshot while a roll is in flight). */
   const displayLimits = { ...limits, balance: shownGate.credits?.balance ?? null };
 
@@ -305,13 +314,9 @@ export function DiceGame() {
   const startRoll = React.useCallback(() => {
     const prev = pending.current;
     if (prev) syncSettled(); // a previous reveal never finished (throttled tab): apply it first
-    setLocked({
-      gate: gate.gate,
-      credits: lockStake(gate.credits, stakeOk, prev?.balance),
-      lossLimit: gate.lossLimit,
-    });
+    setLocked(freezeBet(gate, stakeOk, prev?.balance));
     return runner.run();
-  }, [gate.gate, gate.credits, gate.lossLimit, stakeOk, runner, syncSettled]);
+  }, [gate, stakeOk, runner, syncSettled]);
 
   const auto = useAutoPlay(
     async () => {

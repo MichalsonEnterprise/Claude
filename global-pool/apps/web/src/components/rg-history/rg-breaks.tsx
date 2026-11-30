@@ -58,6 +58,11 @@ import {
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/sonner';
+import {
+  byWithdrawals,
+  useWithdrawalsState,
+  type WithdrawalsState,
+} from '@/components/wallet/account-pause';
 import { ApiRequestError } from '@/lib/api/client';
 import { writeErrorText } from '@/lib/api/errors';
 import {
@@ -164,6 +169,8 @@ function ExclusionBanner({
   kind: 'cooling_off' | 'self_exclusion';
 }) {
   const e = state.exclusion;
+  // P5-Q19b: what the banner says about withdrawals comes from the account gate (an AML hold is not "open").
+  const withdrawals = useWithdrawalsState();
   if (!e.active || e.kind !== kind) return null;
   const until = e.endsAt ? dateTime(e.endsAt) : null;
   return (
@@ -192,10 +199,25 @@ function ExclusionBanner({
       }
     >
       {kind === 'cooling_off'
-        ? 'Games, Global Pool entries, deposits and promotions are paused. Withdrawals, history and support stay open. The break cannot be ended early.'
+        ? byWithdrawals(withdrawals, {
+            open: 'Games, Global Pool entries, deposits and promotions are paused. Withdrawals, history and support stay open. The break cannot be ended early.',
+            held: 'Games, Global Pool entries, deposits and promotions are paused. History and support stay open; withdrawals are on hold while we review your account. The break cannot be ended early.',
+            unknown:
+              'Games, Global Pool entries, deposits and promotions are paused. History and support stay open. The break cannot be ended early.',
+          })
         : e.reopen
-          ? 'Games, the Global Pool, deposits and all marketing stay closed — nothing reopens automatically. You can still withdraw, view your history and contact support.'
-          : 'Games, the Global Pool, deposits and all marketing are closed for this account. You can still log in to withdraw, view your history and contact support. This cannot be reversed before the end date.'}
+          ? byWithdrawals(withdrawals, {
+              open: 'Games, the Global Pool, deposits and all marketing stay closed — nothing reopens automatically. You can still withdraw, view your history and contact support.',
+              held: 'Games, the Global Pool, deposits and all marketing stay closed — nothing reopens automatically. You can still view your history and contact support; withdrawals are on hold while we review your account.',
+              unknown:
+                'Games, the Global Pool, deposits and all marketing stay closed — nothing reopens automatically. You can still view your history and contact support.',
+            })
+          : byWithdrawals(withdrawals, {
+              open: 'Games, the Global Pool, deposits and all marketing are closed for this account. You can still log in to withdraw, view your history and contact support. This cannot be reversed before the end date.',
+              held: 'Games, the Global Pool, deposits and all marketing are closed for this account. You can still log in to view your history and contact support; withdrawals are on hold while we review your account. This cannot be reversed before the end date.',
+              unknown:
+                'Games, the Global Pool, deposits and all marketing are closed for this account. You can still log in to view your history and contact support. This cannot be reversed before the end date.',
+            })}
     </Alert>
   );
 }
@@ -204,6 +226,7 @@ function OpenEntriesCard() {
   const rounds = useActiveRounds();
   // P4-DEP: before onboarding the history endpoints refuse (and are not called): say so, never an endless skeleton.
   const availability = useHistoryAvailability();
+  const withdrawals = useWithdrawalsState();
   const open = rounds.data ?? [];
   return (
     <Card padding="l" className="gap-3">
@@ -226,7 +249,8 @@ function OpenEntriesCard() {
           <p key={r.round.id} className="text-body-s text-text-secondary">
             Your {r.entries} entries in Global Pool round #{r.round.number.toLocaleString('en-US')}{' '}
             ({num(r.stake)} USDT) stay in the draw, which closes {dateTime(r.round.closesAt)}. Any
-            prize is credited to your balance and can be withdrawn during the break.
+            prize is credited to your balance
+            {withdrawals === 'open' ? ' and can be withdrawn during the break.' : '.'}
           </p>
         ))
       )}
@@ -241,10 +265,14 @@ function WithdrawCard({
   balances?: WalletBalancesView;
   title?: string;
 }) {
+  // P5-Q19b: "Available to withdraw" is only said while nothing holds withdrawals.
+  const withdrawals = useWithdrawalsState();
   return (
     <Card padding="l" className="gap-4 tablet:flex-row tablet:items-center">
       <div className="flex flex-1 flex-col gap-1">
-        <span className="text-body-s text-text-secondary">{title}</span>
+        <span className="text-body-s text-text-secondary">
+          {withdrawals === 'open' ? title : 'Available balance'}
+        </span>
         <span className="flex items-center gap-2">
           <span className="text-number-l text-balance-available tabular-nums">
             {balances ? `${num(balances.available)} USDT` : '—'}
@@ -272,12 +300,40 @@ export function RgCoolingOff() {
     <RgPage
       href={`${RG_BASE}/cooling-off`}
       title="Cooling-off period"
-      sub="Step away for 24 hours, 7 days or 30 days. Your account stays open so you can withdraw and check your history, but you cannot play until the break ends."
-      mobileSub="Step away for 24 hours, 7 days or 30 days. Withdrawals stay open."
+      sub={<CoolingSub />}
+      mobileSub={<CoolingMobileSub />}
       banner={(s) => <ExclusionBanner state={s} kind="cooling_off" />}
     >
       {(s) => <CoolingBody state={s} />}
     </RgPage>
+  );
+}
+
+/** Page subtitles composed from the account gate (P5-Q19b): they used to promise open withdrawals unconditionally. */
+function CoolingSub() {
+  const withdrawals = useWithdrawalsState();
+  return (
+    <>
+      {byWithdrawals(withdrawals, {
+        open: 'Step away for 24 hours, 7 days or 30 days. Your account stays open so you can withdraw and check your history, but you cannot play until the break ends.',
+        held: 'Step away for 24 hours, 7 days or 30 days. Your account stays open so you can check your history, but you cannot play until the break ends. Withdrawals are on hold while we review your account — a break does not change that.',
+        unknown:
+          'Step away for 24 hours, 7 days or 30 days. Your account stays open so you can check your history, but you cannot play until the break ends.',
+      })}
+    </>
+  );
+}
+
+function CoolingMobileSub() {
+  const withdrawals = useWithdrawalsState();
+  return (
+    <>
+      {byWithdrawals(withdrawals, {
+        open: 'Step away for 24 hours, 7 days or 30 days. Withdrawals stay open.',
+        held: 'Step away for 24 hours, 7 days or 30 days. Withdrawals are on hold while we review your account.',
+        unknown: 'Step away for 24 hours, 7 days or 30 days.',
+      })}
+    </>
   );
 }
 
@@ -286,6 +342,7 @@ function CoolingBody({ state }: { state: RgStateView }) {
   const [confirming, setConfirming] = React.useState(false);
   const start = useRgMutation(rgApi.coolingOff);
   const balances = useWalletBalances();
+  const withdrawals = useWithdrawalsState();
   const desktop = useMediaQuery(MQ.tablet, true);
   const active = state.exclusion.active;
   const isBreak = active && state.exclusion.kind === 'cooling_off';
@@ -300,7 +357,7 @@ function CoolingBody({ state }: { state: RgStateView }) {
       toast({
         type: 'success',
         title: 'Your break has started',
-        description: 'Withdrawals stay open.',
+        description: breakStartedNote(withdrawals),
       });
     } catch (e) {
       toast({ type: 'error', title: 'The break did not start', description: errorText(e) });
@@ -312,7 +369,15 @@ function CoolingBody({ state }: { state: RgStateView }) {
       <KV label="Starts" value={`Now · ${dateTime(now.toISOString())}`} demo={false} />
       <KV label="Ends" value={ends ? dateTime(ends.toISOString()) : '—'} demo={false} />
       <KV label="Paused" value="Games, Global Pool, deposits, promotions" demo={false} />
-      <KV label="Still open" value="Withdrawals, history, support" demo={false} divider={false} />
+      <KV
+        label="Still open"
+        value={withdrawals === 'open' ? 'Withdrawals, history, support' : 'History, support'}
+        demo={false}
+        divider={withdrawals === 'held'}
+      />
+      {withdrawals === 'held' && (
+        <KV label="On hold" value="Withdrawals (account review)" demo={false} divider={false} />
+      )}
     </div>
   );
   const confirmTitle = choice ? `Start a ${breakTitle(choice)} break?` : '';
@@ -345,11 +410,29 @@ function CoolingBody({ state }: { state: RgStateView }) {
             <>
               <p className="text-body-s text-text-secondary">
                 {isBreak
-                  ? `Ends ${state.exclusion.endsAt ? dateTime(state.exclusion.endsAt) : ''}. It cannot be shortened or cancelled. Withdrawals stay open throughout.`
-                  : 'Self-exclusion is active on this account, so a break is not needed. Withdrawals stay open.'}
+                  ? `Ends ${state.exclusion.endsAt ? dateTime(state.exclusion.endsAt) : ''}. It cannot be shortened or cancelled.${byWithdrawals(
+                      withdrawals,
+                      {
+                        open: ' Withdrawals stay open throughout.',
+                        held: ' Withdrawals are on hold while we review your account.',
+                        unknown: '',
+                      },
+                    )}`
+                  : `Self-exclusion is active on this account, so a break is not needed.${byWithdrawals(
+                      withdrawals,
+                      {
+                        open: ' Withdrawals stay open.',
+                        held: ' Withdrawals are on hold while we review your account.',
+                        unknown: '',
+                      },
+                    )}`}
               </p>
-              <NoteBox icon={CircleCheck} tone="success">
-                Withdrawals, history and support remain available.
+              <NoteBox icon={CircleCheck} tone={withdrawals === 'held' ? 'warning' : 'success'}>
+                {byWithdrawals(withdrawals, {
+                  open: 'Withdrawals, history and support remain available.',
+                  held: 'History and support remain available. Withdrawals are on hold while we review your account.',
+                  unknown: 'History and support remain available.',
+                })}
               </NoteBox>
             </>
           ) : (
@@ -374,7 +457,12 @@ function CoolingBody({ state }: { state: RgStateView }) {
                 Start break
               </Button>
               <p className="text-caption text-text-tertiary">
-                Once started, a break cannot be shortened. Withdrawals stay open.
+                Once started, a break cannot be shortened.
+                {byWithdrawals(withdrawals, {
+                  open: ' Withdrawals stay open.',
+                  held: ' Your withdrawals stay on hold while we review your account.',
+                  unknown: '',
+                })}
               </p>
             </>
           )}
@@ -404,13 +492,28 @@ function CoolingBody({ state }: { state: RgStateView }) {
                 ['Games and the Global Pool', 'No new bets or entries in any game.'],
                 ['Deposits', 'Deposit addresses are hidden until the break ends.'],
                 ['Promotions and marketing', 'No bonus offers, emails or push messages.'],
+                ...(withdrawals === 'held'
+                  ? [
+                      [
+                        'Withdrawals',
+                        'On hold while we review your account — the break did not cause it and does not change it.',
+                      ] as [string, string],
+                    ]
+                  : []),
               ]}
             />
             <BreakList
               title="Still available"
               tone="success"
               items={[
-                ['Withdrawals', 'Withdraw your available balance at any time.'],
+                ...(withdrawals === 'open'
+                  ? [
+                      ['Withdrawals', 'Withdraw your available balance at any time.'] as [
+                        string,
+                        string,
+                      ],
+                    ]
+                  : []),
                 ['History and statements', 'Entries, results and transactions stay visible.'],
                 ['Support and help', 'Chat with support or reach a help organisation.'],
               ]}
@@ -543,6 +646,10 @@ export function MoneyCard({
   title: string;
 }) {
   const b = balances?.breakdown;
+  // P5-DEP2: before onboarding the balances query is off (it would only be refused), so there is nothing to wait for.
+  const availability = useHistoryAvailability();
+  // P5-Q19b: "stays withdrawable" is only said while nothing holds withdrawals.
+  const withdrawals = useWithdrawalsState();
   return (
     <Card padding="l" className="gap-0">
       <div className="flex items-center gap-3 pb-2">
@@ -550,11 +657,22 @@ export function MoneyCard({
         <DemoBadge size="s" />
       </div>
       {!balances ? (
-        <Skeleton className="h-32 w-full" />
+        availability === 'onboarding' ? (
+          <p className="text-body-s text-text-secondary">
+            Available after onboarding — you have no balance to list before you finish setting up
+            your account. The self-exclusion options on this page work the same either way.
+          </p>
+        ) : (
+          <Skeleton className="h-32 w-full" />
+        )
       ) : (
         <>
           <KV
-            label="Available balance · stays withdrawable"
+            label={byWithdrawals(withdrawals, {
+              open: 'Available balance · stays withdrawable',
+              held: 'Available balance · stays yours (withdrawals are on hold)',
+              unknown: 'Available balance · stays yours',
+            })}
             value={`${num(balances.available)} USDT`}
             demo={false}
           />
@@ -604,13 +722,21 @@ interface Breakdown {
 
 /** Step 2 of self-exclusion: what else changes at once (exported for the copy test). */
 export function ChangesCard() {
+  const withdrawals = useWithdrawalsState();
   return (
     <Card padding="l" className="gap-5">
       <h2 className="text-h5">Also changes straight away</h2>
       <Bullet
         icon={Ban}
         title="Games, Global Pool and deposits close"
-        body="Deposit addresses are hidden. A simulated DEMO deposit that is already confirming still finishes and can be withdrawn. A test-chain transfer that reaches an old address stays in Pending until the pause is lifted and is never played; support can explain a held transfer."
+        body={`Deposit addresses are hidden. A simulated DEMO deposit that is already confirming still finishes and ${byWithdrawals(
+          withdrawals,
+          {
+            open: 'can be withdrawn',
+            held: 'is credited to your balance (withdrawals are on hold while we review your account)',
+            unknown: 'is credited to your balance',
+          },
+        )}. A test-chain transfer that reaches an old address stays in Pending until the pause is lifted and is never played; support can explain a held transfer.`}
       />
       <Bullet
         icon={Megaphone}
@@ -627,6 +753,54 @@ export function ChangesCard() {
   );
 }
 
+/** Toast text after a break starts (exported for the copy test): composed from the account gate (P5-Q19b). */
+export function breakStartedNote(withdrawals: WithdrawalsState): string {
+  return byWithdrawals(withdrawals, {
+    open: 'Withdrawals stay open.',
+    held: 'Withdrawals stay on hold while we review your account.',
+    unknown: 'You can still view your history and contact support.',
+  });
+}
+
+/** Toast text after a self-exclusion starts (exported for the copy test). */
+export function exclusionStartedNote(withdrawals: WithdrawalsState): string {
+  return byWithdrawals(withdrawals, {
+    open: 'Your balance stays withdrawable.',
+    held: 'Your balance stays yours; withdrawals stay on hold while we review your account.',
+    unknown: 'Your balance stays yours.',
+  });
+}
+
+/** Step 2 of self-exclusion — what changes (exported for the copy test): [title, body] rows. */
+export function exclusionEffects(
+  withdrawals: WithdrawalsState,
+  endsAt: string | null,
+): [string, string][] {
+  return [
+    ['Games and the Global Pool close', 'No new bets or entries anywhere on GLOBAL POOL.'],
+    ['Deposits close', 'Deposit addresses are hidden for the whole period.'],
+    [
+      'Your balance stays yours',
+      byWithdrawals(withdrawals, {
+        open: 'Withdraw your available balance at any time.',
+        held: 'Withdrawals are on hold while we review your account — self-exclusion does not change that.',
+        unknown: 'Self-exclusion does not lock it.',
+      }),
+    ],
+    [
+      'Entries you already hold',
+      `They stay in their round; any prize is credited${withdrawals === 'open' ? ' and withdrawable' : ' to your balance'}.`,
+    ],
+    ['All marketing stops', 'No offers, emails, push messages or VIP contact.'],
+    [
+      'No early reversal',
+      endsAt
+        ? `It ends ${endsAt}; reopening needs your request.`
+        : 'Permanent: reopening needs a support review after at least 5 years.',
+    ],
+  ];
+}
+
 const confirmForm = selfExclusionConfirmFormSchema.extend({
   totpCode: z.string().optional(),
 });
@@ -635,6 +809,7 @@ function SelfExclusionBody({ state }: { state: RgStateView }) {
   const [step, setStep] = React.useState<1 | 2 | 3>(1);
   const [choice, setChoice] = React.useState<LongSelfExclusionDuration | null>(null);
   const balances = useWalletBalances();
+  const withdrawals = useWithdrawalsState();
   const exclude = useRgMutation(rgApi.selfExclude);
   const now = React.useMemo(() => new Date(), []);
   const end = choice ? LONG.find((o) => o.d === choice)!.end(now) : null;
@@ -669,7 +844,7 @@ function SelfExclusionBody({ state }: { state: RgStateView }) {
       toast({
         type: 'success',
         title: 'Self-exclusion is active',
-        description: 'Your balance stays withdrawable.',
+        description: exclusionStartedNote(withdrawals),
       });
     } catch (e) {
       if (e instanceof ApiRequestError && e.code === 'STEP_UP_LOCKED') {
@@ -737,33 +912,17 @@ function SelfExclusionBody({ state }: { state: RgStateView }) {
         <>
           <h2 className="text-h4">What changes for {label(choice).toLowerCase()}</h2>
           <ul className="flex flex-col gap-3">
-            {[
-              [
-                'Games and the Global Pool close',
-                'No new bets or entries anywhere on GLOBAL POOL.',
-              ],
-              ['Deposits close', 'Deposit addresses are hidden for the whole period.'],
-              ['Your balance stays yours', 'Withdraw your available balance at any time.'],
-              [
-                'Entries you already hold',
-                'They stay in their round; any prize is credited and withdrawable.',
-              ],
-              ['All marketing stops', 'No offers, emails, push messages or VIP contact.'],
-              [
-                'No early reversal',
-                end
-                  ? `It ends ${dateTime(end.toISOString())}; reopening needs your request.`
-                  : 'Permanent: reopening needs a support review after at least 5 years.',
-              ],
-            ].map(([t, b]) => (
-              <li key={t} className="flex items-start gap-3">
-                <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
-                <span className="flex flex-col">
-                  <span className="text-body-s-strong">{t}</span>
-                  <span className="text-body-s text-text-secondary">{b}</span>
-                </span>
-              </li>
-            ))}
+            {exclusionEffects(withdrawals, end ? dateTime(end.toISOString()) : null).map(
+              ([t, b]) => (
+                <li key={t} className="flex items-start gap-3">
+                  <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
+                  <span className="flex flex-col">
+                    <span className="text-body-s-strong">{t}</span>
+                    <span className="text-body-s text-text-secondary">{b}</span>
+                  </span>
+                </li>
+              ),
+            )}
           </ul>
           <div className="flex items-center gap-3">
             <Button

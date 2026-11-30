@@ -7,6 +7,7 @@ export * from './autoplay';
 export * from './bet-panel';
 export * from './credits';
 export * from './extras';
+export * from './freeze';
 export * from './game-layout';
 export * from './history';
 export * from './parts';

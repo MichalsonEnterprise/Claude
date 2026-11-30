@@ -64,6 +64,8 @@ import { cn } from '@/lib/utils';
 import {
   AccountPauseNotice,
   accountPause,
+  byWithdrawals,
+  useWithdrawalsState,
   withdrawalsLine,
   type AccountPause,
 } from './account-pause';
@@ -958,6 +960,8 @@ export function PendingStep({
 }) {
   const now = useNow(5_000);
   const balances = useBalances();
+  // P5-Q19b: what the alert tells a held deposit's owner about withdrawals comes from the account gate, never a constant.
+  const withdrawals = useWithdrawalsState();
   if (loading) {
     return (
       <div className="flex flex-col gap-4" aria-busy="true">
@@ -1028,9 +1032,13 @@ export function PendingStep({
             </Button>
           }
         >
-          It’s credited automatically once this no longer applies. Your balance is safe, and
-          withdrawals and history stay open. Quote reference {deposit.reference} if you contact
-          support.
+          It’s credited automatically once this no longer applies.{' '}
+          {byWithdrawals(withdrawals, {
+            open: 'Your balance is safe, and withdrawals and history stay open.',
+            held: 'Your balance is safe and your history stays visible, but withdrawals are on hold too while we review your account.',
+            unknown: 'Your balance is safe and your history stays visible.',
+          })}{' '}
+          Quote reference {deposit.reference} if you contact support.
         </Alert>
       )}
       {delayed && !held && (

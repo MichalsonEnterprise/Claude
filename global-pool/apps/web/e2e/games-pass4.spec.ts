@@ -612,3 +612,134 @@ test.describe('P4-COPY-b · the blocked notice claims only what is true about wi
     await expect(card).toContainText('Your balance, history and withdrawals are not affected by this pause');
   });
 });
+
+// ── P5-Q28 ────────────────────────────────────────────────────────────────────────────────────
+// The first bet of every page load sends the RG heartbeat, and its answer invalidates `/games/credits`: the refetch lands
+// ~100 ms into the roll / flip, while the marker / coin is still moving. If the stake is validated against those LIVE
+// credits, a Max stake that LOST (post-bet balance 0.00) flips to "Not enough DEMO credits" + an enabled "Reset to …"
+// before the result — an early reveal of the outcome. The P4 Max test above rolls over 2.00 (a 98 % WIN), so it never
+// reached this path. These tests force a loss at Max and prove the refetch really landed mid-animation.
+
+/** Times (page clock) at which a GET /games/credits answer arrived. */
+async function trackCreditsAnswers(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __gpCreditsAt: number[] };
+    w.__gpCreditsAt = [];
+    const orig = window.fetch.bind(window);
+    window.fetch = async (...args: Parameters<typeof fetch>) => {
+      const res = await orig(...args);
+      const req = args[0];
+      const url = typeof req === 'string' ? req : req instanceof URL ? req.href : req.url;
+      const method = (args[1]?.method ?? (typeof req === 'object' && 'method' in req ? req.method : 'GET')).toUpperCase();
+      if (method === 'GET' && /\/games\/credits(\?|$)/.test(url)) w.__gpCreditsAt.push(performance.now());
+      return res;
+    };
+  });
+}
+const creditsAnswers = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __gpCreditsAt: number[] }).__gpCreditsAt);
+
+/** The balance chip shows an empty balance (a loss at Max leaves exactly 0.00). */
+const ZERO_BALANCE = /(^|[^\d,.])0\.00(\D|$)/;
+
+interface MaxCase {
+  slug: 'pool-dice' | 'double-side';
+  noun: string;
+  /** Prepares the bet that is placed after "Max" (the target for Pool Dice). */
+  prepare: (page: Page) => Promise<void>;
+  cta: RegExp;
+  /** Wins (a refetch cannot leak anything) — the attempt is repeated with a fresh player. */
+  attempts: number;
+}
+
+const MAX_CASES: MaxCase[] = [
+  {
+    slug: 'pool-dice',
+    noun: 'roll',
+    prepare: (page) => setTarget(page, '98.00'), // roll over 98.00 → a 2 % chance to win: Max loses 98 % of the time
+    cta: /Roll over 98\.00 · 1,000\.00 DEMO/,
+    attempts: 6,
+  },
+  {
+    slug: 'double-side',
+    noun: 'flip',
+    prepare: () => Promise.resolve(), // Heads, 50 %
+    cta: /Flip for Heads · 1,000\.00 DEMO/,
+    attempts: 12,
+  },
+];
+
+for (const c of MAX_CASES) {
+  for (const width of [1440, 390]) {
+    test.describe(`P5-Q28 · ${c.slug} Max stake that LOSES at ${width} (motion on)`, () => {
+      test.setTimeout(420_000);
+
+      test(`no "Not enough DEMO credits", amount error, enabled Reset or changed button label before the result banner`, async ({
+        browser,
+        request,
+      }) => {
+        let proved = false;
+        for (let attempt = 0; attempt < c.attempts && !proved; attempt += 1) {
+          const context = await browser.newContext({
+            baseURL: BASE,
+            viewport: { width, height: width === 390 ? 844 : 1024 },
+            reducedMotion: 'no-preference',
+          });
+          const page = await context.newPage();
+          try {
+            const player = await createPlayer(request);
+            await signIn(page, player);
+            await page.goto(`/games/${c.slug}`);
+            await expect(page.getByTestId('demo-credits-balance').locator('visible=true').first()).toContainText('1,000.00', {
+              timeout: 60_000,
+            });
+            await c.prepare(page);
+            await page.getByRole('button', { name: 'Maximum bet' }).click();
+            await expect(page.getByLabel('Bet amount in DEMO credits')).toHaveValue('1000.00');
+            const action = page.locator('[data-testid="dice-roll"], [data-testid="coinflip-flip"]').locator('visible=true').first();
+            await expect(action).toHaveText(c.cta);
+
+            await record(page);
+            await trackCreditsAnswers(page);
+            let answeredAt = 0;
+            page.on('response', (r) => {
+              if (r.request().method() === 'POST' && BETS_POST(r.url(), c.slug)) answeredAt = Date.now();
+            });
+            await action.click();
+            const banner = page.getByTestId('result-banner');
+            await expect(banner).toBeVisible({ timeout: 30_000 });
+            expect(answeredAt).toBeGreaterThan(0);
+            expect(Date.now() - answeredAt).toBeGreaterThanOrEqual(500); // the animation really took time
+
+            if ((await banner.getAttribute('data-result')) === 'win') continue; // a win cannot leak: next fresh player
+
+            const s = await seen(page);
+            const [landed] = landings(s);
+            expect(landed, JSON.stringify(s)).toBeDefined();
+            const mid = s.filter((x) => x.t < landed! - SLACK_MS);
+            expect(mid.length).toBeGreaterThan(0);
+            // the credits refetch really landed while the animation was running (the path that used to leak)
+            const answers = (await creditsAnswers(page)).filter((t) => t < landed! - SLACK_MS);
+            expect(answers.length, `no /games/credits answer before the ${c.noun} landed`).toBeGreaterThan(0);
+
+            // …and nothing on screen reacted to it before the result: no refusal wording, no enabled Reset, same label
+            expect(mid.filter((x) => x.notEnough || x.moreThan || x.resetEnabled), JSON.stringify(mid)).toEqual([]);
+            expect(mid.filter((x) => /Not enough/.test(x.cta)), JSON.stringify(mid.map((x) => x.cta))).toEqual([]);
+            expect(mid.some((x) => /^(Rolling|Flipping)/.test(x.cta)), JSON.stringify(mid.map((x) => x.cta))).toBe(true);
+            const labels = [...new Set(mid.map((x) => x.cta))];
+            expect(labels.every((l) => c.cta.test(l) || /^(Rolling|Flipping)/.test(l)), JSON.stringify(labels)).toBe(true);
+
+            // after the reveal the REAL balance is on screen (the refetch is not suppressed, only held back)
+            await expect(page.getByTestId('demo-credits-balance').locator('visible=true').first()).toHaveText(ZERO_BALANCE, {
+              timeout: 15_000,
+            });
+            proved = true;
+          } finally {
+            await context.close();
+          }
+        }
+        expect(proved, `${c.attempts} fresh players in a row won a Max ${c.noun} (a ${c.slug === 'pool-dice' ? '2' : '50'} % chance each)`).toBe(true);
+      });
+    });
+  }
+}

@@ -41,7 +41,8 @@ Repository: `/home/user/Claude` (branch `claude/keen-wozniak-q8eb3p`). The platf
   DEMO seed with its credential files redirected (the seed rewrites `apps/api/.dev/demo-admins.json` / `demo-player.json`,
   which every agent shares and which lock an admin for 15 minutes after 5 failed logins) and run the e2e with
   `E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/globalpool_<key>` and `E2E_ADMINS_FILE=<your redirected demo-admins.json>`
-  (admin TOTP / passwords of that database; default: the shared `apps/api/.dev/demo-admins.json`).
+  (admin TOTP / passwords of that database; default: the shared `apps/api/.dev/demo-admins.json`). The QA crawler
+  (`apps/web/scripts/qa-crawler.mjs`) reads the same variable, plus `QA_CRAWL_OUT` for its output directory.
 
 ## Stack & layout
 ```

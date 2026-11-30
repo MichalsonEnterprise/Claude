@@ -218,7 +218,7 @@ export function GameLayout({
         data={gate.credits}
         lossLimit={gate.lossLimit}
         loading={gate.gate === 'loading'}
-        withdrawalsPaused={gate.withdrawalsPaused}
+        withdrawals={gate.withdrawals}
         className="hidden tablet:flex"
       />
     ) : null;
@@ -241,7 +241,7 @@ export function GameLayout({
           data={gate.credits}
           lossLimit={gate.lossLimit}
           loading={gate.gate === 'loading'}
-          withdrawalsPaused={gate.withdrawalsPaused}
+          withdrawals={gate.withdrawals}
           className="tablet:hidden"
         />
       )}

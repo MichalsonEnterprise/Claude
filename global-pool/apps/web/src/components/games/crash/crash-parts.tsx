@@ -8,6 +8,7 @@ import {
   CircleX,
   Clock,
   Hash,
+  Hourglass,
   Info,
   KeyRound,
   Lock,
@@ -26,6 +27,7 @@ import * as React from 'react';
 import { CreditsAmount } from '@/components/games/kit';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatTimeUTC } from '@gp/shared/format';
 import type { CrashLiveBet, CrashMyBet, CrashRoundView } from '@/lib/api/orbit-rush';
@@ -116,6 +118,34 @@ export function LinkPill({ link }: { link: LinkStatus }) {
       <span aria-hidden className={cn('size-1.5 rounded-full', live ? 'bg-brand-primary' : 'bg-text-tertiary')} />
       {live ? 'LIVE' : link === 'connecting' ? 'Connecting' : 'Paused'}
     </span>
+  );
+}
+
+/**
+ * The stage when no live round has arrived after the bounded wait (P5-ORB) — instead of skeletons for ever. Says what is
+ * happening, shows no multiplier, countdown or bets (nothing is simulated), and offers "Check again".
+ *   `loaded`  the game server answered, but no Orbit Rush round is running right now (the crash loop is idle)
+ *   otherwise nothing has arrived from the game server at all
+ */
+export function LiveRoundUnavailable({ loaded, onRetry }: { loaded: boolean; onRetry: () => void }) {
+  return (
+    <div data-testid="crash-live-unavailable" data-state={loaded ? 'waiting' : 'unavailable'}>
+      <EmptyState
+        type={loaded ? 'no-data' : 'error'}
+        icon={loaded ? <Hourglass aria-hidden /> : undefined}
+        title={loaded ? 'Waiting for the next round' : 'Live round unavailable'}
+        description={
+          loaded
+            ? 'The game server is reachable, but no Orbit Rush round is running right now. A new round appears here by itself as soon as one opens — nothing is simulated in the meantime, and no bet can be placed until then.'
+            : 'We haven’t received the live round from the game server yet. Nothing is simulated while we wait — check again, or refresh the page. No bet can be placed until a live round is shown.'
+        }
+        actions={
+          <Button variant="secondary" size="s" leadingIcon={<RefreshCw aria-hidden />} onClick={onRetry}>
+            Check again
+          </Button>
+        }
+      />
+    </div>
   );
 }
 

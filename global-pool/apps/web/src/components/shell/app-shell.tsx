@@ -64,6 +64,8 @@ export interface AppShellFrameProps {
   restricted?: boolean;
   /** Country named in the region banner (from the page's region check); omitted → no country is named. */
   regionName?: string | null;
+  /** An AML withdrawals hold applies: the region banner drops "withdraw funds" for Contact support (P5-COPY-a). */
+  withdrawalsPaused?: boolean;
   demoBar?: boolean;
   /** null = the live round is still loading; false = it couldn't be loaded. */
   poolAmount?: string | null | false;
@@ -91,6 +93,7 @@ export function AppShellFrame({
   walletChainId = null,
   restricted = false,
   regionName = null,
+  withdrawalsPaused = false,
   demoBar = publicEnv.demoMode,
   poolAmount = DEMO_CURRENT_ROUND.poolBalance ?? '0.00',
   collapseSidebar = false,
@@ -161,8 +164,13 @@ export function AppShellFrame({
           title="Not available in your region"
           actions={
             <>
+              {/* A withdrawals hold: support is the way forward, never a Withdraw action that leads nowhere. */}
               <Button size="s" variant="secondary" asChild>
-                <a href={ROUTES.wallet}>Withdraw funds</a>
+                {withdrawalsPaused ? (
+                  <Link href="/support">Contact support</Link>
+                ) : (
+                  <a href={ROUTES.wallet}>Withdraw funds</a>
+                )}
               </Button>
               <Button size="s" variant="ghost" asChild>
                 <Link href="/legal/restricted-countries">Restricted countries</Link>
@@ -170,8 +178,10 @@ export function AppShellFrame({
             </>
           }
         >
-          GLOBAL POOL games are not available in your region{regionName ? ` (${regionName})` : ''}.
-          You can still view your account and withdraw funds.
+          GLOBAL POOL games are not available in your region{regionName ? ` (${regionName})` : ''}.{' '}
+          {withdrawalsPaused
+            ? 'You can still view your account. Withdrawals are on hold — support can explain what’s needed.'
+            : 'You can still view your account and withdraw funds.'}
         </Alert>
       )}
       {connection?.unreachable && (
@@ -459,6 +469,7 @@ function ConnectedShell({
       walletChainId={autoWrongNetwork ? injected.chainId : null}
       restricted={restricted ?? overrides.restricted}
       regionName={overrides.regionName}
+      withdrawalsPaused={overrides.withdrawalsPaused}
       poolAmount={live.poolAmount}
       collapseSidebar={overrides.collapseSidebar}
       connection={connection}

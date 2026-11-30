@@ -136,7 +136,8 @@ test.describe('web-money close-out pass 2', () => {
       .slice(before)
       .filter((p) => /^\/(history\/|transactions|deposits|withdrawals|wallet\/|pool\/)/.test(p));
     expect(rgRefused, rgRefused.join(', ')).toEqual([]);
-    // …and the widgets that would have shown history say so instead of an endless skeleton or an error.
+    // …and the widgets that would have shown history or balances say so instead of an endless skeleton or an error:
+    // deposit limits, cooling-off and (P5-DEP2) the self-exclusion step 2 "What happens to your money" card.
     await page.goto('/responsible-gaming/deposit-limits');
     await expect(page.getByText(/Available after onboarding/).first()).toBeVisible({
       timeout: 30_000,
@@ -146,6 +147,14 @@ test.describe('web-money close-out pass 2', () => {
     await expect(page.getByText(/Available after onboarding/).first()).toBeVisible({
       timeout: 30_000,
     });
+    await page.goto('/responsible-gaming/self-exclusion');
+    await page.getByRole('radio', { name: /6 months/ }).check();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    const money = page
+      .getByRole('heading', { name: 'What happens to your money' })
+      .locator('xpath=ancestor::div[2]');
+    await expect(money.getByText(/Available after onboarding/)).toBeVisible({ timeout: 30_000 });
+    await expect(money.locator('[data-slot="skeleton"]')).toHaveCount(0);
   });
 
   test('Q16 · during a break the hub shows it and never offers Participate or "Take a break"', async ({

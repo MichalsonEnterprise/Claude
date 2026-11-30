@@ -27,7 +27,7 @@ import * as React from 'react';
 import { GameArt, TILE_GRADIENT_CLASS } from '@/components/brand/game-art';
 import { RegulatoryNotice } from '@/components/compliance/regulatory-state';
 import { GameTile } from '@/components/domain/game-tile';
-import { CREDITS_LABEL, GAMES_ROUTES, GAME_COPY, playStateOf } from '@/components/games/kit';
+import { CREDITS_LABEL, GAMES_ROUTES, GAME_COPY, playStateOf, useWithdrawalsHold } from '@/components/games/kit';
 import { useCurrentRound, useRegionStatus } from '@/components/pool/use-pool';
 import { ShellOverride } from '@/components/shell/shell-overrides';
 import { AgeBadge } from '@/components/ui/badge';
@@ -346,6 +346,8 @@ export function GamesLobby({ previewRestricted = false }: { previewRestricted?: 
   const member = auth.status === 'member';
   const cat = useGameCatalogue();
   const region = useRegionStatus();
+  // a member with a withdrawals hold is never told "your funds are not affected" by the region banner (P5-COPY-b)
+  const withdrawalsHold = useWithdrawalsHold();
   const favs = useFavourites();
   const [sheet, setSheet] = React.useState(false);
   // dev-only preview (next dev / NEXT_PUBLIC_STATE_PREVIEW=true): /games?state=restricted
@@ -441,7 +443,7 @@ export function GamesLobby({ previewRestricted = false }: { previewRestricted?: 
         // ERR-05 regional restriction — the shared compliance copy (withdraw first, restricted countries, no bypass hints)
         <RegulatoryNotice
           kind="region"
-          ctx={{ countryName: regionName }}
+          ctx={{ countryName: regionName, withdrawalsPaused: withdrawalsHold === 'held' }}
           className="w-full"
         />
       )}

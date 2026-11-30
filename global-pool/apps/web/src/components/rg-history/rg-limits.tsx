@@ -26,6 +26,7 @@ import { Card } from '@/components/ui/card';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/sonner';
+import { byWithdrawals, useWithdrawalsState } from '@/components/wallet/account-pause';
 import {
   rgApi,
   useHistoryAvailability,
@@ -116,6 +117,7 @@ function PendingNotice({ limit, state }: { limit: RgLimitView; state: RgStateVie
 }
 
 function DepositBody({ state }: { state: RgStateView }) {
+  const withdrawals = useWithdrawalsState();
   const limit =
     state.limits.find((l) => l.type === 'deposit' && l.period === 'week') ??
     state.limits.find((l) => l.type === 'deposit');
@@ -239,7 +241,12 @@ function DepositBody({ state }: { state: RgStateView }) {
               icon={Lock}
               tone="muted"
               title="Over-limit transfers are held, not played"
-              body="Blockchain transfers cannot be stopped once sent. Any amount above your limit is held and can only be withdrawn."
+              body={byWithdrawals(withdrawals, {
+                open: 'Blockchain transfers cannot be stopped once sent. Any amount above your limit is held and can only be withdrawn.',
+                held: 'Blockchain transfers cannot be stopped once sent. Any amount above your limit is held and never played. Withdrawals are on hold while we review your account.',
+                unknown:
+                  'Blockchain transfers cannot be stopped once sent. Any amount above your limit is held and never played.',
+              })}
             />
           </Card>
           <HelpResources />
@@ -312,6 +319,7 @@ export function RgParticipationLimits() {
 }
 
 function ParticipationBody({ state }: { state: RgStateView }) {
+  const withdrawals = useWithdrawalsState();
   const part = state.limits.find((l) => l.type === 'participation' && l.period === 'day');
   const loss = state.limits.find((l) => l.type === 'loss' && l.period === 'day');
   const otherLoss = state.limits.filter((l) => l.type === 'loss' && l.period !== 'day');
@@ -389,7 +397,12 @@ function ParticipationBody({ state }: { state: RgStateView }) {
               icon={PauseCircle}
               tone="muted"
               title="When you reach a limit"
-              body="New entries and bets are blocked until 00:00 UTC. Entries you already hold stay in their round, and withdrawals are never blocked."
+              body={byWithdrawals(withdrawals, {
+                open: 'New entries and bets are blocked until 00:00 UTC. Entries you already hold stay in their round, and withdrawals are never blocked.',
+                held: 'New entries and bets are blocked until 00:00 UTC. Entries you already hold stay in their round. The limit never blocks withdrawals — yours are on hold while we review your account.',
+                unknown:
+                  'New entries and bets are blocked until 00:00 UTC. Entries you already hold stay in their round.',
+              })}
             />
           </Card>
         </>
@@ -471,6 +484,7 @@ export function RgTimeLimits() {
 const SESSION_OPTIONS = [30, 45, 60, 90, 120, 180, 240];
 
 function TimeBody({ state }: { state: RgStateView }) {
+  const withdrawals = useWithdrawalsState();
   const sessionLimit = useRgMutation(rgApi.sessionLimit);
   const quiet = useRgMutation(rgApi.quietHours);
   const cancelSetting = useRgMutation(rgApi.cancelSetting);
@@ -644,8 +658,12 @@ function TimeBody({ state }: { state: RgStateView }) {
             <Bullet
               icon={Wallet}
               tone="muted"
-              title="Always available"
-              body="You can still view your account, check results and withdraw."
+              title={withdrawals === 'open' ? 'Always available' : 'Still available'}
+              body={byWithdrawals(withdrawals, {
+                open: 'You can still view your account, check results and withdraw.',
+                held: 'You can still view your account and check results. Withdrawals are on hold while we review your account.',
+                unknown: 'You can still view your account and check results.',
+              })}
             />
           </Card>
         </>

@@ -22,13 +22,15 @@ import { InfoTooltip } from '@/components/ui/tooltip';
 import type { WalletBalances } from '@/lib/api/wallet';
 import { cn } from '@/lib/utils';
 
+import { useWithdrawalsState, type WithdrawalsState } from './account-pause';
+
 const BUCKETS: Exclude<BalanceType, 'total'>[] = ['available', 'locked', 'pending', 'owed'];
 
-const ROW_HELP: Record<Exclude<BalanceType, 'total'>, string> = {
-  available: 'Usable for entries and withdrawable now',
-  locked: 'Active round entries and pending withdrawals',
-  pending: 'Deposits waiting for network confirmations',
-  owed: 'Refunds and rewards on their way to Available',
+/** P5-Q19b: "withdrawable now" is only said when nothing holds withdrawals (and never while the account gate is unread). */
+const AVAILABLE_HELP: Record<WithdrawalsState, string> = {
+  open: 'Usable for entries and withdrawable now',
+  held: 'Usable for entries · withdrawals are on hold while we review your account',
+  unknown: 'Usable for entries',
 };
 
 function share(part: string, total: string): string | null {
@@ -38,7 +40,11 @@ function share(part: string, total: string): string | null {
 }
 
 /** "350.00 in active entries · round #1,248 + 1,500.00 pending withdrawal WD-20931" from the API breakdown. */
-export function composition(b: WalletBalances, bucket: Exclude<BalanceType, 'total'>): string {
+export function composition(
+  b: WalletBalances,
+  bucket: Exclude<BalanceType, 'total'>,
+  withdrawals: WithdrawalsState = 'open',
+): string {
   const items =
     bucket === 'locked'
       ? b.breakdown.locked
@@ -47,7 +53,7 @@ export function composition(b: WalletBalances, bucket: Exclude<BalanceType, 'tot
         : bucket === 'owed'
           ? b.breakdown.owed
           : [];
-  if (bucket === 'available') return ROW_HELP.available;
+  if (bucket === 'available') return AVAILABLE_HELP[withdrawals];
   if (items.length === 0) return `Nothing ${bucket} right now`;
   return items
     .map((i) => {
@@ -77,6 +83,7 @@ export function BalanceBreakdown({
   className?: string;
 }) {
   const [glossary, setGlossary] = React.useState(false);
+  const withdrawals = useWithdrawalsState();
   const b = balances;
   return (
     <Card padding={compact ? 's' : 'l'} radius="xl" className={cn('gap-5', className)}>
@@ -146,7 +153,11 @@ export function BalanceBreakdown({
                     {spec.definition}
                   </InfoTooltip>
                 </div>
-                {!compact && <p className="text-caption text-text-tertiary">{composition(b, k)}</p>}
+                {!compact && (
+                  <p className="text-caption text-text-tertiary">
+                    {composition(b, k, withdrawals)}
+                  </p>
+                )}
               </div>
               <div className="flex shrink-0 flex-col items-end gap-1">
                 <Amount value={b[k]} className={cn('text-number-s', spec.text)} />

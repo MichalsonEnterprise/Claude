@@ -17,7 +17,7 @@ import { MQ, useMediaQuery } from '@/lib/hooks/use-media-query';
 import { cn } from '@/lib/utils';
 
 import { CreditsAmount, KitMeter, KvRow, credits as fmt } from './parts';
-import { lossLimitBarCopy } from './paused-copy';
+import { lossLimitBarCopy, type WithdrawalsHold } from './paused-copy';
 import { GAMES_ROUTES } from './registry';
 import type { DemoLossLimit } from './use-game-gate';
 
@@ -124,14 +124,18 @@ export function GameSessionBar({
   data,
   lossLimit,
   loading = false,
-  withdrawalsPaused = false,
+  withdrawals,
   className,
 }: {
   data: DemoCreditsView | undefined;
   lossLimit: DemoLossLimit | null;
   loading?: boolean;
-  /** An AML withdrawals hold applies: the paused line never says withdrawals stay available (P4-COPY-b). */
-  withdrawalsPaused?: boolean;
+  /**
+   * REQUIRED — pass `gate.withdrawals` from `useGameGate()` (there is no default, so no caller can silently say "no hold").
+   * The paused line names withdrawals only for `clear`: `held` (an AML hold) and `unknown` (account status not loaded /
+   * failed) say nothing about them (P4-COPY-b, P5-COPY-b).
+   */
+  withdrawals: WithdrawalsHold;
   className?: string;
 }) {
   const desktop = useMediaQuery(MQ.tablet, true);
@@ -214,7 +218,7 @@ export function GameSessionBar({
         )}
         {state === 'reached' && (
           <p role="status" className="text-caption text-text-danger">
-            {lossLimitBarCopy(withdrawalsPaused)}
+            {lossLimitBarCopy(withdrawals)}
           </p>
         )}
         <Sheet open={open} onOpenChange={setOpen}>
@@ -288,7 +292,7 @@ export function GameSessionBar({
         {/* own row under the stats — as a sibling flex item it squeezed the stats into a column at ≥ 1280 */}
         {state === 'reached' && (
           <p role="status" className="basis-full text-body-s text-text-danger">
-            {lossLimitBarCopy(withdrawalsPaused)}
+            {lossLimitBarCopy(withdrawals)}
           </p>
         )}
       </div>

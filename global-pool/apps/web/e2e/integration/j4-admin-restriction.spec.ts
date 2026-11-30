@@ -179,15 +179,25 @@ test.describe('J4 — Super Admin freezes withdrawals → four-eyes → player r
         await page.getByLabel('Withdrawal address').fill('0x4444444444444444444444444444444444444444');
         await page.getByRole('button', { name: 'Continue' }).click();
         await expect(page.getByRole('heading', { name: 'How much do you want to withdraw?' })).toBeVisible();
-        const quote = page.waitForResponse((r) => r.url().includes('/withdrawals/quote'));
+        // P4-Q19b / P5-J4: the web deliberately never asks for a fee quote while withdrawals are held (the API would only
+        // refuse it, and it used to be polled). The hold is said at the amount step instead — and no /withdrawals/quote
+        // request may leave the page, not when the amount is typed and not while the page sits there.
+        const holdTitle = page.getByText('Withdrawals are on hold while we review your account').filter({ visible: true }).first();
+        // The account gate has answered once the hold is on screen; only then is "no quote" the contract being proven.
+        await expect(holdTitle, 'amount step states the hold before an amount is entered').toBeVisible({ timeout: 30_000 });
+        const quoteRequests: string[] = [];
+        page.on('request', (r) => {
+          if (r.url().includes('/withdrawals/quote')) quoteRequests.push(r.url());
+        });
         await page.getByLabel('Amount to withdraw').fill('20.00');
-        const q = await quote;
-        testInfo.annotations.push({ type: 'quote for frozen player', description: `${q.status()} ${(await q.text()).slice(0, 200)}` });
+        await expect(page.getByLabel('Amount to withdraw')).toHaveValue('20.00');
         await page.waitForTimeout(3_000);
+        testInfo.annotations.push({ type: 'quote requests for frozen player', description: String(quoteRequests.length) });
+        expect(quoteRequests, 'no /withdrawals/quote request while the withdrawals freeze applies').toEqual([]);
         await shot(page, J, '04b_withdraw_amount_step');
-        await expect
-          .soft(page.getByText(/on hold|paused|frozen|restricted on your account/i).filter({ visible: true }).first(), 'amount step explains why no quote / withdrawal is possible')
-          .toBeVisible({ timeout: 5_000 });
+        await expect(holdTitle, 'amount step still explains why no quote / withdrawal is possible').toBeVisible();
+        // The step cannot be completed: "Review fees" stays disabled for a frozen account.
+        await expect(page.getByRole('button', { name: 'Review fees' })).toBeDisabled();
         await page.goto('/restricted');
         await expect(
           page.getByText('No restrictions on your account').or(page.getByText(/Withdrawals are (paused|on hold)/i)).first(),

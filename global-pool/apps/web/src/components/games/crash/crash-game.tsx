@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   Ban,
   BarChart3,
+  Hourglass,
   Info,
   LogIn,
   Play,
@@ -94,6 +95,7 @@ import {
   ConnectionBanner,
   HowRoundWorksCard,
   LiveBetsPanel,
+  LiveRoundUnavailable,
   OddsLimitsCard,
   ProvablyFairCard,
   RecentResults,
@@ -103,13 +105,14 @@ import {
 } from './crash-parts';
 import { BettingOverlay, NextRoundOverlay, ReadoutCard, ReconnectOverlay, ResultCard } from './crash-stage';
 import type { CrashLiveClient, CrashLiveState } from './live-client';
+import { awaitingRound, liveStage, useStalled } from './live-wait';
 import { CRASH_ROUTES } from './routes';
 import { useCrashLive, useServerNow } from './use-crash-live';
 
 /** Last ms of the betting window in which the panel still offers "Place bet" (latency margin; the server decides). */
 const CLOSE_MARGIN_MS = 400;
 
-type Phase = 'loading' | 'error' | 'betting' | 'running' | 'crashed';
+type Phase = 'loading' | 'error' | 'unavailable' | 'betting' | 'running' | 'crashed';
 
 function isTyping(el: EventTarget | null): boolean {
   if (!(el instanceof HTMLElement)) return false;
@@ -170,7 +173,10 @@ export function CrashGame() {
 
   // ── phase + server clock ───────────────────────────────────────────────────────────────────
   const round = live.round;
-  const phase: Phase = !live.loaded ? (live.loadError ? 'error' : 'loading') : (round?.status ?? 'loading');
+  // skeletons only for the normal connecting window: with no live round after LIVE_ROUND_WAIT_MS the stage says so (P5-ORB)
+  const waitedOut = useStalled(awaitingRound(live));
+  const stage = liveStage(live, waitedOut);
+  const phase: Phase = stage === 'live' ? round!.status : stage;
   const ticking = phase === 'betting' || phase === 'crashed' || (live.link !== 'live' && live.nextRetryAt !== null);
   const serverNow = useServerNow(live.offsetMs, ticking);
   const msLeft = round && phase === 'betting' ? Date.parse(round.startedAt) - serverNow : 0;
@@ -497,6 +503,10 @@ export function CrashGame() {
     ctaVariant = 'secondary';
     ctaAction = () => setQueued(null);
     ctaIcon = <X aria-hidden />;
+  } else if (phase === 'unavailable') {
+    // no live round after the bounded wait (P5-ORB): there is nothing to bet on, so nothing is queued either
+    ctaLabel = 'Waiting for the next round';
+    ctaIcon = <Hourglass aria-hidden />;
   } else if (sProblem?.kind === 'insufficient') {
     ctaLabel = 'Not enough DEMO credits';
   } else if (sProblem?.kind === 'above_max') {
@@ -790,7 +800,9 @@ export function CrashGame() {
   const myLabel = !live.loaded
     ? live.loadError
       ? 'The live round couldn’t be loaded.'
-      : 'Connecting to the live round…'
+      : phase === 'unavailable'
+        ? 'No live round has arrived yet — check again.'
+        : 'Connecting to the live round…'
     : !auth.profile && gate.gate === 'guest'
     ? 'Sign in to bet — watching live rounds is free.'
     : myActive
@@ -807,7 +819,7 @@ export function CrashGame() {
   const blocked = blockKind !== null;
   const stageCard = (
     <div className="flex min-w-0 flex-col gap-4">
-      {wide && <RecentResults history={live.history} loading={!live.loaded} />}
+      {wide && <RecentResults history={live.history} loading={!live.loaded && phase !== 'unavailable'} />}
       {phase === 'error' ? (
         <CardShell className="p-4">
           <ErrorState
@@ -815,6 +827,10 @@ export function CrashGame() {
             what="the live round"
             onRetry={() => client.retryNow()}
           />
+        </CardShell>
+      ) : phase === 'unavailable' ? (
+        <CardShell className="p-4">
+          <LiveRoundUnavailable loaded={live.loaded} onRetry={() => client.refresh()} />
         </CardShell>
       ) : phase === 'loading' ? (
         <>
@@ -864,7 +880,7 @@ export function CrashGame() {
       link={live.link}
       myBetId={myBet?.id ?? null}
       myLabel={myLabel}
-      loading={!live.loaded}
+      loading={!live.loaded && phase !== 'unavailable'}
       roundRef={round?.ref ?? null}
       compact={!wide}
       phase={round?.status ?? null}
@@ -918,7 +934,7 @@ export function CrashGame() {
             </IconButton>
           }
         />
-        {!wide && <RecentResults history={live.history} loading={!live.loaded} compact />}
+        {!wide && <RecentResults history={live.history} loading={!live.loaded && phase !== 'unavailable'} compact />}
         {gate.gate !== 'guest' && (
           <DemoCreditsChip data={gate.credits} loading={gate.gate === 'loading'} disabled={myActive || runner.busy} compact className="tablet:hidden" />
         )}
@@ -959,7 +975,7 @@ export function CrashGame() {
         </div>
 
         {gate.gate !== 'guest' && (
-          <GameSessionBar data={gate.credits} lossLimit={gate.lossLimit} loading={gate.gate === 'loading'} withdrawalsPaused={gate.withdrawalsPaused} />
+          <GameSessionBar data={gate.credits} lossLimit={gate.lossLimit} loading={gate.gate === 'loading'} withdrawals={gate.withdrawals} />
         )}
 
         <div className="grid gap-4 laptop:grid-cols-3">

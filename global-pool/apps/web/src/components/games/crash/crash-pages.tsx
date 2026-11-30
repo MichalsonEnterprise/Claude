@@ -114,7 +114,7 @@ export function CrashSubpage({ children }: { children: React.ReactNode }) {
         </ul>
       </nav>
       {children}
-      {gate.gate !== 'guest' && <GameSessionBar data={gate.credits} lossLimit={gate.lossLimit} loading={gate.gate === 'loading'} withdrawalsPaused={gate.withdrawalsPaused} />}
+      {gate.gate !== 'guest' && <GameSessionBar data={gate.credits} lossLimit={gate.lossLimit} loading={gate.gate === 'loading'} withdrawals={gate.withdrawals} />}
       <LicenceLine className="rounded-lg border border-border-subtle px-4 py-3" />
     </div>
   );

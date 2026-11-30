@@ -6,7 +6,8 @@
 // (round numbers, a withdrawal reference/id, a user id, a KYC case id, restricted variants), and visits each route
 // with Playwright at 1440×900 and 390×844 for each identity:
 //   guest · nova (@nova.k, did:privy:demo-nova-k) · new-player (fresh DID, NOT onboarded)
-//   super-admin · finance · compliance · support   (credentials + TOTP from apps/api/.dev/demo-admins.json)
+//   super-admin · finance · compliance · support   (credentials + TOTP from E2E_ADMINS_FILE, default
+//                                                   apps/api/.dev/demo-admins.json of the shared dev database)
 // Per visit it records: HTTP status (+ redirect chain, final URL), page errors, console errors, failed network
 // requests (4xx/5xx; 401/403 marked expected only where the identity lacks access), horizontal overflow
 // (documentElement.scrollWidth > innerWidth), visible error states ("Application error", "Something went wrong",
@@ -17,8 +18,10 @@
 // Run (API + web must be running; web built with NEXT_PUBLIC_DATA_SOURCE=api pointing at API_URL):
 //   bash scripts/dev-services.sh start
 //   (cd apps/api && pnpm exec tsc -p tsconfig.build.json --outDir .dev/dist-qa-crawler && \
-//     API_PORT=4301 JOBS_ENABLED=false THROTTLE_LIMIT=3000 DEV_TOKEN_THROTTLE_LIMIT=2000 \
-//     CORS_ORIGINS=http://localhost:3301 node .dev/dist-qa-crawler/src/main.js &)
+//     API_PORT=4301 JOBS_ENABLED=false CRASH_LOOP_ENABLED=true THROTTLE_LIMIT=3000 DEV_TOKEN_THROTTLE_LIMIT=2000 \
+//     ADMIN_LOGIN_THROTTLE_LIMIT=1000 CORS_ORIGINS=http://localhost:3301 node .dev/dist-qa-crawler/src/main.js &)
+//   (ADMIN_LOGIN_THROTTLE_LIMIT: every admin page load refreshes the session — the default 30/min would answer 429 to a
+//    crawl of four admin roles; CRASH_LOOP_ENABLED: Orbit Rush shows a live round only while the crash loop runs.)
 //   flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-qa-crawler NEXT_PUBLIC_DATA_SOURCE=api \
 //     NEXT_PUBLIC_API_URL=http://localhost:4301 NEXT_PUBLIC_WS_URL=ws://localhost:4301 pnpm --filter @gp/web build
 //   NEXT_DIST_DIR=.next-qa-crawler pnpm --filter @gp/web exec next start -p 3301 &
@@ -29,8 +32,20 @@
 //   WIDTHS comma list (default 1440,390) · ONLY regex on the route path · CONCURRENCY identities in parallel (3)
 //   SKELETON_MS (10000) · SETTLE_MS (1200) · SHOTS=false to skip screenshots · SHELL=false to skip shell checks
 //   DRY=1 only resolves ids and prints the URL list
+//   E2E_ADMINS_FILE  the demo-admins.json of the database under test (same variable as e2e/integration/_journey.ts);
+//                    default apps/api/.dev/demo-admins.json. A private scratch database seeded with
+//                    DEMO_CREDENTIALS_DIR=<dir> must be crawled with E2E_ADMINS_FILE=<dir>/demo-admins.json — never
+//                    reseed or edit the shared file. (The crawler does not read demo-player.json: players use DEV MOCK tokens.)
+//   QA_CRAWL_OUT     output directory (default apps/web/test-results/visual/qa-crawl, shared by every crawl)
+//   STATE_PREVIEW    true when the web build under test has the state-preview pages (NEXT_PUBLIC_STATE_PREVIEW=true or
+//                    `next dev`; the build's own NEXT_PUBLIC_STATE_PREVIEW is honoured too). Unset = off: /auth-preview and
+//                    /compliance-preview are expected to 404.
+// By design (scripts/lib/crawler-policy.mjs; listed under "By-design findings" in summary.txt, never silently dropped):
+//   · /auth-preview and /compliance-preview: only their 404 while the preview flag is off (with it on they must render);
+//   · /design-system/**: only the ERR-02 specimen texts and the skeleton gallery. Page errors, console errors, overflow,
+//     failing requests, dead links and every check on every other page stay strict.
 // Output: apps/web/test-results/visual/qa-crawl/<role>/<route-slug>_<w>.png, report.json (every visit),
-//         summary.txt (issues + coverage table). Exit code 1 when any unexpected problem was found.
+//         summary.txt (issues + coverage table). Exit code 1 when any unexpected problem was found, 0 for a clean run.
 // Notes: `next build` with NEXT_DIST_DIR appends "<dist>/types/**/*.ts" to apps/web/tsconfig.json — revert that
 //        line after building. Each run creates one throwaway, never-onboarded DEV MOCK player
 //        (did:privy:qa-crawler-…) in the target DB; the crawler only reads (no onboarding, entries or limits).
@@ -40,6 +55,12 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { presetAgeGate } from './lib/age-gate.mjs';
+import {
+  adminsFilePath,
+  classifyByDesign,
+  countProblems,
+  parsePreviewFlag,
+} from './lib/crawler-policy.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -48,7 +69,9 @@ const WEB_ROOT = path.join(import.meta.dirname, '..');
 const APP_DIR = path.join(WEB_ROOT, 'src', 'app');
 const BASE = (process.env.BASE_URL ?? 'http://localhost:3301').replace(/\/$/, '');
 const API = (process.env.API_URL ?? 'http://localhost:4301').replace(/\/$/, '');
-const OUT = path.join(WEB_ROOT, 'test-results', 'visual', 'qa-crawl');
+const OUT = process.env.QA_CRAWL_OUT
+  ? path.resolve(process.env.QA_CRAWL_OUT)
+  : path.join(WEB_ROOT, 'test-results', 'visual', 'qa-crawl');
 const WIDTHS = (process.env.WIDTHS ?? '1440,390').split(',').map(Number);
 const ROLES = (
   process.env.ROLES ?? 'guest,nova,new-player,super-admin,finance,compliance,support'
@@ -59,6 +82,7 @@ const SKELETON_MS = Number(process.env.SKELETON_MS ?? 10_000);
 const SETTLE_MS = Number(process.env.SETTLE_MS ?? 1200);
 const SHOTS = process.env.SHOTS !== 'false';
 const SHELL = process.env.SHELL !== 'false';
+const PREVIEW_ENABLED = parsePreviewFlag();
 const NOVA_DID = 'did:privy:demo-nova-k';
 const ADMIN_ROLE_KEYS = {
   'super-admin': 'super_admin',
@@ -153,9 +177,16 @@ async function api(p, { token, method = 'GET', body } = {}) {
   return json;
 }
 
-const admins = JSON.parse(
-  readFileSync(path.join(WEB_ROOT, '..', 'api', '.dev', 'demo-admins.json'), 'utf8'),
-).admins;
+const ADMINS_FILE = adminsFilePath();
+const admins = (() => {
+  try {
+    return JSON.parse(readFileSync(ADMINS_FILE, 'utf8')).admins;
+  } catch (e) {
+    throw new Error(
+      `cannot read the DEMO admin credentials from ${ADMINS_FILE} (set E2E_ADMINS_FILE to the demo-admins.json of the database under test): ${e}`,
+    );
+  }
+})();
 
 const usedCodes = new Set();
 async function adminLogin(roleKey) {
@@ -722,10 +753,17 @@ const consoleAgg = new Map();
 const pageErrAgg = new Map();
 const lines = ['# Per-visit problems (aggregated ones below are omitted here)'];
 let unexpected = 0;
+/** By-design findings that were excused (listed in the summary so the policy never hides anything silently). */
+const byDesignLines = [];
 for (const v of results.visits) {
   const probs = [];
+  const by = classifyByDesign(v, { previewEnabled: PREVIEW_ENABLED, base: BASE });
+  const excused = [];
   if (v.crawlError) probs.push(`crawl error: ${v.crawlError}`);
-  if (v.status >= 400) probs.push(`HTTP ${v.status}`);
+  if (v.status >= 400) {
+    if (by.ignoreStatus) excused.push(`HTTP ${v.status}`);
+    else probs.push(`HTTP ${v.status}`);
+  }
   for (const e of v.pageErrors) agg(pageErrAgg, e.split('\n')[0].slice(0, 200), v);
   for (const e of v.consoleErrors) {
     if (/^Failed to load resource/.test(e.text)) continue; // mirrored by the network entries
@@ -738,17 +776,32 @@ for (const v of results.visits) {
       agg(apiFails, key, v, {
         message: n.body?.error?.message,
         missing: n.body?.error?.details?.missingPermissions,
+        expected: Boolean(n.expected),
       });
-    } else if (!n.expected)
-      probs.push(`${n.status || n.failure} ${n.method} ${n.url.replace(BASE, '')}`);
+    } else if (!n.expected) {
+      const what = `${n.status || n.failure} ${n.method} ${n.url.replace(BASE, '')}`;
+      if (by.ignoreNet(n)) excused.push(what);
+      else probs.push(what);
+    }
   }
   if (v.overflowPx > 0)
     probs.push(`horizontal overflow ${v.overflowPx}px (${v.overflowCulprit ?? '?'})`);
-  if (v.skeletonStuck)
-    probs.push(`${v.skeletonsAfterWait} skeleton(s) still visible after ${SKELETON_MS / 1000}s`);
-  for (const e of v.errorStates ?? []) probs.push(`visible error state [${e.kind}]: ${e.text}`);
+  if (v.skeletonStuck) {
+    const what = `${v.skeletonsAfterWait} skeleton(s) still visible after ${SKELETON_MS / 1000}s`;
+    if (by.ignoreSkeleton) excused.push(what);
+    else probs.push(what);
+  }
+  for (const e of v.errorStates ?? []) {
+    const what = `visible error state [${e.kind}]: ${e.text}`;
+    if (by.ignoreErrorKinds.includes(e.kind)) excused.push(what);
+    else probs.push(what);
+  }
   for (const b of v.badLinks ?? [])
     agg(deadLinks, `${b.path ?? b.href} — ${b.problem}`, v, { label: b.label });
+  if (excused.length)
+    byDesignLines.push(
+      `- ${v.role} @${v.width} ${v.url} [HTTP ${v.status}]: ${excused.join(' · ')}`,
+    );
   if (probs.length) {
     unexpected += 1;
     lines.push(
@@ -766,10 +819,18 @@ const dump = (title, map) => {
     );
   }
 };
-dump('API request failures (status method path code)', apiFails);
+dump(
+  'API request failures (status method path code; "[expected for role]" ones are not counted)',
+  apiFails,
+);
 dump('Page errors (uncaught exceptions)', pageErrAgg);
 dump('Console errors', consoleAgg);
 dump('Links to routes that do not exist', deadLinks);
+lines.push(
+  '',
+  `# By-design findings, not counted (${byDesignLines.length} visits; state preview ${PREVIEW_ENABLED ? 'on' : 'off'})`,
+  ...byDesignLines,
+);
 lines.push('', '# Shell links (representative pages)');
 for (const s of results.shells)
   lines.push(
@@ -800,9 +861,16 @@ for (const u of urls) {
   lines.push(row.join(' | '));
 }
 writeFileSync(path.join(OUT, 'summary.txt'), lines.join('\n'));
-const totalProblems =
-  unexpected + apiFails.size + pageErrAgg.size + consoleAgg.size + deadLinks.size;
+const apiFailureList = [...apiFails.values()];
+const expectedApiKinds = apiFailureList.filter((f) => f.expected).length;
+const totalProblems = countProblems({
+  visits: unexpected,
+  apiFailures: apiFailureList,
+  pageErrorKinds: pageErrAgg.size,
+  consoleErrorKinds: consoleAgg.size,
+  deadLinkTargets: deadLinks.size,
+});
 console.info(
-  `\n${results.visits.length} visits · ${unexpected} visits with page-specific problems · ${apiFails.size} API failure kinds · ${pageErrAgg.size} page-error kinds · ${consoleAgg.size} console-error kinds · ${deadLinks.size} dead link targets\nreport ${path.join(OUT, 'report.json')} · summary ${path.join(OUT, 'summary.txt')}`,
+  `\n${results.visits.length} visits · ${unexpected} visits with page-specific problems · ${apiFails.size - expectedApiKinds} unexpected API failure kinds (+${expectedApiKinds} expected for the role, not counted) · ${pageErrAgg.size} page-error kinds · ${consoleAgg.size} console-error kinds · ${deadLinks.size} dead link targets · ${byDesignLines.length} visits with by-design findings (not counted)\nreport ${path.join(OUT, 'report.json')} · summary ${path.join(OUT, 'summary.txt')}`,
 );
 if (totalProblems) process.exitCode = 1;

@@ -36,11 +36,13 @@ import {
   insufficientCopy,
   noticeKindOf,
   parseStake,
+  presentGate,
   stakeProblem,
   stakeProblemMessage,
   useBetRunner,
   useGameGate,
   useReducedMotion,
+  type BetFreeze,
 } from '@/components/games/kit';
 import { holdRealityCheck } from '@/components/rg-history/reality-check';
 import { ShellOverride } from '@/components/shell/shell-overrides';
@@ -55,7 +57,6 @@ import {
   gamesApi,
   useResetCredits,
   useSeeds,
-  type DemoCreditsView,
 } from '@/lib/api/games';
 import { rgKeys } from '@/lib/api/rg-history';
 import {
@@ -157,7 +158,12 @@ export function TwentyOneGame() {
   const [pending, setPending] = React.useState<RevealKey[]>([]);
   const [animateCards, setAnimateCards] = React.useState(false);
   const [restored, setRestored] = React.useState<BjBetView | null>(null);
-  const [lockedCredits, setLockedCredits] = React.useState<DemoCreditsView | null>(null);
+  /**
+   * Taken when a deal / decision starts, shown until the last card of its settlement is down: the credits minus the locked
+   * stake, the loss-limit meter and the gate. The live credits already carry a settled hand while its cards are still
+   * being dealt, so nothing that states a balance, a net or a limit may read them in between (P5-Q28).
+   */
+  const [locked, setLocked] = React.useState<BetFreeze | null>(null);
   const [verifyId, setVerifyId] = React.useState<string | null>(null);
   const [lastStake, setLastStake] = React.useState<string | null>(null);
   const [lostRequest, setLostRequest] = React.useState(false);
@@ -171,7 +177,7 @@ export function TwentyOneGame() {
       applySettledBet(qc, SLUG, bet);
       void qc.invalidateQueries({ queryKey: twentyOneKeys.current });
     }
-    setLockedCredits(null);
+    setLocked(null);
   }, [qc]);
 
   /** Show a server response: queue its new cards (reveal plan) and settle the balance once they are all down. */
@@ -192,7 +198,7 @@ export function TwentyOneGame() {
         if (!plan.length) finalize();
       } else {
         applySettledBet(qc, SLUG, bet);
-        setLockedCredits(null);
+        setLocked(null);
       }
     },
     [reduced, qc, finalize],
@@ -221,7 +227,7 @@ export function TwentyOneGame() {
   const runner = useBetRunner<BjBetView>((key) => intent.current!.send(key), {
     onSettled: (bet) => applyHand(bet, intent.current?.prev ?? null),
     onError: (e) => {
-      setLockedCredits(null);
+      setLocked(null);
       if (PAUSED_KINDS.includes(e.kind)) {
         void qc.invalidateQueries({ queryKey: rgKeys.all });
         void qc.invalidateQueries({ queryKey: authKeys.accountStatus });
@@ -284,16 +290,18 @@ export function TwentyOneGame() {
   const reconnecting = runner.phase === 'reconnecting';
   const offlineWithHand = handOpen && !gate.online;
 
-  const shownCredits = lockedCredits ?? gate.credits;
+  /** The gate as presented: frozen from the deal / decision until its last card is down, live otherwise. */
+  const shown = presentGate(gate, locked);
+  const shownCredits = shown.credits;
   const balance = shownCredits?.balance ?? null;
   const limits = { min: INFO.minBet, max: INFO.maxBet, balance };
   const sProblem = stakeProblem(stake, limits);
   const stakeOk = parseStake(stake);
-  const creditsDown = gate.gate === 'ok' && gate.creditsError && !gate.credits;
+  const creditsDown = shown.gate === 'ok' && gate.creditsError && !gate.credits;
   const busy = runner.busy || revealing;
   const betting = !handOpen && !dealing;
   const canDeal =
-    gate.gate === 'ok' && !creditsDown && sProblem === null && !busy && !handOpen && !current.isPending;
+    shown.gate === 'ok' && !creditsDown && sProblem === null && !busy && !handOpen && !current.isPending;
   const selfExcluded = gate.gate === 'self_excluded';
   const allowed = new Set(handOpen && !revealing && !reconnecting && gate.online ? (round?.allowedActions ?? []) : []);
   const activeHand = round?.hands[round.active];
@@ -309,10 +317,15 @@ export function TwentyOneGame() {
   const pay = payoutTable(previewStake);
 
   // ── intents ─────────────────────────────────────────────────────────────────────────────────────
-  const snapshot = (minus: string) => {
+  const snapshot = (minus: string): BetFreeze | null => {
     const cr = shownCredits;
     if (!cr) return null;
-    return { ...cr, balance: money(cr.balance).minus(money(minus)).toFixed() };
+    return {
+      gate: shown.gate,
+      credits: { ...cr, balance: money(cr.balance).minus(money(minus)).toFixed() },
+      lossLimit: shown.lossLimit,
+      balance: cr.balance,
+    };
   };
 
   const deal = React.useCallback(
@@ -321,7 +334,7 @@ export function TwentyOneGame() {
       if (!s || gate.gate !== 'ok' || busy || handOpen || creditsDown) return;
       if (stakeProblem(s, limits) !== null) return;
       setLastStake(s);
-      setLockedCredits(snapshot(s));
+      setLocked(snapshot(s));
       setHand(null);
       setPending([]);
       setRestored(null);
@@ -329,7 +342,7 @@ export function TwentyOneGame() {
       void runner.run();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [stakeOk, gate.gate, busy, handOpen, creditsDown, balance, runner],
+    [stakeOk, gate.gate, gate.lossLimit, busy, handOpen, creditsDown, balance, runner],
   );
 
   const act = React.useCallback(
@@ -342,7 +355,7 @@ export function TwentyOneGame() {
           : d.action === 'insurance' && d.accept
             ? (round.insurance?.stake ?? '0.00')
             : '0.00';
-      setLockedCredits(snapshot(cost));
+      setLocked(snapshot(cost));
       const id = hand.id;
       intent.current = { kind: 'action', prev: round, send: (key) => twentyOneApi.act(id, d, key) };
       void runner.run();
@@ -407,7 +420,7 @@ export function TwentyOneGame() {
   } else if (settledShown && hand) {
     const t = betTone(hand);
     status = { tone: t, text: resultCopy(hand).status };
-  } else if (gate.gate === 'ok' && !creditsDown) {
+  } else if (shown.gate === 'ok' && !creditsDown) {
     status =
       sProblem?.kind === 'insufficient'
         ? { tone: 'lose', text: 'Not enough DEMO credits for this bet — nothing has been charged.' }
@@ -429,8 +442,8 @@ export function TwentyOneGame() {
       : [];
 
   // ── overlays ─────────────────────────────────────────────────────────────────────────────────────
-  const gateKind = noticeKindOf(gate.gate);
-  const blockingKind = handOpen ? (gate.gate === 'guest' || gate.gate === 'onboarding' ? gateKind : null) : gateKind;
+  const gateKind = noticeKindOf(shown.gate);
+  const blockingKind = handOpen ? (shown.gate === 'guest' || shown.gate === 'onboarding' ? gateKind : null) : gateKind;
   const retryIn = useRetryIn(reconnecting, runner.attempt);
   const connection =
     reconnecting || offlineWithHand || lostRequest ? (
@@ -548,7 +561,7 @@ export function TwentyOneGame() {
     ));
 
   const stakeNotice =
-    betting && !busy && gate.gate === 'ok' && sProblem?.kind === 'insufficient' ? (
+    betting && !busy && shown.gate === 'ok' && sProblem?.kind === 'insufficient' ? (
       <PanelNotice tone="warning" title="Not enough DEMO credits for this hand" actions={resetActions()}>
         {insufficientCopy(balanceNow)} Nothing has been charged.
       </PanelNotice>
@@ -592,7 +605,7 @@ export function TwentyOneGame() {
       time_limit: 'Play-time limit reached',
       loss_limit: 'Loss limit reached',
       offline: 'Offline — dealing paused',
-    }[gate.gate as string] ?? null;
+    }[shown.gate as string] ?? null;
 
   const dealLabel = pausedLabel
     ? pausedLabel
@@ -710,7 +723,7 @@ export function TwentyOneGame() {
     return `Double and Split each add another ${formatAmount(extraCost)} DEMO stake — you can lose both stakes. Insurance is only offered when the dealer shows an Ace.`;
   })();
 
-  const inputsLocked = !betting || busy || gate.gate !== 'ok';
+  const inputsLocked = !betting || busy || shown.gate !== 'ok';
 
   const payoutBox = (
     <div className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-bg-secondary p-4" data-testid="bj-payouts">
@@ -728,7 +741,7 @@ export function TwentyOneGame() {
 
   const ctaBlock = (
     <div className="hidden flex-col gap-2 tablet:flex">
-      {gate.gate === 'guest' ? (
+      {shown.gate === 'guest' ? (
         signIn()
       ) : handOpen || dealing ? (
         actionGrid()
@@ -766,10 +779,10 @@ export function TwentyOneGame() {
           {(hand || seeds.data) && <DemoBadge size="xs" />}
         </span>
       </div>
-      {gate.gate !== 'guest' && (
-        <DemoCreditsChip data={shownCredits} loading={gate.gate === 'loading'} disabled={inPlay} compact />
+      {shown.gate !== 'guest' && (
+        <DemoCreditsChip data={shownCredits} loading={shown.gate === 'loading'} disabled={inPlay} compact />
       )}
-      <div className={cn('flex flex-col gap-4', inputsLocked && gate.gate === 'ok' && 'opacity-60')}>
+      <div className={cn('flex flex-col gap-4', inputsLocked && shown.gate === 'ok' && 'opacity-60')}>
         <BetAmountField
           value={stake}
           onChange={(v) => changeStake(v)}
@@ -825,7 +838,7 @@ export function TwentyOneGame() {
     </div>
   );
 
-  const loadingTable = gate.gate === 'loading' || (auth.status === 'member' && current.isPending);
+  const loadingTable = shown.gate === 'loading' || (auth.status === 'member' && current.isPending);
 
   const table = loadingTable ? (
     <div className="flex min-h-[520px] flex-col items-center justify-center gap-4 rounded-t-[28px] rounded-b-[120px] border-[6px] border-ink-750 bg-surface-default tablet:min-h-[640px] tablet:rounded-b-[220px]" aria-busy="true">
@@ -850,7 +863,7 @@ export function TwentyOneGame() {
       hands={tableHands}
       pendingStake={betting && !settledShown && !dealing ? (stakeOk && money(stakeOk).gt(0) ? stakeOk : '') : ''}
       chip={chip}
-      onBetSpot={gate.gate === 'ok' ? addToSpot : undefined}
+      onBetSpot={shown.gate === 'ok' ? addToSpot : undefined}
       betSpotDisabled={inputsLocked}
       animate={animateCards && !reduced}
       status={status}
@@ -916,7 +929,14 @@ export function TwentyOneGame() {
       {/* mobile: result card under the table, session strip, bet amount */}
       {!wide && !blockingKind && connection}
       {settledShown && hand && !wide && <ResultCard bet={hand} onVerify={() => setVerifyId(hand.id)} />}
-      {gate.gate !== 'guest' && <GameSessionBar data={gate.credits} lossLimit={gate.lossLimit} loading={gate.gate === 'loading'} />}
+      {shown.gate !== 'guest' && (
+        <GameSessionBar
+          data={shown.credits}
+          lossLimit={shown.lossLimit}
+          loading={shown.gate === 'loading'}
+          withdrawals={gate.withdrawals}
+        />
+      )}
       <div className="flex flex-col gap-4 rounded-xl border border-border-subtle bg-surface-default p-4 tablet:hidden" inert={blockingKind ? true : undefined}>
         {panel}
       </div>

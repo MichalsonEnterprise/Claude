@@ -147,7 +147,7 @@ describe('P4-COPY-b · the blocked notice only claims what is true', () => {
     expect(html).toContain(copy.body);
     expect(html).toContain('See why');
   });
-  it('the card defaults to "no hold" when the gate does not say (props are optional)', () => {
+  it('the card never claims anything about withdrawals when the gate does not say (props are optional — absent is "unknown")', () => {
     const html = render(<GameNotice kind="blocked" gameName="Pool Dice" />);
     expect(html).toContain('restricted or under review');
     expect(html).not.toMatch(/withdrawals are not affected/i);
@@ -157,7 +157,8 @@ describe('P4-COPY-b · the blocked notice only claims what is true', () => {
     expect(lossLimitFunds(true)).toBe('Your balance isn’t affected by this limit.');
     expect(lossLimitBarCopy(false)).toBe('New bets are paused. Your history and withdrawals stay available.');
     expect(lossLimitBarCopy(true)).toBe('New bets are paused. Your history stays available.');
-    const free = render(<GameNotice kind="loss_limit" gameName="Pool Dice" lossLimit={null} />);
+    // account-status loaded and no hold: the only state that may say withdrawals are fine (an absent prop is NOT that)
+    const free = render(<GameNotice kind="loss_limit" gameName="Pool Dice" lossLimit={null} withdrawals="clear" />);
     expect(free).toContain('Your balance and withdrawals aren’t affected.');
     const held = render(<GameNotice kind="loss_limit" gameName="Pool Dice" lossLimit={null} withdrawalsPaused />);
     expect(held).not.toMatch(/withdrawals aren’t affected/);
@@ -188,7 +189,9 @@ describe('P4-COPY-b · the blocked notice only claims what is true', () => {
   });
   it('the ERR-05 cards drop the withdraw promise while a hold applies', () => {
     const until = '2026-12-05T10:00:00.000Z';
-    const open = render(<GameNotice kind="self_excluded" gameName="Pool Dice" exclusionKind="cooling_off" exclusionEndsAt={until} />);
+    const open = render(
+      <GameNotice kind="self_excluded" gameName="Pool Dice" exclusionKind="cooling_off" exclusionEndsAt={until} withdrawals="clear" />,
+    );
     expect(open).toContain('Withdraw your balance');
     const held = render(
       <GameNotice kind="self_excluded" gameName="Pool Dice" exclusionKind="cooling_off" exclusionEndsAt={until} withdrawalsPaused />,
@@ -219,10 +222,14 @@ describe('P4-G04 · a break or self-exclusion of unknown kind is never "Permanen
     expect(html).not.toMatch(/\bVPN\b|proxy/i);
   });
   it('a known kind keeps the shared ERR-05 copy', () => {
-    const brk = render(<GameNotice kind="self_excluded" gameName="Pool Dice" exclusionKind="cooling_off" exclusionEndsAt="2026-12-05T10:00:00.000Z" />);
+    const brk = render(
+      <GameNotice kind="self_excluded" gameName="Pool Dice" exclusionKind="cooling_off" exclusionEndsAt="2026-12-05T10:00:00.000Z" withdrawals="clear" />,
+    );
     expect(brk).toContain('data-regulatory-state="cooling_off"');
     expect(brk).not.toContain('Permanently');
-    const permanent = render(<GameNotice kind="self_excluded" gameName="Pool Dice" exclusionKind="self_exclusion" exclusionEndsAt={null} />);
+    const permanent = render(
+      <GameNotice kind="self_excluded" gameName="Pool Dice" exclusionKind="self_exclusion" exclusionEndsAt={null} withdrawals="clear" />,
+    );
     expect(permanent).toContain('data-regulatory-state="self_excluded"');
     expect(permanent).toContain('Permanently');
   });

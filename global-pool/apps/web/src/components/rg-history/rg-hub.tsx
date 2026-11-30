@@ -22,6 +22,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DemoBadge } from '@/components/ui/demo-badge';
+import { byWithdrawals, useWithdrawalsState } from '@/components/wallet/account-pause';
 
 import { dateTime, minutesLabel, num, PERIOD_WORD, ratio, signed, toneOf } from './format';
 import { HelpResources } from './help-resources';
@@ -54,6 +55,7 @@ function pick(state: RgStateView, type: RgLimitView['type'], prefer?: RgLimitVie
 
 function HubBody({ state }: { state: RgStateView }) {
   const [checkOpen, setCheckOpen] = React.useState(false);
+  const withdrawals = useWithdrawalsState();
   const deposit = pick(state, 'deposit', 'week');
   const participation = pick(state, 'participation', 'day');
   const loss = pick(state, 'loss', 'day');
@@ -222,10 +224,20 @@ function HubBody({ state }: { state: RgStateView }) {
           sub={
             <>
               <span className="hidden tablet:inline">
-                Both options keep withdrawals open. Neither can be shortened once it starts — that
-                is what makes them work.
+                {byWithdrawals(withdrawals, {
+                  open: 'Both options keep withdrawals open. Neither can be shortened once it starts — that is what makes them work.',
+                  held: 'Neither can be shortened once it starts — that is what makes them work. Withdrawals are on hold while we review your account; neither option changes that.',
+                  unknown:
+                    'Neither can be shortened once it starts — that is what makes them work.',
+                })}
               </span>
-              <span className="tablet:hidden">Withdrawals stay open during both.</span>
+              <span className="tablet:hidden">
+                {byWithdrawals(withdrawals, {
+                  open: 'Withdrawals stay open during both.',
+                  held: 'Withdrawals are on hold while we review your account.',
+                  unknown: 'Neither can be shortened once it starts.',
+                })}
+              </span>
             </>
           }
         />
@@ -233,7 +245,12 @@ function HubBody({ state }: { state: RgStateView }) {
           <PauseCard
             icon={PauseCircle}
             title="Take a short break"
-            body="Pause games, Global Pool entries and deposits. You can still log in, check your history and withdraw."
+            body={byWithdrawals(withdrawals, {
+              open: 'Pause games, Global Pool entries and deposits. You can still log in, check your history and withdraw.',
+              held: 'Pause games, Global Pool entries and deposits. You can still log in and check your history.',
+              unknown:
+                'Pause games, Global Pool entries and deposits. You can still log in and check your history.',
+            })}
             tags={['24 hours', '7 days', '30 days']}
             status={
               excluded && state.exclusion.kind === 'cooling_off'
@@ -246,7 +263,12 @@ function HubBody({ state }: { state: RgStateView }) {
           <PauseCard
             icon={Ban}
             title="Self-exclusion"
-            body="Close access to every game and the Global Pool for a long period. Your balance stays withdrawable and all marketing stops."
+            body={byWithdrawals(withdrawals, {
+              open: 'Close access to every game and the Global Pool for a long period. Your balance stays withdrawable and all marketing stops.',
+              held: 'Close access to every game and the Global Pool for a long period. Your balance stays yours and all marketing stops.',
+              unknown:
+                'Close access to every game and the Global Pool for a long period. Your balance stays yours and all marketing stops.',
+            })}
             tags={['6 months', '1 year', '5 years', 'Permanent']}
             status={
               excluded && state.exclusion.kind === 'self_exclusion'

@@ -433,7 +433,9 @@ export function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCo
             {home && !home.permitted
               ? `Your country of residence (${home.name ?? home.code}) isn’t covered by our licence.`
               : `You’re signing in from ${here}. Our licence doesn’t cover it, so play, entries, deposits and promotions are paused while you’re there.`}{' '}
-            Your account and funds are not affected.
+            {held
+              ? 'Your balance stays in your account, but withdrawals are on hold — see below.'
+              : 'Your account and funds are not affected.'}
           </>
         ),
         meta: [
@@ -602,6 +604,11 @@ export function RestrictedView({
       ? `Withdraw · up to ${formatUSDT(balances.available)}`
       : label;
 
+  // The decorative status card mirrors the primary action; while withdrawals are held the real button is disabled, so a
+  // mint "Withdraw …" lookalike would contradict the hold — it shows the way forward instead (P5-COPY-a).
+  const artAction =
+    c.primary.withdraw && status.paused.withdrawals ? 'Contact support' : c.primary.label;
+
   const cta = (a: VariantCopy['primary'], variantName: 'primary' | 'secondary' | 'ghost') => {
     const Icon = a.icon;
     const disabled = a.withdraw && status.paused.withdrawals;
@@ -621,7 +628,11 @@ export function RestrictedView({
   return (
     <div className="flex flex-col gap-6 pb-6">
       {variant === 'region' && (
-        <ShellOverride restricted regionName={status.region.current?.name ?? null} />
+        <ShellOverride
+          restricted
+          regionName={status.region.current?.name ?? null}
+          withdrawalsPaused={status.paused.withdrawals}
+        />
       )}
       <nav aria-label="Breadcrumb" className="text-caption text-text-tertiary">
         <Link href="/account" className="hover:text-text-secondary">
@@ -692,7 +703,7 @@ export function RestrictedView({
               ))}
             </dl>
             <span className="mt-3 flex h-9 items-center justify-center rounded-md bg-brand text-label-s text-text-on-primary">
-              {c.primary.label}
+              {artAction}
             </span>
           </div>
         </div>
@@ -739,7 +750,11 @@ export function RestrictedView({
           </ul>
         </Card>
 
-        <BalanceSummary balances={balances} demo={demo} />
+        <BalanceSummary
+          balances={balances}
+          demo={demo}
+          withdrawalsHeld={status.paused.withdrawals}
+        />
       </div>
 
       <div className="grid gap-6 laptop:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -759,8 +774,10 @@ export function RestrictedView({
         {c.rg ? (
           <Card title="Need to talk to someone now?" icon={MessageCircle} tone="brand">
             <p className="text-body-s text-text-secondary">
-              Free, confidential help — available 24/7. Our support team can also help you withdraw
-              or close your account; they can’t end your break early.
+              Free, confidential help — available 24/7.{' '}
+              {status.paused.withdrawals
+                ? 'Our support team can explain the hold on your withdrawals and help you close your account; they can’t end your break early.'
+                : 'Our support team can also help you withdraw or close your account; they can’t end your break early.'}
             </p>
             <ul className="flex flex-col gap-2 text-body-s text-text-secondary">
               <li>Gambling Therapy — gamblingtherapy.org</li>
@@ -812,12 +829,27 @@ export function RestrictedView({
   );
 }
 
-function BalanceSummary({ balances, demo }: { balances: WalletBalances | null; demo: boolean }) {
+/**
+ * The Available hint is composed from the account's hold like every other withdrawals statement on these pages:
+ * "Usable for withdrawals now" only while nothing holds withdrawals (P5-COPY-a). Exported for the unit tests.
+ */
+export const availableHint = (withdrawalsHeld: boolean) =>
+  withdrawalsHeld ? 'Withdrawals are on hold' : 'Usable for withdrawals now';
+
+function BalanceSummary({
+  balances,
+  demo,
+  withdrawalsHeld,
+}: {
+  balances: WalletBalances | null;
+  demo: boolean;
+  withdrawalsHeld: boolean;
+}) {
   const rows: { key: keyof WalletBalances; label: string; hint: string; dot: string }[] = [
     {
       key: 'available',
       label: 'Available',
-      hint: 'Usable for withdrawals now',
+      hint: availableHint(withdrawalsHeld),
       dot: 'bg-balance-available',
     },
     {
@@ -947,15 +979,19 @@ function RestrictedSkeleton() {
   );
 }
 
-/** ERR-02 account-status failure: readable copy per error kind + Try again (429 waits for Retry-After). */
-function AccountStatusError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+/**
+ * ERR-02 account-status failure: readable copy per error kind + Try again (429 waits for Retry-After). The status is
+ * exactly what could not be read, so the note must not say whether withdrawals are available (an AML hold may apply):
+ * it only says what a failed read does not do (P5-COPY-a). Exported for the unit tests.
+ */
+export function AccountStatusError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
     <section className="flex flex-col gap-4 rounded-xl border border-border-subtle bg-surface-default p-2">
       <ErrorState
         error={error}
         onRetry={onRetry}
         what="your account status"
-        note="Withdrawals and your balance are not affected."
+        note="This only affects what you see here — your balance doesn’t change."
       />
     </section>
   );

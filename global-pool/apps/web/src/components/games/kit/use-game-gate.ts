@@ -9,7 +9,7 @@ import { classifyGameError, useDemoCredits, type DemoCreditsView } from '@/lib/a
 import { useRgState } from '@/lib/api/rg-history';
 import { useAuth } from '@/lib/auth';
 
-import type { BlockKind } from './paused-copy';
+import type { BlockKind, WithdrawalsHold } from './paused-copy';
 
 /**
  * Who may place a NEW bet right now — mirrors the server's GAMING_POLICY so the UI can explain it up front.
@@ -50,6 +50,11 @@ export interface GameGateState {
   blockedKind: BlockKind | null;
   /** An AML withdrawals hold applies (`paused.withdrawals` / `withdrawals_frozen`): copy never says "withdrawals are fine". */
   withdrawalsPaused: boolean;
+  /**
+   * What is known about that hold: `held` · `clear` · `unknown` (account-status still loading or failed). Copy may say
+   * "withdrawals stay available / aren't affected" ONLY for `clear` — unknown is never "no hold" (P5-COPY-b).
+   */
+  withdrawals: WithdrawalsHold;
   online: boolean;
   refetch: () => void;
 }
@@ -99,6 +104,12 @@ export function accountWithdrawalsPaused(acc: AccountStatus | undefined): boolea
   return acc.paused.withdrawals || acc.restrictions.some((r) => r.type === 'withdrawals_frozen');
 }
 
+/** The tri-state behind {@link accountWithdrawalsPaused}: an account status that is not (yet) known is `unknown`, not `clear`. */
+export function accountWithdrawalsHold(acc: AccountStatus | undefined): WithdrawalsHold {
+  if (!acc) return 'unknown';
+  return accountWithdrawalsPaused(acc) ? 'held' : 'clear';
+}
+
 function ratio(used: string | null, limit: string): number {
   try {
     if (used === null) return 0;
@@ -111,18 +122,32 @@ function ratio(used: string | null, limit: string): number {
   }
 }
 
+/** The account-status query every game gate shares (same key + options everywhere, so it is fetched once). */
+function useAccountStatusQuery(member: boolean) {
+  return useQuery({
+    queryKey: authKeys.accountStatus,
+    queryFn: authApi.accountStatus,
+    enabled: member,
+    staleTime: 60_000,
+  });
+}
+
+/**
+ * The withdrawals-hold state from the shared account-status query, for components that do not hold the gate (e.g. the
+ * refused-bet notice). `unknown` until the status has loaded — and for ever when it fails or the visitor is a guest.
+ */
+export function useWithdrawalsHold(): WithdrawalsHold {
+  const member = useAuth().status === 'member';
+  return accountWithdrawalsHold(useAccountStatusQuery(member).data);
+}
+
 export function useGameGate(): GameGateState {
   const auth = useAuth();
   const member = auth.status === 'member';
   const online = useOnline();
   const credits = useDemoCredits();
   const rg = useRgState();
-  const account = useQuery({
-    queryKey: authKeys.accountStatus,
-    queryFn: authApi.accountStatus,
-    enabled: member,
-    staleTime: 60_000,
-  });
+  const account = useAccountStatusQuery(member);
 
   const lossLimit = React.useMemo<DemoLossLimit | null>(() => {
     const l = rg.data?.limits.find((x) => x.type === 'loss' && x.limit !== null);
@@ -163,6 +188,7 @@ export function useGameGate(): GameGateState {
     exclusionKind: acc?.selfExclusion.kind ?? rg.data?.exclusion.kind ?? null,
     blockedKind: gate === 'blocked' ? accountBlockKind(acc) : null,
     withdrawalsPaused: accountWithdrawalsPaused(acc),
+    withdrawals: accountWithdrawalsHold(acc),
     online,
     refetch: () => {
       void credits.refetch();

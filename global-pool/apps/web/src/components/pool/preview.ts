@@ -3,7 +3,7 @@
  * and builds with NEXT_PUBLIC_STATE_PREVIEW=true, ignored in production).
  *
  *   /pool?state=guest          wallet disconnected / signed-out view (PUB-02 public variant)
- *   /pool?state=restricted     region gate (participation disabled, withdrawals stay available)
+ *   /pool?state=restricted     region gate (participation disabled)
  *   /pool?state=no-round       between rounds (last result + next round)
  *   /pool?state=wrong-network  GP-02 wrong-network state in the preview modal
  *   /pool?state=participate    opens the participation preview on load (visual QA)

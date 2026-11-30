@@ -33,11 +33,13 @@ import {
   NEUTRAL_PAUSE_COPY,
   blockedNoticeCopy,
   exclusionKindUnknown,
+  holdOf,
   lossLimitFunds,
   type BlockKind,
+  type WithdrawalsHold,
 } from './paused-copy';
 import { GAMES_ROUTES } from './registry';
-import type { DemoLossLimit, GameGateState } from './use-game-gate';
+import { useWithdrawalsHold, type DemoLossLimit, type GameGateState } from './use-game-gate';
 
 type Tone = 'info' | 'warning' | 'danger';
 
@@ -133,7 +135,13 @@ export interface GameNoticeProps {
   exclusionKind?: 'cooling_off' | 'self_exclusion' | null;
   /** From the gate: why `blocked` applies (suspension vs a gaming block) — the copy says only what is true. */
   blockedKind?: BlockKind | null;
-  /** From the gate: an AML withdrawals hold applies — no copy claims withdrawals are unaffected then. */
+  /**
+   * From the gate (`gate.withdrawals`): what is known about an AML withdrawals hold. Only `clear` lets the copy say
+   * withdrawals stay available / aren't affected; `held` and `unknown` (status still loading, failed, or the caller
+   * forgot to pass it) never do — an absent prop is "unknown", not "no hold" (P5-COPY-b).
+   */
+  withdrawals?: WithdrawalsHold;
+  /** Older boolean form of {@link GameNoticeProps.withdrawals} (known: `true` = held, `false` = clear). */
   withdrawalsPaused?: boolean;
   lossLimit?: DemoLossLimit | null;
   /** reconnecting: attempt n of max, bet ref / stake, retry handler. */
@@ -152,7 +160,7 @@ export function gateNoticeProps(
     | 'exclusionEndsAt'
     | 'exclusionKind'
     | 'blockedKind'
-    | 'withdrawalsPaused'
+    | 'withdrawals'
     | 'lossLimit'
   >,
 ): Pick<
@@ -161,7 +169,7 @@ export function gateNoticeProps(
   | 'exclusionEndsAt'
   | 'exclusionKind'
   | 'blockedKind'
-  | 'withdrawalsPaused'
+  | 'withdrawals'
   | 'lossLimit'
 > {
   return {
@@ -169,7 +177,7 @@ export function gateNoticeProps(
     exclusionEndsAt: gate.exclusionEndsAt,
     exclusionKind: gate.exclusionKind,
     blockedKind: gate.blockedKind,
-    withdrawalsPaused: gate.withdrawalsPaused,
+    withdrawals: gate.withdrawals,
     lossLimit: gate.lossLimit,
   };
 }
@@ -215,8 +223,12 @@ export function RefusalNotice({
   /** Appended after the message (e.g. "Nothing has been charged."). */
   note?: string;
 }) {
+  const hold = useWithdrawalsHold();
   const reg = regulatoryOfGameError(error);
-  if (reg) return <RegulatoryNotice kind={reg.kind} ctx={reg.ctx} />;
+  // The region notice says "your account and funds are not affected" unless a hold is passed: only with a KNOWN status
+  // (a hold, or none) — while the account status is unknown the refusal shows the server's own message (P5-COPY-b).
+  if (reg && !(reg.kind === 'region' && hold === 'unknown'))
+    return <RegulatoryNotice kind={reg.kind} ctx={{ ...reg.ctx, withdrawalsPaused: hold === 'held' }} />;
   return (
     <PanelNotice
       tone={tone ?? (error.kind === 'loss_limit' || error.kind === 'self_excluded' ? 'warning' : 'danger')}
@@ -237,7 +249,8 @@ export function GameNotice({
   exclusionEndsAt,
   exclusionKind,
   blockedKind,
-  withdrawalsPaused = false,
+  withdrawals,
+  withdrawalsPaused,
   lossLimit,
   reconnect,
   onRetry,
@@ -245,6 +258,38 @@ export function GameNotice({
 }: GameNoticeProps) {
   const auth = useAuth();
   const here = typeof window !== 'undefined' ? window.location.pathname : '/games';
+  const hold = withdrawals ?? holdOf(withdrawalsPaused);
+  /**
+   * "Play is paused on your account" — says only what is certain: used when the kind / end date of a break is not known
+   * yet (P4-G04) and when the withdrawals-hold status is not known, so no card claims "Withdraw your balance" / "your
+   * funds are not affected" next to a hold it has not checked (P5-COPY-b).
+   */
+  const neutralPause = (
+    <PromptCard
+      className={cn(REGULATORY_CARD, className)}
+      icon={PauseCircle}
+      tone="warning"
+      live="assertive"
+      title={NEUTRAL_PAUSE_COPY.title}
+      body={NEUTRAL_PAUSE_COPY.body}
+      actions={
+        <>
+          {onRetry && (
+            <Button variant="secondary" className={ACTION} onClick={onRetry} leadingIcon={<RefreshCw aria-hidden />}>
+              Check again
+            </Button>
+          )}
+          <Button variant="ghost" asChild className={ACTION}>
+            <Link href={GAMES_ROUTES.wallet}>Open your wallet</Link>
+          </Button>
+          <Button variant="ghost" asChild className={ACTION}>
+            <Link href={GAMES_ROUTES.support}>Contact support</Link>
+          </Button>
+        </>
+      }
+      regulatoryState="paused_unknown"
+    />
+  );
   switch (kind) {
     case 'guest':
       return (
@@ -281,57 +326,34 @@ export function GameNotice({
         />
       );
     case 'region':
-      // ERR-05 regional restriction (shared compliance copy: withdraw first, no bypass hints)
+      // ERR-05 regional restriction (shared compliance copy: withdraw first, no bypass hints) — composed from the KNOWN
+      // withdrawals state; the account-status call that proves the region also answers the hold, so unknown is a stopgap
+      if (hold === 'unknown') return neutralPause;
       return (
         <RegulatoryState
           kind="region"
-          ctx={{ countryName: regionName ?? null, withdrawalsPaused }}
+          ctx={{ countryName: regionName ?? null, withdrawalsPaused: hold === 'held' }}
           layout="card"
           className={cn(REGULATORY_CARD, className)}
         />
       );
     case 'self_excluded':
       // The gate knows play is paused for a break / self-exclusion but not (yet) which one, nor when it ends
-      // (account-status / responsible-gaming still loading or failed): say only what is known — never "Permanently".
-      if (exclusionKindUnknown(exclusionKind, exclusionEndsAt)) {
-        return (
-          <PromptCard
-            className={cn(REGULATORY_CARD, className)}
-            icon={PauseCircle}
-            tone="warning"
-            live="assertive"
-            title={NEUTRAL_PAUSE_COPY.title}
-            body={NEUTRAL_PAUSE_COPY.body}
-            actions={
-              <>
-                {onRetry && (
-                  <Button variant="secondary" className={ACTION} onClick={onRetry} leadingIcon={<RefreshCw aria-hidden />}>
-                    Check again
-                  </Button>
-                )}
-                <Button variant="ghost" asChild className={ACTION}>
-                  <Link href={GAMES_ROUTES.wallet}>Open your wallet</Link>
-                </Button>
-                <Button variant="ghost" asChild className={ACTION}>
-                  <Link href={GAMES_ROUTES.support}>Contact support</Link>
-                </Button>
-              </>
-            }
-            regulatoryState="paused_unknown"
-          />
-        );
-      }
+      // (account-status / responsible-gaming still loading or failed) — or not whether a withdrawals hold applies
+      // (account-status loading or failed: the gate shows the break from the credits before that answer): say only what is
+      // known — never "Permanently", never "Withdraw your balance" (P4-G04, P5-COPY-b).
+      if (exclusionKindUnknown(exclusionKind, exclusionEndsAt) || hold === 'unknown') return neutralPause;
       // ERR-05 self-exclusion / cooling-off break (the server refuses every new bet; withdrawals stay open)
       return (
         <RegulatoryState
           kind={exclusionKind === 'cooling_off' ? 'cooling_off' : 'self_excluded'}
-          ctx={{ endsAt: exclusionEndsAt ?? null, withdrawalsPaused }}
+          ctx={{ endsAt: exclusionEndsAt ?? null, withdrawalsPaused: hold === 'held' }}
           layout="card"
           className={cn(REGULATORY_CARD, className)}
         />
       );
     case 'blocked': {
-      const copy = blockedNoticeCopy(blockedKind, withdrawalsPaused);
+      const copy = blockedNoticeCopy(blockedKind, hold);
       return (
         <PromptCard
           className={className}
@@ -386,7 +408,7 @@ export function GameNotice({
           icon={ShieldCheck}
           live="assertive"
           title="You’ve reached your loss limit"
-          body={`Play is paused in every game${lossLimit?.resetsAt ? ` until ${formatDateTimeUTC(lossLimit.resetsAt)}` : ''}. ${lossLimitFunds(withdrawalsPaused)}`}
+          body={`Play is paused in every game${lossLimit?.resetsAt ? ` until ${formatDateTimeUTC(lossLimit.resetsAt)}` : ''}. ${lossLimitFunds(hold)}`}
           facts={
             lossLimit
               ? [

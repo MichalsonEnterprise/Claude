@@ -141,6 +141,7 @@ export function CoinflipSubpage({
           data={gate.credits}
           lossLimit={gate.lossLimit}
           loading={gate.gate === 'loading'}
+          withdrawals={gate.withdrawals}
         />
       )}
 

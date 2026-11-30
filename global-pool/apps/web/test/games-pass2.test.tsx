@@ -110,7 +110,7 @@ describe('G02 · member-only game sections render the guest state without waitin
 describe('G04 · games kit notices use the shared ERR-05 regulatory states', () => {
   it('region: the compliance card (withdraw first, restricted countries, support) — no bypass hints', () => {
     const html = render(
-      <GameNotice kind="region" gameName="Pool Dice" regionName="United States" />,
+      <GameNotice kind="region" gameName="Pool Dice" regionName="United States" withdrawals="clear" />,
       MEMBER,
     );
     expect(html).toContain('data-regulatory-state="region"');
@@ -127,6 +127,7 @@ describe('G04 · games kit notices use the shared ERR-05 regulatory states', () 
         gameName="Pool Dice"
         exclusionKind="cooling_off"
         exclusionEndsAt={until}
+        withdrawals="clear"
       />,
       MEMBER,
     );
@@ -139,6 +140,7 @@ describe('G04 · games kit notices use the shared ERR-05 regulatory states', () 
         gameName="Pool Dice"
         exclusionKind="self_exclusion"
         exclusionEndsAt={null}
+        withdrawals="clear"
       />,
       MEMBER,
     );
