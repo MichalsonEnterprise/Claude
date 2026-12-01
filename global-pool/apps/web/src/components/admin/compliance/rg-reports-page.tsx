@@ -157,7 +157,7 @@ export function RgReportsPage() {
         title="Responsible gaming reports"
         description="Aggregated, anonymised indicators for the compliance team and the regulator. Never used to target players with marketing."
         actions={
-          <Button size="s" variant="secondary" leadingIcon={<Download aria-hidden />} onClick={() => setExportOpen(true)} disabled={report.data ? !report.data.controls.canExport : false}>
+          <Button size="s" variant="secondary" leadingIcon={<Download aria-hidden />} onClick={() => setExportOpen(true)} disabled={!report.data?.controls.canExport}>
             Export CSV
           </Button>
         }

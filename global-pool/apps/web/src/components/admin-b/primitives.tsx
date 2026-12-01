@@ -708,7 +708,7 @@ function RowOpenCell({
         aria-label={label ?? 'Open'}
         aria-labelledby={label ? undefined : `${id} ${contentId}`}
         aria-pressed={selected}
-        className="pointer-events-none absolute inset-0 rounded-xs outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
+        className="pointer-events-none absolute inset-0 rounded-xs focus-visible:-outline-offset-2"
       />
       <div id={contentId} className="contents">
         {children}

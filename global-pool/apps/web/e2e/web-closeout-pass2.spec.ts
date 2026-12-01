@@ -305,9 +305,11 @@ test.describe('web close-out pass 2', () => {
     }
     // Affiliate Management and Marketing are built too, but Support holds neither permission: locked, never "Soon"
     for (const label of ['Affiliate Management', 'Marketing']) {
-      await expect(nav.getByLabel(`${label} — no access for your role`)).toBeVisible();
+      const locked = nav.getByLabel(`${label} — no access for your role`);
+      await expect(locked).toBeVisible();
+      // the locked group leads to the honest no-permission page, never into the module
+      await expect(locked).toHaveAttribute('href', /\/admin\/no-access/);
       await expect(nav.getByLabel(`${label} — not in this build yet`)).toHaveCount(0);
-      await expect(nav.getByRole('link', { name: new RegExp(label) })).toHaveCount(0);
     }
   });
 

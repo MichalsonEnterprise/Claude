@@ -52,7 +52,7 @@ async function visit(page: Page, route: string, heading: string, shot: string, e
 }
 
 test.describe('ADMIN › Compliance and System', () => {
-  test('compliance walks the eight screens, screens a name, notes and escalates a case', async ({ page }) => {
+  test('compliance walks the eight screens, screens a name, notes and escalates a case', async ({ page, browser }) => {
     test.setTimeout(300_000);
     const osei = admin('k.osei');
     // repeatable runs: the walk escalates one open case, so every run starts from its own fresh DEMO alert (scratch DB)
@@ -99,7 +99,8 @@ test.describe('ADMIN › Compliance and System', () => {
     await page.getByRole('button', { name: 'Run a screening' }).click();
     let dialog = page.getByRole('dialog');
     await dialog.getByLabel('Name', { exact: true }).fill('Ines Velasco');
-    await confirmDialog(page, null, 'E2E: routine rescreen of a new KYC name', 'Run screening');
+    // a screening run is aml.screen = reason + a fresh authenticator code (fx8: the policy table and the route agree)
+    await confirmDialog(page, osei, 'E2E: routine rescreen of a new KYC name', 'Run screening');
     const hit = page.getByRole('row').filter({ hasText: 'Ines Velasco' }).first();
     await expect(hit).toBeVisible();
     await hit.click();
@@ -112,7 +113,7 @@ test.describe('ADMIN › Compliance and System', () => {
     await page.getByRole('button', { name: 'Run a screening' }).click();
     dialog = page.getByRole('dialog');
     await dialog.getByLabel('Name', { exact: true }).fill('Nova Kestrel Orbit');
-    await confirmDialog(page, null, 'E2E: a name that is not on the DEMO list', 'Run screening');
+    await confirmDialog(page, osei, 'E2E: a name that is not on the DEMO list', 'Run screening');
     await page.getByRole('radio', { name: /All screenings/ }).click();
     // the result row in the table (the toast says the same words and fades out)
     await expect(page.getByRole('table').getByText('No match in DEMO list').first()).toBeVisible();
@@ -157,13 +158,24 @@ test.describe('ADMIN › Compliance and System', () => {
     const body = await page.locator('main').innerText();
     expect(body).not.toMatch(/dev-only|change-me|BEGIN PRIVATE/i);
 
-    // ADM-S5 · Security
+    // ADM-S5 · Security — Compliance holds audit.read but not system.read: the people lists (admins, live sessions) are not
+    // served to it (fx8) and the panels say so instead of "No active sessions"; the chain check is not offered either
     await visit(page, '/admin/system/security', 'Security', 's5-security', async () => {
       await expect(page.getByText('Not configured').first()).toBeVisible();
-      await expect(page.getByText('This session').filter({ visible: true }).first()).toBeVisible();
+      await expect(page.getByText('Not shown to your role').filter({ visible: true }).first()).toBeVisible();
+      await expect(page.getByText('No active sessions')).toHaveCount(0);
     });
-    await page.getByRole('button', { name: 'Verify audit chain' }).click();
-    await expect(page.getByText(/Every row matches its hash/).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Verify audit chain' })).toHaveCount(0);
+    // the Super Admin (system.read + audit.read) sees the sessions and runs the read-only chain check
+    const sctx = await browser.newContext({ viewport: { width: 1440, height: 1024 } });
+    const sa = await sctx.newPage();
+    await adminSignIn(sa, admin('s.iyer'));
+    await sa.goto('/admin/system/security');
+    await expect(sa.getByRole('heading', { name: 'Security', level: 1 })).toBeVisible();
+    await expect(sa.getByText('This session').filter({ visible: true }).first()).toBeVisible();
+    await sa.getByRole('button', { name: 'Verify audit chain' }).click();
+    await expect(sa.getByText(/Every row matches its hash/).first()).toBeVisible();
+    await sctx.close();
 
     // ADM-S6 · System configuration (the System group of the sidebar opens on its pages and lists the new tabs)
     await visit(page, '/admin/system/config', 'System configuration', 's6-config', async () => {
@@ -235,6 +247,9 @@ test.describe('ADMIN › Compliance and System', () => {
     await d2.getByLabel('Country (ISO code)').fill('IS');
     await d2.getByRole('combobox', { name: 'Change' }).click();
     await other.getByRole('option', { name: /Permit/ }).click();
+    // lifting a restriction needs a documented legal basis (fx8): "Licence condition" or "Legal advice"
+    await d2.getByRole('combobox', { name: 'Reason category' }).click();
+    await other.getByRole('option', { name: 'Licence condition' }).click();
     await confirmDialog(other, iyer, 'E2E: restoring the original state after the test', 'Send for approval');
     await ctx.close();
     await page.reload();
@@ -267,8 +282,9 @@ test.describe('ADMIN › Compliance and System', () => {
     await dialog.getByRole('button', { name: 'Send for approval', exact: true }).click();
     await expect(dialog.getByText(/needs a real end time/)).toBeVisible();
     const end = new Date(Date.now() + 2 * 3_600_000);
-    const local = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}T${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`;
-    await dialog.getByLabel('Ends (your time zone)').fill(local);
+    // the maintenance form is UTC like the rest of the console (fx9 truth#18): type the UTC wall time
+    const utc = end.toISOString().slice(0, 16);
+    await dialog.getByLabel('Ends (UTC)').fill(utc);
     await dialog.getByRole('checkbox', { name: 'Deposits' }).click();
     await dialog.getByLabel('Authenticator code').fill(await adminCode(osei));
     await dialog.getByRole('button', { name: 'Send for approval', exact: true }).click();
@@ -342,6 +358,8 @@ test.describe('ADMIN › Compliance and System', () => {
     await expect(sup.getByRole('button', { name: 'Propose change' }).first()).toBeDisabled();
     await sup.goto('/admin/compliance/self-exclusion');
     await expect(sup.getByRole('heading', { name: 'Self-exclusion & cooling-off', level: 1 })).toBeVisible();
+    // the register names players: its route needs rg.read AND aml.read, so Support (rg.read only) gets the 403 state, no export
+    await expect(sup.getByText('Your role can’t open this page').first()).toBeVisible();
     await expect(sup.getByRole('button', { name: 'Export for regulator' })).toBeDisabled();
     // Support holds neither system.read nor audit.read: the Security screen refuses it (server-side) and offers no check
     await sup.goto('/admin/system/security');

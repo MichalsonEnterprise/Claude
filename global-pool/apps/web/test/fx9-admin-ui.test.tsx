@@ -103,8 +103,9 @@ describe('truth#3 DataTable: a clickable row has a keyboard action', () => {
       // it is a normal tab stop: never removed from the tab order, no role override
       expect(b).not.toContain('tabindex="-1"');
       expect(b).not.toContain('role=');
-      // visible focus ring that stays inside the cell
-      expect(b).toContain('focus-visible:outline-2');
+      // the global 2 px mint focus ring (not suppressed with outline-none), pulled inside the cell
+      expect(b).not.toContain('outline-none');
+      expect(b).toContain('focus-visible:-outline-offset-2');
     }
   });
 

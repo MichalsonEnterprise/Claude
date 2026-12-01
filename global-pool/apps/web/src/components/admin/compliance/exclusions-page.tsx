@@ -117,7 +117,7 @@ export function ExclusionsPage() {
             variant="secondary"
             leadingIcon={<Download aria-hidden />}
             onClick={() => setExportOpen(true)}
-            disabled={data.data ? !data.data.controls.canExport : false}
+            disabled={!data.data?.controls.canExport}
           >
             Export for regulator
           </Button>

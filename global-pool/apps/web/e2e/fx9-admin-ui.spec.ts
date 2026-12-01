@@ -105,6 +105,8 @@ test.describe('ADMIN › fx9 UI fixes', () => {
         await expect(page.getByRole('heading', { name: 'Approvals', level: 1 })).toBeVisible();
         const panel = page.getByRole('region', { name: /Decided today/ });
         await expect(panel).toBeVisible();
+        // the list has loaded (rows or the empty line), not just its skeleton
+        await expect(panel.locator('li').first().or(panel.getByText('No decisions yet today (UTC).'))).toBeVisible();
         // a role the module filter hides these requests from has an empty list: nothing to lay out for it
         const rows = await panel.locator('li').count();
         const label = `${who.email} @ ${width}`;
@@ -255,9 +257,10 @@ test.describe('ADMIN › fx9 UI fixes', () => {
     await expect(dialog.getByRole('alert')).toContainText('Unknown country code ZZ');
     await expect(dialog.getByText('Fresh 6-digit code from your admin authenticator app.')).toBeVisible();
     expect(posted).toBe(1);
-    // …and once nothing is in flight the dialog closes normally
+    // …and once nothing is in flight the dialog closes normally, and focus goes back to the button that opened it
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Run a screening' }).first()).toBeFocused();
     await context.close();
   });
 
@@ -273,10 +276,9 @@ test.describe('ADMIN › fx9 UI fixes', () => {
     const reason = page.getByLabel(/Reason/).first();
     await reason.fill('E2E fx9: this draft must survive a failed refresh');
     // every refresh from now on fails (the page polls the configuration every 30 s)
-    await page.route(
-      (url) => url.href.startsWith(API) && url.pathname.endsWith('/admin/games/config/pool-dice'),
-      (route) => route.abort('connectionfailed'),
-    );
+    const isConfigRead = (url: URL) =>
+      url.href.startsWith(API) && url.pathname.endsWith('/admin/games/config/pool-dice');
+    await page.route(isConfigRead, (route) => route.abort('connectionfailed'));
     await page.clock.fastForward(35_000);
     await page.clock.resume(); // let time flow again (TanStack schedules its notifications with timers)
     const banner = page.getByTestId('stale-banner');
@@ -287,7 +289,7 @@ test.describe('ADMIN › fx9 UI fixes', () => {
     await expect(reason).toHaveValue('E2E fx9: this draft must survive a failed refresh');
     await expect(page.getByText(/Could not be loaded|could not be loaded/)).toHaveCount(0);
     // Retry works once the API answers again
-    await page.unroute((url) => url.href.startsWith(API) && url.pathname.endsWith('/admin/games/config/pool-dice'));
+    await page.unroute(isConfigRead);
     await banner.getByRole('button', { name: 'Retry' }).click();
     await expect(banner).toBeHidden();
     await expect(reason).toHaveValue('E2E fx9: this draft must survive a failed refresh');

@@ -839,6 +839,23 @@ describe('every screen: loading and failed-query states', () => {
   }
 });
 
+describe('header actions stay disabled until the role\'s controls are known (fx9)', () => {
+  const disabledButton = (html: string, name: string) =>
+    // one <button> element (no </button> in between) that is disabled and carries the label
+    new RegExp(`<button(?:(?!</button>)[^])*?\\sdisabled=""(?:(?!</button>)[^])*?${name}`).test(html);
+  it('C6 export, C7 export and C5 "Propose change" are disabled while loading and on a 403 (never enabled for a role that cannot even read the page)', () => {
+    const cases: [string, React.ReactElement, readonly unknown[], string][] = [
+      ['C6', <ExclusionsPage key="c6" />, K.exclusions({ view: 'active', page: 1, pageSize: 20 }), 'Export for regulator'],
+      ['C7', <RgReportsPage key="c7" />, K.rg(30), 'Export'],
+      ['C5', <GeoPage key="c5" />, K.geo({ view: 'all' }), 'Propose change'],
+    ];
+    for (const [name, ui, key, label] of cases) {
+      expect(disabledButton(render(ui), label), `${name} loading`).toBe(true);
+      expect(disabledButton(render(ui, { errors: [[key, err(403, 'FORBIDDEN')]] }), label), `${name} 403`).toBe(true);
+    }
+  });
+});
+
 // ── C3 suspicious transactions ─────────────────────────────────────────────────────────────────
 
 describe('C3 suspicious transactions', () => {

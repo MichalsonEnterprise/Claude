@@ -294,7 +294,7 @@ export function GeoPage() {
         title="Restricted countries"
         description="Where GLOBAL POOL may be offered. Players in a restricted region can always sign in, see balances and withdraw — they cannot play, enter rounds or make new deposits. Changes need a second admin and take effect on the server when approved."
         actions={
-          <Button size="s" leadingIcon={<Plus aria-hidden />} onClick={() => setDialog('new')} disabled={geo.data ? !geo.data.controls.canPropose : false}>
+          <Button size="s" leadingIcon={<Plus aria-hidden />} onClick={() => setDialog('new')} disabled={!geo.data?.controls.canPropose}>
             Propose change
           </Button>
         }
