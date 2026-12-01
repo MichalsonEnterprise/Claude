@@ -19,6 +19,7 @@ import { OverallPill } from '@/components/status/status-ui';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ErrorState } from '@/components/ui/error-state';
+import { ApiOnly } from '@/components/states/api-only';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePublicStatus, type PublicStatus } from '@/lib/api/public-status';
 
@@ -79,9 +80,49 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
+/** The "Platform right now" card (aside): a live read, mounted only when the build has the API. */
+function SecurityLiveCard() {
+  const q = usePublicStatus({ refetchMs: 60_000 });
+  return (
+    <Card padding="l" className="gap-3" data-testid="security-live">
+      <p className="text-overline uppercase text-text-tertiary">Platform right now</p>
+      {q.isLoading ? (
+        <Skeleton className="h-8 w-56 rounded-full" />
+      ) : q.data ? (
+        <>
+          <OverallPill status={q.data.status} />
+          <p className="text-body-s text-text-secondary">{q.data.headline}</p>
+          <Button variant="link" asChild className="w-fit"><Link href="/status">Open the status page</Link></Button>
+        </>
+      ) : (
+        <p className="text-body-s text-text-secondary">
+          The live status could not be loaded.{' '}
+          <button type="button" onClick={() => void q.refetch()} className="text-text-brand hover:underline">Try again</button>
+        </p>
+      )}
+    </Card>
+  );
+}
+
+/** The live contract facts of the "Smart contract and draws" section — also a live read, API builds only. */
+function SecurityLiveContract() {
+  const q = usePublicStatus({ refetchMs: 60_000 });
+  if (q.isLoading) return <Skeleton className="h-40 rounded-lg" />;
+  if (q.data) {
+    return (
+      <Card padding="l" className="gap-4">
+        <LiveFacts data={q.data} />
+        <p className="text-caption text-text-tertiary">Live from the platform, checked just now — not a marketing claim.</p>
+      </Card>
+    );
+  }
+  return (
+    <ErrorState error={q.error} what="the live contract facts" variant="inline" onRetry={() => void q.refetch()} retrying={q.isFetching} />
+  );
+}
+
 /** PUB-13 — Security Center: custody, contract state, draws, protections you control, what we never ask for. */
 export function SecurityCenterPage() {
-  const q = usePublicStatus({ refetchMs: 60_000 });
   return (
     <PublicPage
       crumb="Security Center"
@@ -95,23 +136,9 @@ export function SecurityCenterPage() {
         </p>
       }
       aside={
-        <Card padding="l" className="gap-3" data-testid="security-live">
-          <p className="text-overline uppercase text-text-tertiary">Platform right now</p>
-          {q.isLoading ? (
-            <Skeleton className="h-8 w-56 rounded-full" />
-          ) : q.data ? (
-            <>
-              <OverallPill status={q.data.status} />
-              <p className="text-body-s text-text-secondary">{q.data.headline}</p>
-              <Button variant="link" asChild className="w-fit"><Link href="/status">Open the status page</Link></Button>
-            </>
-          ) : (
-            <p className="text-body-s text-text-secondary">
-              The live status could not be loaded.{' '}
-              <button type="button" onClick={() => void q.refetch()} className="text-text-brand hover:underline">Try again</button>
-            </p>
-          )}
-        </Card>
+        <ApiOnly variant="panel" what="the live platform status">
+          <SecurityLiveCard />
+        </ApiOnly>
       }
     >
       <PageSection
@@ -152,16 +179,9 @@ export function SecurityCenterPage() {
         title="Unaudited, testnet-only — stated plainly"
         intro="The pool contract (GlobalPoolRounds) records round rules, entry commitments, the random word and settlement."
       >
-        {q.isLoading ? (
-          <Skeleton className="h-40 rounded-lg" />
-        ) : q.data ? (
-          <Card padding="l" className="gap-4">
-            <LiveFacts data={q.data} />
-            <p className="text-caption text-text-tertiary">Live from the platform, checked just now — not a marketing claim.</p>
-          </Card>
-        ) : (
-          <ErrorState error={q.error} what="the live contract facts" variant="inline" onRetry={() => void q.refetch()} retrying={q.isFetching} />
-        )}
+        <ApiOnly variant="panel" what="the live contract facts">
+          <SecurityLiveContract />
+        </ApiOnly>
         <div className="grid gap-4 tablet:grid-cols-2">
           <FactCard icon={<ShieldAlert />} tone="warning" title="No audit report">
             <p>

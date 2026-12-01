@@ -9,7 +9,8 @@
  */
 import { usePathname } from 'next/navigation';
 
-import { onboardingExempt, useAuth, type AuthContextValue } from '@/lib/auth';
+import { useAuth, type AuthContextValue } from '@/lib/auth';
+import { memberDataOpenBeforeOnboarding } from '@/lib/auth/routes';
 
 export function playerDataReady(
   auth: Pick<AuthContextValue, 'status' | 'profile' | 'syncing'>,
@@ -19,7 +20,7 @@ export function playerDataReady(
   // Profile still loading: the onboarding redirect may be about to happen. A failed load lets queries run (and show
   // their own errors) instead of waiting forever.
   if (auth.syncing) return false;
-  if (auth.profile?.onboardingRequired && !onboardingExempt(pathname ?? '/')) return false;
+  if (auth.profile?.onboardingRequired && !memberDataOpenBeforeOnboarding(pathname ?? '/')) return false;
   return true;
 }
 

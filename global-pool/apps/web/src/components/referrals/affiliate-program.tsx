@@ -26,6 +26,7 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { Demo, IconTile } from '@/components/account/primitives';
+import { AFFILIATE_TERMS_HREF } from '@/components/promotions/terms-anchors';
 import { AgeBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -145,7 +146,11 @@ function Hero() {
             </Button>
           </div>
           <p className="flex flex-wrap items-center gap-2 text-caption text-text-tertiary">
-            You must be 18+ and in a permitted jurisdiction · Terms apply <AgeBadge />{' '}
+            You must be 18+ and in a permitted jurisdiction ·{' '}
+            <a href={AFFILIATE_TERMS_HREF} className="text-text-brand underline-offset-2 hover:underline">
+              Terms apply
+            </a>{' '}
+            <AgeBadge />{' '}
             <Demo size="s" />
           </p>
         </div>

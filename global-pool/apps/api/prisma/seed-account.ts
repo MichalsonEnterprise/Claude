@@ -189,7 +189,7 @@ export async function seedAccountDemo(
       n: 8,
       type: 'vip.reward',
       title: 'VIP Gold weekly reward ready',
-      body: '115.20 USDT for 16–22 Nov is in Owed. Claim it to Available whenever you like.',
+      body: 'Your weekly DEMO credit reward for 16–22 Nov is ready to claim on the VIP rewards page. DEMO credits have no cash value.',
       at: '2026-11-23T09:00:00Z',
       read: true,
     },

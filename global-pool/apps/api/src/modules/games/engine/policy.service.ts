@@ -27,6 +27,27 @@ export class GamesPolicyService {
     await this.rg.assertTimeRules(userId, limits, tx, now);
     await this.assertRealityCheckAnswered(tx, userId, now);
     await this.assertWelcomeBonusMaxBet(tx, userId, stake, now);
+    await this.assertLossLimits(tx, userId, stake, now, limits);
+  }
+
+  /**
+   * The loss limit alone, for a stake added to a round that is already open (a Twenty-One double or split): the
+   * player's own loss limit must hold for every credit that leaves the balance, not only for the opening bet. The
+   * welcome-bonus maximum is NOT applied here (it caps the opening bet, as the published terms say); time rules are not
+   * applied either, so a hand that was legitimately opened can always be finished with hit / stand.
+   */
+  async assertCanAddStake(tx: Tx, userId: string, stake: MoneyInput, now: Date): Promise<void> {
+    const limits = await tx.rgLimit.findMany({ where: { userId } });
+    await this.assertLossLimits(tx, userId, stake, now, limits);
+  }
+
+  private async assertLossLimits(
+    tx: Tx,
+    userId: string,
+    stake: MoneyInput,
+    now: Date,
+    limits: { type: string; period: Parameters<typeof periodStart>[0]; amount: { toFixed(): string } | null }[],
+  ): Promise<void> {
     for (const l of limits) {
       if (l.type !== 'loss' || l.amount === null) continue;
       const since = periodStart(l.period, now);

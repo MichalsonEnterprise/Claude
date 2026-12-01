@@ -76,7 +76,6 @@ import {
   fmt,
   fmtDateTime,
   payoutErrorText,
-  requirementDetail,
 } from './format';
 
 /** USR-R5 — payout history and the payout REQUEST. Nothing is ever paid out in this build. */
@@ -141,7 +140,7 @@ function RequirementCard({ r }: { r: PayoutRequirement }) {
       <span className="min-w-0">
         <span className="sr-only">{r.met ? 'Met: ' : 'Not met: '}</span>
         <span className="block text-text-primary">{r.label}</span>
-        <span className="block text-caption text-text-secondary">{requirementDetail(r)}</span>
+        <span className="block text-caption text-text-secondary">{r.detail}</span>
       </span>
     </li>
   );
@@ -642,7 +641,7 @@ function RequestForm({
               )}
               <span>
                 <span className="sr-only">{r.met ? 'Met: ' : 'Not met: '}</span>
-                {r.label} — {requirementDetail(r)}
+                {r.label} — {r.detail}
               </span>
             </li>
           ))}

@@ -10,7 +10,15 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// The live panels of /security and /networks are wrapped in <ApiOnly> (a build without the API shows an honest state
+// instead of requesting /public/status). These tests cover the live panels, so they run as the API build; the default
+// build is covered in test/info-api-only.test.tsx.
+vi.mock('@/components/states/api-only', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ApiOnly: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
 
 import { AboutPage } from '@/components/info/about';
 import { OFFICIAL_CHANNELS, validChannels, type OfficialChannel } from '@/components/info/channels';

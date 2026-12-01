@@ -21,6 +21,7 @@ import {
 import { AppConfig } from '../src/config/app-config';
 import { CrashEngineService } from '../src/modules/games/engine/crash.service';
 import { GameClock } from '../src/modules/games/engine/games-common';
+import { GamesPolicyService } from '../src/modules/games/engine/policy.service';
 import {
   adminLogin,
   bearer,
@@ -663,6 +664,29 @@ describe('Twenty-One', () => {
       const v = await get(p, `/games/bets/${id}/verify`).expect(200);
       expect(v.body).toMatchObject({ revealed: true, commitmentValid: true, matches: true });
     }
+  });
+
+  it('a stake added to an open hand (double / split) is held to the player’s loss limit', async () => {
+    const p = await newPlayer(t);
+    await t
+      .http()
+      .put('/responsible-gaming/limits')
+      .set(bearer(p.token))
+      .send({ type: 'loss', period: 'day', amount: '5.00' })
+      .expect(200);
+    const policy = t.app.get(GamesPolicyService);
+    const now = new Date();
+    await expect(
+      t.prisma.$transaction((tx) => policy.assertCanAddStake(tx, p.userId, '5.00', now)),
+    ).resolves.toBeUndefined();
+    await expect(
+      t.prisma.$transaction((tx) => policy.assertCanAddStake(tx, p.userId, '5.01', now)),
+    ).rejects.toMatchObject({ code: 'RG_LIMIT_EXCEEDED' });
+    // and the welcome-bonus maximum is NOT part of this check (it caps the opening bet only)
+    const q = await newPlayer(t);
+    await expect(
+      t.prisma.$transaction((tx) => policy.assertCanAddStake(tx, q.userId, '500.00', now)),
+    ).resolves.toBeUndefined();
   });
 
   it('refuses illegal actions and actions on settled hands', async () => {

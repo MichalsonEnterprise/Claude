@@ -14,13 +14,14 @@
  */
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:4000';
 const PLAYER_FILE =
-  process.env.E2E_PLAYER_FILE ?? resolve(__dirname, '../../api/.dev/demo-player.json');
+  process.env.E2E_PLAYER_FILE ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../api/.dev/demo-player.json');
 const uniq = () => Math.random().toString(36).slice(2, 10);
 const NOVA_DID = 'did:privy:demo-nova-k';
 

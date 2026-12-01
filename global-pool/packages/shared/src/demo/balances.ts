@@ -4,7 +4,7 @@ import { demo } from './meta';
 /**
  * Balances (USDT) — must reconcile everywhere: 12,480.50 = 9,215.30 + 1,850.00 + 1,000.00 + 415.20.
  * Locked = 350.00 (35 entries, round #1,248) + 1,500.00 (WD-20931); Pending = DP-77412;
- * Owed = 300.00 refund (#1,245) + 115.20 VIP weekly reward.
+ * Owed = 300.00 refund (#1,245) + 115.20 DEMO owed opening balance (test USDT).
  */
 export const DEMO_BALANCES: Balances & DemoFlag = demo({
   currency: 'USDT' as const,
@@ -31,7 +31,7 @@ export const DEMO_BALANCES: Balances & DemoFlag = demo({
         amount: '300.00',
         reference: 'round:1245',
       },
-      { label: 'VIP Gold weekly reward', amount: '115.20', reference: 'vip:weekly:2026-11-16' },
+      { label: 'Owed opening balance (DEMO seed, test USDT)', amount: '115.20', reference: 'DEMO-OWED-48213' },
     ],
   },
 });

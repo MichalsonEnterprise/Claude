@@ -50,7 +50,6 @@ import {
   niceScale,
   payoutErrorText,
   qrLink,
-  requirementDetail,
   shareLinks,
   showDayTick,
   signedPercent,
@@ -951,7 +950,7 @@ describe('USR-R5 payouts', () => {
               key: 'open_request',
               met: false,
               label: 'One open request at a time',
-              detail: 'You already have a request that is being reviewed',
+              detail: 'You already have an open payout request — cancel it to file another',
             },
           ],
         }),
@@ -960,7 +959,7 @@ describe('USR-R5 payouts', () => {
     expect(html).toContain('PO-1000');
     expect(html).toContain('Cancel request');
     expect(html).toContain('Requested — recorded only. No review queue runs in this DEMO build');
-    // the API's 'being reviewed' requirement line is shown as what is true
+    // the API's requirement line says what is true (open, cancel to file another) — no review queue exists
     expect(html).toContain('You already have an open payout request — cancel it to file another');
     const hit = html.match(/.{80}(being reviewed|two admins|within 24 hours).{80}/i);
     expect(hit?.[0] ?? null).toBeNull();
@@ -1238,10 +1237,6 @@ describe('verify2 · no review process is described that does not exist (truth#7
   it('the reserved-amount figure is "In an open request", not "In review"', () => {
     expect(compositionLine(summary({ inReview: '25.00' }))).toContain('25.00 in an open request');
     expect(compositionSegments(summary()).find((c) => c.key === 'inReview')!.label).toBe('In an open request');
-    expect(requirementDetail({ key: 'open_request', detail: 'You already have a request that is being reviewed' })).toBe(
-      'You already have an open payout request — cancel it to file another',
-    );
-    expect(requirementDetail({ key: 'kyc', detail: 'Verified' })).toBe('Verified');
   });
   it('a restricted / held account gets the account-status page, not a support inbox nobody reads', () => {
     for (const reason of ['suspended', 'funds_hold'] as const) {

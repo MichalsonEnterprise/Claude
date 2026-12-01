@@ -187,7 +187,7 @@ export function buildRequirements(input: {
       key: 'open_request',
       met: false,
       label: 'One open request at a time',
-      detail: 'You already have a request that is being reviewed',
+      detail: 'You already have an open payout request — cancel it to file another',
     });
   }
   return out;

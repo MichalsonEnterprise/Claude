@@ -8,6 +8,7 @@ import * as React from 'react';
 
 import { ChainMark } from '@/components/brand/chain-mark';
 import { StatusPill } from '@/components/status/status-ui';
+import { ApiOnly } from '@/components/states/api-only';
 import { componentByKey } from '@/components/status/status-model';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -29,11 +30,40 @@ export function networkRows(): {
   });
 }
 
+/** The "Live right now" card (aside): the one live read of the page, mounted only when the build has the API. */
+function LiveNetworkCard() {
+  const status = usePublicStatus({ refetchMs: 60_000 });
+  const chainComp = status.data ? componentByKey(status.data.components, 'chain') : undefined;
+  return (
+    <Card padding="l" className="gap-3" data-testid="live-network-card">
+      <p className="text-overline uppercase text-text-tertiary">Live right now</p>
+      <div className="flex items-center gap-3">
+        <ChainMark chain="arbitrum" size={32} />
+        <div className="min-w-0">
+          <p className="text-h5 text-text-primary">{FACTS.network}</p>
+          <p className="text-caption text-text-tertiary">Testnet · chain id {FACTS.chainId} · test USDT</p>
+        </div>
+      </div>
+      {status.isLoading ? (
+        <Skeleton className="h-7 w-40 rounded-full" />
+      ) : chainComp ? (
+        <div className="flex flex-col gap-2">
+          <StatusPill status={chainComp.status} />
+          <p className="text-body-s text-text-secondary">{chainComp.summary}</p>
+          <Link href="/status" className="w-fit text-label-m text-text-brand hover:underline">Full status</Link>
+        </div>
+      ) : (
+        <p className="text-body-s text-text-secondary">
+          The live connection status could not be loaded. <Link href="/status" className="text-text-brand hover:underline">Open the status page</Link>
+        </p>
+      )}
+    </Card>
+  );
+}
+
 /** PUB-09 — supported networks: Arbitrum Sepolia is the only live network; the others are planned and say nothing more. */
 export function NetworksPage() {
-  const status = usePublicStatus({ refetchMs: 60_000 });
   const rows = networkRows();
-  const chainComp = status.data ? componentByKey(status.data.components, 'chain') : undefined;
   const live = rows.filter((r) => r.live);
   return (
     <PublicPage
@@ -48,29 +78,9 @@ export function NetworksPage() {
         </p>
       }
       aside={
-        <Card padding="l" className="gap-3" data-testid="live-network-card">
-          <p className="text-overline uppercase text-text-tertiary">Live right now</p>
-          <div className="flex items-center gap-3">
-            <ChainMark chain="arbitrum" size={32} />
-            <div className="min-w-0">
-              <p className="text-h5 text-text-primary">{FACTS.network}</p>
-              <p className="text-caption text-text-tertiary">Testnet · chain id {FACTS.chainId} · test USDT</p>
-            </div>
-          </div>
-          {status.isLoading ? (
-            <Skeleton className="h-7 w-40 rounded-full" />
-          ) : chainComp ? (
-            <div className="flex flex-col gap-2">
-              <StatusPill status={chainComp.status} />
-              <p className="text-body-s text-text-secondary">{chainComp.summary}</p>
-              <Link href="/status" className="w-fit text-label-m text-text-brand hover:underline">Full status</Link>
-            </div>
-          ) : (
-            <p className="text-body-s text-text-secondary">
-              The live connection status could not be loaded. <Link href="/status" className="text-text-brand hover:underline">Open the status page</Link>
-            </p>
-          )}
-        </Card>
+        <ApiOnly variant="panel" what="the live network status">
+          <LiveNetworkCard />
+        </ApiOnly>
       }
     >
       <PageSection

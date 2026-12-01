@@ -268,12 +268,15 @@ export function PromoTabs({ active }: { active: PromoTab }) {
               >
                 {t.label}
                 {count ? (
-                  <span
-                    aria-label={`${count} ready to claim`}
-                    className="inline-flex size-[18px] items-center justify-center rounded-full bg-brand text-[11px] font-bold text-text-on-primary"
-                  >
-                    {count}
-                  </span>
+                  <>
+                    <span
+                      aria-hidden
+                      className="inline-flex size-[18px] items-center justify-center rounded-full bg-brand text-[11px] font-bold text-text-on-primary"
+                    >
+                      {count}
+                    </span>
+                    <span className="sr-only">{`${count} ready to claim`}</span>
+                  </>
                 ) : null}
                 {on && (
                   <span

@@ -457,7 +457,7 @@ export function CardsSection() {
           type="owed"
           amount={DEMO_BALANCES.owed}
           total={DEMO_BALANCES.total}
-          composition="300.00 refund (round #1,245) + 115.20 VIP Gold weekly reward"
+          composition="300.00 refund (round #1,245) + 115.20 DEMO owed opening balance"
           demo
         />
       </Specimen>

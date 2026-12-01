@@ -212,7 +212,7 @@ export class ReferralPayoutsService {
         where: { userId: user.id, status: { in: ['requested', 'approved'] } },
       });
       if (open > 0) {
-        throw new AppError('CONFLICT', 'You already have a payout request that is being reviewed', {
+        throw new AppError('CONFLICT', 'You already have an open payout request — cancel it to file another', {
           reason: 'OPEN_REQUEST',
         });
       }
@@ -266,7 +266,7 @@ export class ReferralPayoutsService {
         if (open > 0) {
           throw new AppError(
             'CONFLICT',
-            'You already have a payout request that is being reviewed',
+            'You already have an open payout request — cancel it to file another',
             {
               reason: 'OPEN_REQUEST',
             },

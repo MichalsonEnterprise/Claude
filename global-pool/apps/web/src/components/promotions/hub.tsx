@@ -341,7 +341,7 @@ function OffersGrid({ data }: { data?: HubView }) {
         <PromoBanner
           id="vip"
           overline="VIP Club"
-          title="Level up and unlock a reward at every level"
+          title="Level up and earn a reward for every level you reach after the first"
           terms="Levels and their rewards are published in the VIP Club — it never changes odds, outcomes or limits"
           termsSection="vip"
           cta="View VIP Club"

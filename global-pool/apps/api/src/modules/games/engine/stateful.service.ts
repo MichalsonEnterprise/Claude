@@ -161,6 +161,8 @@ export class StatefulGamesService {
         };
         const step = rules(() => fn(structuredClone(state), seed, credits(bet.stake)));
         if (money(step.extraStake).gt(0)) {
+          // a double / split adds credits to the open round: the player's loss limit applies to them too
+          await this.policy.assertCanAddStake(tx, user.id, step.extraStake, now);
           await this.credits.debit(tx, user.id, step.extraStake, { gameSlug: slug, betId });
         }
         await tx.gameResult.update({

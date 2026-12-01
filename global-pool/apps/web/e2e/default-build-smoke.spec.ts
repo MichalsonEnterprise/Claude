@@ -52,11 +52,11 @@ const STATIC_GUEST_PAGES = [
 ];
 
 /**
- * Mostly static pages whose live panel lives inside a component owned by another agent (info/security-center.tsx,
- * info/networks.tsx — hand-off in the fx3 report). They must answer 200 without a page error; their live status panel
- * is listed here until it is wrapped in `<ApiOnly variant="panel">`.
+ * Mostly static pages with ONE live status panel each (info/security-center.tsx, info/networks.tsx): the static content
+ * stays, the panels are wrapped in `<ApiOnly variant="panel">`, so the page sends no request and shows the state only
+ * where the live data would be.
  */
-const PANEL_PAGES_PENDING = ['/security', '/networks'];
+const PANEL_PAGES = ['/security', '/networks'];
 
 const WAVE2_API = /\/(promotions|vip|referrals|community|public)(\/|\?|$)/;
 
@@ -168,18 +168,22 @@ test.describe('default build, no API: every wave-2 route answers, honestly', () 
     expect(w.consoleErrors).toEqual([]);
   });
 
-  for (const path of PANEL_PAGES_PENDING) {
-    test(`${path} → answers 200 with its static content (live panel: see the hand-off)`, async ({
+  for (const path of PANEL_PAGES) {
+    test(`${path} → static content stays, only the live panel shows the state, no request, no console error`, async ({
       page,
     }) => {
+      const w = watch(page);
       const res = await page.goto(path);
       expect(res?.status(), path).toBe(200);
+      await page.waitForLoadState('networkidle');
       await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
-      test.info().annotations.push({
-        type: 'hand-off',
-        description:
-          'wrap the live status panel in <ApiOnly variant="panel"> (components/info, owner fx4)',
-      });
+      const panels = page.locator('[data-testid="needs-api"][data-variant="panel"]');
+      expect(await panels.count(), `${path} panels`).toBeGreaterThanOrEqual(1);
+      await expect(page.locator('[data-testid="needs-api"][data-variant="page"]')).toHaveCount(0);
+      await expect(page.getByText(/could not be loaded|You seem to be offline/)).toHaveCount(0);
+      expect(w.failed, `${path} failed requests`).toEqual([]);
+      expect(w.wave2, `${path} wave-2 requests`).toEqual([]);
+      expect(w.consoleErrors, `${path} console errors`).toEqual([]);
     });
   }
 

@@ -31,6 +31,7 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { ChipArt, CrownArt } from '@/components/home/art';
+import { VIP_TERMS_HREF } from '@/components/promotions/terms-anchors';
 import { AgeBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -127,7 +128,10 @@ function Hero() {
             </Button>
           </div>
           <p className="flex flex-wrap items-center gap-2 text-caption text-text-tertiary">
-            Terms apply · VIP rewards are DEMO credits — no wagering, they {EXPIRY.many}
+            <Link href={VIP_TERMS_HREF} className="text-text-brand underline-offset-2 hover:underline">
+              Terms apply
+            </Link>{' '}
+            · VIP rewards are DEMO credits — no wagering, they {EXPIRY.many}
             <AgeBadge />
             <DemoBadge size="s" />
           </p>

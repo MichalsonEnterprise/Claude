@@ -197,17 +197,6 @@ export function payoutErrorText(err: unknown): string {
   );
 }
 
-/**
- * The detail line of a payout requirement. The API's "One open request" line still says "…is being reviewed", which describes a
- * review queue that does not exist in this build (verify2 truth#7): shown here as what is true — it is open, and cancelling
- * it frees the slot. (The wording is also handed to the API owner; this keeps the page honest meanwhile.)
- */
-export function requirementDetail(r: { key: string; detail: string }): string {
-  return r.key === 'open_request' && /being reviewed/i.test(r.detail)
-    ? 'You already have an open payout request — cancel it to file another'
-    : r.detail;
-}
-
 // ── status badges ──────────────────────────────────────────────────────────────────────────────
 
 export const PAYOUT_BADGE: Record<PayoutStatus, { status: BadgeStatus; label: string }> = {
