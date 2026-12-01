@@ -428,6 +428,8 @@ function toLive(bet: CrashMyBet, existing: CrashLiveBet[]): CrashLiveBet {
     id: bet.id,
     ref: bet.ref,
     player: prev?.player ?? 'You',
+    hidden: prev?.hidden ?? false,
+    mine: true,
     stake: bet.stake,
     autoCashOut: bet.autoCashOut,
     status: bet.status,

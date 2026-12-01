@@ -122,9 +122,17 @@ test.describe('Orbit Rush (DEMO credits)', () => {
     await page.getByTestId('target-input').blur();
     await ctaOf(page).click();
     await expect(page.getByTestId('my-live-bet')).toBeVisible({ timeout: 15_000 });
+    // a player who did not opt in to the public boards is "Hidden player" — never their handle, never the GP-xxxxx id —
+    // and the row is still "you" (verify2 privacy#0)
+    const mineRow = page.getByTestId('my-live-bet');
+    await expect(mineRow.getByTestId('live-bet-player')).toHaveText('Hidden player');
+    await expect(mineRow).toContainText('(you)');
     await expect(page.getByTestId('demo-credits-balance').first()).toContainText('990.00');
     // the live list shows only the bets the server sent: as many rows as the server snapshot has bets
-    const snap = (await (await request.get(`${API}/games/orbit-rush/state`)).json()) as { bets: { id: string }[] };
+    const snap = (await (await request.get(`${API}/games/orbit-rush/state`)).json()) as { bets: { id: string; player: string; hidden: boolean }[] };
+    // the public answer carries a label, a hidden flag and never the internal public id
+    expect(JSON.stringify(snap.bets)).not.toMatch(/GP-\d{5}/);
+    expect(snap.bets.every((b) => typeof b.hidden === 'boolean' && b.player.length > 0)).toBe(true);
     await expect(page.getByTestId('live-players')).toHaveText(new RegExp(`^${snap.bets.length} player`));
 
     await expect(page.getByTestId('crash-result')).toBeVisible({ timeout: 120_000 });

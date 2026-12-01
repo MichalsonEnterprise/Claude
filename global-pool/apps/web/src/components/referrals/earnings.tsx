@@ -205,8 +205,12 @@ function EarningsBody({
             bars={d.monthly.map((m) => ({
               label: monthLong(m.month),
               tick: monthShort(m.month),
-              value: Number(m.amount),
+              value: Number(m.amount), // geometry only
+              text: fmt(m.amount),
+              pendingText: fmt('0'),
+              totalText: fmt(m.amount),
             }))}
+            // axis labels only: the scale's own steps, not an amount
             format={(n) => (Number.isInteger(n) ? String(n) : n.toFixed(2))}
             height={200}
           />

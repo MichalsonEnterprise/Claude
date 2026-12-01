@@ -264,16 +264,39 @@ feature flags above.
 | GET    | `/pool/rounds`                      | public | Round history (closed, drawing, settled, cancelled); `?status=settled,cancelled&number=1245`                                   |
 | GET    | `/pool/rounds/current`              | public | Current round (open → next scheduled → latest) with pool, thresholds and prize table                  |
 | GET    | `/pool/rounds/{number}`             | public | Round by public number (e.g. 1248)                                                                    |
-| GET    | `/pool/rounds/{number}/feed`        | public | Latest entry purchases in a round                                                                     |
-| GET    | `/pool/rounds/{number}/verify`      | public | Verification bundle: VRF word, algorithm, recomputed winners vs stored winners                        |
+| GET    | `/pool/rounds/{number}/feed`        | public | Latest entry purchases in a round — a buyer is named only when opted in ([Public identity](#public-identity)) |
+| GET    | `/pool/rounds/{number}/verify`      | public | Verification bundle: VRF word, algorithm, recomputed winners vs stored winners (by entry code; named only when opted in) |
 | GET    | `/pool/rounds/{number}/chain`       | public | On-chain mirror status: contract, steps (open / commit / draw / settle) + tx links, rules hash, roots |
 | GET    | `/pool/rounds/{number}/manifest`    | public | Committed entry leaves in index order (`?page&pageSize≤5000`) — rebuild the on-chain entries root     |
 | GET    | `/pool/rounds/{number}/payouts`     | public | Payout leaves + Merkle proofs (check each with `verifyPayout` on-chain)                               |
 | GET    | `/pool/rounds/{number}/my-proofs`   | player | Your entry receipts: index, entry id, secret salt, commitment and proof (`verifyEntry` on-chain)      |
 | POST   | `/pool/rounds/{roundId}/entries`    | player | Buy entries (idempotent): RG limits, balance check, AVAILABLE → POOL + FEES in one DB transaction     |
 | GET    | `/pool/rounds/{roundId}/my-entries` | player | Your entries in a round + odds disclosure                                                             |
-| GET    | `/pool/winners`                     | public | Recent winners                                                                                        |
+| GET    | `/pool/winners`                     | public | Recent winners — named only when opted in; `id` is the public key `pool-<round>-<place>` (never a row id) |
 | GET    | `/pool/me/entries`                  | player | Your entry history: one row per purchase (entries + separate platform fee) with its result + lifetime summary |
+
+#### Public identity
+
+Who may be named on a public or broadcast surface is decided in ONE place: `PreferencesService.playersOf()` (community module — the
+"Show me on public boards" opt-in, default OFF, active account only). It is used by `GET /pool/winners`, `/pool/rounds`, `/pool/rounds/{n}`,
+`/pool/rounds/{n}/verify`, `/pool/rounds/{n}/feed`, the `/pool` socket `pool:update.lastPurchase`, `GET /games/orbit-rush/state`, the
+`/crash` socket (`crash:snapshot`, `crash:bet`, `crash:cashout`) and the Winners Hall / Leaderboard. One contract everywhere:
+
+| Field | Meaning |
+| ----- | ------- |
+| `hidden` | `true` when the player is not publicly named: never opted in, switched off, suspended, closed, or a history snapshot with no matching DEMO persona. **The stable discriminator.** |
+| name field | `null` when hidden — the Global Pool surfaces call it `handle`. Orbit Rush calls it `player` and keeps it a non-null string for older clients: the label `Hidden player`. When not hidden: the player's chosen style, as the Winners Hall prints it — masked (`n****k`, default) or their handle (Global Pool: bare `nova.k`; Orbit Rush: `@nova.k`). The account handle, the internal public id `GP-xxxxx`, e-mail, DID and user id are **never** a fallback. |
+| `mine` | `true` on the signed-in viewer's own rows (also while they are hidden). Present only on responses to a request that carried a valid player token (soft auth: a missing / expired token is simply anonymous and never an error); `false` for everyone else. **A broadcast carries no per-viewer data**: `pool:update`, `crash:bet`, `crash:cashout` have no `mine`; `crash:snapshot` is sent to one socket, so it flags that socket's own bet. |
+
+Amounts, entry counts, times, places and entry codes stay public (anonymous rows are fine — only identity is private). A switch-off or a
+suspension applies to the very next request or event (names are resolved at request / emit time, nothing is cached). Routes whose rows
+depend on who asks answer `Cache-Control: private, no-cache` + `Vary: Authorization, Cookie`. Staff views (`/admin/**`) still show the
+account handle behind RBAC. The Winners Hall / Leaderboard shape (`player { name, hidden }`) is unchanged.
+
+Row shapes: `winners[] { place, tier, handle, hidden, mine, entryId, entrySeq, amount }` (round views / verify) · `/pool/winners` rows
+`{ id: "pool-<round>-<place>", handle, hidden, mine, roundNumber, tier, rank, amount, settledAt, isDemo }` · feed rows
+`{ id, handle, hidden, mine, entries, amount, at, isDemo }` · `lastPurchase { handle, hidden, entries, amount, at }` · Orbit Rush bet
+`{ id, ref, player, hidden, mine?, stake, autoCashOut, status, cashOutMultiplier, payout, cashOutKind, currency }`.
 
 ### games
 
@@ -315,16 +338,47 @@ Full rules, terms and decisions: **[PROMOTIONS.md](./PROMOTIONS.md)**. Every amo
 | GET | `/promotions/claims` | player | Your promotion payouts |
 | GET · POST | `/promotions/daily` · `/daily/claim` | player | PROMO-02: 7-day streak (resets 00:00 UTC server time) + weekly missions · claim once per UTC day |
 | POST | `/promotions/missions/claim` | player · gaming | `{ missionKey }` — completed mission of the week (progress from settled bets) |
-| GET · POST | `/promotions/rakeback` · `/rakeback/claim` | player | PROMO-03: 5 % of the published house edge on settled wagers (per-game table) + weekly cashback (10 % of net losses) |
-| POST | `/promotions/cashback/claim` | player · gaming | `{ week }` — finished week, from Monday 10:00 UTC |
-| GET | `/promotions/tournament` | public | PROMO-04 weekly tournament, prize tiers, leaderboard (handles only for players who opted in) |
-| GET · POST | `/promotions/tournament/me` · `/tournament/claim` | player | own standing · prizes held during a break |
-| GET · PUT | `/promotions/preferences` | player | public leaderboard display (default off) |
-| GET | `/promotions/welcome` | player | PROMO-05 terms, bonus balance (apart from the play balance), wagering progress |
+| GET · POST | `/promotions/rakeback` · `/rakeback/claim` | player | PROMO-03: 5 % of the published house edge on settled wagers (per-game table) + weekly cashback (10 % of net losses): the 4-week table **and every older claimable week** (`cashback.older`, `cashback.claimableTotal`) |
+| GET | `/promotions/cashback/older` | player | `?before=YYYY-MM-DD&limit=1..26` — the next bounded page (default 12) of claimable cashback weeks older than the 4-week table, newest first (`before` must be a Monday, UTC) |
+| POST | `/promotions/cashback/claim` | player · gaming | `{ week }` — any finished week with a net loss, from Monday 10:00 UTC after it; **never expires** |
+| GET | `/promotions/tournament` | public | PROMO-04 weekly tournament, prize tiers, published tie-break, leaderboard — a player is named **only through the community opt-in** (`player: { name, hidden }`; masked `n****k` by default, `Hidden player` otherwise), `isDemo` marks seeded personas |
+| GET · POST | `/promotions/tournament/me` · `/tournament/claim` | player | own standing · prizes that were **held** (break, self-exclusion, suspension, gaming hold, restricted region) and can be credited now |
+| GET · PUT | `/promotions/preferences` | player | **mirror / alias** of the one community setting "Show me on public boards" (`PUT` writes `community_preferences`, audited as `user.community.boards_display_changed`); default off |
+| GET | `/promotions/welcome` | player | PROMO-05 terms, bonus balance (apart from the play balance), wagering progress — **side-effect free** (never releases or expires anything) |
 | POST | `/promotions/welcome/opt-in` · `/welcome/forfeit` | player | opt-in needs `accepted: true` (never pre-ticked) + `termsVersion`; forfeit removes only the bonus |
 
-While a welcome bonus is active the games policy refuses a stake above the published max bet (`400 BONUS_MAX_BET`, before the
-bet is placed).
+**Strict bodies.** Every claim / opt-in / forfeit / preferences body (promotions, `POST /vip/rewards/*/claim`, `POST /referrals/payouts[/{id}/cancel]`) is a *strict*
+object: an unexpected key — a `currency`, a payout destination — answers `400 VALIDATION_FAILED` instead of being silently ignored. These routes
+only ever pay DEMO credits; the web sends no such key.
+
+**Job-only payouts (`promotions` queue, every minute with `JOBS_ENABLED=true`).** `TournamentService.settleDue()` creates every *missed* week window that
+has settled Orbit Rush bets (bounded look-back of 104 weeks), settles every ended window and finishes unfinished prize distributions;
+`WelcomeService.sweepAll()` pages through **all** active bonuses (keyset by id). Reads never settle, release or expire anything.
+
+**Tournament settlement = two steps, one lock order.** A payout always takes `player advisory lock → promo rows → demo_credit_accounts row →
+audit-chain lock`. (1) `freeze` — one short transaction: compare-and-set `scheduled → settled`, bulk insert of the ranking into
+`promo_tournament_results` (`createMany`), one `promotions.tournament.settled` audit row written last, **no per-player lock**; (2) `distribute` — one short
+transaction **per prize** (`promotions.tournament.prizes_distributed` is audited once, when every prize is credited or deliberately held;
+`promo_tournaments.payouts_completed_at`). A prize of a player who cannot receive it now (`PromoEligibilityService.forUserId`: onboarding, suspension,
+break / self-exclusion, gaming hold, restricted declared country) stays unpaid (`paid_at` null) and is credited by `POST /promotions/tournament/claim`.
+
+**Contract changes of this fix (shared `@gp/shared/promotions`, `@gp/shared/vip`):**
+
+| View | Field | Meaning |
+| ---- | ----- | ------- |
+| `TournamentRowView` | `player: { name, hidden }`, `isDemo` | board name resolved by `PreferencesService.playersOf()` (opt-in, masked by default, active accounts only); `isDemo` = `users.is_demo` (label seeded personas with the DEMO tag) |
+| `TournamentRowView` | `handle` (**deprecated**) | raw handle only when the player opted in with name style `handle`; `null` for masked and hidden players (never prints a hidden name) |
+| `TournamentView.tournament` | `tieBreak: string[]` | the complete published ranking order (points → earlier last round → earlier first round → older account → lower id); tied prizes are not split |
+| `TournamentMeView` | `publicDisplay`, `toPass.player` | `publicDisplay` mirrors the community opt-in; `toPass` gains `player` (+ deprecated `handle`) |
+| `PromoPreferencesView` | `leaderboardPublic` (= community `showOnPublicBoards`), `nameStyle`, `managedAt` | **meaning changed on purpose:** it is now a mirror of the one public-boards setting (see PROMOTIONS.md §8); the old `promo_preferences.leaderboard_public` flag is no longer read |
+| `RakebackView.cashback` | `claimableTotal` (all claimable weeks), `claimableCount`, `older: { weeks, total, totalAmount, pageSize, nextBefore }` | cashback never expires: every unclaimed week with a loss is listed (4-week table + bounded `older` pages) and totalled; the hub's "Ready to claim" uses the same total |
+| `HubView` | `cashback.weeks`, `ready.items[].count` | number of claimable cashback weeks behind the hub total |
+| `WelcomeView.terms` | `maxBet`, `maxBetRule` | `maxBet` is the cap on the **opening bet**; `maxBetRule` says a Twenty-One double / split adds a stake that is not capped |
+| `WelcomeView.wagering` | `releasePending`, `releasePaused` | complete wagering shows `releasePending` (the job releases within about a minute) or `releasePaused` (a break, self-exclusion, restriction / hold or restricted region); an unfinished bonus past its expiry is *shown* as `expired` (persisted by the job) |
+| `VipRewardView` | `credited: boolean` | a DEMO credit grant was actually booked for the claim (derived from the claim's grant key, **never** from `source`) — a seeded reward that the player really claims is `credited: true` |
+
+While a welcome bonus is active the games policy refuses an **opening** bet above the published max bet (`400 BONUS_MAX_BET`, before the
+bet is placed); a stake added inside an open round (a Twenty-One double / split) is not capped by the bonus and the published terms say so.
 
 ### vip (DEMO credits only — no cash value)
 
@@ -461,7 +515,7 @@ of sign-up; a payout is only a REQUEST (execution disabled, `REAL_MONEY_ENABLED=
 | Method | Path                         | Auth                  | Description                                                                                                       |
 | ------ | ---------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | GET    | `/referrals/code/{code}`     | public (throttled)    | Is the code valid? Returns only a MASKED inviter handle                                                           |
-| POST   | `/referrals/clicks`          | public (throttled)    | `{ code, channel }` — one click per device per UTC day (pseudonymous hashes)                                      |
+| POST   | `/referrals/clicks`          | public (throttled)    | `{ code, channel }` — one click per device per code per UTC day; the stored hash is salted with the UTC day and the code (unlinkable across days / codes) |
 | GET    | `/referrals/me`              | player                | USR-R1: code + link, KPIs, earnings (lifetime = paid + in review + available + pending), payout requirements     |
 | GET    | `/referrals/stats?range=`    | player                | USR-R2: `7d` \| `30d` \| `90d` — funnel, daily earnings, channels, active players                                |
 | GET    | `/referrals/invited`         | player                | USR-R3: `?filter=all\|active\|inactive\|unverified&q=&page=&pageSize=` — MASKED handles, totals only            |
@@ -484,9 +538,9 @@ no-cache` + ETag, 20 s server cache whose key carries the opt-in fingerprint (a 
 
 | Method | Path                          | Auth                | Description |
 | ------ | ----------------------------- | ------------------- | ----------- |
-| GET    | `/community/winners`          | public (throttled)  | PUB-05 list: `?scope=all\|pool\|games&game=<slug\|global-pool>&period=24h\|7d\|30d\|all&minPrize=0\|100\|1000\|10000&sort=newest\|win\|multiplier&page=&pageSize=` → `{ serverTime, query, from, total, page, pageSize, rows[{ id, kind pool\|game, game{slug,name}, player{name,hidden}, amount, unit USDT\|DEMO, at, multiplier, stake, reference, pool{roundNumber,place,shareBps,poolAmount}, proof{kind round\|orbit_round\|commitment,label,href,verifiable,commitment,provider}, isDemo }] }`. `scope=all` is newest-first only (two units) — `sort=win` there, or `multiplier` for pool prizes, is `400` |
+| GET    | `/community/winners`          | public (throttled)  | PUB-05 list: `?scope=all\|pool\|games&game=<slug\|global-pool>&period=24h\|7d\|30d\|all&minPrize=0\|100\|1000\|10000&sort=newest\|win\|multiplier&page=&pageSize=` → `{ serverTime, query, from, total, page, pageSize, rows[{ id, kind pool\|game, game{slug,name}, player{name,hidden}, amount, unit USDT\|DEMO, at, multiplier, stake, reference, pool{roundNumber,place,shareBps,poolAmount}, proof{kind round\|orbit_round\|commitment,label,href,verifiable,commitment,provider}, isDemo }] }`. `isDemo` = the winner is a seeded fictional DEMO persona (`users.is_demo`) or a DEMO history snapshot without an account — never inferred from the handle; a real player's DEMO-credit win is `false`. `proof.commitment` is `null` for a hidden player (it would group their wins). `scope=all` is newest-first only (two units) — `sort=win` there, or `multiplier` for pool prizes, is `400` |
 | GET    | `/community/winners/summary`  | public (throttled)  | Latest settled round + podium + paid total, next round (real close time), last 3 settled rounds (paid total, cancelled / refunded numbers between them), biggest prize of 7 days, prize split, `verifiableRounds { verifiable, settled }` |
-| GET    | `/community/leaderboard`      | public (throttled)  | PUB-06: `?period=day\|week\|month\|all&metric=wagered\|multiplier\|win&page=&pageSize=` → `{ window { period, from, resetsAt }, listedPlayers, totals, rows[{ rank, player{name,hidden:false}, bets, wagered, bestMultiplier, bestWin }] }` — opted-in players only, DEMO credits |
+| GET    | `/community/leaderboard`      | public (throttled)  | PUB-06: `?period=day\|week\|month\|all&metric=wagered\|multiplier\|win&page=&pageSize=` → `{ window { period, from, resetsAt }, listedPlayers, totals, rows[{ rank, player{name,hidden:false}, isDemo, bets, wagered, bestMultiplier, bestWin }] }` — opted-in players only, DEMO credits; `isDemo` as above (seeded persona → show a DEMO tag) |
 | GET    | `/community/leaderboard/me`   | player              | Your own numbers for the window (always yours, listed or not), `rank` only while you are on the public board, `publicDisplay { enabled, nameStyle }` |
 | GET    | `/community/preferences`      | player              | `{ showOnPublicBoards, nameStyle masked\|handle, previewName, updatedAt }` — default OFF / masked |
 | PUT    | `/community/preferences`      | player              | `{ showOnPublicBoards: boolean (required), nameStyle? }` — audited `user.community.boards_display_changed`; never blocked by a break / self-exclusion |
@@ -539,7 +593,7 @@ no-cache` + ETag, 20 s server cache whose key carries the opt-in fingerprint (a 
 | Event (server → client) | Payload                                                                                                                                                |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `pool:snapshot`         | on connect and after `pool:subscribe`: `{ round: { id, number, status, closesAt, entries, participants, poolBalance, platformFees, isDemo } }`         |
-| `pool:update`           | after every entry purchase: `{ type, roundId, roundNumber, status, entries, participants, poolBalance, platformFees, closesAt, lastPurchase, isDemo }` |
+| `pool:update`           | after every entry purchase: `{ type, roundId, roundNumber, status, entries, participants, poolBalance, platformFees, closesAt, lastPurchase { handle, hidden, entries, amount, at }, isDemo }` — broadcast to everyone: the buyer is named only when opted in ([Public identity](#public-identity)), no per-viewer data |
 | `round:status`          | lifecycle change: `{ type, roundId, roundNumber, status, at }`                                                                                         |
 
 The socket is read-only: clients cannot change state over it. CORS follows `CORS_ORIGINS`. With
@@ -551,8 +605,8 @@ clients connected to every replica.
 
 | Event | Direction | Payload |
 | ----- | --------- | ------- |
-| `crash:snapshot` | server → client | on connect / `crash:subscribe`: live round (commitment, phase — never the crash point before the crash), multiplier, live bets, last 20 crash points |
-| `crash:phase` · `crash:tick` · `crash:bet` · `crash:cashout` · `crash:crashed` | server → client | phase changes, 100 ms multiplier frames, bets, cash-outs, crash (crash point + revealed seed) |
+| `crash:snapshot` | server → client | on connect / `crash:subscribe`, to ONE socket: live round (commitment, phase — never the crash point before the crash), multiplier, live bets (`player`, `hidden`, and `mine` for the socket's own bet), last 20 crash points |
+| `crash:phase` · `crash:tick` · `crash:bet` · `crash:cashout` · `crash:crashed` | server → client | phase changes, 100 ms multiplier frames, bets, cash-outs, crash (crash point + revealed seed). `bet` / `cashout` carry `player` + `hidden` per [Public identity](#public-identity) and no `mine` (broadcast) |
 | `crash:bet` · `crash:cashout` | client → server (handshake `auth.token`) | place a bet / cash out; ack `{ ok, bet }` or `{ ok: false, error }` (same policy as REST) |
 
 The crash loop runs with `JOBS_ENABLED=true`, or alone with `CRASH_LOOP_ENABLED=true` (no BullMQ workers — e.g. a QA / game instance; unset = follows `JOBS_ENABLED`), on one replica (Redis lease); see [GAMES.md](./GAMES.md#4-orbit-rush-crash).
@@ -606,6 +660,16 @@ Append-only double entry: `ledger_postings` (one business event) and `ledger_ent
   mirrors custody holdings and runs negative. The whole ledger always sums to `0.00`.
 - **Immutable:** database triggers reject `UPDATE` / `DELETE` / `TRUNCATE` on `ledger_postings`, `ledger_entries`,
   `pool_ledger`, `fee_ledger`, `audit_logs` and `withdrawal_events`. Corrections are new reversing postings.
+  The DEMO-credit and promotion tables are append-only the same way (migration `20261202090000_append_only_guards`):
+  `demo_credit_entries`, `promo_claims`, `vip_point_entries`, `vip_level_ups`, `vip_rewards`, `vip_reward_claims` reject UPDATE /
+  DELETE / TRUNCATE; `promo_bonus_grants` keeps its accepted terms immutable and its status moves one way
+  (`active → completed | forfeited | expired`, a completed grant releases exactly the bonus); `promo_tournaments.settled_at` is set once
+  with the settle; `referral_codes` are never changed, deleted or re-issued (a code can be disabled once); every guarded table also
+  rejects TRUNCATE. The only opt-in anywhere is the session setting `gp.allow_truncate = 'on'` (test resets; TRUNCATE only — DELETE has
+  no bypass). Deleting a player never cascades into these tables: an erasure request anonymises the `users` row instead.
+- **Time zone:** every `timestamp` column holds UTC wall-clock time, so the database session time zone must be UTC (the migration
+  `20261202091000_pin_db_timezone` pins the database; the API starts every connection in UTC, asserts it at boot and refuses to start
+  otherwise; raw SQL spells conversions out with `utcTs()` / `utcNow`). See DEPLOY.md.
 - **Concurrency:** touched user-bucket rows are locked `FOR UPDATE` (sorted ids) inside the transaction; a debit that
   would overdraw a user bucket fails with `INSUFFICIENT_FUNDS`. A unique `event_key` prevents posting one event twice.
 
@@ -870,7 +934,7 @@ Tables: `users`, `user_profiles`, `user_wallets`, `deposit_addresses`, `sessions
 
 - **@nova.k** (GP-48213, KYC L2, VIP Gold III, 2FA on, anti-phishing AURORA-27, wallets, devices, RG limits) with
   **balances posted as balanced ledger postings**: Available 9,215.30 · Locked 1,850.00 · Pending 1,000.00 ·
-  Owed 415.20 = **12,480.50** (WD-20850 / 20877 / 20931, DP-77380 / 77412, round #1,245 refund, VIP reward, plus one
+  Owed 415.20 = **12,480.50** (WD-20850 / 20877 / 20931, DP-77380 / 77412, round #1,245 refund, a 115.20 "owed opening balance" (test USDT seed data — not a VIP reward: VIP rewards are DEMO credits only), plus one
   aggregated "DEMO history" opening posting).
 - **Round #1,248** with 3,412 participants, 18,640 entries, pool 186,400.00 and fees 932.00 (DEMO crowd players;
   @nova.k holds E-1248-00981 … E-1248-01015): `open` when seeded during its 08:00–20:00 UTC window; seeded between

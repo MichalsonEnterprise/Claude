@@ -9,6 +9,7 @@ import {
   INVITED_FILTER_LABEL,
   PAYOUT_STATUS_LABEL,
   REFERRAL_CHANNEL_LABEL,
+  REFERRAL_PROGRAM,
   kycLabel,
   toCsv,
   type EarningsSummary,
@@ -27,6 +28,14 @@ import { writeErrorText } from '@/lib/api/errors';
 import type { BadgeStatus } from '@/components/ui/badge';
 
 export const NO_CASH_VALUE = 'DEMO credits · no cash value';
+
+/** 'KYC Level 2' from the published key ('level_2') — the level a payout request needs is the terms', not a typed literal. */
+export const kycLevelName = (key: string): string =>
+  key === 'none' ? 'no verification' : `KYC Level ${key.replace(/^level_/, '')}`;
+/** The level a payout request needs, as printed ('KYC Level 2'). */
+export const PAYOUT_KYC = kycLevelName(REFERRAL_PROGRAM.minKycToPayout);
+/** The level the invited player needs before commission starts ('KYC Level 1'). */
+export const EARN_KYC = kycLevelName(REFERRAL_PROGRAM.minKycToEarn);
 
 /** '1,234.50' — 2 decimals, truncated (never rounded up). */
 export const fmt = (v: string): string => formatAmount(v);
@@ -80,7 +89,7 @@ export function compositionSegments(s: EarningsSummary): CompositionSegment[] {
   const total = money(s.lifetime);
   const parts: [CompositionSegment['key'], string, string][] = [
     ['paidOut', 'Paid out', s.paidOut],
-    ['inReview', 'In review', s.inReview],
+    ['inReview', 'In an open request', s.inReview],
     ['available', 'Available', s.available],
     ['pending', 'Pending', s.pending],
   ];
@@ -94,9 +103,9 @@ export function compositionSegments(s: EarningsSummary): CompositionSegment[] {
   }));
 }
 
-/** '142.50 = 0.00 paid out + 0.00 in review + 48.60 available + 3.90 pending' */
+/** '142.50 = 0.00 paid out + 0.00 in an open request + 48.60 available + 3.90 pending' */
 export function compositionLine(s: EarningsSummary): string {
-  return `${fmt(s.lifetime)} = ${fmt(s.paidOut)} paid out + ${fmt(s.inReview)} in review + ${fmt(s.available)} available + ${fmt(s.pending)} pending`;
+  return `${fmt(s.lifetime)} = ${fmt(s.paidOut)} paid out + ${fmt(s.inReview)} in an open request + ${fmt(s.available)} available + ${fmt(s.pending)} pending`;
 }
 
 // ── blocked states ─────────────────────────────────────────────────────────────────────────────
@@ -137,14 +146,14 @@ export function blockedCopy(reason: ReferralBlockedReason, endsAt: string | null
     case 'suspended':
       return {
         title: 'Your account is restricted',
-        body: 'Payout requests are paused while the restriction is in place. Contact support for the next step.',
+        body: 'Payout requests are paused while the restriction is in place. Your case reference is on your account status page. In this DEMO build nobody answers support messages, so there is no one to contact.',
         type: 'restricted',
         rg: false,
       };
     case 'funds_hold':
       return {
         title: 'A hold on your account pauses payout requests',
-        body: 'A review is open on your account. Payout requests resume when it is closed — contact support if you need an update.',
+        body: 'A review is open on your account. Payout requests resume when it is closed. In this DEMO build nobody answers support messages, so your case reference on the account status page is the only record.',
         type: 'warning',
         rg: false,
       };
@@ -167,15 +176,15 @@ export function payoutErrorText(err: unknown): string {
     const raw: unknown = err.details?.reason;
     const reason = typeof raw === 'string' ? raw : '';
     if (reason === 'BELOW_MINIMUM')
-      return 'The minimum payout request is 20.00 DEMO credits. Nothing was requested.';
+      return `The minimum payout request is ${REFERRAL_PROGRAM.minimumPayout} DEMO credits. Nothing was requested.`;
     if (reason === 'ABOVE_AVAILABLE')
       return 'That is more than your available commission. Nothing was requested.';
     if (reason === 'OPEN_REQUEST')
-      return 'You already have a payout request that is being reviewed. Cancel it first to file another.';
+      return 'You already have an open payout request. Cancel it first to file another.';
     if (reason === 'TERMS_CHANGED')
       return 'The affiliate terms changed. Reload this page to read and confirm the current version.';
     if (err.code === 'KYC_REQUIRED')
-      return 'Verify your identity to KYC Level 2 to request a payout. Nothing was requested.';
+      return `Verify your identity to ${PAYOUT_KYC} to request a payout. Nothing was requested.`;
     if (err.code === 'SELF_EXCLUDED')
       return 'Payout requests are paused during a break or self-exclusion. Nothing was requested.';
     if (err.code === 'GEO_RESTRICTED')
@@ -186,6 +195,17 @@ export function payoutErrorText(err: unknown): string {
     'We could not confirm whether the request was filed — check the history below before you try again.',
     'the payout request',
   );
+}
+
+/**
+ * The detail line of a payout requirement. The API's "One open request" line still says "…is being reviewed", which describes a
+ * review queue that does not exist in this build (verify2 truth#7): shown here as what is true — it is open, and cancelling
+ * it frees the slot. (The wording is also handed to the API owner; this keeps the page honest meanwhile.)
+ */
+export function requirementDetail(r: { key: string; detail: string }): string {
+  return r.key === 'open_request' && /being reviewed/i.test(r.detail)
+    ? 'You already have an open payout request — cancel it to file another'
+    : r.detail;
 }
 
 // ── status badges ──────────────────────────────────────────────────────────────────────────────
@@ -286,7 +306,7 @@ export function invitedCsv(rows: readonly InvitedRow[]): string {
       'Status',
       'Entries',
       'Fees (DEMO credits)',
-      'Your 20% (DEMO credits)',
+      `Your ${REFERRAL_PROGRAM.ratePercent}% (DEMO credits)`,
       'Earning until',
     ],
     rows.map((r) => [

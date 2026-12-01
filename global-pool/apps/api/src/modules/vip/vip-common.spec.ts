@@ -32,10 +32,33 @@ describe('reward views', () => {
       state: 'available',
       expiresAt: null,
       claimedAt: null,
+      credited: false,
       source: 'earned',
     });
-    const claimed = rewardView(row({ claim: { claimedAt: new Date('2026-12-01T09:00:00Z') } }), NOW);
-    expect(claimed).toMatchObject({ state: 'claimed', claimedAt: '2026-12-01T09:00:00.000Z' });
+    const claimed = rewardView(
+      row({ claim: { claimedAt: new Date('2026-12-01T09:00:00Z'), grantKey: 'vip:r1' } }),
+      NOW,
+    );
+    expect(claimed).toMatchObject({
+      state: 'claimed',
+      claimedAt: '2026-12-01T09:00:00.000Z',
+      credited: true,
+    });
+  });
+
+  it('`credited` follows the booked grant, never the reward source (runner#5)', () => {
+    const at = new Date('2026-12-01T09:00:00Z');
+    // a seeded persona reward that the player really claimed afterwards: a grant was booked → credited
+    expect(
+      rewardView(row({ source: 'demo_seed', claim: { claimedAt: at, grantKey: 'vip:r1' } }), NOW),
+    ).toMatchObject({ source: 'demo_seed', state: 'claimed', credited: true });
+    // seeded persona history that was marked claimed without a credit (grant key null) → nothing credited
+    expect(
+      rewardView(row({ source: 'demo_seed', claim: { claimedAt: at, grantKey: null } }), NOW),
+    ).toMatchObject({ source: 'demo_seed', state: 'claimed', credited: false });
+    // an unclaimed reward credits nothing, whatever its source
+    expect(rewardView(row({ source: 'demo_seed' }), NOW)).toMatchObject({ credited: false });
+    expect(rewardView(row({ source: 'earned' }), NOW)).toMatchObject({ credited: false });
   });
 
   it('locked before it is available, expired only with a real expiry, level-ups word the level', () => {

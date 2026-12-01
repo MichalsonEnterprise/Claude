@@ -141,7 +141,7 @@ interface PoolUpdateEvent {
   poolBalance: string;
   platformFees: string;
   closesAt: string;
-  lastPurchase?: { handle: string | null; entries: number; amount: string; at: string };
+  lastPurchase?: { handle: string | null; hidden?: boolean; entries: number; amount: string; at: string };
   isDemo: boolean;
 }
 
@@ -196,6 +196,7 @@ export function useLivePool(enabled = true): LiveStatus {
                 {
                   id: `live-${p.at}-${p.handle ?? 'hidden'}`,
                   handle: p.handle,
+                  hidden: p.hidden ?? p.handle === null,
                   entries: p.entries,
                   amount: p.amount,
                   at: p.at,

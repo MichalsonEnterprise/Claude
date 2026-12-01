@@ -14,6 +14,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppConfig } from '../src/config/app-config';
 import { PrivyService } from '../src/modules/auth/privy.service';
+import { ReferralClicksService } from '../src/modules/referrals/referral-clicks.service';
+import { Hasher } from '../src/modules/referrals/referrals-common';
 import { RoundLifecycleService } from '../src/modules/pool/round-lifecycle.service';
 import { ReferralAccrualService } from '../src/modules/referrals/referral-accrual.service';
 import {
@@ -235,6 +237,56 @@ describe('codes, public check and clicks', () => {
     await expect(
       t.prisma.$executeRaw`DELETE FROM referral_clicks WHERE code = ${a.code}`,
     ).rejects.toThrow(/append-only/);
+  });
+});
+
+describe('click hashes cannot be linked across days or codes (privacy#4)', () => {
+  it('the click hash is salted with the UTC day AND the code; "once per device per code per day" still holds; nothing raw is stored', async () => {
+    const a = await referrer();
+    const b = await referrer();
+    const clicks = t.app.get(ReferralClicksService);
+    const meta = { ip: '192.0.2.77', userAgent: 'Mozilla/5.0 salted', requestId: 'r-1' };
+    const day1 = new Date('2026-12-01T10:00:00Z');
+    const day2 = new Date('2026-12-02T10:00:00Z');
+    // the same device on the same code: counted once a day, again the next day
+    expect(await clicks.record(a.code, 'link', meta, day1)).toEqual({ counted: true });
+    expect(await clicks.record(a.code, 'link', meta, new Date('2026-12-01T23:59:59Z'))).toEqual({
+      counted: false,
+    });
+    expect(await clicks.record(a.code, 'link', meta, day2)).toEqual({ counted: true });
+    // the same device on ANOTHER code the same day: its own row
+    expect(await clicks.record(b.code, 'link', meta, day1)).toEqual({ counted: true });
+    const rows = await t.prisma.$queryRaw<{ code: string; day_key: string; device_hash: string }[]>`
+      SELECT code, day_key, device_hash FROM referral_clicks WHERE code IN (${a.code}, ${b.code}) ORDER BY created_at`;
+    expect(rows).toHaveLength(3);
+    // three rows of ONE visitor → three UNRELATED hashes (a day or a code change gives a different value)
+    expect(new Set(rows.map((r) => r.device_hash)).size).toBe(3);
+    for (const r of rows) {
+      expect(r.device_hash).toMatch(/^[0-9a-f]{32}$/);
+      // not the stable sign-up device hash of the fraud rules either
+      const stable = new Hasher(t.app.get(AppConfig).env.JWT_ACCESS_SECRET).device(
+        meta.ip,
+        meta.userAgent,
+      );
+      expect(r.device_hash).not.toBe(stable);
+      expect(JSON.stringify(r)).not.toContain('192.0.2.77');
+      expect(JSON.stringify(r)).not.toContain('salted');
+    }
+    // the salt is deterministic inside one day and one code (that is what makes the de-duplication work)
+    const h = new Hasher(t.app.get(AppConfig).env.JWT_ACCESS_SECRET);
+    expect(h.clickDevice(meta.ip, meta.userAgent, a.code, '2026-12-01')).toBe(rows[0]!.device_hash);
+    expect(h.clickDevice(meta.ip, meta.userAgent, a.code, '2026-12-01')).toBe(
+      h.clickDevice(meta.ip, meta.userAgent, a.code, '2026-12-01'),
+    );
+    expect(h.clickDevice(meta.ip, meta.userAgent, a.code, '2026-12-02')).not.toBe(
+      h.clickDevice(meta.ip, meta.userAgent, a.code, '2026-12-01'),
+    );
+    expect(h.clickDevice(meta.ip, meta.userAgent, b.code, '2026-12-01')).not.toBe(
+      h.clickDevice(meta.ip, meta.userAgent, a.code, '2026-12-01'),
+    );
+    // sign-up hashes stay minimal and stable for the documented fraud rules (unchanged): one hash of the address, one of the device
+    expect(h.ip(meta.ip)).toBe(h.ip(meta.ip));
+    expect(h.device(meta.ip, meta.userAgent)).toBe(h.device(meta.ip, meta.userAgent));
   });
 });
 
@@ -745,6 +797,33 @@ describe('payout REQUESTS: published rules, 2FA, idempotency, one open request, 
       met: false,
     });
     expect(view.openRequest).toBeNull();
+  });
+
+  it('refuses an unexpected key — a currency or a destination never rides along silently (runner#11)', async () => {
+    const { R, code, body } = await setup();
+    await grantCommission(R.userId, '40.00');
+    for (const extra of [{ currency: 'USDT' }, { currency: 'DEMO' }, { address: '0xabc' }]) {
+      const res = await post(
+        R,
+        '/referrals/payouts',
+        body('25.00', { totpCode: await code(), ...extra }),
+      ).expect(400);
+      expect(res.body.error.code).toBe('VALIDATION_FAILED');
+    }
+    expect(await t.prisma.referralPayoutRequest.count({ where: { userId: R.userId } })).toBe(0);
+    // the same request without the unknown key is accepted — then cancelling with one is refused too
+    const ok = await post(
+      R,
+      '/referrals/payouts',
+      body('25.00', { totpCode: await code() }),
+    ).expect(200);
+    const id = ok.body.payout.id as string;
+    expect(id).toBeTruthy();
+    await post(R, `/referrals/payouts/${id}/cancel`, {
+      idempotencyKey: `po-${uid()}`,
+      currency: 'USDT',
+    }).expect(400);
+    await post(R, `/referrals/payouts/${id}/cancel`, { idempotencyKey: `po-${uid()}` }).expect(200);
   });
 
   it('a player without 2FA is told to set it up first', async () => {

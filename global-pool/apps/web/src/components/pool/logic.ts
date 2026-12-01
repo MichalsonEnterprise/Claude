@@ -238,6 +238,8 @@ export interface RecomputedWinner {
   storedSeq: number | null;
   storedAmount: string | null;
   handle: string | null;
+  /** The stored winner is not named publicly (never a name to guess). */
+  hidden: boolean;
   entryId: string | null;
   matches: boolean;
 }
@@ -400,6 +402,7 @@ export function verifyDraw(
       storedSeq: s?.entrySeq ?? null,
       storedAmount: s?.amount ?? null,
       handle: s?.handle ?? null,
+      hidden: s ? s.hidden === true || !s.handle : true,
       entryId: s?.entryId ?? null,
       matches,
     };

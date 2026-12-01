@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { RakebackPage } from '@/components/promotions/rakeback';
+import { ApiOnly } from '@/components/states/api-only';
 
 export const metadata: Metadata = {
   title: 'Rakeback & cashback (DEMO credits)',
@@ -9,5 +10,9 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <RakebackPage />;
+  return (
+    <ApiOnly title="Rakeback & cashback" guests="static">
+      <RakebackPage />
+    </ApiOnly>
+  );
 }

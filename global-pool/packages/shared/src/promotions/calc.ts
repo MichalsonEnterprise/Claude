@@ -278,29 +278,35 @@ export function tournamentPrizeTotal(): string {
 export interface StandingInput {
   userId: string;
   points: number;
-  /** When the player's last counted round crashed (ms since epoch): the earlier one wins a tie. */
+  /** When the player's last counted round ended (ms since epoch): the earlier one wins a tie on points. */
   reachedAt: number;
+  /** When the player's FIRST counted round ended (ms since epoch) — the second tie-break (missing = equal). */
+  firstAt?: number;
+  /** When the account was registered (ms since epoch) — the third tie-break (missing = equal). */
+  registeredAt?: number;
 }
 export interface Standing extends StandingInput {
   rank: number;
   prize: string;
 }
 
-/** Ranks by points (desc), ties to whoever reached the score first, then by user id (stable). Only points > 0. */
+/**
+ * Ranks by the PUBLISHED order (`TOURNAMENT.tieBreak`, the code and the terms say the same thing): points (desc), then
+ * the earlier last counted round, then the earlier first counted round, then the older account, then the lower account
+ * id (stable; practically never reached). Only points > 0 are ranked; tied prizes are never split.
+ */
 export function rankStandings(rows: readonly StandingInput[]): Standing[] {
+  const cmp = (a: number | undefined, b: number | undefined) => (a ?? 0) - (b ?? 0);
   return rows
     .filter((r) => r.points > 0)
     .slice()
-    .sort((a, b) =>
-      b.points !== a.points
-        ? b.points - a.points
-        : a.reachedAt !== b.reachedAt
-          ? a.reachedAt - b.reachedAt
-          : a.userId < b.userId
-            ? -1
-            : a.userId > b.userId
-              ? 1
-              : 0,
+    .sort(
+      (a, b) =>
+        b.points - a.points ||
+        cmp(a.reachedAt, b.reachedAt) ||
+        cmp(a.firstAt, b.firstAt) ||
+        cmp(a.registeredAt, b.registeredAt) ||
+        (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0),
     )
     .map((r, i) => ({ ...r, rank: i + 1, prize: tournamentPrizeOf(i + 1) }));
 }

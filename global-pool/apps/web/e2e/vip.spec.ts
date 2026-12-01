@@ -244,6 +244,12 @@ test.describe('VIP Club — DEMO credits only (programme · level · points · r
     await expect(page.getByTestId('vip-blocked')).toContainText('You are on a break');
     await expect(page.getByTestId('vip-claim')).toBeDisabled();
     await expect(page.getByTestId('vip-claims-paused')).toContainText('Your rewards are kept');
+    // the break notice no longer promises the tier is kept: points are a rolling 365-day total (verify2 truth#4)
+    const notice = page.getByTestId('vip-blocked');
+    await expect(notice).toContainText('Unclaimed rewards are kept');
+    await expect(notice).toContainText('older points still roll off');
+    await expect(notice).toContainText('your tier can drop');
+    await expect(notice).not.toContainText('tier, level and unclaimed rewards are kept');
     const claim = await request.post(`${API}/vip/rewards/${before.claimable[0]!.id}/claim`, {
       headers: auth(p),
       data: { idempotencyKey: key() },
@@ -308,6 +314,103 @@ test.describe('VIP Club — DEMO credits only (programme · level · points · r
       await guest.goto(path);
       await expect(guest.getByTestId('vip-signin-gate')).toBeVisible();
     }
+    await ctx.close();
+  });
+
+  test('the seeded persona\'s history says "nothing credited" only for rows that were not credited — a reward the tester really claimed is credited (verify2 runner#5)', async ({
+    page,
+    request,
+  }) => {
+    const nova = await (await request.post(`${API}/auth/dev/token`, { data: { did: 'did:privy:demo-nova-k' } })).json() as { token: string };
+    const nv: Player = { did: 'did:privy:demo-nova-k', token: nova.token };
+    // really claim whatever the seed left claimable (a no-op on a re-run: nothing is claimable any more)
+    const open = (await (await request.get(`${API}/vip/rewards`, { headers: auth(nv) })).json()) as {
+      claimable: { id: string }[];
+    };
+    for (const r of open.claimable) {
+      const res = await request.post(`${API}/vip/rewards/${r.id}/claim`, { headers: auth(nv), data: { idempotencyKey: key() } });
+      expect([201, 200, 409]).toContain(res.status());
+    }
+    const hist = (await (await request.get(`${API}/vip/rewards?limit=60`, { headers: auth(nv) })).json()) as {
+      history: { items: { id: string; credited: boolean; source: string; state: string }[] };
+    };
+    const items = hist.history.items.filter((i) => i.state === 'claimed');
+    expect(items.length).toBeGreaterThan(0);
+    await signIn(page, nv);
+    await page.goto('/account/vip/rewards');
+    await expect(page.getByTestId('vip-reward-table')).toBeVisible({ timeout: 60_000 });
+    // every shown row: the label and the "Paid to" cell follow `credited`
+    const rows = page.getByTestId('vip-reward-row');
+    const n = await rows.count();
+    expect(n).toBeGreaterThan(0);
+    for (let i = 0; i < n; i++) {
+      const row = rows.nth(i);
+      const credited = (await row.locator('[data-credited]').getAttribute('data-credited')) === 'true';
+      const text = await row.innerText();
+      if (credited) {
+        expect(text).not.toContain('nothing credited');
+        expect(text).toContain('Play balance');
+      } else if (/Claimed/.test(text)) {
+        expect(text).toContain('nothing credited');
+      }
+    }
+    // a seeded-source reward that was claimed for real is among the credited rows (the seed leaves two claimable)
+    const seededCredited = hist.history.items.filter((i) => i.source === 'demo_seed' && i.credited);
+    if (seededCredited.length > 0) {
+      await expect(page.locator('[data-credited="true"]').first()).toBeVisible();
+    }
+  });
+
+  test('the public hero\'s chip sits clear of the info row at 1440, 768 and 390 (verify2 runner#12) and nothing scrolls sideways', async ({
+    browser,
+  }) => {
+    for (const width of [1440, 768, 390]) {
+      const ctx = await browser.newContext({ viewport: { width, height: 1000 } });
+      await ctx.addCookies([{ name: 'gp_age_ok', value: `${Math.floor(Date.now() / 1000)}.PT`, url: BASE }]);
+      await ctx.addInitScript(() => {
+        window.localStorage.setItem(
+          'gp.cookieConsent',
+          JSON.stringify({ v: 1, at: '2026-12-01T00:00:00Z', functional: false, analytics: false, marketing: false }),
+        );
+      });
+      const guest = await ctx.newPage();
+      await guest.goto('/vip');
+      const info = guest.getByTestId('vip-hero-info');
+      await expect(info).toBeVisible();
+      const chip = guest.getByTestId('vip-hero-chip');
+      if (await chip.isVisible()) {
+        const a = (await chip.boundingBox())!;
+        const b = (await info.boundingBox())!;
+        const overlap = !(a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5 || a.y + a.height <= b.y + 0.5 || b.y + b.height <= a.y + 0.5);
+        expect(overlap, `chip ${JSON.stringify(a)} overlaps info ${JSON.stringify(b)} at ${width}`).toBe(false);
+      }
+      await noOverflow(guest);
+      await ctx.close();
+    }
+  });
+
+  test('the tier carousel is a focusable labelled region and its arrows jump (no glide) for a visitor who asked for reduced motion (verify2 truth#21)', async ({
+    browser,
+    request,
+  }) => {
+    const p = await createPlayer(request);
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+    const page = await ctx.newPage();
+    await signIn(page, p);
+    await page.goto('/account/vip/benefits');
+    const region = page.getByRole('region', { name: 'Tier cards, scroll sideways' });
+    await expect(region).toBeVisible({ timeout: 60_000 });
+    await expect(region).toHaveAttribute('tabindex', '0');
+    await region.focus();
+    await expect(region).toBeFocused();
+    const moved = await page.evaluate(() => {
+      const el = document.querySelector('[aria-label="Tier cards, scroll sideways"]') as HTMLElement;
+      const before = el.scrollLeft;
+      (document.querySelector('button[aria-label="Next tiers"]') as HTMLButtonElement).click();
+      // a smooth scroll has not moved yet in the same task; an instant one has
+      return el.scrollLeft - before;
+    });
+    expect(moved).toBeGreaterThan(0);
     await ctx.close();
   });
 

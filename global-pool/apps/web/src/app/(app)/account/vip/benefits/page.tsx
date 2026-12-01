@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { VipBenefitsPage } from '@/components/vip/benefits';
+import { ApiOnly } from '@/components/states/api-only';
 
 export const metadata: Metadata = {
   title: 'VIP tiers & benefits (DEMO credits)',
@@ -8,5 +9,9 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <VipBenefitsPage />;
+  return (
+    <ApiOnly title="VIP tiers & benefits">
+      <VipBenefitsPage />
+    </ApiOnly>
+  );
 }

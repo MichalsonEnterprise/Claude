@@ -63,9 +63,10 @@ export function PublicBoardsSetting({ handle }: { handle?: string | null }) {
         <div className="flex flex-col gap-1">
           <h2 className="text-h5">Public boards</h2>
           <p className="text-body-s text-text-secondary">
-            The Winners Hall and the leaderboards list real settled results. You appear on them only
-            if you switch this on — it is off by default. Without it, your wins show as “Hidden
-            player” (the amount and the proof stay public) and you are not ranked.
+            The Winners Hall, the leaderboards, the tournament table, Global Pool round, draw and feed pages and
+            the Orbit Rush live bets name a player only if they switch this on — it is off by default. Without it,
+            your wins and bets show as “Hidden player” (the amount, the time and the proof stay public, without a
+            name) and you are not ranked.
           </p>
         </div>
       </div>
@@ -95,8 +96,8 @@ export function PublicBoardsSetting({ handle }: { handle?: string | null }) {
               <span className="text-body-s-strong">Show me on public boards</span>
               <span id="show-on-boards-help" className="text-caption text-text-tertiary">
                 {enabled
-                  ? 'On — you can be named on the Winners Hall and ranked on the leaderboards.'
-                  : 'Off — you are hidden everywhere. Nothing is public until you switch this on.'}
+                  ? 'On — you can be named on the Winners Hall, the leaderboards, round pages and live feeds, and ranked.'
+                  : 'Off — no public board, round page, live feed or tournament table names you. Nothing names you until you switch this on.'}
               </span>
             </label>
           </div>
@@ -153,7 +154,7 @@ export function PublicBoardsSetting({ handle }: { handle?: string | null }) {
           <p className="text-caption text-text-tertiary" role="status" data-testid="board-preview">
             {enabled
               ? `You appear as ${data?.previewName ?? preview(style)}.`
-              : 'You are hidden from every public board.'}{' '}
+              : 'You are not named on any public board, round page or live feed.'}{' '}
             Changing this never changes your odds, results or balances. See the{' '}
             <Link href="/winners" className="text-text-brand hover:underline">
               Winners Hall

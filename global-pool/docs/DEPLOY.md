@@ -14,3 +14,43 @@
 - **Secrets:** fresh random values stored only as Railway variables (JWT/admin JWT, TOTP encryption key, entry-salt key, mock signing secret, admin seed password, `ADMIN_SEED_TOTP_MASTER`). Never in the repo. DEMO admin credentials were handed to the owner in the session; admin TOTP secrets are derived from `ADMIN_SEED_TOTP_MASTER` (see `seedTotpSecret` in `apps/api/prisma/seed.ts`).
 - **Seeding:** `SEED_ON_START=true` runs the DEMO seed (+ history and admin-ops fixtures) before the API starts on an empty database; it is now `false`. To reset: recreate the Postgres service, set `SEED_ON_START=true`, redeploy, set it back. The main seed also gives the latest settled history round (#1,247) a verifiable draw — its entry list plus a fixed, labelled DEV-mock randomness word, no ledger rows (`apps/api/src/modules/pool/demo-snapshot-draw.ts`; `GET /pool/rounds/1247/verify` → `recomputed.matchesStoredWinners: true`). A database seeded before that gets it idempotently from the same seed's "DEMO data already present" path (`SEED_ON_START=true` once) or with `tsx prisma/seed-snapshot-draw.ts`.
 - **Deploying API changes:** from `global-pool/`: `RAILWAY_API_TOKEN=… railway up --service api --detach` (the token is injected by the session proxy). Not yet linked to GitHub auto-deploys — web deploys automatically on push, the API is redeployed on demand.
+
+## Database time zone must be UTC (verify2 money#4)
+
+Every `timestamp` column stores UTC wall-clock time, and the windowed amounts (rakeback, cashback, missions, welcome wagering, tournament
+ranking, VIP points, referral commission, community windows) compare UTC instants with them. Prisma binds a JS `Date` as an instant, so under a
+non-UTC session time zone each such comparison shifts by the zone offset (measured: with `Asia/Tokyo` rakeback claimable `0.00` instead of `0.05`,
+welcome wagering stuck at `0`, an empty tournament ranking, referral commission `0.00` instead of `0.03`). Three layers keep it UTC:
+
+1. **Migration `20261202091000_pin_db_timezone`** runs `ALTER DATABASE <current> SET timezone TO 'UTC'` (every new session of this database
+   starts in UTC). It needs the database owner; if the deploy user lacks the privilege it only warns — run the statement as the owner.
+2. **The API's connection URL** carries a `-c TimeZone=UTC` startup option (`infra/prisma/connection-url.ts`), which outranks any
+   `ALTER DATABASE / ROLE ... SET timezone`. A `TimeZone` option someone put in `DATABASE_URL` is replaced. Behind PgBouncer in
+   transaction mode add `ignore_startup_parameters = options` (otherwise PgBouncer refuses the startup option).
+3. **Boot assertion** (`infra/prisma/timezone-guard.ts`): the API checks a fixed summer and a fixed winter instant against the session and
+   **refuses to start** (any `NODE_ENV`) with a message that names the fix when the offset is not zero — so a pooler that dropped the startup
+   option is caught, not silent. Nothing to configure.
+
+Raw SQL in the API spells the conversion out (`utcTs(date)` = `(${date}::timestamptz AT TIME ZONE 'UTC')`, `utcNow`) instead of relying on the
+pin; new windowed queries must do the same (`infra/prisma/utc.ts`). Scripts that open their own `PrismaClient` (seeds, one-off tools) use the
+database default, which layer 1 pins. To prove a deployment, run `SHOW timezone;` (expect `UTC`) and the wave-2 money specs against a database whose
+default is mis-set (`ALTER DATABASE <test db> SET timezone TO 'Asia/Tokyo'`, then `pnpm --filter @gp/api exec vitest run --config
+vitest.e2e.config.mts test/promotions.e2e-spec.ts test/vip.e2e-spec.ts test/referrals.e2e-spec.ts test/community.e2e-spec.ts`): they pass because
+the API session stays UTC (`test/db-timezone.e2e-spec.ts` covers the pin, the boot assertion and the explicit conversions).
+
+## Append-only tables and data erasure
+
+The ledgers and the DEMO-credit / promotion / VIP / referral record tables are append-only **in the database** (triggers, migrations
+`20261128021639_init`, `20261202090000_append_only_guards`): UPDATE, DELETE and TRUNCATE are rejected (the only opt-in is the session setting
+`gp.allow_truncate = 'on'`, TRUNCATE only, used by test resets). A hard `DELETE FROM users` therefore fails for any player with such rows;
+a player-erasure process must anonymise the `users` / profile rows (clear handle, e-mail, DID link) and keep the records. See API.md "Ledger".
+
+## Web build without the API — the "needs the API" state
+
+A web build made WITHOUT `NEXT_PUBLIC_DATA_SOURCE=api` (the default) has no API behind it. Its wave-2 pages (promotions, VIP, referrals, Winners Hall /
+Leaderboard, status …) render one honest state — "This page shows live DEMO data from the GLOBAL POOL API. This preview build runs without it, so there is
+nothing to show here." — with links to the hosted DEMO environment (`https://global-pool.vercel.app`) and the API docs
+(`https://api-production-bf1f910a.up.railway.app/docs`) listed above, and send no request (`docs/STATES.md`, `components/states/api-only.tsx`).
+**Owner decision:** keep a no-API preview (it then shows this state), or wire every Vercel preview to the hosted API (`NEXT_PUBLIC_DATA_SOURCE=api`,
+`NEXT_PUBLIC_API_URL`, `CORS_ORIGINS`) so the pages are live there. If the hosted URLs change, change `HOSTED_DEMO_URL` / `HOSTED_API_DOCS_URL` in
+`apps/web/src/components/states/api-only.tsx` together with this file.

@@ -1,5 +1,6 @@
 'use client';
 
+import { NEW_ADDRESS_COOLDOWN_HOURS } from '@gp/shared/limits';
 import { KeyRound, Mail, ShieldCheck, Smartphone, Wallet } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
@@ -34,9 +35,9 @@ export const RECOVERY_PATHS: readonly PathSpec[] = [
     steps: [
       <>Try every other way you signed in with: a wallet signature, Google or Apple. Any method linked to the same account opens the same account.</>,
       <>If you can sign in another way, nothing else is needed — review <Link href="/account/sessions" className="text-text-brand hover:underline">Sessions</Link> and <Link href="/account/devices" className="text-text-brand hover:underline">Devices</Link> and change what you use for sign-in codes.</>,
-      <>If email was your only method, the recovery request below starts an identity check. Your balance stays in your account — it is never lost with an inbox.</>,
+      <>If email was your only method, a live service would start an identity check from the recovery request below. In this DEMO build nothing reviews or completes a request. Your balance stays in your account — it is never lost with an inbox.</>,
     ],
-    note: 'Changing the email you sign in with is never done from an email message alone — it needs the identity check below.',
+    note: 'Changing the email you sign in with is never done from an email message alone — a live service would need the identity check described below.',
   },
   {
     id: 'wallet',
@@ -47,7 +48,7 @@ export const RECOVERY_PATHS: readonly PathSpec[] = [
     steps: [
       <>Your balance lives in your GLOBAL POOL account ledger, not in the wallet — losing the wallet does not lose it.</>,
       <>If you linked an email or a social sign-in too, use that. Do <strong className="text-text-primary">not</strong> withdraw to the lost wallet’s address, and remove it from your <Link href="/wallet/whitelist" className="text-text-brand hover:underline">whitelist</Link> once you are in.</>,
-      <>If the wallet was your only sign-in method, send the recovery request below.</>,
+      <>If the wallet was your only sign-in method, a live service would take the recovery request below. In this DEMO build nothing reviews or completes a request.</>,
     ],
     note: 'We will never ask you to share a seed phrase or to import a wallet to prove it is yours.',
   },
@@ -60,7 +61,7 @@ export const RECOVERY_PATHS: readonly PathSpec[] = [
     steps: [
       <>Use a backup code. At the authenticator prompt choose “Use a backup code” — each of the 10 codes you saved at setup works once.</>,
       <>Signed in already? Set up a new authenticator under <Link href="/account/2fa" className="text-text-brand hover:underline">Two-step sign-in</Link> while you still have a backup code.</>,
-      <>No device and no backup codes left: there is no self-service reset in this build. Send the recovery request below to start an identity check.</>,
+      <>No device and no backup codes left: there is no self-service reset in this build. A live service would start an identity check from the recovery request below; in this DEMO build nothing reviews or completes a request.</>,
     ],
     note: 'Until two-step sign-in is back, withdrawals stay protected: they always need a fresh authenticator code.',
   },
@@ -139,10 +140,14 @@ export function AccountRecoveryPage() {
             id="request"
             overline="Step 3 — only if you cannot get in"
             title="Start an identity verification request"
-            intro="A person compares you with the identity you already verified. You do not need to sign in to send this."
+            intro="In a live service a person would compare you with the identity you already verified. In this DEMO build nothing reviews or completes a request. You do not need to sign in to send this."
           >
             <div className="grid gap-6 laptop:grid-cols-[minmax(0,1fr)_380px] laptop:items-start">
               <Card padding="l" className="gap-4" id="recovery-form">
+                <BuildNote className="text-body-s" data-testid="recovery-demo-notice">
+                  Nobody reads the DEMO inbox, so a request sent here is stored but never reviewed or completed. Nothing
+                  happens after you press the button.
+                </BuildNote>
                 <ContactForm
                   fixedTopic="account_recovery"
                   idPrefix="recovery"
@@ -154,21 +159,17 @@ export function AccountRecoveryPage() {
               <aside className="flex flex-col gap-4" aria-label="How identity verification works">
                 <Card padding="l" className="gap-3">
                   <h3 className="flex items-center gap-2 text-h5 text-text-primary">
-                    <KeyRound aria-hidden className="size-5 text-icon-brand" /> What happens next
+                    <KeyRound aria-hidden className="size-5 text-icon-brand" /> What a live service would do
                   </h3>
                   <BulletList
                     items={[
-                      'A person reviews every request — it is never automatic.',
-                      'You are asked to prove you are the verified owner: the same ID document you verified with, matching the name on file, plus a liveness check.',
-                      'Recovery never moves funds, and new withdrawal addresses still wait 24 hours before first use.',
+                      'A person would review every request — it would never be automatic. In this DEMO build nobody does.',
+                      'You would be asked to prove you are the verified owner: the same ID document you verified with, matching the name on file, plus a liveness check.',
+                      `Recovery never moves funds, and new withdrawal addresses still wait ${NEW_ADDRESS_COOLDOWN_HOURS} hours before first use.`,
                       'We never ask for your seed phrase, authenticator code or a password (there is none).',
                     ]}
                   />
                 </Card>
-                <BuildNote>
-                  Nobody reads the DEMO inbox, so a request here is stored but never completed. This page describes the
-                  path a live service would follow.
-                </BuildNote>
               </aside>
             </div>
           </PageSection>

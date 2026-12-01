@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { VipProgrammePage } from '@/components/vip/programme';
+import { ApiOnly } from '@/components/states/api-only';
 
 export const metadata: Metadata = {
   title: 'VIP Club — tiers, levels and rewards (DEMO credits)',
@@ -9,5 +10,10 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <VipProgrammePage />;
+  // The published tiers are static for guests; a member's own level needs the API.
+  return (
+    <ApiOnly title="VIP Club" guests="static">
+      <VipProgrammePage />
+    </ApiOnly>
+  );
 }

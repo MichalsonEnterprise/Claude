@@ -27,6 +27,7 @@ import { isGameArtKey } from '@/components/brand/game-art';
 import { byWithdrawals, type WithdrawalsState } from '@/components/compliance/withdrawals-state';
 import { GameTile } from '@/components/domain/game-tile';
 import { CrownArt } from '@/components/home/art';
+import { welcomeOfferFacts } from '@/components/promotions/welcome-summary';
 import { ROUTES } from '@/components/shell/nav-config';
 import { AgeBadge, VipBadge, type VipTierName } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -288,21 +289,28 @@ export function SetupChecklist({
   );
 }
 
-/** Welcome offer — information only: the opt-in happens in the deposit flow, never pre-selected. */
+/**
+ * Welcome offer — information only. The offer is 50.00 DEMO credits with no deposit; the opt-in (box never pre-ticked)
+ * is on the welcome page, never here. Every number is derived from the published terms (`@gp/shared/promotions`) — the
+ * legacy "100% up to 500 USDT on your first deposit" copy is gone (verify2 runner#1 / truth#0).
+ */
 export function WelcomeOfferCard({ demo }: { demo: boolean }) {
+  const offer = welcomeOfferFacts();
   return (
-    <Card variant="gold" className="gap-4" padding="l">
+    <Card variant="gold" className="gap-4" padding="l" data-testid="welcome-offer-card">
       <p className="flex items-center gap-2 text-overline uppercase text-text-gold">
         Welcome offer <Demo show={demo} size="xs" />
       </p>
-      <p className="text-h4">100% up to 500 USDT</p>
-      <p className="-mt-2 text-body-s text-text-secondary">on your first deposit — opt-in only</p>
+      <p className="text-h4">{offer.headline}</p>
+      <p className="-mt-2 text-body-s text-text-secondary">
+        {offer.optIn} · DEMO credits have no cash value
+      </p>
       <ul className="flex flex-col gap-2 text-caption text-text-secondary">
         {[
-          'Minimum deposit 20.00 USDT',
-          '30× wagering on bonus funds, within 14 days',
-          'Withdrawing early forfeits the bonus — never your deposit',
-          'Games contribute differently to wagering',
+          offer.wagering,
+          `${offer.days} · ${offer.maxBet}`,
+          `Counts toward wagering: ${offer.contribution}`,
+          'Forfeit it any time — only the bonus is lost, never your play balance',
         ].map((t) => (
           <li key={t} className="flex items-start gap-2">
             <CircleCheck aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-muted" /> {t}
@@ -310,14 +318,22 @@ export function WelcomeOfferCard({ demo }: { demo: boolean }) {
         ))}
       </ul>
       <p className="text-caption text-text-tertiary">
-        You choose whether to add it when you make your first deposit — it is never added
-        automatically.
+        You choose whether to opt in — it is never added automatically. Terms version{' '}
+        {offer.version}.
       </p>
-      <div className="flex items-center gap-3">
-        <Link href={ROUTES.promotions} className="text-label-m text-text-brand hover:underline">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Link
+          href={offer.offerHref}
+          className="inline-flex min-h-11 items-center text-label-m text-text-brand hover:underline"
+        >
+          See the offer &amp; opt in
+        </Link>
+        <Link
+          href={offer.termsHref}
+          className="inline-flex min-h-11 items-center text-label-m text-text-brand hover:underline"
+        >
           Full terms
         </Link>
-        <span className="text-caption text-text-tertiary">Terms apply · opt-in only</span>
         <AgeBadge className="ml-auto" />
       </div>
     </Card>

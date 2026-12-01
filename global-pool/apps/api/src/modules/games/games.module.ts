@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { AdminModule } from '../admin/admin.module';
+import { CommunityModule } from '../community/community.module';
 import { AdminGamesController } from './admin-games.controller';
 import { BetsService } from './engine/bets.service';
 import { CrashGateway } from './engine/crash.gateway';
@@ -20,7 +21,8 @@ import { CrashController, GameSeedsBetsController, GamesPlayController } from '.
  * /games/:slug/… and /games/:slug routes.
  */
 @Module({
-  imports: [AdminModule],
+  // CommunityModule: the single source of public names (bettors on the Orbit Rush board / socket are named only when opted in)
+  imports: [AdminModule, CommunityModule],
   controllers: [
     GamesPlayController,
     CrashController,

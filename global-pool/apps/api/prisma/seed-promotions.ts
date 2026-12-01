@@ -6,12 +6,13 @@
  * Idempotent and additive. It writes ONLY DEMO simulation records and never touches the USDT ledger, wallets,
  * pool / fee ledgers or anyone's DEMO credit balance:
  *  - the tournament window of the current UTC week (copied from the published terms in @gp/shared/promotions);
- *  - 19 fictional DEMO personas (isDemo) who opted in to public display, with Orbit Rush bets in the current week.
+ *  - 19 fictional DEMO personas (isDemo) who opted in to the public boards (the community opt-in, by handle), with Orbit
+ *    Rush bets in the current week.
  *    The bets sit in real, VERIFIABLE hash-chain rounds (a separate, inactive chain: seeds revealed, crash points from
  *    `crash.crashPointOf`, cash-outs consistent with them), so the leaderboard is computed by the very same ranking
  *    code as for real players — `GET /games/orbit-rush/rounds/:n/verify` passes for those rounds.
  * Everything is labelled DEMO in the UI. Real players are never added here; a player appears on the leaderboard only
- * after their own bets and only if they opted in to public display.
+ * after their own bets and only if they opted in to the public boards.
  */
 import { PrismaClient, type Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
@@ -71,7 +72,7 @@ export async function seedPromotions(
             ${PROMO_TERMS_VERSION}, 'scheduled', now())
     ON CONFLICT (slug, starts_at) DO NOTHING`;
 
-  // 2) the personas (fictional DEMO players who opted in to public display)
+  // 2) the personas (fictional DEMO players who opted in to the public boards)
   const personaIds = new Map<string, string>();
   for (const [i, p] of PERSONAS.entries()) {
     // The main DEMO seed already creates these fictional handles (winners / feeds): reuse them, create only if absent.
@@ -87,9 +88,11 @@ export async function seedPromotions(
           isDemo: true,
         },
       }));
-    await prisma.promoPreference.upsert({
+    // The tournament board names a player only through the ONE community opt-in ("Show me on public boards"); the
+    // fictional personas opt in by their chosen handle, like seed-community does. Never overwritten (`update: {}`).
+    await prisma.communityPreference.upsert({
       where: { userId: user.id },
-      create: { userId: user.id, leaderboardPublic: true },
+      create: { userId: user.id, showOnPublicBoards: true, nameStyle: 'handle' },
       update: {},
     });
     personaIds.set(p.handle, user.id);

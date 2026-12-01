@@ -289,7 +289,9 @@ describe('levels are derived from the ledger and rewarded once', () => {
     // syncing again records nothing new
     await me(p);
     expect(await t.prisma.vipLevelUp.count({ where: { userId: p.userId } })).toBe(2);
-    expect(await t.prisma.vipReward.count({ where: { userId: p.userId, kind: 'level_up' } })).toBe(2);
+    expect(await t.prisma.vipReward.count({ where: { userId: p.userId, kind: 'level_up' } })).toBe(
+      2,
+    );
     const view = await rewards(p);
     expect(view.claimable.map((r: { title: string }) => r.title)).toEqual([
       'Level-up — Bronze III (Level 3)',
@@ -327,7 +329,9 @@ describe('levels are derived from the ledger and rewarded once', () => {
       const again = await me(p);
       expect(again.progress).toMatchObject({ level: 3, statusPoints: 1000 });
       expect(again.levels.map((l: { level: number }) => l.level)).toEqual([2, 3]);
-      expect(await t.prisma.vipReward.count({ where: { userId: p.userId, kind: 'level_up' } })).toBe(2);
+      expect(
+        await t.prisma.vipReward.count({ where: { userId: p.userId, kind: 'level_up' } }),
+      ).toBe(2);
       expect(await t.prisma.vipLevelUp.count({ where: { userId: p.userId } })).toBe(2);
     } finally {
       clock.set(null);
@@ -335,7 +339,13 @@ describe('levels are derived from the ledger and rewarded once', () => {
     // the unique (user, level) row makes a second record of a level impossible even by direct insert
     await expect(
       t.prisma.vipLevelUp.create({
-        data: { userId: p.userId, level: 2, tier: 'bronze', pointsAtReach: 600, reachedAt: new Date() },
+        data: {
+          userId: p.userId,
+          level: 2,
+          tier: 'bronze',
+          pointsAtReach: 600,
+          reachedAt: new Date(),
+        },
       }),
     ).rejects.toThrow();
   });
@@ -348,31 +358,49 @@ describe('claims — idempotent, once, DEMO credits only', () => {
     const view = await rewards(p);
     expect(view.claimable).toHaveLength(1);
     const reward = view.claimable[0];
-    expect(reward).toMatchObject({ kind: 'level_up', amount: '0.50', state: 'available', expiresAt: null });
+    expect(reward).toMatchObject({
+      kind: 'level_up',
+      amount: '0.50',
+      state: 'available',
+      expiresAt: null,
+    });
     const before = await usdtFootprint(p);
     const start = await balanceOf(p);
     const k = key();
-    const first = await post(p, `/vip/rewards/${reward.id}/claim`, { idempotencyKey: k }).expect(200);
+    const first = await post(p, `/vip/rewards/${reward.id}/claim`, { idempotencyKey: k }).expect(
+      200,
+    );
     expect(first.body).toMatchObject({ replayed: false, total: '0.50' });
     expect(first.body.claimed).toHaveLength(1);
     expect(first.body.playBalance).toBe('1000.50');
     expect(start).toBe('1000.00');
-    const again = await post(p, `/vip/rewards/${reward.id}/claim`, { idempotencyKey: k }).expect(200);
+    const again = await post(p, `/vip/rewards/${reward.id}/claim`, { idempotencyKey: k }).expect(
+      200,
+    );
     expect(again.body).toMatchObject({ replayed: true, total: '0.50' });
     expect(await balanceOf(p)).toBe('1000.50');
-    const dup = await post(p, `/vip/rewards/${reward.id}/claim`, { idempotencyKey: key() }).expect(409);
+    const dup = await post(p, `/vip/rewards/${reward.id}/claim`, { idempotencyKey: key() }).expect(
+      409,
+    );
     expect(dup.body.error.details).toMatchObject({ reason: 'ALREADY_CLAIMED' });
     // the same key for a different reward is a conflict, not a second payout
     const other = await newPlayer(t);
     await insertBet(other, 'pool-dice', '600.00', new Date(Date.now() - 3600_000));
     const otherReward = (await rewards(other)).claimable[0];
-    const conflict = await post(p, `/vip/rewards/${otherReward.id}/claim`, { idempotencyKey: k }).expect(409);
+    const conflict = await post(p, `/vip/rewards/${otherReward.id}/claim`, {
+      idempotencyKey: k,
+    }).expect(409);
     expect(conflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
     expect(await balanceOf(p)).toBe('1000.50');
     // booked as a DEMO credit grant (never a payout of play), audited, unique grant key
-    const grants = await t.prisma.demoCreditEntry.findMany({ where: { userId: p.userId, kind: 'grant' } });
+    const grants = await t.prisma.demoCreditEntry.findMany({
+      where: { userId: p.userId, kind: 'grant' },
+    });
     expect(grants).toHaveLength(1);
-    expect(grants[0]).toMatchObject({ gameSlug: 'promo:vip_level_up', grantKey: `vip:${reward.id}` });
+    expect(grants[0]).toMatchObject({
+      gameSlug: 'promo:vip_level_up',
+      grantKey: `vip:${reward.id}`,
+    });
     const audit = await t.prisma.auditLog.findFirst({
       where: { action: 'user.promotions.credits_granted', targetId: grants[0]!.accountId },
       orderBy: { seq: 'desc' },
@@ -436,6 +464,88 @@ describe('claims — idempotent, once, DEMO credits only', () => {
     expect(await balanceOf(a)).toBe('1000.00');
   });
 
+  it('`credited` follows the BOOKED grant, not the reward source: a seeded reward the player really claims is credited (runner#5)', async () => {
+    const p = await newPlayer(t);
+    const base = {
+      userId: p.userId,
+      kind: 'weekly',
+      tier: 'gold' as const,
+      amount: '5.30',
+      basisPoints: 1326,
+      availableAt: new Date('2026-11-23T10:00:00Z'),
+      source: 'demo_seed',
+      termsVersion: '2026-12-01.1',
+    };
+    // the seeded persona's OLD reward: marked claimed WITHOUT a credit (grant key null) — history only
+    const old = await t.prisma.vipReward.create({ data: { ...base, periodKey: '2026-11-09' } });
+    await t.prisma.vipRewardClaim.create({
+      data: {
+        rewardId: old.id,
+        userId: p.userId,
+        amount: '5.30',
+        grantKey: null,
+        idempotencyKey: key(),
+      },
+    });
+    // the seeded reward that is left CLAIMABLE (what the demo account's tester will click)
+    const open = await t.prisma.vipReward.create({ data: { ...base, periodKey: '2026-11-16' } });
+    const before = await rewards(p);
+    expect(before.claimable.map((r: { id: string }) => r.id)).toEqual([open.id]);
+    expect(before.claimable[0]).toMatchObject({
+      source: 'demo_seed',
+      state: 'available',
+      credited: false,
+    });
+    expect(before.history.items.find((r: { id: string }) => r.id === old.id)).toMatchObject({
+      source: 'demo_seed',
+      state: 'claimed',
+      credited: false, // nothing was credited for that row: the label may say so
+    });
+    const start = await balanceOf(p);
+    await post(p, `/vip/rewards/${open.id}/claim`, { idempotencyKey: key() }).expect(200);
+    expect(start).toBe('1000.00');
+    expect(await balanceOf(p)).toBe('1005.30'); // exactly the reward, as a DEMO grant
+    const after = await rewards(p);
+    const claimed = after.history.items.find((r: { id: string }) => r.id === open.id);
+    // same `source`, but a grant WAS booked → credited, so the UI must not say "nothing credited"
+    expect(claimed).toMatchObject({ source: 'demo_seed', state: 'claimed', credited: true });
+    expect(after.history.items.find((r: { id: string }) => r.id === old.id)).toMatchObject({
+      credited: false,
+    });
+    // a normal earned reward: unclaimed → false, claimed → true
+    const q = await newPlayer(t);
+    await insertBet(q, 'pool-dice', '600.00', new Date(Date.now() - 3600_000));
+    const reward = (await rewards(q)).claimable[0];
+    expect(reward).toMatchObject({ source: 'earned', credited: false });
+    await post(q, `/vip/rewards/${reward.id}/claim`, { idempotencyKey: key() }).expect(200);
+    expect((await rewards(q)).history.items[0]).toMatchObject({
+      id: reward.id,
+      source: 'earned',
+      credited: true,
+    });
+    expect(
+      (await me(q)).levels.find(
+        (l: { reward: { id: string } | null }) => l.reward?.id === reward.id,
+      ),
+    ).toBeTruthy();
+  });
+
+  it('refuses an unexpected key — a currency never rides along silently (runner#11)', async () => {
+    const p = await newPlayer(t);
+    await insertBet(p, 'pool-dice', '600.00', new Date(Date.now() - 3600_000));
+    const reward = (await rewards(p)).claimable[0];
+    for (const extra of [{ currency: 'USDT' }, { currency: 'DEMO' }, { address: '0xabc' }]) {
+      const one = await post(p, `/vip/rewards/${reward.id}/claim`, {
+        idempotencyKey: key(),
+        ...extra,
+      }).expect(400);
+      expect(one.body.error.code).toBe('VALIDATION_FAILED');
+      await post(p, '/vip/rewards/claim-all', { idempotencyKey: key(), ...extra }).expect(400);
+    }
+    expect(await balanceOf(p)).toBe('1000.00'); // nothing was paid by a refused request
+    await post(p, `/vip/rewards/${reward.id}/claim`, { idempotencyKey: key() }).expect(200);
+  });
+
   it('the reward and claim rows are append-only', async () => {
     const p = await newPlayer(t);
     await insertBet(p, 'pool-dice', '600.00', new Date(Date.now() - 3600_000));
@@ -444,7 +554,9 @@ describe('claims — idempotent, once, DEMO credits only', () => {
     await expect(
       t.prisma.vipReward.update({ where: { id: reward.id }, data: { amount: '999' } }),
     ).rejects.toThrow();
-    const claim = await t.prisma.vipRewardClaim.findFirstOrThrow({ where: { rewardId: reward.id } });
+    const claim = await t.prisma.vipRewardClaim.findFirstOrThrow({
+      where: { rewardId: reward.id },
+    });
     await expect(
       t.prisma.vipRewardClaim.update({ where: { id: claim.id }, data: { amount: '999' } }),
     ).rejects.toThrow();
@@ -468,7 +580,9 @@ describe('weekly and monthly rewards — published rates, calculated at the publ
     await insertBet(silver, 'pool-dice', '1501.00', day('2026-02-26T10:00:00'));
     await insertBet(bronze, 'pool-dice', '400.00', day('2026-02-25T10:00:00'));
     at('2026-03-02T09:59:59');
-    expect((await rewards(silver)).claimable.filter((r: { kind: string }) => r.kind === 'weekly')).toEqual([]);
+    expect(
+      (await rewards(silver)).claimable.filter((r: { kind: string }) => r.kind === 'weekly'),
+    ).toEqual([]);
     at('2026-03-02T10:00:00');
     const view = await rewards(silver);
     const weekly = view.claimable.filter((r: { kind: string }) => r.kind === 'weekly');
@@ -484,13 +598,19 @@ describe('weekly and monthly rewards — published rates, calculated at the publ
       availableAt: '2026-03-02T10:00:00.000Z',
     });
     expect(weekly[0].amount).toBe('6.00');
-    expect((await rewards(bronze)).claimable.filter((r: { kind: string }) => r.kind === 'weekly')).toEqual([]);
+    expect(
+      (await rewards(bronze)).claimable.filter((r: { kind: string }) => r.kind === 'weekly'),
+    ).toEqual([]);
     // creating it again (reading again) never duplicates it
     await rewards(silver);
-    expect(await t.prisma.vipReward.count({ where: { userId: silver.userId, kind: 'weekly' } })).toBe(1);
+    expect(
+      await t.prisma.vipReward.count({ where: { userId: silver.userId, kind: 'weekly' } }),
+    ).toBe(1);
     // claim it: DEMO credits to the play balance
     clock.set(null);
-    const claim = await post(silver, `/vip/rewards/${weekly[0].id}/claim`, { idempotencyKey: key() }).expect(200);
+    const claim = await post(silver, `/vip/rewards/${weekly[0].id}/claim`, {
+      idempotencyKey: key(),
+    }).expect(200);
     expect(claim.body.claimed[0]).toMatchObject({ kind: 'weekly', amount: '6.00' });
     expect(claim.body.playBalance).toBe('1006.00');
   });
@@ -502,7 +622,8 @@ describe('weekly and monthly rewards — published rates, calculated at the publ
     await insertBet(p, 'pool-dice', '500.00', day('2026-02-25T10:00:00'));
     at('2026-03-02T10:00:00');
     const weekly = (await rewards(p)).claimable.find(
-      (r: { kind: string; periodKey: string }) => r.kind === 'weekly' && r.periodKey === '2026-02-23',
+      (r: { kind: string; periodKey: string }) =>
+        r.kind === 'weekly' && r.periodKey === '2026-02-23',
     );
     expect(weekly).toMatchObject({ tier: 'gold', basisPoints: 500, amount: '2.00' }); // 500 × 4.00 ÷ 1,000
   });
@@ -516,9 +637,13 @@ describe('weekly and monthly rewards — published rates, calculated at the publ
     }
     await insertBet(gold, 'pool-dice', '9000.00', day('2026-02-10T10:00:00'));
     at('2026-03-01T09:59:59');
-    expect((await rewards(plat)).claimable.filter((r: { kind: string }) => r.kind === 'monthly')).toEqual([]);
+    expect(
+      (await rewards(plat)).claimable.filter((r: { kind: string }) => r.kind === 'monthly'),
+    ).toEqual([]);
     at('2026-03-01T10:00:00');
-    const monthly = (await rewards(plat)).claimable.filter((r: { kind: string }) => r.kind === 'monthly');
+    const monthly = (await rewards(plat)).claimable.filter(
+      (r: { kind: string }) => r.kind === 'monthly',
+    );
     expect(monthly).toHaveLength(1);
     expect(monthly[0]).toMatchObject({
       title: 'Monthly reward — Platinum',
@@ -527,7 +652,9 @@ describe('weekly and monthly rewards — published rates, calculated at the publ
       basisPoints: 25000,
       amount: '50.00', // 25,000 × 2.00 ÷ 1,000
     });
-    expect((await rewards(gold)).claimable.filter((r: { kind: string }) => r.kind === 'monthly')).toEqual([]);
+    expect(
+      (await rewards(gold)).claimable.filter((r: { kind: string }) => r.kind === 'monthly'),
+    ).toEqual([]);
   });
 });
 
@@ -552,7 +679,9 @@ describe('self-excluded and cooling-off players neither accrue nor claim', () =>
     expect(v.eligibility.canClaim).toBe(false);
     expect(v.eligibility.blocked).toMatchObject({ reason: 'cooling_off' });
     expect(v.progress.statusPoints).toBe(600); // the bet of the break earned nothing and is not even counted yet
-    const claim = await post(p, `/vip/rewards/${reward.id}/claim`, { idempotencyKey: key() }).expect(403);
+    const claim = await post(p, `/vip/rewards/${reward.id}/claim`, {
+      idempotencyKey: key(),
+    }).expect(403);
     expect(claim.body.error.code).toBe('SELF_EXCLUDED');
     await post(p, '/vip/rewards/claim-all', { idempotencyKey: key() }).expect(403);
     expect(await balanceOf(p)).toBe('1000.00');
@@ -599,7 +728,12 @@ describe('self-excluded and cooling-off players neither accrue nor claim', () =>
     const reward = (await rewards(p)).claimable[0];
     const admin = await createAdmin(t, 'compliance');
     await t.prisma.userRestriction.create({
-      data: { userId: p.userId, type: 'gaming_blocked', reason: 'e2e hold', appliedByAdminId: admin.id },
+      data: {
+        userId: p.userId,
+        type: 'gaming_blocked',
+        reason: 'e2e hold',
+        appliedByAdminId: admin.id,
+      },
     });
     const v = await me(p);
     expect(v.accruing).toBe(false);
@@ -635,7 +769,11 @@ describe('points history and the weekly view', () => {
     expect([...times].sort().reverse()).toEqual(times);
     const bets = all.history.items.filter((h: { kind: string }) => h.kind === 'bet');
     expect(bets.map((b: { balance: number }) => b.balance)).toEqual([650, 550, 300]);
-    expect(bets.map((b: { group: string }) => b.group)).toEqual(['originals', 'table', 'originals']);
+    expect(bets.map((b: { group: string }) => b.group)).toEqual([
+      'originals',
+      'table',
+      'originals',
+    ]);
     const table = (await get(p, '/vip/points?filter=table').expect(200)).body;
     expect(table.history.items.map((h: { title: string }) => h.title)).toEqual(['Twenty-One']);
     expect(table.history.total).toBe(1);

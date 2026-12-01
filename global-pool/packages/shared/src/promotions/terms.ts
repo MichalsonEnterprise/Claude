@@ -15,7 +15,7 @@ import { money } from '../money';
 export const PROMO_CURRENCY = DEMO_CREDITS_CURRENCY;
 export const PROMO_CREDITS_LABEL = DEMO_CREDITS_LABEL;
 /** Version of the promotion terms a player accepts (stored with the welcome-offer consent). */
-export const PROMO_TERMS_VERSION = '2026-12-01.1';
+export const PROMO_TERMS_VERSION = '2026-12-02.1';
 export const PROMO_PLACEHOLDER_NOTE =
   'DEMO placeholder values — the percentages, wagering multiples and prize amounts are the owner’s decision.';
 
@@ -134,8 +134,24 @@ export const TOURNAMENT = {
   pointsPerCredit: 1,
   /** Rounds crashed up to the end time count; settlement runs this many minutes after the end. */
   settlementDelayMinutes: 1,
-  /** Players are shown on the public leaderboard only when they opted in (default off). */
+  /**
+   * Players are named on the weekly board only when they opted in to PUBLIC BOARDS (Account → Notifications → Public
+   * boards, default off): the same single setting as the Winners Hall and the leaderboard. Masked by default.
+   */
   publicDisplayDefault: false,
+  /**
+   * The published, complete order of the ranking. EVERY step is applied in this order and the code (`rankStandings`)
+   * implements exactly this list. Tied prizes are NOT split: each rank is paid by its own place in this order.
+   */
+  tieBreak: [
+    'More points rank higher.',
+    'Equal points: the player whose last counted round ended earlier (they reached the score first).',
+    'Still equal: the player whose first counted round ended earlier.',
+    'Still equal: the older account (earlier registration).',
+    'Still equal: the lower account id — a fixed, arbitrary order that is practically never reached.',
+  ] as readonly string[],
+  /** Tied prizes are never shared or averaged (owner decision pending). */
+  tiedPrizesSplit: false,
 } as const;
 
 // ── Welcome offer (bonus balance) ───────────────────────────────────────────────────────────────────────────────
@@ -151,8 +167,15 @@ export const WELCOME_OFFER = {
   bonus: '50.00',
   wageringMultiple: 30,
   durationDays: 14,
-  /** Largest stake of a single bet while the bonus is active — larger bets are refused BEFORE they are placed. */
+  /**
+   * Largest OPENING bet of a bet / round while the bonus is active — a larger opening bet is refused BEFORE it is
+   * placed. A stake that is added inside a round that is already open (a Twenty-One double or split) is not capped
+   * (see `maxBetRule`).
+   */
   maxBet: '5.00',
+  /** The extra-stake rule, published next to the cap (shown in the terms and stored through the consent text). */
+  maxBetRule:
+    'The maximum applies to the opening bet of each bet or round. A stake added inside a round that is already open (a Twenty-One double or split) is not capped by the bonus; it counts toward wagering like any other stake and is limited only by your balance and your own limits.',
   /** Share (percent) of each settled stake that counts toward wagering. */
   contributionPercent: { originals: 100, table: 10, globalPool: 0 } as Record<
     WelcomeContributionGroup,
@@ -168,5 +191,5 @@ export const WELCOME_OFFER = {
  */
 export function welcomeConsent(): string {
   const required = money(WELCOME_OFFER.bonus).times(WELCOME_OFFER.wageringMultiple).toFixed(2);
-  return `I want the welcome offer: ${WELCOME_OFFER.bonus} DEMO credits as a locked bonus balance, ${WELCOME_OFFER.wageringMultiple}× wagering (${required.replace(/\B(?=(\d{3})+(?!\d))/g, ',')} DEMO credits in settled bets), ${WELCOME_OFFER.durationDays} days to complete, maximum bet ${WELCOME_OFFER.maxBet} while it is active. I can forfeit it at any time and only the bonus is lost.`;
+  return `I want the welcome offer: ${WELCOME_OFFER.bonus} DEMO credits as a locked bonus balance, ${WELCOME_OFFER.wageringMultiple}× wagering (${required.replace(/\B(?=(\d{3})+(?!\d))/g, ',')} DEMO credits in settled bets), ${WELCOME_OFFER.durationDays} days to complete, maximum opening bet ${WELCOME_OFFER.maxBet} while it is active (a Twenty-One double or split adds a stake inside the round and is not capped). I can forfeit it at any time and only the bonus is lost.`;
 }

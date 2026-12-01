@@ -202,6 +202,7 @@ const wins = async (qs: string) =>
 interface BoardRow {
   rank: number;
   player: { name: string; hidden: boolean };
+  isDemo: boolean;
   bets: number;
   wagered: string;
   bestMultiplier: string;
@@ -355,14 +356,23 @@ describe('Winners Hall — game wins: real settled DEMO wins, names only by cons
       unit: 'DEMO',
       stake: '10.00',
       multiplier: ((BIG + 3) / 10).toFixed(2),
-      isDemo: true,
+      isDemo: false, // a real player's win: only seeded fictional personas carry the DEMO tag
       pool: null,
     });
-    // a seed-pair game has no public per-bet check: only the published commitment is shown, never a fake "verified"
-    expect(top.proof).toMatchObject({
+    // a seed-pair game has no public per-bet check: only the published commitment is shown, never a fake "verified"…
+    expect(res.rows[1]!.proof).toMatchObject({
       kind: 'commitment',
       verifiable: false,
       commitment: 'aaaaaaaa…aaaaaa',
+      href: '/provably-fair',
+    });
+    // …and never for a hidden player: the commitment is the same for every win of one session, so it would group the
+    // wins of one hidden player into a profile (verify2 privacy#7)
+    expect(top.player.hidden).toBe(true);
+    expect(top.proof).toMatchObject({
+      kind: 'commitment',
+      verifiable: false,
+      commitment: null,
       href: '/provably-fair',
     });
   });
@@ -659,6 +669,15 @@ describe('Winners Hall — Global Pool prizes of settled rounds', () => {
       label: 'Draw details',
     });
     expect(mine[1]!.pool!.shareBps).toBe(2000);
+    // the DEMO tag marks seeded fictional personas / history snapshots (users.is_demo or a snapshot without an account),
+    // never a real player and never inferred from the handle (verify2 truth#17)
+    expect(mine.map((r) => r.isDemo)).toEqual([
+      false, // a real player, opted in
+      true, // the persona's snapshot row
+      false, // a real player, hidden
+      true, // a snapshot row without an account
+      false, // an unknown handle: not a DEMO snapshot
+    ]);
   });
 
   it('"all wins" mixes pool prizes and game wins only in time order, each row in its own unit', async () => {
@@ -910,6 +929,62 @@ describe('Leaderboard — real aggregates of opted-in players', () => {
       stats: { bets: 0, wagered: '0.00', bestMultiplier: '0.00', bestWin: '0.00' },
       rank: null,
     });
+  });
+
+  it('tags the seeded fictional personas with isDemo (from users.is_demo, never from the name) and real players with false', async () => {
+    const personaHandle = `bot_${uid()}`;
+    const persona = await t.prisma.user.create({
+      data: {
+        privyUserId: `did:privy:persona-${uid()}`,
+        publicId: `GP-P${uid()}`,
+        handle: personaHandle,
+        status: 'active',
+        onboardedAt: new Date(),
+        isDemo: true,
+      },
+    });
+    // a REAL player whose handle looks like a persona's is not tagged
+    const lookalike = await newPlayer(t);
+    const lookalikeHandle = `persona_${uid()}`;
+    await t.prisma.user.update({ where: { id: lookalike.userId }, data: { handle: lookalikeHandle } });
+    await optIn(lookalike, 'handle');
+    await t.prisma.communityPreference.create({
+      data: { userId: persona.id, showOnPublicBoards: true, nameStyle: 'handle' },
+    });
+    const game = await t.prisma.game.findUniqueOrThrow({ where: { slug: 'pool-dice' } });
+    const session = await t.prisma.gameSession.create({
+      data: {
+        userId: persona.id,
+        gameId: game.id,
+        serverSeedHash: 'a'.repeat(64),
+        clientSeed: 'community-e2e',
+        status: 'finished',
+        startedAt: NOW(),
+        endedAt: NOW(),
+      },
+    });
+    await t.prisma.gameResult.create({
+      data: {
+        sessionId: session.id,
+        nonce: 0,
+        userId: persona.id,
+        gameId: game.id,
+        status: 'settled',
+        stake: '30.00',
+        payout: '90.00',
+        currency: 'DEMO',
+        outcome: { win: true },
+        settledAt: NOW(),
+        createdAt: NOW(),
+      },
+    });
+    await bet(lookalike, 'pool-dice', '20.00', '40.00');
+    const b = await board('period=week&metric=wagered');
+    const byName = new Map(b.rows.map((r) => [r.player.name, r]));
+    expect(byName.get(`@${personaHandle}`)).toMatchObject({ isDemo: true, wagered: '30.00' });
+    expect(byName.get(`@${lookalikeHandle}`)).toMatchObject({ isDemo: false });
+    for (const r of b.rows) if (r.player.name !== `@${personaHandle}`) expect(r.isDemo).toBe(false);
+    await t.prisma.communityPreference.deleteMany({ where: { userId: { in: [persona.id, lookalike.userId] } } });
   });
 
   it('contains no ids, emails or accounts — masked names only unless the handle was chosen', async () => {

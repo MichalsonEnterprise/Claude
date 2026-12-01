@@ -51,7 +51,8 @@ export interface RewardRow {
   availableAt: Date;
   expiresAt: Date | null;
   source: string;
-  claim: { claimedAt: Date } | null;
+  /** The claim; `grantKey` is the DEMO credit grant that was booked (null = marked claimed without a credit: seeded persona history). */
+  claim: { claimedAt: Date; grantKey: string | null } | null;
 }
 
 export function rewardView(r: RewardRow, now: Date): VipRewardView {
@@ -78,6 +79,8 @@ export function rewardView(r: RewardRow, now: Date): VipRewardView {
       now,
     ),
     claimedAt: iso(r.claim?.claimedAt),
+    // from the claim's grant, NEVER from the reward source: a seeded reward that was really claimed IS credited
+    credited: r.claim !== null && r.claim.grantKey !== null,
     source: r.source === 'demo_seed' ? 'demo_seed' : 'earned',
   };
 }

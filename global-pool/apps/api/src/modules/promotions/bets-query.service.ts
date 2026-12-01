@@ -24,6 +24,18 @@ export interface SettledRange {
 
 export interface UserSettledRow extends SettledRow {
   userId: string;
+  /** When the player's FIRST counted round ended (tournament tie-break). */
+  firstAt: Date | null;
+  /** When the account was registered (tournament tie-break). */
+  registeredAt: Date | null;
+}
+
+/** Settled DEMO stakes and returns of one UTC week (Monday 00:00), across every game. */
+export interface WeekNetRow {
+  /** Monday, 'YYYY-MM-DD'. */
+  week: string;
+  staked: string;
+  returned: string;
 }
 
 /**
@@ -77,16 +89,30 @@ export class BetsQueryService {
     }));
   }
 
-  /** Orbit Rush: per player settled rounds and staked DEMO credits in a window (the tournament metric). */
+  /**
+   * Orbit Rush: per player settled rounds and staked DEMO credits in a window (the tournament metric), with the first
+   * and the last round time and the registration time the published tie-break needs.
+   */
   async crashByUser(db: Db, range: SettledRange): Promise<UserSettledRow[]> {
     const rows = await db.$queryRaw<
-      { user_id: string; rounds: number; staked: string; returned: string; last_at: Date | null }[]
+      {
+        user_id: string;
+        rounds: number;
+        staked: string;
+        returned: string;
+        first_at: Date | null;
+        last_at: Date | null;
+        registered_at: Date | null;
+      }[]
     >(Prisma.sql`
       SELECT b.user_id::text AS user_id, count(*)::int AS rounds,
              COALESCE(sum(b.stake), 0)::text AS staked, COALESCE(sum(b.payout), 0)::text AS returned,
-             max(COALESCE(b.cashed_out_at, cr.crashed_at)) AS last_at
+             min(COALESCE(b.cashed_out_at, cr.crashed_at)) AS first_at,
+             max(COALESCE(b.cashed_out_at, cr.crashed_at)) AS last_at,
+             max(u.created_at) AS registered_at
       FROM crash_bets b
       JOIN crash_rounds cr ON cr.id = b.round_id
+      JOIN users u ON u.id = b.user_id
       WHERE b.status IN ('cashed_out', 'lost') AND b.currency = 'DEMO'
         AND COALESCE(b.cashed_out_at, cr.crashed_at) >= ${range.from}
         AND COALESCE(b.cashed_out_at, cr.crashed_at) < ${range.to}
@@ -98,7 +124,55 @@ export class BetsQueryService {
       staked: r.staked,
       returned: r.returned,
       lastAt: r.last_at,
+      firstAt: r.first_at,
+      registeredAt: r.registered_at,
     }));
+  }
+
+  /**
+   * The Mondays (UTC) of the weeks in [from, to) that have at least one settled Orbit Rush DEMO bet — the weeks a
+   * tournament window is needed for (catch-up after the job was down). Oldest first.
+   */
+  async crashWeeks(db: Db, from: Date, to: Date): Promise<Date[]> {
+    const rows = await db.$queryRaw<{ week: string }[]>(Prisma.sql`
+      SELECT DISTINCT to_char(date_trunc('week', x.at), 'YYYY-MM-DD') AS week FROM (
+        SELECT COALESCE(b.cashed_out_at, cr.crashed_at) AS at
+        FROM crash_bets b JOIN crash_rounds cr ON cr.id = b.round_id
+        WHERE b.status IN ('cashed_out', 'lost') AND b.currency = 'DEMO'
+      ) x
+      WHERE x.at >= ${from.toISOString()}::timestamp AND x.at < ${to.toISOString()}::timestamp
+      ORDER BY 1`);
+    return rows.map((r) => new Date(`${r.week}T00:00:00.000Z`));
+  }
+
+  /**
+   * Net DEMO result of EVERY UTC week before `before` (a Monday 00:00 UTC), one pass over the player's settled bets —
+   * the cashback read model uses it so no week with a loss can be hidden (the terms say cashback never expires).
+   * Weeks without a settled bet are absent. Newest first.
+   */
+  async netByWeek(db: Db, userId: string, before: Date): Promise<WeekNetRow[]> {
+    const beforeTs = before.toISOString();
+    const rows = await db.$queryRaw<
+      { week: string; staked: string; returned: string }[]
+    >(Prisma.sql`
+      SELECT to_char(date_trunc('week', x.at), 'YYYY-MM-DD') AS week,
+             COALESCE(sum(x.stake), 0)::text AS staked, COALESCE(sum(x.payout), 0)::text AS returned
+      FROM (
+        SELECT COALESCE(r.settled_at, r.created_at) AS at, r.stake AS stake, r.payout AS payout
+        FROM game_results r
+        WHERE r.user_id = ${userId}::uuid AND r.status = 'settled' AND r.currency = 'DEMO'
+          AND COALESCE(r.settled_at, r.created_at) < ${beforeTs}::timestamp
+        UNION ALL
+        SELECT COALESCE(b.cashed_out_at, cr.crashed_at) AS at, b.stake AS stake, b.payout AS payout
+        FROM crash_bets b
+        JOIN crash_rounds cr ON cr.id = b.round_id
+        WHERE b.user_id = ${userId}::uuid AND b.status IN ('cashed_out', 'lost') AND b.currency = 'DEMO'
+          AND COALESCE(b.cashed_out_at, cr.crashed_at) < ${beforeTs}::timestamp
+      ) x
+      WHERE x.at IS NOT NULL
+      GROUP BY 1
+      ORDER BY 1 DESC`);
+    return rows;
   }
 
   /** Newest settled bets placed since `placedFrom` (the welcome-offer "wagering activity" list). */

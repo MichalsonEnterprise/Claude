@@ -5,18 +5,23 @@ import {
   DAILY_REWARD,
   MISSIONS,
   PROMO_CURRENCY,
+  CASHBACK_OLDER_PAGE_SIZE,
   PROMO_TERMS_VERSION,
   RAKEBACK,
   TOURNAMENT,
   WELCOME_OFFER,
   cashbackClaimableAt,
+  cashbackClaimSchema,
+  cashbackOlderQuerySchema,
   cashbackOf,
   dailyState,
   exceedsWelcomeMaxBet,
   houseEdgePercentOf,
+  missionClaimSchema,
   missionProgress,
   nextUtcMidnight,
   promoClaimSchema,
+  promoPreferencesSchema,
   rakebackOf,
   rankStandings,
   tournamentPoints,
@@ -30,6 +35,7 @@ import {
   welcomeConsent,
   welcomeContribution,
   welcomeContributionPercent,
+  welcomeForfeitSchema,
   welcomeOptInSchema,
   welcomeWageringRequired,
 } from '../src/promotions';
@@ -40,6 +46,10 @@ describe('promotion terms (DEMO placeholders, one source for API + web)', () => 
   it('pays DEMO credits only', () => {
     expect(PROMO_CURRENCY).toBe('DEMO');
     expect(PROMO_TERMS_VERSION).toMatch(/^\d{4}-\d{2}-\d{2}\.\d+$/);
+  });
+  it('the terms version moved when the welcome consent text / tie-break changed (money#7, money#8)', () => {
+    // 2026-12-01.1 stored "maximum bet 5.00"; the consent now says what is enforced: the OPENING bet
+    expect(PROMO_TERMS_VERSION).toBe('2026-12-02.1');
   });
   it('daily streak sums to the published cycle total', () => {
     const total = DAILY_REWARD.streak.reduce((a, v) => a + Math.round(Number(v) * 100), 0);
@@ -256,9 +266,75 @@ describe('tournament ranking', () => {
       ['c', 4, '75.00'],
     ]);
   });
+  it('the published tie-break: points → earlier last round → earlier first round → older account → lower id (money#8)', () => {
+    expect(TOURNAMENT.tieBreak).toHaveLength(5);
+    expect(TOURNAMENT.tiedPrizesSplit).toBe(false);
+    const base = { points: 400, reachedAt: 100, firstAt: 50, registeredAt: 10 };
+    const order = (rows: Parameters<typeof rankStandings>[0]) =>
+      rankStandings(rows).map((r) => r.userId);
+    // 1) the same points: the earlier LAST round wins
+    expect(
+      order([
+        { ...base, userId: 'late', reachedAt: 101 },
+        { ...base, userId: 'early', reachedAt: 99 },
+      ]),
+    ).toEqual(['early', 'late']);
+    // 2) the same last round: the earlier FIRST round wins
+    expect(
+      order([
+        { ...base, userId: 'b', firstAt: 60 },
+        { ...base, userId: 'a', firstAt: 40 },
+      ]),
+    ).toEqual(['a', 'b']);
+    // 3) the same first round: the OLDER account wins
+    expect(
+      order([
+        { ...base, userId: 'a', registeredAt: 20 },
+        { ...base, userId: 'z', registeredAt: 5 },
+      ]),
+    ).toEqual(['z', 'a']);
+    // 4) everything equal: the lower id (fixed, deterministic, practically never reached)
+    expect(
+      order([
+        { ...base, userId: 'y' },
+        { ...base, userId: 'x' },
+      ]),
+    ).toEqual(['x', 'y']);
+    // more points always beat every tie-break
+    expect(
+      order([
+        { ...base, userId: 'tie', reachedAt: 1, firstAt: 1, registeredAt: 1 },
+        { ...base, userId: 'top', points: 401, reachedAt: 999 },
+      ]),
+    ).toEqual(['top', 'tie']);
+    // the ranks of tied players are consecutive and each pays ITS OWN place — tied prizes are not shared
+    const tied = rankStandings([
+      { ...base, userId: 'a', registeredAt: 1 },
+      { ...base, userId: 'b', registeredAt: 2 },
+      { ...base, userId: 'c', registeredAt: 3 },
+      { ...base, userId: 'd', registeredAt: 4 },
+    ]);
+    expect(tied.map((r) => [r.rank, r.prize])).toEqual([
+      [1, '1000.00'],
+      [2, '500.00'],
+      [3, '250.00'],
+      [4, '75.00'],
+    ]);
+  });
   it('1 point per 1.00 wagered, rounded down', () => {
     expect(tournamentPoints('1284.99')).toBe(1284);
     expect(tournamentPoints('0.99')).toBe(0);
+  });
+});
+
+describe('welcome consent — says what is enforced (money#7)', () => {
+  it('the cap is the OPENING bet and the extra-stake rule is published next to it', () => {
+    const text = welcomeConsent();
+    expect(text).toContain(`maximum opening bet ${WELCOME_OFFER.maxBet}`);
+    expect(text).not.toContain(`maximum bet ${WELCOME_OFFER.maxBet}`);
+    expect(text).toContain('double or split');
+    expect(WELCOME_OFFER.maxBetRule).toMatch(/opening bet/);
+    expect(WELCOME_OFFER.maxBetRule).toMatch(/double or split/);
   });
 });
 
@@ -288,5 +364,51 @@ describe('schemas — consent is never pre-checked', () => {
   it('claims need an idempotency key', () => {
     expect(promoClaimSchema.safeParse({}).success).toBe(false);
     expect(promoClaimSchema.safeParse({ idempotencyKey: key }).success).toBe(true);
+  });
+  it('every body is STRICT: an unexpected key (a currency, a destination) is refused, never ignored (runner#11)', () => {
+    for (const extra of [{ currency: 'USDT' }, { currency: 'DEMO' }, { address: '0xabc' }]) {
+      expect(promoClaimSchema.safeParse({ idempotencyKey: key, ...extra }).success).toBe(false);
+      expect(
+        welcomeOptInSchema.safeParse({
+          accepted: true,
+          termsVersion: PROMO_TERMS_VERSION,
+          idempotencyKey: key,
+          ...extra,
+        }).success,
+      ).toBe(false);
+      expect(
+        welcomeForfeitSchema.safeParse({ confirmed: true, idempotencyKey: key, ...extra }).success,
+      ).toBe(false);
+      expect(
+        missionClaimSchema.safeParse({ missionKey: 'm', idempotencyKey: key, ...extra }).success,
+      ).toBe(false);
+      expect(
+        cashbackClaimSchema.safeParse({ week: '2026-11-23', idempotencyKey: key, ...extra })
+          .success,
+      ).toBe(false);
+      expect(promoPreferencesSchema.safeParse({ leaderboardPublic: true, ...extra }).success).toBe(
+        false,
+      );
+    }
+    // the contracts the web sends today keep working
+    expect(missionClaimSchema.safeParse({ missionKey: 'm', idempotencyKey: key }).success).toBe(
+      true,
+    );
+    expect(cashbackClaimSchema.safeParse({ week: '2026-11-23', idempotencyKey: key }).success).toBe(
+      true,
+    );
+    expect(welcomeForfeitSchema.safeParse({ confirmed: true, idempotencyKey: key }).success).toBe(
+      true,
+    );
+    expect(promoPreferencesSchema.safeParse({ leaderboardPublic: false }).success).toBe(true);
+  });
+  it('the older-cashback query is bounded', () => {
+    expect(cashbackOlderQuerySchema.parse({})).toEqual({ limit: CASHBACK_OLDER_PAGE_SIZE });
+    expect(cashbackOlderQuerySchema.safeParse({ limit: 27 }).success).toBe(false);
+    expect(cashbackOlderQuerySchema.safeParse({ limit: 0 }).success).toBe(false);
+    expect(cashbackOlderQuerySchema.safeParse({ before: '2026-10-26', limit: '5' }).success).toBe(
+      true,
+    );
+    expect(cashbackOlderQuerySchema.safeParse({ before: 'yesterday' }).success).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { AffiliateProgramPage } from '@/components/referrals/affiliate-program';
+import { ApiOnly } from '@/components/states/api-only';
 
 export const metadata: Metadata = {
   title: 'Affiliate program (DEMO credits)',
@@ -10,5 +11,9 @@ export const metadata: Metadata = {
 
 /** PUB-11 Affiliate Program (public): the published terms, a calculator and the payout rules. */
 export default function Page() {
-  return <AffiliateProgramPage />;
+  return (
+    <ApiOnly title="Affiliate program" guests="static">
+      <AffiliateProgramPage />
+    </ApiOnly>
+  );
 }

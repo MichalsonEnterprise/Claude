@@ -6,6 +6,8 @@ import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
+import { SCROLL_REGION_FOCUS, scrollRegionAttrs, useScrollRegion } from './scroll-region';
+
 /**
  * Dialog / Modal (Figma Modal/Base S 400 · M 560 · L 720): surface/overlay, hairline border, radius 20,
  * elevation 4, scrim overlay. Focus is trapped and returned by Radix; Esc closes unless prevented.
@@ -81,11 +83,38 @@ export function DialogHeader({ className, ...props }: React.ComponentProps<'div'
   );
 }
 
-export function DialogBody({ className, ...props }: React.ComponentProps<'div'>) {
+/**
+ * Scrolling body of a dialog. While its content really overflows it becomes a keyboard-focusable region (tabIndex 0,
+ * role="region", named by `aria-label` — default "Scrollable content" — or `aria-labelledby`) so keyboard and switch
+ * users can scroll to the end of the text; when everything fits nothing changes (`ui/scroll-region.ts`).
+ */
+export function DialogBody({
+  className,
+  'aria-label': ariaLabel,
+  'aria-labelledby': labelledBy,
+  ref,
+  ...props
+}: React.ComponentProps<'div'>) {
+  const { ref: regionRef, overflowing } = useScrollRegion<HTMLDivElement>();
+  // `regionRef` is a stable state setter, so this callback only changes with the caller's own ref.
+  const setRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      regionRef(node);
+      if (typeof ref === 'function') ref(node);
+      else if (ref) ref.current = node;
+    },
+    [regionRef, ref],
+  );
   return (
     <div
+      ref={setRef}
       data-slot="dialog-body"
-      className={cn('min-h-0 flex-1 overflow-y-auto px-6 py-5', className)}
+      className={cn(
+        'min-h-0 flex-1 overflow-y-auto px-6 py-5',
+        overflowing && SCROLL_REGION_FOCUS,
+        className,
+      )}
+      {...scrollRegionAttrs(overflowing, { label: ariaLabel, labelledBy })}
       {...props}
     />
   );

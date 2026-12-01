@@ -45,15 +45,21 @@ const PLAYER_KEYS = [
   ['auth', 'account-status'],
   ['me', 'balance'],
 ] as const;
-const PUBLIC_KEYS = [
+const PUBLIC_KEYS = [['games']] as const;
+/**
+ * Public pool reads that carry the VIEWER's own-row flag (`mine`, API.md "Public identity" — verify2 privacy#0): a financial
+ * write does not touch them, but they are dropped with the player's data on sign-out / account switch so one account's flag
+ * is never shown to the next in the same tab.
+ */
+const VIEWER_FLAGGED_KEYS = [
   ['pool', 'round', 'current'],
   ['pool', 'rounds', { pageSize: 3 }],
-  ['games'],
+  ['pool', 'feed', 1247],
 ] as const;
 
 function seeded() {
   const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: false } } });
-  for (const k of [...PLAYER_KEYS, ...PUBLIC_KEYS, ['auth', 'me', 'did:a'], ['admin-b', 'me']])
+  for (const k of [...PLAYER_KEYS, ...PUBLIC_KEYS, ...VIEWER_FLAGGED_KEYS, ['auth', 'me', 'did:a'], ['admin-b', 'me']])
     qc.setQueryData(k, { seeded: true });
   return qc;
 }
@@ -81,7 +87,7 @@ describe('player caches (R38 · R40)', () => {
     const invalidate = captureHook(qc, () => useInvalidateWallet());
     await invalidate();
     for (const k of PLAYER_KEYS) expect(invalidated(qc, k), JSON.stringify(k)).toBe(true);
-    for (const k of PUBLIC_KEYS) expect(invalidated(qc, k), JSON.stringify(k)).toBe(false);
+    for (const k of [...PUBLIC_KEYS, ...VIEWER_FLAGGED_KEYS]) expect(invalidated(qc, k), JSON.stringify(k)).toBe(false);
   });
 
   it('an RG write refreshes the pool modal’s limits and the account gate, not only ["rg"]', async () => {
@@ -103,7 +109,7 @@ describe('player caches (R38 · R40)', () => {
   it('sign-out removes every player cache (incl. /me with the anti-phishing code), keeps public data', () => {
     const qc = seeded();
     clearPlayerData(qc);
-    for (const k of [...PLAYER_KEYS, ['auth', 'me', 'did:a']])
+    for (const k of [...PLAYER_KEYS, ...VIEWER_FLAGGED_KEYS, ['auth', 'me', 'did:a']])
       expect(qc.getQueryData(k), JSON.stringify(k)).toBeUndefined();
     for (const k of PUBLIC_KEYS) expect(qc.getQueryData(k)).toEqual({ seeded: true });
     expect(qc.getQueryData(['admin-b', 'me'])).toEqual({ seeded: true });

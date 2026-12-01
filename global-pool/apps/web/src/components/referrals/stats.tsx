@@ -17,6 +17,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
+import { money } from '@gp/shared/money';
 import * as React from 'react';
 
 import { Meter } from '@/components/account/primitives';
@@ -156,7 +157,7 @@ function StatsBody({ d, fetching }: { d: StatsView; fetching: boolean }) {
           tone="brand"
           value={fmt(d.kpis.earned.value)}
           unit="DEMO"
-          caption={`${changeCaption(d.kpis.earned.changePercent, r)}${Number(d.pendingTotal) > 0 ? ` · ${fmt(d.pendingTotal)} pending` : ''}`}
+          caption={`${changeCaption(d.kpis.earned.changePercent, r)}${money(d.pendingTotal).gt(0) ? ` · ${fmt(d.pendingTotal)} pending` : ''}`}
           testId="stat-earned"
         />
       </div>
@@ -211,13 +212,18 @@ function StatsBody({ d, fetching }: { d: StatsView; fetching: boolean }) {
               label: fmtDate(x.date),
               // ≤ 5 labels so they never touch at 390 px; the last day is labelled only if it is far enough from the previous one
               tick: showDayTick(i, d.daily.length) ? day(x.date) : '',
+              // geometry only (Number is fine for a bar height); every printed figure comes from the decimal strings
               value: Number(x.amount),
               pending: Number(x.pending),
+              text: fmt(x.amount),
+              pendingText: fmt(x.pending),
+              totalText: fmt(money(x.amount).plus(x.pending).toString()),
             }))}
-            format={(n) => n.toFixed(2)}
+            // axis labels only: the scale's own steps (0, 0.5, 1 …), not an amount
+            format={(n) => String(Number(n.toFixed(2)))}
             height={190}
           />
-          {Number(d.dailyTotal) === 0 && Number(d.pendingTotal) === 0 && (
+          {money(d.dailyTotal).isZero() && money(d.pendingTotal).isZero() && (
             <p className="flex gap-2 text-caption text-text-secondary">
               <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
               No commission yet in this period. Commission accrues after a round settles, for

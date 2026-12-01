@@ -42,6 +42,11 @@ export const PLAYER_DATA_PREFIXES: readonly QueryKey[] = [
   ['referrals'],
   ['community', 'me'],
   ['community', 'preferences'],
+  // Public pool reads now carry the viewer's own-row flag (`mine`, API.md "Public identity"): never show one account's flag to the next.
+  ['pool', 'round'],
+  ['pool', 'rounds'],
+  ['pool', 'feed'],
+  ['pool', 'verify'],
 ];
 
 /** Refresh every module's copy of the player's balances / limits / history after a financial or RG write. */

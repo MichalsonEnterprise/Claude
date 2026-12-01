@@ -154,7 +154,8 @@ export function NotFoundContent() {
       </div>
       <p className="text-body-s text-text-secondary">
         Followed a link on this site that led here?{' '}
-        <Link href="/contact" className="text-text-brand hover:underline">Report the broken link</Link>.
+        <Link href="/contact" className="text-text-brand hover:underline">Use the contact form</Link> (in this DEMO build
+        nobody reads it).
       </p>
     </div>
   );
@@ -222,7 +223,8 @@ export function ServerErrorContent({
         <h1 className="text-h2 tablet:text-h1 text-text-primary">Something went wrong on our side</h1>
         <p className="max-w-[680px] text-body-m text-text-secondary">
           This page hit an unexpected error — it is not something you did. Try again in a moment. If it keeps happening,
-          check the status page or contact support with the reference below.
+          check the status page. In this DEMO build nobody answers support messages, so the reference below is only for
+          your own records.
         </p>
         <div className="flex flex-wrap gap-3">
           {onRetry && (
@@ -237,9 +239,6 @@ export function ServerErrorContent({
           </Button>
           <Button asChild size="l" variant="ghost">
             <a href="/status">Status page</a>
-          </Button>
-          <Button asChild size="l" variant="ghost">
-            <a href="/contact">Contact support</a>
           </Button>
         </div>
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border-subtle bg-surface-default p-4">

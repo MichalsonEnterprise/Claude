@@ -29,6 +29,7 @@ vi.mock('next/navigation', () => ({
 import { AffiliateProgramPage } from '@/components/referrals/affiliate-program';
 import {
   captureCookie,
+  captureDecision,
   captureFromCookieString,
   clearCookie,
   parseCapture,
@@ -45,9 +46,11 @@ import {
   earningsCsv,
   fmt,
   invitedCsv,
+  kycLevelName,
   niceScale,
   payoutErrorText,
   qrLink,
+  requirementDetail,
   shareLinks,
   showDayTick,
   signedPercent,
@@ -59,8 +62,10 @@ import { ReferralCodeField } from '@/components/referrals/onboarding-field';
 import { ReferralOverviewPage } from '@/components/referrals/overview';
 import { canRequestNow, ReferralPayoutsPage } from '@/components/referrals/payouts';
 import { ReferralStatsPage } from '@/components/referrals/stats';
+import { BlockedBanner } from '@/components/referrals/parts';
 import { ApiRequestError } from '@/lib/api/client';
 import { referralKeys } from '@/lib/api/referrals';
+import { currentOrigin, isLoopbackHost, resolveInviteLink } from '@/lib/referrals/invite-link';
 import { AuthContext } from '@/lib/auth/context';
 import type { AuthContextValue } from '@/lib/auth/types';
 
@@ -396,7 +401,7 @@ describe('referral format helpers', () => {
     expect(segs.map((x) => x.key)).toEqual(['paidOut', 'inReview', 'available', 'pending']);
     expect(Math.round(segs.reduce((n, x) => n + x.percent, 0))).toBe(100);
     expect(compositionLine(s)).toBe(
-      '142.50 = 90.00 paid out + 0.00 in review + 48.60 available + 3.90 pending',
+      '142.50 = 90.00 paid out + 0.00 in an open request + 48.60 available + 3.90 pending',
     );
     expect(
       compositionSegments(summary({ lifetime: '0', available: '0', pending: '0' })).every(
@@ -436,7 +441,7 @@ describe('referral format helpers', () => {
       /more than your available commission/,
     );
     expect(payoutErrorText(err(409, 'CONFLICT', { reason: 'OPEN_REQUEST' }))).toMatch(
-      /already have a payout request/,
+      /already have an open payout request/,
     );
     expect(payoutErrorText(err(409, 'CONFLICT', { reason: 'TERMS_CHANGED' }))).toMatch(
       /terms changed/,
@@ -613,7 +618,7 @@ describe('USR-R1 overview', () => {
       '190',
       'Verified players',
       'Your earnings',
-      '49.22 = 0.00 paid out + 0.00 in review + 48.60 available + 0.62 pending',
+      '49.22 = 0.00 paid out + 0.00 in an open request + 48.60 available + 0.62 pending',
       'Request payout',
       'Payout execution is disabled in this DEMO build',
       'Keep it fair',
@@ -785,7 +790,8 @@ describe('USR-R3 invited users', () => {
     expect(html).toContain('Under review');
     expect(html).toContain('All 3 players');
     expect(html).toContain('1–3 of 3');
-    expect(html).toContain('Tell support');
+    expect(html).not.toContain('Tell support');
+    expect(html).toContain('nobody answers support messages');
     for (const real of REAL_HANDLE_HINTS) expect(html).not.toMatch(new RegExp(`\\b${real}\\b`));
     noLeaks(html);
   });
@@ -842,7 +848,7 @@ describe('USR-R4 earnings', () => {
       expect(html, t).toContain(t);
     }
     expect(html).toContain(
-      '49.22 = 0.00 paid out + 0.00 in review + 48.60 available + 0.62 pending',
+      '49.22 = 0.00 paid out + 0.00 in an open request + 48.60 available + 0.62 pending',
     );
     noLeaks(html);
   });
@@ -873,7 +879,7 @@ describe('USR-R5 payouts', () => {
       'Rejected',
       'stayed in your available commission',
       'Paid out in total · 0.00 DEMO credits',
-      'Contact support',
+      'nobody answers support messages',
     ]) {
       expect(html, t).toContain(t);
     }
@@ -953,7 +959,11 @@ describe('USR-R5 payouts', () => {
     });
     expect(html).toContain('PO-1000');
     expect(html).toContain('Cancel request');
-    expect(html).toContain('In review. Nothing is paid out in this DEMO build.');
+    expect(html).toContain('Requested — recorded only. No review queue runs in this DEMO build');
+    // the API's 'being reviewed' requirement line is shown as what is true
+    expect(html).toContain('You already have an open payout request — cancel it to file another');
+    const hit = html.match(/.{80}(being reviewed|two admins|within 24 hours).{80}/i);
+    expect(hit?.[0] ?? null).toBeNull();
     expect(html).toContain('One open request at a time');
     expect(html).toMatch(
       /data-testid="request-payout"[^>]*disabled|disabled[^>]*data-testid="request-payout"/,
@@ -1004,7 +1014,7 @@ describe('PUB-11 affiliate program (public)', () => {
       'You never earn on',
       'Estimate your monthly commission',
       'Illustration only',
-      'Requested by you, reviewed by two admins',
+      'Requested by you, recorded only in this DEMO build',
       'Payout execution is disabled in this DEMO build.',
       'id="partner-terms"',
       'No self-referral',
@@ -1065,6 +1075,9 @@ describe('invite landing, sign-up field', () => {
     });
     expect(html).toContain('A referral code can only be added when an account is created');
     expect(html).not.toContain('Remove this code');
+    // nothing is written for this member, and the page does not describe a cookie that was never set
+    expect(html).toContain('nothing is written to this device and this visit is not counted');
+    expect(html).not.toContain('gp_ref');
   });
   it('the sign-up field is optional, never claims a code is valid before the check, and shows the inviter masked', () => {
     const empty = renderToStaticMarkup(
@@ -1112,5 +1125,186 @@ describe('invite landing, sign-up field', () => {
       </QueryClientProvider>,
     );
     expect(malformed).toContain('4–16 letters or digits');
+  });
+});
+
+
+// ── verify2 fx4: regressions of the independent verification ────────────────────────────────────────────────
+
+describe('verify2 · opening an invite link writes nothing before the page knows who is looking (runner#7 / privacy#5)', () => {
+  const decide = (over: Partial<Parameters<typeof captureDecision>[0]> = {}) =>
+    captureDecision({ auth: 'guest', onboardingRequired: false, geo: 'permitted', underAge: false, ...over });
+  it('a signed-out visitor in a permitted region: capture (the cookie behaviour is unchanged)', () => {
+    expect(decide()).toEqual({ action: 'capture' });
+  });
+  it('a signed-in member with a finished account: neither the cookie nor the click', () => {
+    expect(decide({ auth: 'member', onboardingRequired: false })).toEqual({ action: 'skip', reason: 'member' });
+  });
+  it('a member who is still setting up keeps the capture: the onboarding form reads it', () => {
+    expect(decide({ auth: 'member', onboardingRequired: true })).toEqual({ action: 'capture' });
+  });
+  it('a restricted region or an under-18 answer: nothing is stored and nothing counted', () => {
+    expect(decide({ geo: 'restricted' })).toEqual({ action: 'skip', reason: 'restricted' });
+    expect(decide({ underAge: true })).toEqual({ action: 'skip', reason: 'under_age' });
+    expect(decide({ underAge: true, auth: 'loading' })).toEqual({ action: 'skip', reason: 'under_age' });
+  });
+  it('while anything is unknown (auth, profile, location) nothing is written; a failed location check stores nothing', () => {
+    expect(decide({ auth: 'loading' })).toEqual({ action: 'wait' });
+    expect(decide({ auth: 'member', onboardingRequired: null })).toEqual({ action: 'wait' });
+    expect(decide({ geo: null })).toEqual({ action: 'wait' });
+    expect(decide({ geo: 'error' })).toEqual({ action: 'skip', reason: 'unknown_location' });
+  });
+});
+
+describe('verify2 · invite landing: honest privacy line, no stray period, what the inviter sees (privacy#4 / #6, runner#12)', () => {
+  const html = render(<InviteLandingPage code="novak27" />, {
+    auth: 'guest',
+    data: [
+      [...referralKeys.code('NOVAK27')],
+      { valid: true, code: 'NOVAK27', inviterMasked: '@no•••ova', inviterInitials: 'NO' },
+    ],
+  });
+  it('says exactly what is stored: a keyed hash of the network address and browser, kept for fraud checks', () => {
+    expect(html).toContain('keyed hash of your network address and browser, kept for fraud checks');
+    expect(html).toContain('per device, per code and day');
+    expect(html).not.toMatch(/without personal data/i);
+  });
+  it('discloses what the inviter can see about the people they invite', () => {
+    expect(html).toContain('What @no•••ova can see');
+    expect(html).toMatch(/when you joined, your\s+verification level, how many qualifying entries/);
+    expect(html).toContain('Never your name, e-mail, wallet or balance');
+  });
+  it('the closing period sits inside its sentence, not alone on a line', () => {
+    expect(html).toMatch(/programme terms<\/a>\.<\/span>/);
+    expect(html).not.toMatch(/<\/a>\.<\/p>/);
+  });
+});
+
+describe('verify2 · the invite link is one a visitor can open (runner#13)', () => {
+  it('an API on its localhost default is replaced by the origin the member is on', () => {
+    expect(resolveInviteLink('http://localhost:3000/r/NOVAK27', '/r/NOVAK27', 'https://preview.example.app')).toBe(
+      'https://preview.example.app/r/NOVAK27',
+    );
+    expect(resolveInviteLink('http://127.0.0.1:3000/r/X', 'r/X', 'https://preview.example.app')).toBe('https://preview.example.app/r/X');
+  });
+  it('a real APP_URL always wins, local dev keeps its link, and the server render keeps the API link', () => {
+    expect(resolveInviteLink('https://globalpool.example/r/NOVAK27', '/r/NOVAK27', 'https://preview.example.app')).toBe(
+      'https://globalpool.example/r/NOVAK27',
+    );
+    // local dev: the same origin keeps the API's link; ANOTHER port (the stack where the web is on 3174 and the API says 3000) gets the page's own origin
+    expect(resolveInviteLink('http://localhost:3000/r/N', '/r/N', 'http://localhost:3000')).toBe('http://localhost:3000/r/N');
+    expect(resolveInviteLink('http://localhost:3000/r/NOVAK27', '/r/NOVAK27', 'http://localhost:3174')).toBe(
+      'http://localhost:3174/r/NOVAK27',
+    );
+    expect(resolveInviteLink('http://localhost:3000/r/N', '/r/N', null)).toBe('http://localhost:3000/r/N');
+    expect(resolveInviteLink('not a url', '/r/N', 'https://x.example')).toBe('not a url');
+    expect(currentOrigin()).toBeNull(); // no window in the unit environment
+    expect(isLoopbackHost('localhost')).toBe(true);
+    expect(isLoopbackHost('globalpool.example')).toBe(false);
+  });
+});
+
+describe('verify2 · no review process is described that does not exist (truth#7)', () => {
+  const BAD = /two admins|reviewed (within|by)|within \d+ hours|approved or rejected|until the review ends|in review\b|usually reviewed/i;
+  const open = payout({
+    id: 'p-open',
+    reference: 'PO-1000',
+    status: 'requested',
+    amount: '25.00',
+    decidedAt: null,
+    reason: null,
+  });
+  const pages: Record<string, string> = {
+    payouts: render(<ReferralPayoutsPage />, {
+      data: [[...referralKeys.payouts], payouts({ summary: summary({ available: '23.60', inReview: '25.00' }), openRequest: open, items: [open, payout()], total: 2 })],
+    }),
+    affiliates: render(<AffiliateProgramPage />, { auth: 'guest' }),
+    invited: render(<ReferralInvitedPage />, { data: [[...referralKeys.invited({ filter: 'all', q: '', page: 1, pageSize: 10 })], invited()] }),
+    overview: render(<ReferralOverviewPage />, { data: [[...referralKeys.overview], overview()] }),
+  };
+  for (const [name, html] of Object.entries(pages)) {
+    it(`${name}: no two admins, no 24-hour promise, no "in review"`, () => {
+      expect(html.replace(/<[^>]+>/g, ' ')).not.toMatch(BAD);
+    });
+  }
+  it('says what is true instead: recorded only, amount reserved, no review queue, nothing paid, cancel releases it', () => {
+    const text = pages.payouts!.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(text).toContain('a payout request is only recorded');
+    expect(text).toContain('no review queue is running');
+    expect(text).toContain('Cancel the request any time to release the amount');
+    expect(pages.affiliates).toContain('Recorded only in this DEMO build');
+    expect(pages.affiliates!.replace(/<[^>]+>/g, ' ')).toContain('no review queue is running');
+  });
+  it('the reserved-amount figure is "In an open request", not "In review"', () => {
+    expect(compositionLine(summary({ inReview: '25.00' }))).toContain('25.00 in an open request');
+    expect(compositionSegments(summary()).find((c) => c.key === 'inReview')!.label).toBe('In an open request');
+    expect(requirementDetail({ key: 'open_request', detail: 'You already have a request that is being reviewed' })).toBe(
+      'You already have an open payout request — cancel it to file another',
+    );
+    expect(requirementDetail({ key: 'kyc', detail: 'Verified' })).toBe('Verified');
+  });
+  it('a restricted / held account gets the account-status page, not a support inbox nobody reads', () => {
+    for (const reason of ['suspended', 'funds_hold'] as const) {
+      const html = render(<BlockedBanner eligibility={{ canRequest: false, blocked: { reason, endsAt: null } }} />);
+      expect(html, reason).toContain('href="/restricted"');
+      expect(html, reason).toContain('nobody answers support messages');
+      expect(html, reason).not.toMatch(/Contact support|href="\/support"/);
+    }
+  });
+});
+
+describe('verify2 · numbers come from the published terms (truth#22)', () => {
+  it('KYC levels and the minimum payout are derived, not typed', () => {
+    expect(kycLevelName('level_2')).toBe('KYC Level 2');
+    expect(kycLevelName('level_1')).toBe('KYC Level 1');
+    expect(kycLevelName('none')).toBe('no verification');
+    expect(invitedCsv([row()]).split('\n')[0]).toContain('Your 20% (DEMO credits)');
+  });
+});
+
+describe('verify2 · chart and stat labels come from decimal strings, truncated (truth#16)', () => {
+  it('0.019999 reads 0.01 in the chart twin — as it does in the KPI — never the rounded 0.02; the day total is a decimal sum', () => {
+    const html = render(<ReferralStatsPage />, {
+      data: [
+        [...referralKeys.stats('30d')],
+        stats({
+          dailyTotal: '0.019999',
+          pendingTotal: '0.00',
+          daily: [
+            { date: '2026-11-27', amount: '0.019999', pending: '0.00' },
+            // 0.015999 + 0.003999 = 0.019998: a float sum printed with toFixed(2) would say 0.02
+            { date: '2026-11-28', amount: '0.015999', pending: '0.003999' },
+          ],
+        }),
+      ],
+    });
+    const table = html.match(/<table>[\s\S]*?<\/table>/)![0];
+    expect(table).toContain('<td>0.01</td>');
+    expect(table).not.toContain('0.02');
+    expect(html).toContain('title="27 Nov 2026: 0.01"');
+    expect(html).toContain('title="28 Nov 2026: 0.01"');
+  });
+  it('the monthly chart twin truncates too', () => {
+    const html = render(<ReferralEarningsPage />, {
+      data: [
+        [...referralKeys.earnings(1)],
+        earnings({ monthly: [{ month: '2026-11', amount: '48.599999', partial: false }, { month: '2026-12', amount: '0.00', partial: true }] }),
+      ],
+    });
+    expect(html).toContain('<td>48.59</td>');
+    expect(html).not.toContain('<td>48.60</td>');
+  });
+});
+
+describe('verify2 · calculator presets are an illustration, not an income promise (runner#13)', () => {
+  it('keeps the "illustration" label and adds "Not a forecast or an income promise, DEMO credits only"', () => {
+    const html = render(<AffiliateProgramPage />, { auth: 'guest' });
+    expect(html).toContain('Illustration only. Not a forecast or an income promise, DEMO credits only.');
+    expect(html).toContain('data-testid="calc-disclaimer"');
+  });
+  it('the programme terms say what the referrer can see about the people they invite', () => {
+    const text = render(<AffiliateProgramPage />, { auth: 'guest' }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(text).toContain('What you see about the people you invite');
+    expect(text).toContain('Never a name, e-mail, wallet address or balance');
   });
 });

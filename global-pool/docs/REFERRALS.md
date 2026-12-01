@@ -16,7 +16,7 @@ Code: `packages/shared/src/referrals/**` (`@gp/shared/referrals`: terms, pure ca
 | Step | Rule |
 | --- | --- |
 | Code | One per player, created on first view of `/account/referrals` (`NOVAK27`-style: handle letters + digits), never changed, never re-issued. `/r/<code>` is the invite link; `?src=telegram\|x\|email\|qr` names the share channel. |
-| Click | `POST /referrals/clicks` (public, throttled): one row per device (HMAC of address + user agent) per code per UTC day (unique key). Only hashes are stored. |
+| Click | `POST /referrals/clicks` (public, throttled): one row per device per code per UTC day (unique key). Only a keyed hash is stored: `HMAC(day, code, address, user agent)` — salted with the **UTC day and the code**, so two rows of one visitor cannot be linked across days or codes. |
 | Attribution | **Explicit and once.** The invite page shows the (masked) inviter and saves the code in the first-party cookie `gp_ref` (30 days) — removable on that page. The sign-up form shows it in an editable "Referral code (optional)" field; only a code left in the field is sent with `POST /auth/onboarding` and attributed in the onboarding transaction. An unknown code refuses the onboarding with a field error. The database rejects any change of referrer / referred / code (`referrals_guard`), so nothing is ever re-assigned. |
 | Qualification | Commission starts when the invitee reaches KYC level 1 (`referrals.qualified_at`); fee rows from before it earn nothing. |
 | Accrual | `ReferralAccrualService.accrue()` (job every minute with `JOBS_ENABLED=true`, and lazily on every read of the referrer's pages): per (referral, **settled** round) one append-only `referral_commissions` row = `Σ fee_ledger.amount × 20 %`, rounded down to 6 decimals, for fee rows created after qualification and inside 12 months of sign-up. Cancelled rounds (fees refunded) and open rounds earn nothing yet (open rounds show as **pending**). Unique `(referral_id, round_id)` ⇒ idempotent and race-safe. |
@@ -49,6 +49,31 @@ real handle, user id or DID to the referrer; the search matches the visible part
 de-anonymising by search); CSV exports are generated client-side from the same masked rows. The invitee sees only "invited by
 @no•••va" — never any fraud/review information.
 
+### Click and sign-up hashes — what is stored, and retention (privacy#4)
+
+* **Clicks** (`referral_clicks`, append-only): `device_hash = HMAC(server secret; 'click', UTC day, code, address, user agent)` truncated to 128 bits. The address and the user agent
+  themselves are never stored. Because the day and the code are inside the hash, the same visitor produces unrelated values on another day or on another code; "counted once per
+  device per code per day" is still the unique key `(code, device_hash, day_key)`. Nothing else about the visitor is recorded.
+* **Sign-up** (`referrals.signup_ip_hash`, `referrals.device_hash`): kept **stable and minimal** on purpose — the fraud rules (§2) must recognise the same address / device at sign-up
+  time. One hash of the address and one of the address + user agent, nothing more; never returned by any API except as a reviewed fraud flag for admins.
+* **Retention is an owner decision — none is invented here.** The rows are append-only (the database rejects UPDATE / DELETE / TRUNCATE) and today live forever. Owner: after how many
+  days should click rows be aggregated and the sign-up hashes of a settled review be dropped (this needs an additive, audited retention job and a change of the append-only guard)?
+  The privacy policy text (web, `legal-docs.tsx`) should name the click hash, the fraud hashes, the masked invitee data the referrer sees and the retention once decided.
+
+### What the referrer sees about an invited player, and what the invitee is told (privacy#6)
+
+`GET /referrals/invited` shows each invited player **masked** (`ju•••88`, initials) with the join date, KYC level, status, qualifying entries, platform fees and the commission earned — never a name, e-mail,
+wallet, balance or the real handle. The invitee is told exactly this in three places: the invite landing (`/r/<code>`, "What @no•••va can see"), the affiliate terms ("What you see about the people you invite")
+and the privacy policy ("Who sees it"). Whether to **reduce** this to aggregates only (no per-person entries / fees / KYC) is an owner decision — listed in §5.
+
+### Invite landing: what is written, and when (runner#7 / privacy#4 / #5)
+
+Opening `/r/<code>` writes the 30-day `gp_ref` cookie and records one de-duplicated click **only when** `captureDecision()` (`components/referrals/capture.ts`) says so: a signed-out visitor, or a signed-in member who
+is still onboarding (the onboarding form reads the cookie), in a location the check calls *permitted*, who has not answered "under 18". Nothing is written, and no click is counted, for a signed-in member with a
+finished account (the page already says the code cannot be added to an existing account), a restricted-region visitor or an under-18 visitor; while the auth / profile / location check is still loading nothing is written
+either, and a failed location check stores nothing (the sign-up field still takes a typed code). The page tells the visitor what the click row holds ("a keyed hash of your network address and browser, kept for fraud
+checks", salted with the UTC day and the code) and that no retention period is set yet.
+
 ## 4. Data model (additive migration `20261201120000_referrals`)
 
 `referrals` (+ `status`, `source`, `channel`, `signup_ip_hash`, `device_hash`, `is_demo`), `referral_codes`, `referral_clicks`
@@ -74,7 +99,15 @@ payout: none can exist in this build.
    removed on the invite page, and is cleared when onboarding finishes. It is listed under "Essential storage" in the cookie policy
    (`legal-docs.tsx`) and classified as device-level in `lib/auth/player-storage.ts`. Whether it needs opt-in consent under the
    operator's jurisdiction is a legal call: if it does, move it behind the "Preferences" category (the sign-up field still accepts a typed code).
-6. The Figma "Refer-a-friend boost (RC-14)" promo (5.00 USDT bonus funds each after KYC L2 + first deposit) is **not built**: it
+6. **Retention of the click / sign-up hashes** (privacy#4, see §3): how long are they kept? Not invented here.
+   The privacy policy (`legal-docs.tsx`) now names the click hash, the sign-up hashes, the masked invitee data the referrer sees and the opt-in boards, and says that no retention period is set; fill it in once decided.
+7. **Cookie consent model for `gp_ref`** (runner#7 / privacy#5): as built, the cookie is still written on opening the link for a signed-out visitor (see §3 "Invite landing"). Options for the owner: (a) keep it as an
+   essential cookie, (b) write it only after the visitor chose "Preferences" in the cookie banner, (c) carry the code in the URL (`/onboarding?ref=CODE`) or in `sessionStorage` instead of a cookie.
+8. **Invitee view for the referrer** (privacy#6): keep the masked per-person rows, or show aggregates only (counts and totals, no per-person entries / fees / KYC)?
+9. **Referral code design** (privacy#3): a random token instead of a handle-derived code (`NOVAK27` reveals the handle prefix of the owner)?
+10. **Calculator presets** on `/affiliates` (runner#13): the 250-player preset prints large monthly / 12-month figures. They are labelled "Illustration only. Not a forecast or an income promise, DEMO credits only."
+    — should legal review the presets (or reduce them) before a live service?
+11. The Figma "Refer-a-friend boost (RC-14)" promo (5.00 USDT bonus funds each after KYC L2 + first deposit) is **not built**: it
    needs deposits and real bonus funds.
 
 ## 6. Deviations from the frames
@@ -91,9 +124,18 @@ shared step-up dialog; "You receive, to Available" → "Available after request"
 ## 7. Tests
 
 `packages/shared/test/referrals.test.ts` · `apps/api/src/modules/referrals/{referrals-common,fraud-rules}.spec.ts` ·
-`apps/api/test/referrals.e2e-spec.ts` (code per player, public check, click de-duplication, one-time attribution + DB guards, fraud
+`apps/api/test/referrals.e2e-spec.ts` (code per player, public check, click de-duplication + the day / code salt, strict payout bodies, one-time attribution + DB guards, fraud
 flags + admin read, accrual from REAL fee rows — settled only, after KYC, 12-month window, review holds, cancelled round, break skip,
 idempotent + parallel — payout request rules, 2FA, idempotency, one open request, cancel, parallel requests, no execution path, USDT
 ledger untouched, region / break / hold) · `apps/web/test/referrals.test.tsx` (every rendered state) · `apps/web/e2e/referrals.spec.ts`
 (public page + calculator, invite → masked inviter → remove, sign-up shows the code and attributes once, member pages, payout
 request + cancel, locked / paused states, error with Try again, 390 px).
+
+## 8. Copy that changes when the payout review is built (verify2 truth#7)
+
+In this DEMO build a payout request is only **recorded**: the amount is reserved, **no review queue runs, nothing is approved, rejected or paid**, and cancelling releases the amount. The web therefore says
+"Requested — recorded only", "In an open request" (the reserved amount), "no review queue is running" and gives **no response-time figure** (`REFERRAL_PROGRAM.reviewWithinHours` was removed). Players held by a
+fraud check "earn nothing, and in this DEMO build nothing clears the hold". When the owner builds the four-eyes review (`affiliates.payouts.approve`, reason + MFA + audit) and the clear / confirm action for held
+referrals, these places change with it: `PAYOUT_EXECUTION_DISABLED_DETAIL` (shared `terms.ts`, also the API's `notice`), `payouts.tsx` (header, note box, rules list, history detail, success dialog, toast),
+`affiliate-program.tsx` (payout cycle, "A request's life", fraud-rule term), `invited.tsx` (compliance strip), `format.ts` (`compositionSegments` label, `requirementDetail`), and the API strings
+`'You already have a payout request that is being reviewed'` (`referral-payouts.service.ts`, `referrals-common.ts`) which should then be true again.

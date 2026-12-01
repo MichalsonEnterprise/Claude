@@ -8,6 +8,7 @@ import { decryptSecret, encryptSecret } from '../../../common/crypto';
 import { AppError, notFound } from '../../../common/errors';
 import { AppConfig } from '../../../config/app-config';
 import { PrismaService, type Db, type Tx } from '../../../infra/prisma/prisma.service';
+import { utcNow } from '../../../infra/prisma/utc';
 import { gameInfo } from './games-common';
 
 export interface ActivePair {
@@ -77,7 +78,7 @@ export class SeedsService {
       INSERT INTO game_sessions (id, user_id, game_id, status, server_seed_hash, server_seed, server_seed_enc,
                                  client_seed, nonce, is_simulation, started_at, created_at, updated_at)
       VALUES (gen_random_uuid(), ${userId}::uuid, ${gameId}::uuid, 'active', ${commitServerSeed(serverSeed)}, NULL,
-              ${encryptSecret(serverSeed, this.config.totpKey)}, ${clientSeed}, 0, true, now(), now(), now())
+              ${encryptSecret(serverSeed, this.config.totpKey)}, ${clientSeed}, 0, true, ${utcNow}, ${utcNow}, ${utcNow})
       ON CONFLICT (user_id, game_id) WHERE status = 'active' DO NOTHING`;
   }
 

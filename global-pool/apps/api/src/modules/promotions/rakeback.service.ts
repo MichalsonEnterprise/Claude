@@ -3,6 +3,7 @@ import { FAIR_GAMES } from '@gp/shared/fair';
 import { money } from '@gp/shared/money';
 import {
   CASHBACK,
+  CASHBACK_OLDER_PAGE_SIZE,
   RAKEBACK,
   cashbackClaimableAt,
   cashbackOf,
@@ -10,6 +11,7 @@ import {
   utcDay,
   weekEndUtc,
   weekStartUtc,
+  type CashbackOlderView,
   type CashbackWeekView,
   type PromoClaimResult,
   type RakebackView,
@@ -22,14 +24,16 @@ import { ResponsibleGamingService } from '../compliance/responsible-gaming.servi
 import { CreditsService } from '../games/engine/credits.service';
 import { GameClock } from '../games/engine/games-common';
 import { IdempotencyService } from '../idempotency/idempotency.service';
-import { BetsQueryService } from './bets-query.service';
+import { BetsQueryService, type WeekNetRow } from './bets-query.service';
 import { PromoEligibilityService } from './eligibility.service';
 import { PromoPayoutService } from './payout.service';
 import { amountOf, baseView, claimView, toJson } from './promotions-common';
 
 type Db = PrismaService | Tx;
 
+/** The history table: this week + the 3 finished weeks before it (older claimable weeks are listed apart). */
 const WEEKS_SHOWN = 4;
+const WEEK_MS = 7 * 86_400_000;
 const gameName = (slug: string) =>
   (FAIR_GAMES as Record<string, { name: string } | undefined>)[slug]?.name ?? slug;
 
@@ -38,7 +42,9 @@ const gameName = (slug: string) =>
  *
  * - Rakeback: 5 % of the PUBLISHED house edge of each game on the player's own settled DEMO wagers since the last
  *   claim. Claim any time, no expiry. Claimable amount = Σ wagered × edge % × 5 %, rounded down.
- * - Cashback: 10 % of the net DEMO losses of a UTC week (Mon–Sun), claimable from Monday 10:00 UTC after the week.
+ * - Cashback: 10 % of the net DEMO losses of a UTC week (Mon–Sun), claimable from Monday 10:00 UTC after the week and
+ *   NEVER expiring — so the read model lists and totals EVERY unclaimed week with a loss: the 4-week table plus the
+ *   older claimable weeks (`cashback.older`, a bounded page; `GET /promotions/cashback/older` for the rest).
  * No hidden or per-user rates; nothing here can be edited by an admin; self-excluded / cooling-off players cannot claim.
  */
 @Injectable()
@@ -74,20 +80,18 @@ export class RakebackService {
     return { last, from, result };
   }
 
-  private async weekRow(
-    db: Db,
-    userId: string,
+  /** One week row from its settled stakes / returns (the single place the status is decided). */
+  private weekView(
     start: Date,
+    staked: string,
+    returned: string,
     now: Date,
     claims: Map<string, Date>,
-  ): Promise<CashbackWeekView> {
+  ): CashbackWeekView {
     const end = weekEndUtc(start);
     const week = utcDay(start);
     const claimableAt = cashbackClaimableAt(start);
-    const settled = await this.bets.settledBySlug(db, userId, { from: start, to: end });
-    const staked = settled.reduce((a, s) => a.plus(money(s.staked)), money(0));
-    const returned = settled.reduce((a, s) => a.plus(money(s.returned)), money(0));
-    const { net, amount } = cashbackOf(staked.toFixed(), returned.toFixed());
+    const { net, amount } = cashbackOf(staked, returned);
     const claimedAt = claims.get(week) ?? null;
     const status: CashbackWeekView['status'] = claimedAt
       ? 'claimed'
@@ -110,34 +114,118 @@ export class RakebackService {
     };
   }
 
+  private async weekRow(
+    db: Db,
+    userId: string,
+    start: Date,
+    now: Date,
+    claims: Map<string, Date>,
+  ): Promise<CashbackWeekView> {
+    const settled = await this.bets.settledBySlug(db, userId, {
+      from: start,
+      to: weekEndUtc(start),
+    });
+    const staked = settled.reduce((a, s) => a.plus(money(s.staked)), money(0));
+    const returned = settled.reduce((a, s) => a.plus(money(s.returned)), money(0));
+    return this.weekView(start, staked.toFixed(), returned.toFixed(), now, claims);
+  }
+
+  /** Claimable weeks OLDER than the 4-week table, newest first (one pass over the player's settled bets). */
+  private olderClaimable(
+    weeks: readonly WeekNetRow[],
+    thisStart: Date,
+    now: Date,
+    claims: Map<string, Date>,
+  ): CashbackWeekView[] {
+    const tableFrom = utcDay(new Date(thisStart.getTime() - (WEEKS_SHOWN - 1) * WEEK_MS));
+    return weeks
+      .filter((w) => w.week < tableFrom)
+      .map((w) =>
+        this.weekView(new Date(`${w.week}T00:00:00.000Z`), w.staked, w.returned, now, claims),
+      )
+      .filter((w) => w.status === 'claimable');
+  }
+
+  private olderPage(
+    all: readonly CashbackWeekView[],
+    before: string | undefined,
+    limit: number,
+  ): CashbackOlderView {
+    const rest = before ? all.filter((w) => w.week < before) : [...all];
+    const weeks = rest.slice(0, limit);
+    const totalAmount = all.reduce((a, w) => a.plus(money(w.amount)), money(0));
+    return {
+      weeks,
+      total: all.length,
+      totalAmount: totalAmount.toFixed(2),
+      pageSize: limit,
+      nextBefore: rest.length > weeks.length ? weeks[weeks.length - 1]!.week : null,
+    };
+  }
+
+  private async claimsByWeek(db: Db, userId: string): Promise<Map<string, Date>> {
+    const rows = await db.promoClaim.findMany({
+      where: { userId, kind: 'cashback' },
+      select: { periodKey: true, createdAt: true },
+    });
+    return new Map(rows.filter((c) => c.periodKey).map((c) => [c.periodKey!, c.createdAt]));
+  }
+
+  /**
+   * GET /promotions/cashback/older — the next page of claimable weeks older than `before` (a Monday; omitted = the first
+   * page after the 4-week table). Bounded by `limit`; `nextBefore` continues the list.
+   */
+  async olderWeeks(
+    userId: string,
+    before: string | undefined,
+    limit: number,
+  ): Promise<CashbackOlderView & { serverTime: string }> {
+    if (before) {
+      const b = new Date(`${before}T00:00:00.000Z`);
+      if (Number.isNaN(b.getTime()) || utcDay(weekStartUtc(b)) !== before) {
+        throw new AppError('BAD_REQUEST', 'before must be a Monday (UTC), YYYY-MM-DD');
+      }
+    }
+    const now = this.clock.now();
+    const thisStart = weekStartUtc(now);
+    const [weeks, claims] = await Promise.all([
+      this.bets.netByWeek(this.prisma, userId, thisStart),
+      this.claimsByWeek(this.prisma, userId),
+    ]);
+    const all = this.olderClaimable(weeks, thisStart, now, claims);
+    return { ...this.olderPage(all, before, limit), serverTime: now.toISOString() };
+  }
+
   async view(user: AuthUser, req?: GpRequest): Promise<RakebackView> {
     const now = this.clock.now();
     const thisStart = weekStartUtc(now);
-    const [balance, eligibility, raw, cashClaims, lastCash] = await Promise.all([
+    const [balance, eligibility, raw, claims, lastCash, finished, thisWeek] = await Promise.all([
       this.credits.balance(user.id),
       this.eligibility.forUser(user, req),
       this.computeRakeback(this.prisma, user.id, now),
-      this.prisma.promoClaim.findMany({
-        where: { userId: user.id, kind: 'cashback' },
-        select: { periodKey: true, createdAt: true },
-      }),
+      this.claimsByWeek(this.prisma, user.id),
       this.prisma.promoClaim.findFirst({
         where: { userId: user.id, kind: 'cashback' },
         orderBy: { periodKey: 'desc' },
         select: { amount: true, createdAt: true },
       }),
+      // EVERY finished week with a settled bet, in one pass: the 3 table weeks AND all the older ones
+      this.bets.netByWeek(this.prisma, user.id, thisStart),
+      this.weekRow(this.prisma, user.id, thisStart, now, new Map()),
     ]);
-    const claims = new Map(
-      cashClaims.filter((c) => c.periodKey).map((c) => [c.periodKey!, c.createdAt]),
-    );
-    const weeks: CashbackWeekView[] = [];
-    for (let i = 0; i < WEEKS_SHOWN; i++) {
-      const start = new Date(thisStart.getTime() - i * 7 * 86_400_000);
-      weeks.push(await this.weekRow(this.prisma, user.id, start, now, claims));
+    const byWeek = new Map(finished.map((w) => [w.week, w]));
+    const weeks: CashbackWeekView[] = [thisWeek];
+    for (let i = 1; i < WEEKS_SHOWN; i++) {
+      const start = new Date(thisStart.getTime() - i * WEEK_MS);
+      const row = byWeek.get(utcDay(start));
+      weeks.push(this.weekView(start, row?.staked ?? '0', row?.returned ?? '0', now, claims));
     }
-    const claimableTotal = weeks
-      .filter((w) => w.status === 'claimable')
-      .reduce((a, w) => a.plus(money(w.amount)), money(0));
+    const olderAll = this.olderClaimable(finished, thisStart, now, claims);
+    const tableClaimable = weeks.filter((w) => w.status === 'claimable');
+    const claimableTotal = [...tableClaimable, ...olderAll].reduce(
+      (a, w) => a.plus(money(w.amount)),
+      money(0),
+    );
     const claimable = raw.result.amount;
     return {
       ...baseView(now, balance, eligibility),
@@ -164,6 +252,8 @@ export class RakebackService {
         thisWeek: weeks[0]!,
         weeks,
         claimableTotal: claimableTotal.toFixed(2),
+        claimableCount: tableClaimable.length + olderAll.length,
+        older: this.olderPage(olderAll, undefined, CASHBACK_OLDER_PAGE_SIZE),
         lastPaid: lastCash
           ? { amount: amountOf(lastCash.amount), at: lastCash.createdAt.toISOString() }
           : null,

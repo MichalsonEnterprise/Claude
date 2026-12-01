@@ -182,3 +182,78 @@ test.describe('GLOBAL POOL — participate in the open round (DEMO / testnet)', 
     );
   });
 });
+
+test.describe('GLOBAL POOL — who is named on the public pages (verify2 privacy#0: hidden unless opted in)', () => {
+  test.setTimeout(240_000);
+
+  test.beforeAll(async () => {
+    await ensureOpenRound();
+  });
+  test.afterAll(() => {
+    releaseEnsuredRounds();
+  });
+
+  test('a buyer who did not opt in is "Hidden player" on the hub feed (and "you" to themselves); opting in names them masked; switching off hides them again', async ({
+    page,
+    request,
+  }) => {
+    const current = (await (await request.get(`${API}/pool/rounds/current`)).json()) as {
+      id: string;
+      number: number;
+    };
+    const player = await createPlayer(request);
+    const headers = { authorization: `Bearer ${player.token}` };
+    const me = (await (await request.get(`${API}/me`, { headers })).json()) as { handle: string; publicId?: string };
+    const buy = await request.post(`${API}/pool/rounds/${current.id}/entries`, {
+      headers,
+      data: { entries: 2, idempotencyKey: `e2e-id-${uniq()}` },
+    });
+    expect(buy.ok(), await buy.text()).toBeTruthy();
+
+    // API: the viewer's own row is flagged, and neither the handle nor the internal public id is in anyone else's answer
+    const anon = await (await request.get(`${API}/pool/rounds/${current.number}/feed?limit=20`)).text();
+    expect(anon).not.toContain(me.handle);
+    if (me.publicId) expect(anon).not.toContain(me.publicId);
+    const mineRows = (await (
+      await request.get(`${API}/pool/rounds/${current.number}/feed?limit=20`, { headers })
+    ).json()) as { handle: string | null; hidden: boolean; mine: boolean }[];
+    expect(mineRows.filter((r) => r.mine)).toHaveLength(1);
+    expect(mineRows.find((r) => r.mine)).toMatchObject({ handle: null, hidden: true });
+
+    await signIn(page, player);
+    await page.goto('/pool');
+    const feed = page.getByTestId('feed-player').filter({ hasText: '(you)' });
+    await expect(feed.first()).toBeVisible({ timeout: 60_000 });
+    await expect(feed.first()).toContainText('Hidden player (you)');
+    await expect(feed.first()).toHaveAttribute('data-hidden', 'true');
+    expect(await page.locator('main').innerHTML()).not.toContain(me.handle);
+    await expect(page.locator('main')).not.toContainText('@null');
+
+    // opt in (masked, the default style): the same row is now named, without an "@", still marked as mine
+    const on = await request.put(`${API}/community/preferences`, {
+      headers,
+      data: { showOnPublicBoards: true, nameStyle: 'masked' },
+    });
+    expect(on.ok()).toBeTruthy();
+    await page.reload();
+    const named = page.getByTestId('feed-player').filter({ hasText: '(you)' });
+    await expect(named.first()).toBeVisible({ timeout: 60_000 });
+    const mask = `${me.handle[0]}****${me.handle.at(-1)}`;
+    await expect(named.first()).toContainText(`${mask} (you)`);
+    await expect(named.first()).not.toContainText('@');
+    expect(await page.locator('main').innerHTML()).not.toContain(me.handle);
+
+    // off again: hidden on the very next request
+    const off = await request.put(`${API}/community/preferences`, {
+      headers,
+      data: { showOnPublicBoards: false },
+    });
+    expect(off.ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.getByTestId('feed-player').filter({ hasText: '(you)' }).first()).toContainText(
+      'Hidden player (you)',
+      { timeout: 60_000 },
+    );
+  });
+});
+

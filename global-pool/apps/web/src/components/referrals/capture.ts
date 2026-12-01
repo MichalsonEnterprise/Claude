@@ -96,3 +96,45 @@ export function clearCapture(): void {
     /* blocked storage: nothing to clear */
   }
 }
+
+// ── when is it allowed to write the cookie / record the click? ─────────────────────────────────
+
+export type CaptureDecision =
+  /** Not known yet (auth, profile or location still loading): write nothing, record nothing. */
+  | { action: 'wait' }
+  /** Save the code on this device and record the (de-duplicated, pseudonymous) click. */
+  | { action: 'capture' }
+  /** Do neither. `reason` tells the page what to say. */
+  | { action: 'skip'; reason: 'member' | 'restricted' | 'under_age' | 'unknown_location' };
+
+/**
+ * Decides, from facts the page already has, whether opening an invite link may write the `gp_ref` cookie and POST the click
+ * (verify2 runner#7 / privacy#5). The cookie and the click exist only to attribute a FUTURE sign-up, so:
+ *  - a signed-in member whose account is already set up has nothing to attribute (the page says the code is not applied) →
+ *    neither is written. A member who is still onboarding keeps the capture: the onboarding form reads it.
+ *  - a visitor from a restricted location, or one who answered "under 18" on the age gate, gets neither (the compliance gate
+ *    covers these pages too; this check does not depend on it).
+ *  - while any input is still unknown nothing is written (no "write first, undo later").
+ * The consent question itself (cookie only after an opt-in / carry the code in the URL instead) is an owner decision and is
+ * deliberately NOT decided here — see docs/REFERRALS.md §5.5.
+ */
+export function captureDecision(input: {
+  auth: 'loading' | 'guest' | 'member';
+  /** `null` = the profile has not answered yet (a member only). */
+  onboardingRequired: boolean | null;
+  /** `null` = the location check has not answered yet; `'error'` = it failed. */
+  geo: 'permitted' | 'restricted' | 'error' | null;
+  underAge: boolean;
+}): CaptureDecision {
+  if (input.underAge) return { action: 'skip', reason: 'under_age' };
+  if (input.auth === 'loading') return { action: 'wait' };
+  if (input.auth === 'member') {
+    if (input.onboardingRequired === null) return { action: 'wait' };
+    if (!input.onboardingRequired) return { action: 'skip', reason: 'member' };
+  }
+  if (input.geo === null) return { action: 'wait' };
+  if (input.geo === 'restricted') return { action: 'skip', reason: 'restricted' };
+  // A failed location check proves nothing: store nothing rather than guess (the sign-up field still takes a typed code).
+  if (input.geo === 'error') return { action: 'skip', reason: 'unknown_location' };
+  return { action: 'capture' };
+}

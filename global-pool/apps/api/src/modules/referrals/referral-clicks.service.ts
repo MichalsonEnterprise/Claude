@@ -14,7 +14,9 @@ import { Hasher } from './referrals-common';
 
 /**
  * Click statistics: one row per device per code per UTC day (unique key), so reloading the invite page cannot inflate
- * the numbers. Only pseudonymous hashes are stored, never the address or user agent.
+ * the numbers. Only a keyed hash is stored, never the address or user agent — and the hash is SALTED WITH THE UTC DAY AND
+ * THE CODE (`Hasher.clickDevice`), so two rows of the same visitor on different days (or codes) cannot be linked. The rows
+ * are append-only; how long they are kept is an owner decision (docs/REFERRALS.md, "Retention").
  */
 @Injectable()
 export class ReferralClicksService {
@@ -36,11 +38,14 @@ export class ReferralClicksService {
     const code = normalizeReferralCode(rawCode);
     const owner = code ? await this.codes.find(code) : null;
     if (!code || !owner) return { counted: false };
-    const device = this.hasher.device(meta.ip, meta.userAgent) ?? this.hasher.ip('unknown');
+    const day = dayKey(now);
+    const device =
+      this.hasher.clickDevice(meta.ip, meta.userAgent, code, day) ??
+      this.hasher.clickDevice('unknown', null, code, day);
     if (!device) return { counted: false };
     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
       INSERT INTO referral_clicks (id, code, referrer_user_id, channel, device_hash, day_key, is_demo, created_at)
-      VALUES (gen_random_uuid(), ${code}, ${owner.userId}::uuid, ${channel}, ${device}, ${dayKey(now)}, false, ${now})
+      VALUES (gen_random_uuid(), ${code}, ${owner.userId}::uuid, ${channel}, ${device}, ${day}, false, ${now})
       ON CONFLICT (code, device_hash, day_key) DO NOTHING
       RETURNING id::text AS id`;
     return { counted: rows.length > 0 };

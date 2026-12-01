@@ -22,6 +22,7 @@ import * as React from 'react';
 
 import { Logo } from '@/components/brand/logo';
 import { CoinStack } from '@/components/home/art';
+import { welcomeOfferFacts } from '@/components/promotions/welcome-summary';
 import { AgeBadge } from '@/components/ui/badge';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { cn } from '@/lib/utils';
@@ -653,6 +654,7 @@ export function ResponsibleFooter({ className }: { className?: string }) {
 
 /** AUTH-01…04 left panel: logo, DEMO welcome offer, art, trust points, 18+ / licence footer. */
 export function BrandPanel() {
+  const offer = welcomeOfferFacts();
   return (
     <>
       <div className="flex flex-col gap-3 px-10 pt-10">
@@ -660,12 +662,16 @@ export function BrandPanel() {
         <p className="mt-5 flex items-center gap-2 text-overline font-semibold tracking-[0.08em] text-text-brand uppercase">
           <Gift aria-hidden className="size-4" /> Welcome offer <DemoBadge size="s" />
         </p>
-        <p className="text-h2 text-text-primary">100% match up to 500 USDT on your first deposit</p>
+        <p className="text-h2 text-text-primary">{offer.headline}</p>
         <p className="text-caption text-text-secondary">
-          Min. deposit 20 USDT · 30× wagering on bonus funds · 14 days to complete ·{' '}
-          <a href="/promotions" className="text-text-brand underline underline-offset-2">
+          {offer.optIn} · {offer.wagering} · {offer.days} · {offer.maxBet} · DEMO credits, no cash
+          value ·{' '}
+          <a href={offer.termsHref} className="text-text-brand underline underline-offset-2">
             Terms apply
           </a>
+        </p>
+        <p className="text-caption text-text-tertiary">
+          Counts toward wagering: {offer.contribution} · terms version {offer.version}
         </p>
       </div>
       <BrandArt className="mt-auto" />

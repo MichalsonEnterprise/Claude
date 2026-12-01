@@ -10,6 +10,7 @@
  * Member data always comes from the API — there is no simulated claiming offline.
  */
 import type {
+  CashbackOlderView,
   DailyView,
   HubView,
   PromoClaimResult,
@@ -23,12 +24,13 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
-import { usePlayerDataReady } from '@/lib/api/player-ready';
+import { usePlayerOnboarded } from '@/lib/api/player-ready';
 import { gameKeys } from '@/lib/api/games';
 
 import { ApiRequestError, apiRequest, newIdempotencyKey } from './client';
 
 export type {
+  CashbackOlderView,
   DailyView,
   HubView,
   PromoClaimResult,
@@ -79,6 +81,11 @@ export const promotionsApi = {
       method: 'POST',
       body: { idempotencyKey },
     }),
+  /** The next bounded page of claimable cashback weeks older than the 4-week table (`before` = `nextBefore`). */
+  cashbackOlder: (before: string, limit?: number) =>
+    apiRequest<CashbackOlderView & { serverTime: string }>('/promotions/cashback/older', {
+      query: { before, limit },
+    }),
   claimCashback: (week: string, idempotencyKey: string) =>
     apiRequest<PromoClaimResult>('/promotions/cashback/claim', {
       method: 'POST',
@@ -125,9 +132,14 @@ export const promoKeys = {
   welcome: ['promotions', 'welcome'] as const,
 };
 
-/** Member data (onboarded players only) — the public tournament view needs no sign-in. */
+/**
+ * Member data (onboarded players only) — the public tournament view needs no sign-in. The STRICT readiness check
+ * (`usePlayerOnboarded`, not `usePlayerDataReady`): the promotion pages are public information pages a member who has
+ * not onboarded may stay on (`onboardingExempt`), but the API answers their member data with 403 ONBOARDING_REQUIRED —
+ * so nothing is requested until onboarding is done.
+ */
 export const usePromoSummary = () => {
-  const ready = usePlayerDataReady();
+  const ready = usePlayerOnboarded();
   return useQuery({
     queryKey: promoKeys.summary,
     queryFn: promotionsApi.summary,
@@ -136,7 +148,7 @@ export const usePromoSummary = () => {
   });
 };
 export const useDailyView = () => {
-  const ready = usePlayerDataReady();
+  const ready = usePlayerOnboarded();
   return useQuery({
     queryKey: promoKeys.daily,
     queryFn: promotionsApi.daily,
@@ -145,7 +157,7 @@ export const useDailyView = () => {
   });
 };
 export const useRakebackView = () => {
-  const ready = usePlayerDataReady();
+  const ready = usePlayerOnboarded();
   return useQuery({
     queryKey: promoKeys.rakeback,
     queryFn: promotionsApi.rakeback,
@@ -154,7 +166,7 @@ export const useRakebackView = () => {
   });
 };
 export const useWelcomeView = () => {
-  const ready = usePlayerDataReady();
+  const ready = usePlayerOnboarded();
   return useQuery({
     queryKey: promoKeys.welcome,
     queryFn: promotionsApi.welcome,
@@ -169,7 +181,7 @@ export const useTournamentView = (week?: string) =>
     refetchInterval: 60_000,
   });
 export const useTournamentMe = (week?: string) => {
-  const ready = usePlayerDataReady();
+  const ready = usePlayerOnboarded();
   return useQuery({
     queryKey: promoKeys.tournamentMe(week),
     queryFn: () => promotionsApi.tournamentMe(week),
@@ -178,7 +190,7 @@ export const useTournamentMe = (week?: string) => {
   });
 };
 export const usePromoClaims = (limit = 20) => {
-  const ready = usePlayerDataReady();
+  const ready = usePlayerOnboarded();
   return useQuery({
     queryKey: [...promoKeys.claims, limit],
     queryFn: () => promotionsApi.claims(limit),
@@ -201,37 +213,56 @@ export function useInvalidatePromotions() {
 }
 
 /**
- * One idempotency key per claim intent: the key is kept across retries of a possibly-applied attempt (lost answer)
- * and renewed once the server answered definitely (success or a refusal).
+ * One idempotency key per claim INTENT, and an intent is one TARGET (a mission, a cashback week, "the daily reward" …).
+ * The key is kept across retries of a possibly-applied attempt (a lost answer) and renewed once the server answered
+ * definitely (success or a refusal). It used to be ONE key per hook instance: after a lost answer for mission A, a claim
+ * of mission B sent A's key with B's body — a conflict at best, a replay of A's result at worst (verify2 truth#13).
+ * Same approach as `useIntentKeys` in `lib/api/vip.ts`.
  */
-export function useIntentKey(): { current: () => string; renew: () => void } {
-  const ref = React.useRef<string | null>(null);
+export function useIntentKeys(): {
+  current: (target: string) => string;
+  renew: (target: string) => void;
+} {
+  const ref = React.useRef<Map<string, string>>(new Map());
   return React.useMemo(
     () => ({
-      current: () => (ref.current ??= newIdempotencyKey()),
-      renew: () => {
-        ref.current = null;
+      current: (target: string) => {
+        const existing = ref.current.get(target);
+        if (existing) return existing;
+        const key = newIdempotencyKey();
+        ref.current.set(target, key);
+        return key;
+      },
+      renew: (target: string) => {
+        ref.current.delete(target);
       },
     }),
     [],
   );
 }
 
+const SINGLE_TARGET = 'single';
+
+/**
+ * Claim mutation with one idempotency key per target. `targetOf(args)` names the intent (`mission.key`, `week`); a
+ * mutation with one possible target (the daily reward, the welcome opt-in …) omits it.
+ */
 export function useClaimMutation<TArgs, TResult>(
   fn: (args: TArgs, key: string) => Promise<TResult>,
+  targetOf: (args: TArgs) => string = () => SINGLE_TARGET,
 ) {
   const invalidate = useInvalidatePromotions();
-  const key = useIntentKey();
+  const keys = useIntentKeys();
   return useMutation<TResult, unknown, TArgs>({
-    mutationFn: (args) => fn(args, key.current()),
-    onSuccess: async () => {
-      key.renew();
+    mutationFn: (args) => fn(args, keys.current(targetOf(args))),
+    onSuccess: async (_res, args) => {
+      keys.renew(targetOf(args));
       await invalidate();
     },
-    onError: async (err) => {
+    onError: async (err, args) => {
       // A definite answer (4xx) means nothing was booked: the next attempt is a new intent. A lost answer keeps the key.
       if (isDefinite(err)) {
-        key.renew();
+        keys.renew(targetOf(args));
         await invalidate();
       }
     },

@@ -3,7 +3,8 @@ import { z } from 'zod';
 /** One key per user intent (e.g. "claim this reward"); reused on retries. */
 export const vipIdempotencyKeySchema = z.string().min(8).max(100);
 
-export const vipClaimSchema = z.object({ idempotencyKey: vipIdempotencyKeySchema });
+/** Strict: an unexpected key (a `currency`, …) answers 400 instead of being ignored — VIP rewards are DEMO credits only. */
+export const vipClaimSchema = z.strictObject({ idempotencyKey: vipIdempotencyKeySchema });
 export type VipClaimInput = z.infer<typeof vipClaimSchema>;
 
 export const vipRewardIdSchema = z.string().uuid();

@@ -64,18 +64,24 @@ export class HubService {
       });
     }
     if (money(r.cashback.claimableTotal).gt(0)) {
+      // EVERY claimable week counts (the terms say cashback never expires), the 4-week table and the older weeks alike
+      const weeks = r.cashback.claimableCount;
       items.push({
         kind: 'cashback',
         label: 'Weekly cashback',
-        note: `${r.cashback.percent}% of last week’s net loss`,
+        note:
+          weeks === 1
+            ? `${r.cashback.percent}% of one week’s net loss · never expires`
+            : `${r.cashback.percent}% of the net loss of ${weeks} weeks · never expires`,
         amount: r.cashback.claimableTotal,
+        count: weeks,
       });
     }
     if (t.heldPrizes.count > 0) {
       items.push({
         kind: 'tournament_prize',
         label: 'Tournament prize',
-        note: 'held while a break or self-exclusion was active',
+        note: 'held while a break, self-exclusion, restriction or region rule applied',
         amount: t.heldPrizes.amount,
       });
     }
@@ -106,6 +112,7 @@ export class HubService {
       rakeback: { claimable: r.rakeback.claimable },
       cashback: {
         claimable: r.cashback.claimableTotal,
+        weeks: r.cashback.claimableCount,
         nextClaimableAt: r.cashback.thisWeek.claimableAt,
       },
       tournament: {

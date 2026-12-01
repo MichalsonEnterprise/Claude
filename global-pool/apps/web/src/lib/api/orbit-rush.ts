@@ -50,8 +50,15 @@ export type CashOutKind = 'manual' | 'auto' | 'cap';
 export interface CrashLiveBet {
   id: string;
   ref: string;
-  /** "@handle" or the public id. */
+  /**
+   * "@handle" or a masked name ("n****k") for a player who opted in to the public boards, else the label "Hidden player"
+   * (a non-null string so older clients cannot crash on it). Never the internal `GP-xxxxx` id (API.md "Public identity").
+   */
   player: string;
+  /** The stable discriminator: true = this player is not named publicly. */
+  hidden?: boolean;
+  /** The bet is the viewer's own: set on a snapshot sent to one socket, absent on broadcast `crash:bet` / `crash:cashout`. */
+  mine?: boolean;
   stake: string;
   autoCashOut: string | null;
   status: CrashBetStatus;

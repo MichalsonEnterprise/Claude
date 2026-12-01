@@ -20,6 +20,7 @@ import type { PoolRoundView } from '@/lib/api/pool';
 import { cn } from '@/lib/utils';
 
 import { approxPercent, clock, hmsUntil, oddsFor, winnerCount } from './logic';
+import { publicPlayerLabel } from './public-player';
 import {
   CardHeading,
   KV,
@@ -454,7 +455,7 @@ function PastRow({ round }: { round: PoolRoundView }) {
               {formatUSDT(first?.amount ?? t[0]!.amountEach)}
             </span>
             <span className="block text-caption text-text-tertiary">
-              {first?.handle ? `@${first.handle}` : '—'}
+              {first ? publicPlayerLabel(first) : '—'}
             </span>
           </td>
           <td className="px-3 py-3 text-right text-text-secondary tabular-nums">

@@ -1,6 +1,7 @@
 'use client';
 
 import { formatCount, formatDateTimeUTC, formatTimeUTC } from '@gp/shared/format';
+import { money } from '@gp/shared/money';
 import { TOURNAMENT } from '@gp/shared/promotions';
 import { CalendarDays, Check, HelpCircle, Play, Trophy } from 'lucide-react';
 import Link from 'next/link';
@@ -39,8 +40,26 @@ import { cn } from '@/lib/utils';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { ClaimErrorNote, fmtRank } from './tournament-parts';
-import { fmt, remaining, weekLabel, windowEndLabel } from './format';
-import { PROMO_ROUTES, PromoPage, RgStrip, SignInPrompt, TermsLink, useServerNow } from './parts';
+import {
+  PUBLIC_BOARDS_HELP,
+  fmt,
+  isPositive,
+  remaining,
+  showPlayCta,
+  weekLabel,
+  windowEndLabel,
+} from './format';
+import {
+  BlockedNotice,
+  OnboardingPending,
+  PromoPage,
+  RgStrip,
+  SignInPrompt,
+  TermsLink,
+  TermsTextLink,
+  useOnboardingPending,
+  useServerNow,
+} from './parts';
 
 /** PROMO-04 — the weekly Orbit Rush Sprint: ranking from settled bets, prizes in DEMO credits, public display opt-in. */
 export function TournamentPage() {
@@ -49,6 +68,7 @@ export function TournamentPage() {
   const view = useTournamentView(week);
   const me = useTournamentMe(week);
   const member = auth.status === 'member';
+  const pending = useOnboardingPending();
   const failure = failedQueries(view);
   const t = view.data;
 
@@ -58,7 +78,9 @@ export function TournamentPage() {
       title="Tournaments"
       crumb={t?.tournament.title ?? 'Tournaments'}
       description="One weekly tournament on Orbit Rush. The ranking is computed from settled rounds with a published metric; prizes are DEMO credits, paid once from the final ranking."
-      balances={member ? { play: me.data?.playBalance, loading: me.isPending } : undefined}
+      balances={
+        member && !pending ? { play: me.data?.playBalance, loading: me.isPending } : undefined
+      }
     >
       {failure.failed ? (
         <ErrorState
@@ -73,8 +95,9 @@ export function TournamentPage() {
         <TournamentBody
           t={t}
           me={member ? me.data : undefined}
-          meLoading={member && me.isLoading}
+          meLoading={member && !pending && me.isLoading}
           member={member}
+          onboardingPending={pending}
           onWeek={setWeek}
           isPast={week !== undefined}
         />
@@ -126,6 +149,7 @@ function TournamentBody({
   me,
   meLoading,
   member,
+  onboardingPending = false,
   onWeek,
   isPast,
 }: {
@@ -133,6 +157,8 @@ function TournamentBody({
   me: TournamentMeView | undefined;
   meLoading: boolean;
   member: boolean;
+  /** A signed-in member who has not finished onboarding: the board is public, their own data is not requested. */
+  onboardingPending?: boolean;
   onWeek: (w: string | undefined) => void;
   isPast: boolean;
 }) {
@@ -148,9 +174,14 @@ function TournamentBody({
   ];
   const myRank = me?.rank ?? null;
   const inTop = myRank !== null && t.leaderboard.some((x) => x.rank === myRank);
+  // A Play CTA is offered to a guest (the geo / 18+ gates already cover this page) and to a member the server has
+  // ANSWERED for with claims open. A break, self-exclusion, suspension, hold, region, unfinished onboarding — or a status
+  // that has not arrived yet — HIDES it (hidden, not disabled: verify2 truth#6).
+  const canPlay = !member || showPlayCta(me?.eligibility);
 
   return (
     <>
+      {onboardingPending ? <OnboardingPending /> : <BlockedNotice eligibility={me?.eligibility} />}
       <section
         aria-labelledby="tour-title"
         className="relative overflow-hidden rounded-xl border border-border-default bg-surface-default"
@@ -233,23 +264,40 @@ function TournamentBody({
             </p>
           )}
           <div className="flex flex-wrap items-center gap-3">
-            {live && !isPast && (
-              <Button asChild size="l" leadingIcon={<Play aria-hidden />}>
+            {live && !isPast && canPlay && (
+              <Button
+                asChild
+                size="l"
+                className="max-tablet:min-h-11"
+                leadingIcon={<Play aria-hidden />}
+              >
                 <Link href="/games/orbit-rush">Play Orbit Rush</Link>
               </Button>
             )}
-            <Button asChild variant="secondary" size="l" leadingIcon={<HelpCircle aria-hidden />}>
+            <Button
+              asChild
+              variant="secondary"
+              size="l"
+              className="max-tablet:min-h-11"
+              leadingIcon={<HelpCircle aria-hidden />}
+            >
               <a href="#how-points">How points work</a>
             </Button>
-            <TermsLink />
+            <TermsLink section="tournament" />
             {isPast ? (
-              <Button variant="ghost" size="m" onClick={() => onWeek(undefined)}>
+              <Button
+                variant="ghost"
+                size="m"
+                className="max-tablet:min-h-11"
+                onClick={() => onWeek(undefined)}
+              >
                 Back to the current tournament
               </Button>
             ) : (
               <Button
                 variant="ghost"
                 size="m"
+                className="max-tablet:min-h-11"
                 onClick={() => onWeek(tour.previousWeek)}
                 data-testid="previous-tournament"
               >
@@ -261,11 +309,18 @@ function TournamentBody({
       </section>
 
       <div className="grid gap-4 laptop:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] laptop:gap-6">
-        <Leaderboard t={t} myRank={myRank} inTop={inTop} me={me} />
+        <Leaderboard t={t} myRank={myRank} inTop={inTop} me={me} canPlay={canPlay} />
         <div className="flex flex-col gap-4">
-          <YouCard t={t} me={me} meLoading={meLoading} member={member} isPast={isPast} />
+          <YouCard
+            t={t}
+            me={me}
+            meLoading={meLoading}
+            member={member}
+            onboardingPending={onboardingPending}
+            isPast={isPast}
+          />
           <PrizeTiers t={t} />
-          <HowPoints />
+          <HowPoints tieBreak={t.tournament.tieBreak ?? TOURNAMENT.tieBreak} />
           <Alert type="warning" title="Leaderboards can make sessions longer than planned">
             Your loss limits and time limits still apply to DEMO play.{' '}
             <Link href="/responsible-gaming" className="underline">
@@ -306,11 +361,13 @@ function Leaderboard({
   myRank,
   inTop,
   me,
+  canPlay,
 }: {
   t: TournamentView;
   myRank: number | null;
   inTop: boolean;
   me: TournamentMeView | undefined;
+  canPlay: boolean;
 }) {
   const rows = t.leaderboard;
   const auth = useAuth();
@@ -331,8 +388,8 @@ function Leaderboard({
           title="No ranked players yet"
           description="Points come from settled Orbit Rush rounds — 1 point per 1.00 DEMO credit wagered. Be the first on the board."
           actions={
-            t.tournament.status === 'live' ? (
-              <Button asChild size="m">
+            t.tournament.status === 'live' && canPlay ? (
+              <Button asChild size="m" className="max-tablet:min-h-11">
                 <Link href="/games/orbit-rush">Play Orbit Rush</Link>
               </Button>
             ) : undefined
@@ -375,14 +432,14 @@ function Leaderboard({
                         {r.rank}
                       </span>
                     </TableCell>
-                    <TableCell className={cn(r.handle === null && !you && 'text-text-tertiary')}>
-                      {you
-                        ? myHandle
-                          ? `@${myHandle} (you)`
-                          : 'You'
-                        : r.handle
-                          ? `@${r.handle}`
-                          : 'Private player'}
+                    <TableCell>
+                      {/* names come from the ONE public-boards opt-in (`player`); never the raw handle */}
+                      <RowName
+                        name={you ? (myHandle ? `@${myHandle}` : 'You') : r.player.name}
+                        hidden={!you && r.player.hidden}
+                        you={you}
+                        demo={r.isDemo}
+                      />
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {formatCount(r.points)}
@@ -400,7 +457,9 @@ function Leaderboard({
                   <TableCell>
                     <span className="text-label-m tabular-nums">{fmtRank(myRank)}</span>
                   </TableCell>
-                  <TableCell>{myHandle ? `@${myHandle} (you)` : 'You'}</TableCell>
+                  <TableCell>
+                    <RowName name={myHandle ? `@${myHandle}` : 'You'} hidden={false} you />
+                  </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {formatCount(me.points)}
                   </TableCell>
@@ -415,10 +474,36 @@ function Leaderboard({
         Points = DEMO credits wagered on {t.tournament.gameName} (settled rounds) · refreshes every
         60 s · ends {windowEndLabel(t.tournament.endsAt)} · prizes total{' '}
         {fmt(t.tournament.prizePool)} DEMO credits · {t.participants} ranked{' '}
-        {t.participants === 1 ? 'player' : 'players'} · players appear by handle only if they opted
-        in.
+        {t.participants === 1 ? 'player' : 'players'} · players are named only if they opted in to
+        public boards, everyone else is “Hidden player” · a DEMO tag marks fictional DEMO players.
       </p>
     </Card>
+  );
+}
+
+/** A player on the board: the name the opt-in allows ('@handle' / 'n****k' / 'Hidden player') and a DEMO tag for seeded personas. */
+function RowName({
+  name,
+  hidden,
+  you = false,
+  demo = false,
+}: {
+  name: string;
+  hidden: boolean;
+  you?: boolean;
+  demo?: boolean;
+}) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-2" data-hidden={hidden || undefined}>
+      <span
+        className={cn('truncate', hidden ? 'text-text-tertiary' : 'text-text-primary')}
+        data-testid="player-name"
+      >
+        {name}
+        {you ? ' (you)' : ''}
+      </span>
+      {demo && <DemoBadge size="xs" />}
+    </span>
   );
 }
 
@@ -427,12 +512,14 @@ function YouCard({
   me,
   meLoading,
   member,
+  onboardingPending = false,
   isPast,
 }: {
   t: TournamentView;
   me: TournamentMeView | undefined;
   meLoading: boolean;
   member: boolean;
+  onboardingPending?: boolean;
   isPast: boolean;
 }) {
   const auth = useAuth();
@@ -445,6 +532,8 @@ function YouCard({
   });
   const claim = useClaimMutation((_: void, key) => promotionsApi.claimTournament(key));
   if (!member) return <SignInPrompt what="see your rank" />;
+  // The board is public information; a member's own rank needs an onboarded account (nothing is requested before it).
+  if (onboardingPending) return null;
   if (meLoading || !me) return <Skeleton className="h-64 rounded-lg" />;
   const ranked = me.rank !== null;
   const settled = t.tournament.status === 'settled';
@@ -504,7 +593,7 @@ function YouCard({
         <p className="flex items-baseline justify-between gap-3 text-body-s" data-testid="to-pass">
           <span className="text-text-secondary">
             To pass #{me.toPass.rank}
-            {me.toPass.handle ? ` (@${me.toPass.handle})` : ''}
+            {me.toPass.player.hidden ? '' : ` (${me.toPass.player.name})`}
           </span>
           <span className="tabular-nums">+{formatCount(me.toPass.gap)} pts</span>
         </p>
@@ -512,7 +601,7 @@ function YouCard({
       {me.final && (
         <p className="text-body-s text-text-secondary">
           Final: rank #{me.final.rank} with {formatCount(me.final.points)} points —{' '}
-          {Number(me.final.prize) > 0
+          {isPositive(me.final.prize)
             ? me.final.paid
               ? `${fmt(me.final.prize)} DEMO credits were added to your play balance.`
               : `${fmt(me.final.prize)} DEMO credits are held (see below).`
@@ -525,11 +614,13 @@ function YouCard({
           data-testid="held-prizes"
         >
           <p className="text-body-s">
-            {fmt(me.heldPrizes.amount)} DEMO credits of prize money are held — they were not
-            credited while a break or self-exclusion was active. Claim them once it is over.
+            {fmt(me.heldPrizes.amount)} DEMO credits of prize money are held — they could not be
+            credited while a break, self-exclusion, suspension, gaming hold or restricted region was
+            in place. Claim them once you can receive them again.
           </p>
           <Button
             size="m"
+            className="max-tablet:min-h-11"
             loading={claim.isPending}
             disabled={!me.eligibility.canClaim || claim.isPending}
             onClick={() =>
@@ -550,32 +641,40 @@ function YouCard({
           <ClaimErrorNote error={claim.error} />
         </div>
       )}
-      {t.tournament.status === 'live' && !isPast && (
+      {/* HIDDEN, not disabled, while claims are closed (break, self-exclusion, hold, region …) — truth#6 */}
+      {t.tournament.status === 'live' && !isPast && showPlayCta(me.eligibility) && (
         <Button
           asChild
           size="l"
           block
+          className="max-tablet:min-h-11"
           leadingIcon={<Play aria-hidden />}
-          disabled={!me.eligibility.canClaim}
         >
           <Link href="/games/orbit-rush">Play Orbit Rush</Link>
         </Button>
       )}
       <div className="flex flex-col gap-1 border-t border-border-subtle pt-3">
         <CheckboxField
-          label="Show my handle on public leaderboards"
-          description="Off by default. Other players then see “Private player” instead of your handle; your own rank is always visible to you."
+          label="Show me on public boards"
+          description={PUBLIC_BOARDS_HELP}
           checked={me.publicDisplay}
           disabled={setPref.isPending}
           onCheckedChange={(v) => setPref.mutate(v === true)}
           data-testid="public-display"
         />
         {setPref.isError && <ClaimErrorNote error={setPref.error} />}
+        <Link
+          href="/account/notifications#public-boards"
+          className="inline-flex min-h-11 items-center text-label-m text-text-brand hover:underline"
+          data-testid="public-boards-link"
+        >
+          Choose masked name or @handle · Account → Notifications → Public boards
+        </Link>
       </div>
       <p className="text-caption text-text-tertiary">
         {me.heldPrizes.count === 0 &&
           'Prizes are credited to your play balance right after the tournament ends. '}
-        <TermsLink />
+        <TermsLink section="tournament" />
       </p>
     </Card>
   );
@@ -585,7 +684,12 @@ function PrizeTiers({ t }: { t: TournamentView }) {
   const rows = t.tournament.tiers.map((x) => ({
     label: x.from === x.to ? ordinal(x.from) : `${ordinal(x.from)}–${ordinal(x.to)}`,
     sub: x.from === x.to ? '' : ` · ${fmt(x.prize)} each`,
-    total: fmt((Number(x.prize) * (x.to - x.from + 1)).toFixed(2)),
+    // exact decimal maths (never a JS float): prize × number of ranks in the tier
+    total: fmt(
+      money(x.prize)
+        .times(x.to - x.from + 1)
+        .toFixed(2),
+    ),
     single: x.from === x.to,
   }));
   return (
@@ -615,7 +719,7 @@ function PrizeTiers({ t }: { t: TournamentView }) {
   );
 }
 
-function HowPoints() {
+function HowPoints({ tieBreak }: { tieBreak: readonly string[] }) {
   return (
     <Card padding="m" className="gap-3" id="how-points" aria-labelledby="how-title">
       <CardTitle as="h3" id="how-title">
@@ -624,7 +728,6 @@ function HowPoints() {
       <ul className="flex flex-col gap-2.5 text-body-s text-text-secondary">
         {[
           '1 point per 1.00 DEMO credit wagered on Orbit Rush — settled rounds only, rounded down.',
-          'Ties go to whoever reached the score first.',
           'The leaderboard refreshes every 60 seconds; final standings lock at the end time.',
           'Prizes are DEMO credits, credited once to your play balance right after the end — no wagering.',
           'Leaving the tournament never affects your balance. A break or self-exclusion pauses claims; a prize earned before it is held and can be claimed afterwards.',
@@ -635,12 +738,21 @@ function HowPoints() {
           </li>
         ))}
       </ul>
-      <Link
-        href={PROMO_ROUTES.terms}
-        className="inline-flex min-h-11 items-center text-label-m text-text-brand hover:underline"
-      >
-        Full tournament terms
-      </Link>
+      <div className="flex flex-col gap-1.5" data-testid="tie-break">
+        <p className="text-label-m">Ties are decided in this order</p>
+        <ol className="flex flex-col gap-1 text-body-s text-text-secondary">
+          {tieBreak.map((x, i) => (
+            <li key={x} className="flex gap-2.5">
+              <span className="w-4 shrink-0 text-text-tertiary tabular-nums">{i + 1}.</span>
+              {x}
+            </li>
+          ))}
+        </ol>
+        <p className="text-caption text-text-tertiary">
+          Tied prizes are not split: each rank is paid by its own place in this order.
+        </p>
+      </div>
+      <TermsTextLink section="tournament">Full tournament terms</TermsTextLink>
     </Card>
   );
 }

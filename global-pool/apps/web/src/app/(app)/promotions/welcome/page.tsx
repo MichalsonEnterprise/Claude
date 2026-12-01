@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { WelcomePage } from '@/components/promotions/welcome';
+import { ApiOnly } from '@/components/states/api-only';
 
 export const metadata: Metadata = {
   title: 'Welcome offer (DEMO credits)',
@@ -9,5 +10,9 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <WelcomePage />;
+  return (
+    <ApiOnly title="Welcome offer" guests="static">
+      <WelcomePage />
+    </ApiOnly>
+  );
 }

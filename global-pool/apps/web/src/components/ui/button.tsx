@@ -23,25 +23,25 @@ export const buttonVariants = cva(
       variant: {
         primary: [
           'bg-brand text-text-on-primary hover:bg-brand-hover active:bg-brand-pressed',
-          'disabled:bg-brand-disabled disabled:text-text-disabled',
+          'disabled:bg-brand-disabled disabled:text-text-disabled aria-disabled:bg-brand-disabled aria-disabled:text-text-disabled',
         ],
         secondary: [
           'border border-border-default bg-surface-raised text-text-primary hover:border-border-strong hover:bg-ink-600 active:bg-ink-550',
-          'disabled:border-border-subtle disabled:bg-surface-default disabled:text-text-disabled',
+          'disabled:border-border-subtle disabled:bg-surface-default disabled:text-text-disabled aria-disabled:border-border-subtle aria-disabled:bg-surface-default aria-disabled:text-text-disabled',
         ],
         ghost: [
           'bg-transparent text-text-primary hover:bg-surface-hover active:bg-surface-pressed',
-          'disabled:text-text-disabled',
+          'disabled:text-text-disabled aria-disabled:text-text-disabled',
         ],
         danger: [
           'bg-status-danger-strong text-text-on-danger hover:bg-status-danger-hover active:bg-red-700',
-          'disabled:bg-red-950 disabled:text-text-disabled',
+          'disabled:bg-red-950 disabled:text-text-disabled aria-disabled:bg-red-950 aria-disabled:text-text-disabled',
         ],
         gold: [
           'bg-gold text-text-on-gold hover:bg-gold-soft active:bg-gold-strong',
-          'disabled:bg-gold-900 disabled:text-text-disabled',
+          'disabled:bg-gold-900 disabled:text-text-disabled aria-disabled:bg-gold-900 aria-disabled:text-text-disabled',
         ],
-        link: 'h-auto px-0 text-text-brand underline-offset-4 hover:underline disabled:text-text-disabled',
+        link: 'h-auto px-0 text-text-brand underline-offset-4 hover:underline disabled:text-text-disabled aria-disabled:text-text-disabled',
       },
       size: {
         s: 'h-8 px-3 text-label-m [&_svg:not([class*=size-])]:size-4',
@@ -95,16 +95,36 @@ export function Button({
   type,
   ...props
 }: ButtonProps) {
+  const inert = asChild && Boolean(disabled || loading);
   const classes = cn(
     buttonVariants({ variant, size, block }),
     loading && LOADING_KEEPS_COLOUR[variant ?? 'primary'],
+    // A link has no `disabled` attribute: the disabled look (the variant's `disabled:` styles key on the attribute) is
+    // applied through `aria-disabled` / `data-disabled`, and the element can neither be clicked nor focused.
+    inert && 'pointer-events-none',
     className,
   );
   if (asChild) {
+    // `disabled` used to be dropped here, so `<Button asChild disabled>` stayed a live link (verify2 truth#6). A
+    // disabled / loading child is now inert: aria-disabled, out of the tab order, pointer-events none, and a click
+    // or Enter / Space activation is cancelled before the link can navigate.
+    const slotProps = inert
+      ? {
+          ...props,
+          'aria-disabled': true as const,
+          'aria-busy': loading || undefined,
+          'data-disabled': '' as const,
+          tabIndex: -1,
+          onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+            e.preventDefault();
+            e.stopPropagation();
+          },
+        }
+      : props;
     // Icons are rendered inside the child element (e.g. <Link>) via Slottable; without icons this is unchanged.
     if (leadingIcon || trailingIcon) {
       return (
-        <Slot.Root data-slot="button" className={classes} {...props}>
+        <Slot.Root data-slot="button" className={classes} {...slotProps}>
           {leadingIcon}
           <Slot.Slottable>{children}</Slot.Slottable>
           {trailingIcon}
@@ -112,7 +132,7 @@ export function Button({
       );
     }
     return (
-      <Slot.Root data-slot="button" className={classes} {...props}>
+      <Slot.Root data-slot="button" className={classes} {...slotProps}>
         {children}
       </Slot.Root>
     );

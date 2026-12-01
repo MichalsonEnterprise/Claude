@@ -1,6 +1,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
+import { WELCOME_OFFER } from '@gp/shared/promotions';
 import { emailSchema } from '@gp/shared/schemas';
 import {
   ArrowLeft,
@@ -23,6 +24,7 @@ import * as React from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
+import { welcomeOfferFacts } from '@/components/promotions/welcome-summary';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Field, Input } from '@/components/ui/input';
@@ -213,17 +215,19 @@ function Actions({ children, className }: { children: React.ReactNode; className
 }
 
 /** Mobile / tablet: the brand panel collapses into a compact DEMO welcome-offer card (Figma AUTH-01 390). */
-function CompactOffer() {
+export function CompactOffer() {
+  const offer = welcomeOfferFacts();
   return (
     <div className="relative flex min-h-[106px] overflow-hidden rounded-lg border border-border-subtle bg-bg-secondary lg:hidden">
       <div className="relative z-10 flex max-w-[64%] flex-col gap-1 p-4">
         <p className="flex items-center gap-1.5 text-overline font-semibold tracking-[0.08em] text-text-brand uppercase">
           <Gift aria-hidden className="size-3.5" /> Welcome offer <DemoBadge size="xs" />
         </p>
-        <p className="text-label-l text-text-primary">100% up to 500 USDT</p>
+        <p className="text-label-l text-text-primary">{offer.bonus} DEMO credits bonus</p>
         <p className="text-caption text-text-tertiary">
-          First deposit · 30× wagering · 14 days ·{' '}
-          <a href="/promotions" className="text-text-brand underline underline-offset-2">
+          No deposit · opt-in · {WELCOME_OFFER.wageringMultiple}× wagering ·{' '}
+          {WELCOME_OFFER.durationDays} days ·{' '}
+          <a href={offer.termsHref} className="text-text-brand underline underline-offset-2">
             Terms apply
           </a>
         </p>

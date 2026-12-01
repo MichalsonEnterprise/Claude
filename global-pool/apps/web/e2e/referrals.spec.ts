@@ -119,12 +119,23 @@ async function overview(request: APIRequestContext, p: Player) {
   const res = await request.get(`${API}/referrals/me`, { headers: auth(p) });
   expect(res.ok()).toBeTruthy();
   return (await res.json()) as {
-    code: { code: string };
+    code: { code: string; link: string };
     kpis: { signUps: { total: number }; clicks: { total: number } };
     earnings: { available: string; inReview: string };
     attribution: { code: string; inviterMasked: string } | null;
   };
 }
+
+/** The 18+ confirmation (PUB-22) now also covers /affiliates, /r/<code> and the VIP / referral pages (verify2 privacy#2): pre-confirmed here, the gate itself is covered by gates.spec.ts. */
+const AGE_OK = () => ({
+  name: 'gp_age_ok',
+  value: `${Math.floor(Date.now() / 1000)}.PT`,
+  url: process.env.E2E_BASE_URL ?? 'http://localhost:3000',
+});
+
+test.beforeEach(async ({ context }) => {
+  await context.addCookies([AGE_OK()]);
+});
 
 test.describe('Referrals — DEMO credits only (PUB-11 · USR-R1…R5)', () => {
   test.setTimeout(300_000);
@@ -206,6 +217,49 @@ test.describe('Referrals — DEMO credits only (PUB-11 · USR-R1…R5)', () => {
     await page.goto('/r/ZZZZ9999');
     await expect(page.getByText('This invite link isn’t valid')).toBeVisible();
     expect((await context.cookies()).some((c) => c.name === 'gp_ref')).toBe(false);
+  });
+
+  test('opening an invite link: a signed-out visitor gets the cookie and one click; a signed-in member with a finished account gets NEITHER (verify2 runner#7)', async ({
+    page,
+    request,
+    browser,
+  }) => {
+    // signed out: one POST /referrals/clicks and the cookie, with the honest privacy line and no stray period
+    const clicks: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/referrals/clicks')) clicks.push(r.url());
+    });
+    await page.goto('/r/NOVAK27?src=x');
+    await expect(page.getByTestId('invite-saved')).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => clicks.length).toBe(1);
+    const privacy = page.getByTestId('invite-privacy');
+    await expect(privacy).toContainText('keyed hash of your network address and browser, kept for fraud checks');
+    await expect(privacy).not.toContainText('without personal data');
+    await expect(privacy).toContainText('can see');
+    // the closing period belongs to its sentence: the last paragraph's text ends "programme terms." inside ONE element
+    const last = privacy.locator('p').last();
+    expect((await last.innerText()).trim()).toMatch(/programme terms\.$/);
+    expect(await last.evaluate((p) => [...p.childNodes].filter((n) => n.nodeType === 3 && n.textContent?.trim() === '.').length)).toBe(0);
+
+    // a signed-in, onboarded member: nothing written, nothing counted, and the page does not say "Saved on this device"
+    const member = await createPlayer(request, true);
+    const ctx = await browser.newContext();
+    await ctx.addCookies([AGE_OK()]);
+    const mp = await ctx.newPage();
+    const memberClicks: string[] = [];
+    mp.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/referrals/clicks')) memberClicks.push(r.url());
+    });
+    await signIn(mp, member);
+    await mp.goto('/r/NOVAK27?src=telegram');
+    await expect(mp.getByText('A referral code can only be added when an account is created')).toBeVisible({ timeout: 60_000 });
+    await expect(mp.getByTestId('invite-saved')).toHaveCount(0);
+    await expect(mp.getByText(/^Saved on this device\./)).toHaveCount(0);
+    await expect(mp.getByTestId('invite-privacy-member')).toContainText('nothing is written to this device');
+    await mp.waitForTimeout(1500); // give a (wrong) deferred write or click time to happen
+    expect((await ctx.cookies()).some((c) => c.name === 'gp_ref')).toBe(false);
+    expect(memberClicks).toHaveLength(0);
+    await ctx.close();
   });
 
   test('sign-up SHOWS the saved code, attributes it once; the inviter sees a masked row; an unknown code blocks nothing silently', async ({
@@ -290,6 +344,12 @@ test.describe('Referrals — DEMO credits only (PUB-11 · USR-R1…R5)', () => {
     await expect(page.getByRole('heading', { name: 'Refer friends', level: 1 })).toBeVisible();
     await expect(page.getByTestId('referral-code')).toContainText('NOVAK27');
     await expect(page.getByTestId('referral-link')).toContainText('/r/NOVAK27');
+    // the link is one this visitor can open (verify2 runner#13): when the API hands out its localhost default, the page
+    // shows its own origin instead (here the web runs on another port than the API's APP_URL says)
+    const apiLink = (await overview(request, nova)).code;
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(apiLink.link)) {
+      await expect(page.getByTestId('referral-link')).toHaveText(`${new URL(page.url()).origin}/r/NOVAK27`);
+    }
     await expect(page.getByRole('link', { name: 'Telegram' })).toHaveAttribute(
       'href',
       /t\.me\/share\/url\?url=.*src%3Dtelegram/,
@@ -408,13 +468,18 @@ test.describe('Referrals — DEMO credits only (PUB-11 · USR-R1…R5)', () => {
     await expect(success).toBeVisible();
     await expect(page.getByRole('heading', { name: /Request PO-\d+ filed/ })).toBeVisible();
     await expect(success).toContainText('25.00 DEMO credits reserved');
+    await expect(success).toContainText('No review queue');
+    await expect(success).not.toContainText(/two admins|reviewed|within \d+ hours/i);
     await dialog.getByRole('button', { name: 'Done' }).click();
 
     // listed as an open request; a second one is blocked; the amount left the available commission
     const row = page.getByTestId('payout-row').first();
     await expect(row).toHaveAttribute('data-status', 'requested');
     await expect(row).toContainText('25.00');
-    await expect(row).toContainText('Nothing is paid out in this DEMO build');
+    // the row says what is true: recorded only, no review queue, nothing paid (verify2 truth#7)
+    await expect(row).toContainText('Requested — recorded only');
+    await expect(row).toContainText('No review queue runs in this DEMO build and nothing is paid');
+    await expect(row).not.toContainText(/in review|two admins|reviewed/i);
     await expect(page.getByTestId('payout-available')).toContainText('23.60');
     await expect(page.getByTestId('request-payout')).toBeDisabled();
     await expect(page.getByTestId('req-open_request')).toBeVisible();

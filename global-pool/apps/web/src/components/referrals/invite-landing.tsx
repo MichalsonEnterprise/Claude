@@ -12,6 +12,8 @@ import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState } from '@/components/ui/error-state';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useGeoDecision } from '@/components/compliance/use-geo';
+import { readUnderAge } from '@/components/compliance/storage';
 import { referralsApi, useCodeCheck } from '@/lib/api/referrals';
 import { useAuth } from '@/lib/auth';
 import {
@@ -21,7 +23,7 @@ import {
   normalizeReferralCode,
 } from '@gp/shared/referrals';
 
-import { clearCapture, writeCapture } from './capture';
+import { captureDecision, clearCapture, writeCapture } from './capture';
 
 /**
  * `/r/<code>` — what an invite link opens. Explicit, not silent: it shows who invited you, saves the code on THIS device
@@ -34,22 +36,46 @@ export function InviteLandingPage({ code: rawCode, src }: { code: string; src?: 
   const code = normalizeReferralCode(rawCode);
   const channel = channelFromSrc(src);
   const check = useCodeCheck(code);
-  const [saved, setSaved] = React.useState<'pending' | 'saved' | 'removed' | 'blocked'>('pending');
+  const geo = useGeoDecision();
+  const [saved, setSaved] = React.useState<'pending' | 'saved' | 'removed' | 'blocked' | 'skipped'>('pending');
   const clicked = React.useRef(false);
 
   const valid = check.data?.valid === true;
+  const authStatus = auth.status;
+  const profileOnboarding = auth.profile?.onboardingRequired;
+  const geoState: 'permitted' | 'restricted' | 'error' | null = geo.isError
+    ? 'error'
+    : geo.data
+      ? geo.data.permitted
+        ? 'permitted'
+        : 'restricted'
+      : null;
+  // Nothing is written and no click is recorded before the page knows who is looking: a signed-in member whose account is set
+  // up has nothing to attribute, and a restricted / under-18 visitor must not be tracked at all (verify2 runner#7).
+  const decision = captureDecision({
+    auth: authStatus,
+    onboardingRequired:
+      authStatus === 'member' ? (typeof profileOnboarding === 'boolean' ? profileOnboarding : null) : false,
+    geo: geoState,
+    underAge: readUnderAge(),
+  });
   React.useEffect(() => {
     if (!valid || !code) return;
+    if (decision.action === 'skip') {
+      if (saved === 'pending') setSaved('skipped');
+      return;
+    }
+    if (decision.action !== 'capture') return;
     if (saved === 'pending') {
       const ok = writeCapture({ code, channel, at: new Date().toISOString() });
       setSaved(ok ? 'saved' : 'blocked');
     }
     if (!clicked.current) {
       clicked.current = true;
-      // One pseudonymous click per device per UTC day (the server de-duplicates); a failure changes nothing for the player.
+      // One pseudonymous click per device per code per UTC day (the server de-duplicates); a failure changes nothing for the player.
       void referralsApi.click(code, channel).catch(() => undefined);
     }
-  }, [valid, code, channel, saved]);
+  }, [valid, code, channel, saved, decision.action]);
 
   const signUp = () =>
     auth.openAuth ? auth.openAuth('sign-up', { next: '/onboarding' }) : auth.signIn();
@@ -141,6 +167,17 @@ export function InviteLandingPage({ code: rawCode, src }: { code: string; src?: 
             The code was removed from this device. You can still create an account — without a code,
             nobody is credited.
           </div>
+        ) : saved === 'skipped' ? (
+          member ? null : (
+            <div
+              role="status"
+              className="flex gap-2 rounded-md bg-surface-raised p-4 text-body-s text-text-secondary"
+              data-testid="invite-not-saved"
+            >
+              Nothing is saved on this device and this visit is not counted. If you create an account you can type{' '}
+              <span className="font-mono">{code}</span> into the sign-up form.
+            </div>
+          )
         ) : saved === 'blocked' ? (
           <div
             role="status"
@@ -149,7 +186,7 @@ export function InviteLandingPage({ code: rawCode, src }: { code: string; src?: 
             Your browser blocked the cookie that would remember this code. You can type{' '}
             <span className="font-mono">{code}</span> into the sign-up form instead.
           </div>
-        ) : (
+        ) : saved === 'pending' ? null : (
           <div
             role="status"
             className="flex gap-2 rounded-md bg-brand-tint-subtle p-4 text-body-s text-text-secondary"
@@ -209,7 +246,7 @@ export function InviteLandingPage({ code: rawCode, src }: { code: string; src?: 
             >
               Create account
             </Button>
-            {saved !== 'removed' && (
+            {saved !== 'removed' && saved !== 'skipped' && (
               <Button
                 variant="secondary"
                 size="l"
@@ -225,13 +262,38 @@ export function InviteLandingPage({ code: rawCode, src }: { code: string; src?: 
             )}
           </div>
         )}
-        <p className="flex flex-wrap items-center gap-2 text-caption text-text-tertiary">
-          <AgeBadge /> We count this visit once per device per day, without personal data. Read the{' '}
-          <Link href="/affiliates" className="text-text-brand underline underline-offset-2">
-            programme terms
-          </Link>
-          .
-        </p>
+        <div className="flex flex-col gap-2 text-caption text-text-tertiary" data-testid="invite-privacy">
+          {member && !needsOnboarding ? (
+            <p data-testid="invite-privacy-member">
+              <strong className="font-semibold text-text-secondary">Your privacy.</strong> You are signed in, so nothing is
+              written to this device and this visit is not counted.
+            </p>
+          ) : (
+            <p>
+              <strong className="font-semibold text-text-secondary">Your privacy.</strong> When a visitor opens this link,
+              we count one visit per device, per code and day. To do that the server keeps a keyed hash of your network
+              address and browser, kept for fraud checks — not the address or the browser itself. No retention period is
+              set yet. The code is saved on this device only (cookie <span className="font-mono">gp_ref</span>, 30
+              days) until you sign up or remove it.
+            </p>
+          )}
+          <p>
+            <strong className="font-semibold text-text-secondary">What {check.data.inviterMasked} can see.</strong> If you sign up with
+            this code, your inviter sees you masked (a few characters of your handle), when you joined, your
+            verification level, how many qualifying entries you bought, the platform fees on them and the commission
+            they earn. Never your name, e-mail, wallet or balance.
+          </p>
+          <p className="flex items-start gap-2">
+            <AgeBadge className="mt-0.5 shrink-0" />
+            <span>
+              18+ only, in permitted countries. Read the{' '}
+              <Link href="/affiliates" className="text-text-brand underline underline-offset-2">
+                programme terms
+              </Link>
+              .
+            </span>
+          </p>
+        </div>
       </Card>
     </Shell>
   );

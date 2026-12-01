@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { FAIR_GAMES } from '@gp/shared/fair';
 import { money } from '@gp/shared/money';
@@ -33,6 +33,8 @@ type Db = PrismaService | Tx;
 type Grant = NonNullable<Awaited<ReturnType<PrismaService['promoBonusGrant']['findUnique']>>>;
 
 const DAY_MS = 86_400_000;
+/** Active bonuses read per page by the background sweep (keyset pagination: every active bonus is visited). */
+const SWEEP_PAGE = 500;
 const gameName = (slug: string) =>
   (FAIR_GAMES as Record<string, { name: string } | undefined>)[slug]?.name ?? slug;
 
@@ -40,11 +42,18 @@ const gameName = (slug: string) =>
  * Welcome offer (DEMO bonus balance). Opt-in with an UNTICKED explicit consent + the terms version; the bonus is a
  * locked balance shown apart from the play balance. Wagering progress is computed from the player's real settled
  * DEMO bets placed while the bonus is active (Originals 100 %, table games 10 %, Global Pool 0 %); max bet while active
- * is enforced by the games policy BEFORE a bet is placed. Completing the wagering releases the bonus (only) to the play
- * balance; forfeiting or letting it expire removes only the bonus — the play balance is never touched.
+ * is enforced by the games policy BEFORE a bet is placed (the OPENING bet — a Twenty-One double / split adds a stake inside
+ * the round and is not capped, see `WELCOME_OFFER.maxBetRule`). Completing the wagering releases the bonus (only) to the
+ * play balance; forfeiting or letting it expire removes only the bonus — the play balance is never touched.
+ *
+ * The release and the expiry are written ONLY by `sweep` (the promotions job, every minute) — reading the offer
+ * (`view`, and the hub that composes it) never writes or pays anything. A release for a player who cannot receive it
+ * right now (break, self-exclusion, suspension, gaming hold, restricted region — `PromoEligibilityService`) waits.
  */
 @Injectable()
 export class WelcomeService {
+  private readonly logger = new Logger(WelcomeService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly clock: GameClock,
@@ -84,29 +93,34 @@ export class WelcomeService {
   }
 
   /**
-   * Moves an active grant to its next state if it is due: wagering complete → bonus released to the play balance;
-   * else past its expiry → expired. Idempotent (row lock + status check). Release waits while a break /
-   * self-exclusion is active (nothing accrues or pays out then).
+   * Moves an active grant to its next state if it is due: wagering complete → bonus released to the play balance; else
+   * past its expiry → expired. Idempotent (player lock + row lock + status check; the claim key and the grant key make a
+   * second release impossible). The release is HELD — nothing is paid, the bonus stays active — while the player cannot
+   * receive it (break, self-exclusion, suspension, gaming hold, restricted region); it happens on the first sweep after
+   * that. Lock order = every claim: player lock → grant row → account row → audit lock.
    */
-  async sweep(userId: string, now: Date = this.clock.now()): Promise<void> {
+  async sweep(
+    userId: string,
+    now: Date = this.clock.now(),
+  ): Promise<'released' | 'expired' | 'held' | 'none'> {
     const pending = await this.prisma.promoBonusGrant.findUnique({
       where: { userId_offerKey: { userId, offerKey: WELCOME_OFFER.key } },
     });
-    if (!pending || pending.status !== 'active') return;
+    if (!pending || pending.status !== 'active') return 'none';
     const wag0 = await this.wageringOf(this.prisma, pending, now);
     const due =
       wageringProgress(wag0.wagered, pending.wageringRequired.toFixed()).complete ||
       now >= pending.expiresAt;
-    if (!due) return;
-    await this.prisma.tx(async (tx) => {
+    if (!due) return 'none';
+    return this.prisma.tx(async (tx) => {
       await this.payout.lockPlayer(tx, userId);
       const grant = await this.lockGrant(tx, pending.id);
-      if (grant.status !== 'active') return;
+      if (grant.status !== 'active') return 'none';
       const wag = await this.wageringOf(tx, grant, now);
       const progress = wageringProgress(wag.wagered, grant.wageringRequired.toFixed());
       if (progress.complete) {
-        const ex = await this.rg.exclusion(userId, tx, now);
-        if (ex.active) return;
+        const eligibility = await this.eligibility.forUserId(userId, tx, now);
+        if (!eligibility.canClaim) return 'held';
         await this.payout.pay(tx, {
           userId,
           kind: 'welcome_release',
@@ -143,7 +157,9 @@ export class WelcomeService {
           },
           tx,
         );
-      } else if (now >= grant.expiresAt) {
+        return 'released';
+      }
+      if (now >= grant.expiresAt) {
         await tx.promoBonusGrant.update({
           where: { id: grant.id },
           data: { status: 'expired', closedAt: grant.expiresAt, wageredAtClose: progress.wagered },
@@ -164,22 +180,49 @@ export class WelcomeService {
           },
           tx,
         );
+        return 'expired';
       }
+      return 'none';
     });
   }
 
-  /** Background sweep (the promotions job): completes / expires every active grant that is due. */
-  async sweepAll(now: Date = this.clock.now()): Promise<number> {
-    const active = await this.prisma.promoBonusGrant.findMany({
-      where: { status: 'active' },
-      select: { userId: true },
-      take: 500,
-    });
-    for (const g of active) await this.sweep(g.userId, now);
-    return active.length;
+  /**
+   * Background sweep (the promotions job): completes / expires EVERY active grant that is due. Keyset-paginated by id, so
+   * more than one page of active bonuses is fully visited; a failure on one grant is logged and does not stop the rest.
+   * Returns how many active grants were checked.
+   */
+  async sweepAll(now: Date = this.clock.now(), pageSize = SWEEP_PAGE): Promise<number> {
+    let after: string | undefined;
+    let checked = 0;
+    for (;;) {
+      const page = await this.prisma.promoBonusGrant.findMany({
+        where: { status: 'active', ...(after ? { id: { gt: after } } : {}) },
+        orderBy: { id: 'asc' },
+        select: { id: true, userId: true },
+        take: pageSize,
+      });
+      for (const g of page) {
+        try {
+          await this.sweep(g.userId, now);
+        } catch (err) {
+          this.logger.error(
+            `Welcome sweep failed for grant ${g.id} (retried next run): ${String(err)}`,
+          );
+        }
+        checked++;
+      }
+      if (page.length < pageSize) break;
+      after = page[page.length - 1]!.id;
+    }
+    return checked;
   }
 
-  private timeline(grant: Grant, wagered: string, now: Date): WelcomeTimelineEvent[] {
+  private timeline(
+    grant: Grant,
+    effective: { status: string; closedAt: Date | null },
+    wagered: string,
+    now: Date,
+  ): WelcomeTimelineEvent[] {
     const events: WelcomeTimelineEvent[] = [
       {
         at: grant.consentAt.toISOString(),
@@ -195,7 +238,7 @@ export class WelcomeService {
       },
     ];
     const required = grant.wageringRequired.toFixed();
-    if (grant.status === 'active') {
+    if (effective.status === 'active') {
       const p = wageringProgress(wagered, required);
       events.push({
         at: now.toISOString(),
@@ -209,29 +252,29 @@ export class WelcomeService {
         note: null,
         tone: 'pending',
       });
-    } else if (grant.status === 'completed') {
+    } else if (effective.status === 'completed') {
       events.push({
-        at: (grant.closedAt ?? now).toISOString(),
+        at: (effective.closedAt ?? now).toISOString(),
         label: `Wagering ${money(required).toFixed(2)} complete`,
         note: null,
         tone: 'done',
       });
       events.push({
-        at: (grant.closedAt ?? now).toISOString(),
+        at: (effective.closedAt ?? now).toISOString(),
         label: `${grant.releasedAmount.toFixed()} bonus credits moved to your play balance`,
         note: 'added to your DEMO credits',
         tone: 'done',
       });
-    } else if (grant.status === 'forfeited') {
+    } else if (effective.status === 'forfeited') {
       events.push({
-        at: (grant.closedAt ?? now).toISOString(),
+        at: (effective.closedAt ?? now).toISOString(),
         label: 'Bonus forfeited by you',
         note: 'only the bonus was removed — your play balance was not changed',
         tone: 'done',
       });
     } else {
       events.push({
-        at: (grant.closedAt ?? grant.expiresAt).toISOString(),
+        at: (effective.closedAt ?? grant.expiresAt).toISOString(),
         label: 'Bonus expired',
         note: 'only the bonus was removed — your play balance was not changed',
         tone: 'done',
@@ -240,9 +283,14 @@ export class WelcomeService {
     return events;
   }
 
+  /**
+   * GET /promotions/welcome — SIDE-EFFECT FREE: nothing is released, expired or paid by reading. A bonus whose wagering is
+   * complete stays `active` with `wagering.releasePending` (the job releases it within about a minute) or
+   * `releasePaused` (the account cannot receive it right now); a bonus that is past its expiry unfinished is SHOWN as
+   * `expired` (what the job will persist) and no longer caps the bet.
+   */
   async view(user: AuthUser, req?: GpRequest): Promise<WelcomeView> {
     const now = this.clock.now();
-    await this.sweep(user.id, now);
     const [grant, balance, eligibility] = await Promise.all([
       this.prisma.promoBonusGrant.findUnique({
         where: { userId_offerKey: { userId: user.id, offerKey: WELCOME_OFFER.key } },
@@ -250,28 +298,38 @@ export class WelcomeService {
       this.credits.balance(user.id),
       this.eligibility.forUser(user, req),
     ]);
-    const status: WelcomeStatus = (grant?.status as WelcomeStatus | undefined) ?? 'available';
     const required = welcomeWageringRequired();
+    let status: WelcomeStatus = (grant?.status as WelcomeStatus | undefined) ?? 'available';
+    let closedAt: Date | null = grant?.closedAt ?? null;
     let wagering: WelcomeView['wagering'] = null;
     let activity: WelcomeView['activity'] = [];
+    let wageredNow = '0';
     if (grant) {
       const live = grant.status === 'active';
       const wag = live ? await this.wageringOf(this.prisma, grant, now) : null;
       const wagered = live ? wag!.wagered : (grant.wageredAtClose?.toFixed() ?? '0');
+      wageredNow = wagered;
       const p = wageringProgress(wagered, grant.wageringRequired.toFixed());
-      const ex = live && p.complete ? await this.rg.exclusion(user.id, this.prisma, now) : null;
+      if (live && !p.complete && now >= grant.expiresAt) {
+        status = 'expired';
+        closedAt = grant.expiresAt;
+      }
+      // the release is decided by the same rules the job applies (declared country, no request location)
+      const releaseEligibility =
+        live && p.complete && status === 'active'
+          ? await this.eligibility.forUserId(user.id, this.prisma, now)
+          : null;
       wagering = {
         required: p.required,
         wagered: p.wagered,
         remaining: p.remaining,
         percent: p.percent,
         complete: p.complete,
-        releasePaused: Boolean(ex?.active),
+        releasePaused: releaseEligibility !== null && !releaseEligibility.canClaim,
+        releasePending: releaseEligibility !== null && releaseEligibility.canClaim,
         settledBets: wag?.bets ?? 0,
       };
-      const to = new Date(
-        Math.min(now.getTime() + 1, (grant.closedAt ?? grant.expiresAt).getTime() + 1),
-      );
+      const to = new Date(Math.min(now.getTime() + 1, (closedAt ?? grant.expiresAt).getTime() + 1));
       const latest = await this.bets.latestSettled(this.prisma, user.id, grant.creditedAt, to, 5);
       activity = latest.map((r) => ({
         at: r.at.toISOString(),
@@ -290,6 +348,7 @@ export class WelcomeService {
         wageringRequired: required,
         durationDays: WELCOME_OFFER.durationDays,
         maxBet: WELCOME_OFFER.maxBet,
+        maxBetRule: WELCOME_OFFER.maxBetRule,
         contribution: { ...WELCOME_OFFER.contributionPercent },
         consentText: welcomeConsent(),
       },
@@ -303,7 +362,7 @@ export class WelcomeService {
             bonusAmount: money(grant.bonusAmount.toFixed()).toFixed(2),
             creditedAt: grant.creditedAt.toISOString(),
             expiresAt: grant.expiresAt.toISOString(),
-            closedAt: iso(grant.closedAt),
+            closedAt: iso(closedAt),
             termsVersion: grant.termsVersion,
             maxBet: money(grant.maxBet.toFixed()).toFixed(2),
             releasedAmount: money(grant.releasedAmount.toFixed()).toFixed(2),
@@ -311,7 +370,7 @@ export class WelcomeService {
         : null,
       wagering,
       activity,
-      timeline: grant ? this.timeline(grant, wagering?.wagered ?? '0', now) : [],
+      timeline: grant ? this.timeline(grant, { status, closedAt }, wageredNow, now) : [],
     };
   }
 

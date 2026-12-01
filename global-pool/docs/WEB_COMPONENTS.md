@@ -35,9 +35,9 @@ pnpm --filter @gp/web visual             # Playwright screenshots → apps/web/t
 | `src/app/design-system/…`            | kitchen sink + shell preview (noindex)                                                |
 | `src/components/shell/nav-config.ts` | `ROUTES`, `PRIMARY_NAV`, `ACCOUNT_NAV`, `TAB_NAV` — every href is a built page (unit-tested) |
 | `src/app/(app)/legal/[doc]`, `/support`, `/promotions` | DEMO summaries behind consent / KYC / footer / bonus links (`components/legal/*`) |
-| `src/app/(app)/promotions/**` | Promotions (PROMO-01…05, DEMO credits): hub `/promotions`, `/promotions/{daily,rakeback,tournament,welcome}`; the full terms stay at `/promotions/terms` (`components/promotions/*`, `lib/api/promotions.ts`; see PROMOTIONS.md) |
+| `src/app/(app)/promotions/**` | Promotions (PROMO-01…05, DEMO credits): hub `/promotions`, `/promotions/{daily,rakeback,tournament,welcome}`; the full terms — welcome offer, daily reward, rakeback / cashback and the weekly tournament, all typed from `@gp/shared/promotions` — live at `/promotions/terms` (`components/legal/support-promotions.tsx`, verified against fx3's rewrite in verify2; `components/promotions/*`, `lib/api/promotions.ts`; see PROMOTIONS.md) |
 | `/vip` · `/account/vip/**` | VIP Club (PUB-10 public programme, USR-V1…V4 member pages, DEMO credits; `components/vip/*`, `lib/api/vip.ts`; see VIP.md). The sidebar's VIP item is also active on `/account/vip/*` (`NavItem.match`) |
-| `/affiliates` · `/account/referrals/**` · `/r/[code]` | Referral / affiliate programme (PUB-11 public page + calculator, USR-R1…R5 member pages: overview `/account/referrals`, `/statistics`, `/invited`, `/earnings`, `/payouts`; DEMO credits; `components/referrals/*`, `lib/api/referrals.ts`; see REFERRALS.md). `/r/<code>` is the invite landing (code shown, saved in the `gp_ref` cookie, removable); the sign-up form shows it in an editable "Referral code (optional)" field. The sidebar's Affiliates item is also active on `/account/referrals/*` |
+| `/affiliates` · `/account/referrals/**` · `/r/[code]` | Referral / affiliate programme (PUB-11 public page + calculator, USR-R1…R5 member pages: overview `/account/referrals`, `/statistics`, `/invited`, `/earnings`, `/payouts`; DEMO credits; `components/referrals/*`, `lib/api/referrals.ts`; see REFERRALS.md). `/r/<code>` is the invite landing (code shown, saved in the `gp_ref` cookie, removable; **nothing is written and no click is counted for a signed-in member with a finished account, a restricted-region visitor or an under-18 answer** — `captureDecision()`; it states what is stored and what the inviter can see); the sign-up form shows it in an editable "Referral code (optional)" field. The member's invite link is rebuilt from `window.location.origin` when the API hands out its localhost default (`lib/referrals/invite-link.ts`). Payout copy says what is true in this build: a request is only recorded, no review queue runs, nothing is paid. The sidebar's Affiliates item is also active on `/account/referrals/*` |
 | `/winners` · `/leaderboard` | Community boards (PUB-05 Winners Hall · PUB-06 Leaderboard): real settled results only, names by opt-in; `components/community/*`, `lib/api/community.ts`; see COMMUNITY.md. Sidebar "Winners" + "Leaderboards", footer Promo column; the opt-in card lives in Account → Notification preferences |
 | `/about` `/security` `/status` `/official-channels` `/how-it-works` `/networks` `/faq` `/contact` `/maintenance` `/account-recovery` `/reset-password` | real public pages — see "Public information, legal, status & error surfaces" below |
 
@@ -221,7 +221,9 @@ control. No VPN / proxy / bypass hints anywhere (Figma decision #26 keeps one ex
 - **`<ComplianceGate>` + `<GateContent>`** (mounted in `app/(app)/layout.tsx` around / inside `AppShell`) — per render
   `gateView()` (pure, unit-tested) picks: `geo` → **PUB-21 `<GeoBlockInterstitial>`** INSTEAD of shell + page (no
   sidebar / tab bar) on gaming & financial pages (`isGeoGated`: `/games`, `/pool`, `/promotions`, `/favourites`,
-  `/recently-played`, `/wallet/deposit` — NEW deposits only: the `?ref=DP-…` tracker of a deposit already sent stays open,
+  `/recently-played`, **and (verify2 privacy#2 / truth#5) the wave-2 programme pages that carry play / sign-up / invite / claim CTAs: `/vip`, `/account/vip/*`,
+  `/affiliates`, `/account/referrals/*`, `/r/<code>`, `/winners`, `/leaderboard`** (the same `isAgeGated` list: an "I am under 18" visitor is sent to the exit
+  page from them too; `/legal`, `/status`, `/about`, `/security`, RG and support stay open), `/wallet/deposit` — NEW deposits only: the `?ref=DP-…` tracker of a deposit already sent stays open,
   read from the query string by a Suspense-wrapped probe); `hold` → skeleton while the decision loads on such a page — and, on
   `/wallet/deposit`, until the probe has read the query string, so a cached restricted decision never flashes the
   interstitial over the tracker (`geoGateWaitsForQuery`) (no gaming UI first;
@@ -229,6 +231,10 @@ control. No VPN / proxy / bypass hints anywhere (Figma decision #26 keeps one ex
   bottom sheet < 768; no close icon, Esc / outside ignored) for guests on gambling surfaces (`isAgeGated` = `/` + the
   geo-gated pages) without a valid confirmation; `exit` → `/age-restricted` after "I am under 18" (this browser session).
   Always open: withdraw, wallet, history, account, RG, legal, support, sign-in/up, onboarding, `/restricted/*`, admin.
+- **What a page can ask the gate:** `useGateView()` (`compliance-gate.tsx`) = the decision of this render (`page` · `hold` · `geo` · `age` · `exit`);
+  `useGeoPermitted()` (`use-geo.ts`) = `true` / `false` / `null` (not answered) — a public page shows a Play / sign-up CTA only for `true`.
+  `holdsForAgeGate(path)` (`routes.ts`): `/r/<code>` is HELD (not mounted behind the 18+ modal) until the visitor answers, so no invite click is recorded and
+  no `gp_ref` cookie is written for a visitor who has not confirmed (or who is under 18). While the geo decision loads, gated pages are held too.
 - **Members** never get the browser age gate: the onboarding `ageConfirmed` consent is authoritative (a member who still
   needs consents is sent to `/onboarding` by the session layer). The age question waits while the sign-in dialog is open.
 - **Memory** (`storage.ts`, every access in try/catch — blocked storage means "ask again", never "skip"): first-party
@@ -270,7 +276,7 @@ test:e2e -- e2e/gates.spec.ts`; unit: `test/gates.test.tsx`.
 
 | Component                                                                                                                 | Key props                                                                                                                                                          |
 | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Button`                                                                                                                  | `variant` primary·secondary·ghost·danger·gold·link, `size` s(32)·m(40)·l(48), `loading`, `leadingIcon`, `trailingIcon`, `block`, `asChild` (wrap `<Link>`)         |
+| `Button`                                                                                                                  | `variant` primary·secondary·ghost·danger·gold·link, `size` s(32)·m(40)·l(48), `loading`, `leadingIcon`, `trailingIcon`, `block`, `asChild` (wrap `<Link>`; **`disabled` / `loading` make the link inert** — `aria-disabled`, `tabindex -1`, `pointer-events-none`, click / Enter cancelled; before verify2 truth#6 it was silently ignored) |
 | `IconButton`                                                                                                              | `label` (required a11y name), `variant` ghost·secondary, `size` s·m·l, `asChild`                                                                                   |
 | `StatusBadge`                                                                                                             | `status` pending·processing·confirmed·approved·failed·rejected·under_review·restricted·live·new·expired·neutral, `size` s·m, `label`, `uppercase`                  |
 | `CountBadge` / `VipBadge` / `AgeBadge` / `Tag`                                                                            | `count,max,tone` / `tier` / — / `tone` neutral·brand·gold·danger                                                                                                   |
@@ -286,7 +292,7 @@ test:e2e -- e2e/gates.spec.ts`; unit: `test/gates.test.tsx`.
 | `Switch` / `SwitchField`                                                                                                  | never default ON for spend/risk settings                                                                                                                           |
 | `Tabs`, `TabsList`(`variant` underline·pill·segmented), `TabsTrigger`(`count`), `TabsContent`                             |                                                                                                                                                                    |
 | `Tooltip`… / `InfoTooltip`(`label`) / `DefinitionTooltip`(`term`, `definition`)                                           |                                                                                                                                                                    |
-| `Dialog`, `DialogContent`(`size` s 400·m 560·l 720, `showClose`), `DialogHeader/Body/Footer/Title/Description`            |                                                                                                                                                                    |
+| `Dialog`, `DialogContent`(`size` s 400·m 560·l 720, `showClose`), `DialogHeader/Body/Footer/Title/Description`            | `DialogBody` / `SheetBody` that really overflow become a focusable, labelled region (`tabIndex 0`, `role=region`, `aria-label` = prop or "Scrollable content") so keyboard users can scroll — `ui/scroll-region.ts`, no tab stop when everything fits |
 | `Sheet`, `SheetContent`(`side` bottom·right·left), `SheetHeader/Body/Footer/Title/Description`                            | bottom = mobile sheet with grabber                                                                                                                                 |
 | `DropdownMenu*` (`DropdownMenuItem destructive`), `Popover*`                                                              |                                                                                                                                                                    |
 | `toast({ type, title, description?, progress?, action? })`, `ToastCard`                                                   | types success·error·warning·info·tx (tx = pending with progress, no auto-dismiss)                                                                                  |
@@ -332,6 +338,14 @@ Wrong network: `useInjectedWallet()` + `isWrongNetwork()` (`@/lib/wallet/injecte
 `eth_accounts`) drive the topbar "Wrong network" button (≥ 768) and a `SecurityWarning` banner (< 768) only when the
 member's own linked wallet is connected on another chain; `switchToMvpChain()` asks the wallet to switch.
 Catalogue: `/design-system` → Feedback (ErrorState per kind, SecurityWarning kinds). Tests: `test/states.test.tsx`.
+
+**Default build without the API — `<ApiOnly>` (`@/components/states/api-only`).** A build without `NEXT_PUBLIC_DATA_SOURCE=api` has no API behind it,
+so a live page must not fire requests or print "You seem to be offline". Wrap the page shell: `<ApiOnly title="Weekly tournament">…</ApiOnly>`
+(mock build → the honest "This page shows live DEMO data from the GLOBAL POOL API. This preview build runs without it …" card with the hosted DEMO /
+API-docs links and the pages that do work; the children are never mounted, so nothing is requested). `guests="static"` keeps a public static guest
+view and gives only a signed-in member the state; `variant="panel"` + `what="…"` replaces just the live panel of a mostly static page;
+`available` overrides the data source (tests, design-system). `useApiAvailable()` is the hook. Rules + the smoke check: **`docs/STATES.md`**
+("Default build without the API"). Tests: `test/fx3-wave2.test.tsx`, `e2e/default-build-smoke.spec.ts`.
 
 ## Brand — `@/components/brand/*`
 
@@ -544,6 +558,26 @@ Dev-only previews (`next dev` or `NEXT_PUBLIC_STATE_PREVIEW=true`): `/wallet/dep
 `?step=pending&ref=…&preview=delayed`. e2e: `E2E_BASE_URL=http://localhost:3104 E2E_API_URL=http://localhost:4104
 pnpm --filter @gp/web test:e2e -- e2e/wallet.spec.ts`. `Button asChild` now renders `leadingIcon` / `trailingIcon` inside the
 child (Radix `Slottable`); without icons it is unchanged.
+
+## Promotions (key promotions) — `src/components/promotions/*`, routes `/promotions` · `/promotions/{daily,rakeback,tournament,welcome,terms}`
+
+PROMO-01…05, DEMO credits only (rules: **PROMOTIONS.md**). Data: `src/lib/api/promotions.ts` (`promotionsApi`, `promoKeys`, `usePromoSummary` / `useDailyView` /
+`useRakebackView` / `useWelcomeView` / `useTournamentView` / `useTournamentMe`; member queries use the STRICT `usePlayerOnboarded()` because the pages are public
+information pages a not-yet-onboarded member may read). `useClaimMutation(fn, targetOf?)` keeps **one idempotency key per target** (`useIntentKeys`: a mission key,
+a cashback week, "single") — a lost answer for mission A never lends its key to mission B (verify2 truth#13).
+
+| File | Notes |
+| --- | --- |
+| `terms-anchors.ts` | where the terms live: `/promotions/terms#<section>` (`PROMO_TERMS_SECTIONS`, `promoTermsHref(section)`), `VIP_TERMS_HREF` `/vip#terms`, `AFFILIATE_TERMS_HREF` `/affiliates#partner-terms`. Every "Terms apply" / "Rules" / "Full terms" link opens ITS section (`<TermsLink section>`, `<TermsTextLink>`) |
+| `welcome-summary.ts` | `welcomeOfferFacts()` — the published welcome terms as display strings, derived from `@gp/shared/promotions`; used by the sign-up panel, the sign-in dialog card, the dashboard card |
+| `break-copy.ts` | the truth about a break: claims pause, **the clocks keep running** (streak restarts after a missed UTC day, an unfinished welcome bonus still expires) — `BREAK_CLOCK_NOTE`, `WELCOME_BREAK_NOTE` |
+| `format.ts` | pure helpers: `fmt`, `isPositive` / `isNegative` (decimal sign tests, never `Number()` on money), `showPlayCta(eligibility)`, `blockedCopy` (each reason names its real next step — never "Contact support": nobody reads that inbox in this build), `instantLabelUTC`, `PUBLIC_BOARDS_HELP` |
+| `parts.tsx` | `PromoPage` frame, `BalanceChips`, `TermsLink`, `BlockedNotice`, `OnboardingPending` + `useOnboardingPending()` (a member who has not onboarded sees the information and "Finish setting up your account", no request) |
+| `hub.tsx` · `daily.tsx` · `rakeback.tsx` · `tournament.tsx` · `welcome.tsx` | the screens. **Play / Continue / Play Originals are hidden — not disabled — unless the server answered `eligibility.canClaim === true`** (a guest of the tournament keeps its CTA: the geo / 18+ gates cover the page). The tournament board names players only through the single community opt-in (`player.name`: `@handle` / `n****k` / "Hidden player"), tags seeded personas `DEMO` (`isDemo`), lists the published tie-break, and the switch is the ONE "Show me on public boards" setting (link: Account → Notifications → Public boards). Cashback shows every older claimable week (`cashback.older`, "Show older weeks" pages `GET /promotions/cashback/older`) |
+
+`/promotions/terms` (`components/legal/support-promotions.tsx`) prints the real, version-stamped terms of every active promotion from the shared constants
+(`DAILY_REWARD`, `MISSIONS`, `RAKEBACK`, `CASHBACK`, `TOURNAMENT`, `WELCOME_OFFER`, `welcomeConsent()`, `PROMO_TERMS_VERSION`) — never a number typed by hand.
+QA: `test/promotions.test.tsx` (state matrix), `test/fx3-wave2.test.tsx` (the verify2 fixes), `e2e/promotions.spec.ts`, `e2e/fx3-wave2.spec.ts`.
 
 ## VIP Club (key vip) — `src/components/vip/*`, routes `/vip` · `/account/vip/{points,rewards,benefits}`
 
@@ -909,3 +943,10 @@ page and the footer's Community column show an honest "none published yet" until
 `scripts/public-b-visual.mjs` screenshots every page at 1440 / 390; `e2e/public-b.spec.ts` covers the happy paths and the
 stubbed states.
 
+## Public player names — `components/pool/public-player.ts` (verify2 privacy#0)
+
+Every place that prints a player taken from a PUBLIC endpoint or a broadcast (Global Pool round / verify / history / prizes pages, the live feed and `pool:update`, the home lobby strips, Orbit Rush live bets)
+goes through this one module; nothing prints `@${handle}` by hand. The API names a player only when they opted in to the public boards (API.md "Public identity"): `hidden: true` → **"Hidden player"**,
+no `@`, no link, a neutral avatar (`EyeOff`) and an empty CSV cell; a handle is `@nova.k`; a masked name (`n****k`, contains `*`) has no `@` and only its first letter as the avatar. "You" comes from the
+server's `mine` flag (`(you)` in the feed, "You" badge in the winners table, the highlighted Orbit Rush row) in addition to ids the page already knows (`entryIds`, `myBetId`); broadcast events carry no `mine`.
+Unit tests: `test/public-identity.test.tsx`; e2e: `e2e/pool.spec.ts`, `e2e/games-crash.spec.ts`.

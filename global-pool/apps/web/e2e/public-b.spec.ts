@@ -7,6 +7,16 @@
  * Happy paths run against the real API (status, restricted countries, contact). States that need a specific platform
  * state (maintenance, paused entries, delayed VRF, failed / rate-limited sends, a broken response) are stubbed in the
  * browser with `page.route` — never by adding a back door to the API (docs/DEV_CONVENTIONS.md).
+ *
+ * API environment for a FULL run (verify2 runner#4 — the contact form is rate-limited, by design, to CONTACT_THROTTLE_LIMIT
+ * = 5 posts per client per minute, and one full run sends 6 real ones):
+ *   - `TRUST_PROXY=true` (how the e2e API is started): every test that posts to the real contact API presents its own
+ *     documentation-range client address (`ownClient()`), so the per-minute throttler and the per-client hourly limit count
+ *     each test separately and the LAST submission of the run does not depend on the earlier ones; or, without it,
+ *   - `CONTACT_THROTTLE_LIMIT=1000` (any value ≥ 10), which lifts the per-minute limit for the single shared client.
+ *     The API's own per-address (3 / hour) and per-client (10 / hour) limits stay — the first is what the "three messages an
+ *     hour" test proves; point `E2E_DATABASE_URL` at the scratch database so the e2e messages are cleared before each run.
+ * Documented in docs/STATES.md ("E2E environment for the public pages").
  */
 import { execFileSync } from 'node:child_process';
 
@@ -49,6 +59,21 @@ async function decideCookies(page: Page) {
       /* ignore */
     }
   }, COOKIE_KEY);
+}
+
+/**
+ * Makes this test its own "client" for the contact API: an RFC 5737 documentation address (203.0.113.0/24) in
+ * `X-Forwarded-For`, which the API honours only with TRUST_PROXY=true. Chain-safe: other `page.route` handlers for the
+ * same URL decide what happens next (they call `route.fallback()`), this one only adds the header to the POST.
+ */
+async function ownClient(page: Page): Promise<string> {
+  const ip = `203.0.113.${1 + Math.floor(Math.random() * 253)}`;
+  await page.route(`${API}/public/contact`, (route) =>
+    route.request().method() === 'POST'
+      ? route.continue({ headers: { ...route.request().headers(), 'x-forwarded-for': ip } })
+      : route.fallback(),
+  );
+  return ip;
 }
 
 type StatusBody = {
@@ -363,6 +388,7 @@ test.describe('PUB-15 contact', () => {
 
   test('validation: an empty send lists the fields to fix and stores nothing; then a valid send is stored with a CT- reference and the DEMO notice', async ({ page }) => {
     await decideCookies(page);
+    await ownClient(page);
     await page.goto('/contact');
     await page.getByRole('button', { name: 'Send message' }).click();
     const summary = page.getByTestId('contact-summary');
@@ -391,14 +417,15 @@ test.describe('PUB-15 contact', () => {
 
   test('send failed: nothing typed is lost and Try again re-sends with the SAME idempotency key; success follows', async ({ page }) => {
     await decideCookies(page);
+    await ownClient(page);
     const keys: string[] = [];
     let attempt = 0;
     await page.route(`${API}/public/contact`, async (route) => {
-      if (route.request().method() !== 'POST') return route.continue();
+      if (route.request().method() !== 'POST') return route.fallback();
       keys.push((route.request().postDataJSON() as { idempotencyKey: string }).idempotencyKey);
       attempt += 1;
       if (attempt === 1) return route.fulfill({ status: 500, json: { error: { code: 'INTERNAL_ERROR', message: 'x', statusCode: 500, requestId: 'req-pb-1' } } });
-      return route.continue();
+      return route.fallback();
     });
     await page.goto('/contact');
     await fill(page, { message: 'This message must survive a failed send and never be stored twice.' });
@@ -432,6 +459,7 @@ test.describe('PUB-15 contact', () => {
 
   test('the real API rate-limits one address to three messages an hour', async ({ page }) => {
     await decideCookies(page);
+    await ownClient(page);
     const email = `limit-${Date.now()}@example.com`;
     await page.goto('/contact');
     for (let i = 0; i < 3; i++) {
@@ -531,6 +559,7 @@ test.describe('PUB-24 / PUB-25', () => {
 test.describe('AUTH-19 account recovery / AUTH-06 reset password', () => {
   test('nothing is pre-selected; choosing a path shows its steps; the request form stores a recovery case', async ({ page }) => {
     await decideCookies(page);
+    await ownClient(page); // the last real contact submission of a run: independent of the four before it
     await page.goto('/account-recovery');
     for (const r of await page.getByRole('radio').all()) await expect(r).not.toBeChecked();
     await expect(page.getByTestId('recovery-choose')).toBeVisible();
@@ -542,6 +571,14 @@ test.describe('AUTH-19 account recovery / AUTH-06 reset password', () => {
     await expect(steps).toContainText('Use a backup code');
     await expect(steps).toContainText('no self-service reset');
     await expect(steps).toContainText('identity check');
+    // the DEMO notice sits directly above the form, and the steps are conditional (verify2 truth#18)
+    await expect(steps).toContainText('nothing reviews or completes a request');
+    const notice = page.getByTestId('recovery-demo-notice');
+    await expect(notice).toContainText('Nobody reads the DEMO inbox');
+    const noticeBox = (await notice.boundingBox())!;
+    const emailBox = (await page.getByLabel('Email', { exact: true }).boundingBox())!;
+    expect(noticeBox.y, 'the DEMO notice is above the first form field').toBeLessThan(emailBox.y);
+    await expect(page.getByText('A person reviews every request')).toHaveCount(0);
     await page.getByLabel('Email', { exact: true }).fill(`rec-${Date.now()}@example.com`);
     await page.getByLabel('Message', { exact: true }).fill('I lost my phone with the authenticator and have no backup codes left.');
     await page.getByRole('button', { name: 'Send recovery request' }).click();

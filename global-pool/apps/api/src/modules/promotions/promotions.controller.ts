@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Post, Put, Query, Req } from '@nestjs/
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   cashbackClaimSchema,
+  cashbackOlderQuerySchema,
   missionClaimSchema,
   promoClaimSchema,
   promoPreferencesSchema,
@@ -31,6 +32,7 @@ class CashbackClaimDto extends createZodDto(cashbackClaimSchema) {}
 class WelcomeOptInDto extends createZodDto(welcomeOptInSchema) {}
 class WelcomeForfeitDto extends createZodDto(welcomeForfeitSchema) {}
 class PreferencesDto extends createZodDto(promoPreferencesSchema) {}
+class CashbackOlderQueryDto extends createZodDto(cashbackOlderQuerySchema) {}
 class WeekQueryDto extends createZodDto(
   z.object({
     week: z
@@ -137,6 +139,16 @@ export class PromotionsController {
     return this.rakeback.claimRakeback(user, body.idempotencyKey, meta);
   }
 
+  @Get('cashback/older')
+  @PlayerAuth()
+  @ApiOperation({
+    summary:
+      'Claimable cashback weeks older than the 4-week table (cashback never expires): newest first, one bounded page at a time',
+  })
+  getOlderCashback(@CurrentUser() user: AuthUser, @Query() q: CashbackOlderQueryDto) {
+    return this.rakeback.olderWeeks(user.id, q.before, q.limit);
+  }
+
   @Post('cashback/claim')
   @HttpCode(200)
   @PlayerAuth(GAMING_POLICY)
@@ -174,7 +186,10 @@ export class PromotionsController {
   @Post('tournament/claim')
   @HttpCode(200)
   @PlayerAuth(GAMING_POLICY)
-  @ApiOperation({ summary: 'Credit tournament prizes that were held during a break (idempotent)' })
+  @ApiOperation({
+    summary:
+      'Credit tournament prizes that were held (break, self-exclusion, restriction, region) once you can receive them (idempotent)',
+  })
   claimTournament(
     @CurrentUser() user: AuthUser,
     @ReqMeta() meta: RequestMeta,
@@ -186,7 +201,8 @@ export class PromotionsController {
   @Get('preferences')
   @PlayerAuth()
   @ApiOperation({
-    summary: 'Your promotion settings (public leaderboard display is OFF by default)',
+    summary:
+      'Read-only mirror of the one public-boards setting (OFF by default; managed in Account → Notifications)',
   })
   getPreferences(@CurrentUser() user: AuthUser) {
     return this.tournament.preferences(user.id);
@@ -194,7 +210,10 @@ export class PromotionsController {
 
   @Put('preferences')
   @PlayerAuth()
-  @ApiOperation({ summary: 'Show / hide your handle on public leaderboards (opt-in, audited)' })
+  @ApiOperation({
+    summary:
+      'Alias of the public-boards opt-in (Winners Hall, leaderboard, tournament board): writes the community setting, audited',
+  })
   setPreferences(
     @CurrentUser() user: AuthUser,
     @ReqMeta() meta: RequestMeta,

@@ -3,7 +3,7 @@
 import { formatCount, formatDateUTC, formatRoundNumber, formatTimeUTC } from '@gp/shared/format';
 import { formatUSDT, money } from '@gp/shared/money';
 import { PRIZE_DISTRIBUTION, ROUND_THRESHOLDS, prizeBreakdown } from '@gp/shared/pool';
-import { ArrowRight, Info, TrendingUp, TriangleAlert } from 'lucide-react';
+import { ArrowRight, EyeOff, Info, TrendingUp, TriangleAlert } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/dialog';
 import { ErrorState } from '@/components/ui/error-state';
 import { Skeleton } from '@/components/ui/skeleton';
+import { isHiddenPlayer, publicPlayerInitials, publicPlayerLabel } from '@/components/pool/public-player';
 import { ROUTES } from '@/components/shell/nav-config';
 import { useEntriesFeed, usePoolHistory } from '@/lib/data/hooks';
 import type { FeedEntryView, RoundView } from '@/lib/data/types';
@@ -129,8 +130,8 @@ function FeedRow({
 }) {
   return (
     <li className="flex items-center gap-3 border-b border-border-subtle py-2.5 last:border-0">
-      {entry.handle ? (
-        <Avatar initials={initialsOf(entry.handle)} size="m" tone="brand" className="size-7" />
+      {!isHiddenPlayer(entry) ? (
+        <Avatar initials={publicPlayerInitials(entry)} size="m" tone="brand" className="size-7" />
       ) : (
         <span className="flex size-8 items-center justify-center rounded-full bg-surface-raised text-icon-muted">
           <svg
@@ -152,10 +153,10 @@ function FeedRow({
         <p
           className={cn(
             'truncate text-label-l',
-            entry.handle ? 'text-text-primary' : 'text-text-secondary',
+            !isHiddenPlayer(entry) ? 'text-text-primary' : 'text-text-secondary',
           )}
         >
-          {entry.handle ? `@${entry.handle}` : 'Hidden'}
+          {publicPlayerLabel(entry)}
         </p>
         <p className="truncate text-caption text-text-tertiary">
           {formatCount(entry.entries)} {entry.entries === 1 ? 'entry' : 'entries'} · round{' '}
@@ -226,9 +227,15 @@ function WinnersList({ round }: { round: RoundView }) {
           key={w.place}
           className="flex items-center gap-3 border-b border-border-subtle py-3 last:border-0"
         >
-          <Avatar initials={initialsOf(w.handle)} size="m" tone="brand" className="size-7" />
+          {isHiddenPlayer(w) ? (
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-raised text-icon-muted">
+              <EyeOff aria-hidden className="size-3.5" />
+            </span>
+          ) : (
+            <Avatar initials={publicPlayerInitials(w)} size="m" tone="brand" className="size-7" />
+          )}
           <div className="min-w-0 flex-1">
-            <p className="truncate text-label-l text-text-primary">@{w.handle}</p>
+            <p className="truncate text-label-l text-text-primary">{publicPlayerLabel(w)}</p>
             <p className="text-caption text-text-tertiary">
               {w.tier === 'runner_up'
                 ? `Runner-up · place ${w.place}`

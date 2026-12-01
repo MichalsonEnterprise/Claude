@@ -39,6 +39,7 @@ import { cn } from '@/lib/utils';
 
 import {
   HISTORY_FILTERS,
+  WINDOW_DAYS,
   chartMax,
   dateOnly,
   dateTime,
@@ -95,7 +96,7 @@ function Kpis({ d }: { d: VipPointsView }) {
         testId="kpi-status"
         label="Status points"
         value={fmtPts(d.statusPoints)}
-        caption={`Rolling 365 days · ${d.levelLabel}, Level ${d.level}`}
+        caption={`Rolling ${WINDOW_DAYS} days · ${d.levelLabel}, Level ${d.level}`}
         icon={<Crown aria-hidden />}
       />
       <Kpi
@@ -119,7 +120,7 @@ function Kpis({ d }: { d: VipPointsView }) {
         value={d.nextTier ? fmtPts(d.nextTier.pointsToGo) : '—'}
         caption={
           d.nextTier
-            ? `${d.tierPercent}% of ${fmtPts(d.nextTier.minPoints)}`
+            ? `${d.tierPercent}% of the way from ${tierName(d.tier)} to ${d.nextTier.name} (${fmtPts(d.nextTier.minPoints)} pts)`
             : 'You are at the highest tier'
         }
         icon={<Target aria-hidden />}

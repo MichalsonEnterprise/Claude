@@ -17,6 +17,7 @@ import { useClaimMutation, useVipRewards } from '@/lib/api/vip';
 import { cn } from '@/lib/utils';
 
 import {
+  EXPIRY,
   REWARD_STATE_LABEL,
   compactRemaining,
   dateTime,
@@ -65,7 +66,7 @@ function ExpiryLine({ r }: { r: VipRewardView }) {
       <Clock aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
       {r.expiresAt
         ? `Claim before ${dateTime(r.expiresAt)}`
-        : `${r.kind === 'level_up' ? `Reached ${dateTime(r.availableAt)}` : `Calculated ${weekdayDateTime(r.availableAt)}`} · never expires — claim whenever you like`}
+        : `${r.kind === 'level_up' ? `Reached ${dateTime(r.availableAt)}` : `Calculated ${weekdayDateTime(r.availableAt)}`} · ${EXPIRY.never ? `${EXPIRY.one} — ${EXPIRY.claim}` : EXPIRY.claim}`}
     </p>
   );
 }
@@ -154,7 +155,7 @@ function ReadyCard({ d, claim }: { d: VipRewardsView; claim: ClaimMutation }) {
         <div className="flex flex-col gap-1">
           <h2 className="text-h4">Ready to claim</h2>
           <p className="max-w-[420px] text-body-s text-text-secondary">
-            Claim now, or leave it — a calculated reward waits for you and never expires. Claiming is optional.
+            Claim now, or leave it — a calculated reward waits for you{EXPIRY.never ? ' and never expires' : `: ${EXPIRY.claim}`}. Claiming is optional.
           </p>
         </div>
         <p className="flex items-baseline gap-2" data-testid="vip-claimable-total">
@@ -259,6 +260,12 @@ function ComingUp({ d }: { d: VipRewardsView }) {
   );
 }
 
+/**
+ * Where a history row went. It follows whether a DEMO credit was actually booked (`credited`, derived from the claim's
+ * grant) — never the reward's source: a seeded reward that the player really claimed IS credited.
+ */
+const paidTo = (r: VipRewardView): string => (r.credited ? 'Play balance' : 'Nothing credited');
+
 function StateBadge({ r }: { r: VipRewardView }) {
   if (r.state === 'claimed') return <StatusBadge status="confirmed" label={REWARD_STATE_LABEL.claimed} />;
   if (r.state === 'expired') return <StatusBadge status="expired" label={REWARD_STATE_LABEL.expired} />;
@@ -268,12 +275,10 @@ function StateBadge({ r }: { r: VipRewardView }) {
 
 function HistoryCard({
   d,
-  limit,
   onMore,
   loadingMore,
 }: {
   d: VipRewardsView;
-  limit: number;
   onMore: () => void;
   loadingMore: boolean;
 }) {
@@ -314,17 +319,19 @@ function HistoryCard({
                         <span className="text-body-s-strong">{r.title}</span>
                         <span className="text-caption text-text-tertiary">
                           {r.detail}
-                          {r.source === 'demo_seed' && ' · demo history, nothing credited'}
+                          {r.state === 'claimed' && !r.credited && ' · demo history, nothing credited'}
                         </span>
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3.5 text-right text-text-success">
-                      <Credits value={r.amount} signed />
+                    <td className={cn('whitespace-nowrap px-4 py-3.5 text-right', r.credited ? 'text-text-success' : 'text-text-tertiary')}>
+                      <Credits value={r.amount} signed={r.credited} />
                     </td>
                     <td className="px-4 py-3.5">
                       <StateBadge r={r} />
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-text-secondary">Play balance</td>
+                    <td className="whitespace-nowrap px-5 py-3.5 text-text-secondary" data-credited={r.credited ? 'true' : 'false'}>
+                      {paidTo(r)}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -336,11 +343,13 @@ function HistoryCard({
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <p className="text-body-s-strong">{r.title}</p>
                   <p className="text-caption text-text-tertiary">
-                    {dateOnly(r.claimedAt ?? r.availableAt)} · to play balance
+                    {dateOnly(r.claimedAt ?? r.availableAt)} · {r.credited ? 'to play balance' : 'nothing credited'}
                   </p>
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">
-                  <span className="text-text-success"><Credits value={r.amount} signed /></span>
+                  <span className={r.credited ? 'text-text-success' : 'text-text-tertiary'}>
+                    <Credits value={r.amount} signed={r.credited} />
+                  </span>
                   <StateBadge r={r} />
                 </div>
               </li>
@@ -358,7 +367,6 @@ function HistoryCard({
           )}
         </>
       )}
-      <span className="sr-only">{limit}</span>
     </Card>
   );
 }
@@ -399,7 +407,7 @@ export function VipRewardsPage() {
     <VipFrame
       tab="rewards"
       title="VIP rewards"
-      description="Paid in DEMO credits to your play balance with no wagering. Calculated rewards wait for you — nothing expires."
+      description={`Paid in DEMO credits to your play balance with no wagering. Calculated rewards wait for you — ${EXPIRY.nothing}.`}
       mobileSub="DEMO credits to play balance · no wagering"
       rewardsCount={d?.claimable.length}
       actions={
@@ -421,7 +429,6 @@ export function VipRewardsPage() {
           </div>
           <HistoryCard
             d={d}
-            limit={limit}
             loadingMore={q.isFetching && limit > PAGE}
             onMore={() => setLimit((l) => l + PAGE)}
           />

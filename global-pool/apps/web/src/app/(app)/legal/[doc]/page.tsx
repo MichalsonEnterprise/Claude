@@ -11,6 +11,7 @@ import {
   type LegalDocKey,
 } from '@/components/legal/legal-docs';
 import { RestrictedCountriesPanel } from '@/components/legal/restricted-countries';
+import { ApiOnly } from '@/components/states/api-only';
 
 type Params = Promise<{ doc: string }>;
 
@@ -55,7 +56,11 @@ export default async function LegalPage({ params }: { params: Params }) {
         current: n.key === active,
       }))}
     >
-      {doc === 'restricted-countries' && <RestrictedCountriesPanel />}
+      {doc === 'restricted-countries' && (
+        <ApiOnly variant="panel" what="the live restricted-countries list">
+          <RestrictedCountriesPanel />
+        </ApiOnly>
+      )}
     </InfoPage>
   );
 }

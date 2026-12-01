@@ -89,7 +89,7 @@ export class CrashGateway implements OnGatewayInit, OnGatewayConnection, OnModul
       }
     }
     try {
-      client.emit('crash:snapshot', await this.engine.snapshot());
+      client.emit('crash:snapshot', await this.snapshotFor(client));
     } catch (err) {
       this.logger.warn(`snapshot failed: ${String(err)}`);
     }
@@ -97,8 +97,16 @@ export class CrashGateway implements OnGatewayInit, OnGatewayConnection, OnModul
 
   @SubscribeMessage('crash:subscribe')
   async onSubscribe(@ConnectedSocket() client: Socket) {
-    client.emit('crash:snapshot', await this.engine.snapshot());
+    client.emit('crash:snapshot', await this.snapshotFor(client));
     return { ok: true };
+  }
+
+  /**
+   * The snapshot is sent to ONE socket, so it can flag that viewer's own bet (`mine`). The live `crash:bet` / `crash:cashout`
+   * pushes go to everybody and carry no per-viewer data.
+   */
+  private snapshotFor(client: Socket) {
+    return this.engine.snapshot(undefined, (client.data as SocketData).user?.id ?? null);
   }
 
   @SubscribeMessage('crash:bet')

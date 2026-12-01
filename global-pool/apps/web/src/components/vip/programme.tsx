@@ -39,7 +39,7 @@ import { useVipSummary } from '@/lib/api/vip';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
-import { fmt, fmtPts } from './format';
+import { EXPIRY, LEVEL_COUNT, REWARDED_LEVELS, fmt, fmtPts } from './format';
 import { ComplianceFooter, ProgressBar, VIP_ROUTES } from './parts';
 import { ComparisonTable, LevelsGrid, PointsLadderCard, TierCard } from './tiers';
 
@@ -100,7 +100,8 @@ function Hero() {
           </h1>
           <p className="max-w-[600px] text-body-m text-text-secondary tablet:text-body-l">
             Earn {VIP_POINTS.perCredit} point for every 1.00 DEMO credit you wager on a settled game bet. Climb from Bronze to
-            Diamond for weekly and monthly rewards and a reward at every new level — all paid in DEMO credits with no cash value.
+            Diamond for weekly and monthly rewards and a reward for every level you reach after the first — all paid in DEMO
+            credits with no cash value.
           </p>
           <p className="inline-flex max-w-fit items-center gap-2 rounded-lg bg-brand-tint-subtle px-3 py-2 text-body-s-strong">
             <ShieldCheck aria-hidden className="size-4 shrink-0 text-icon-brand" />
@@ -126,41 +127,45 @@ function Hero() {
             </Button>
           </div>
           <p className="flex flex-wrap items-center gap-2 text-caption text-text-tertiary">
-            Terms apply · VIP rewards are DEMO credits — no wagering, they never expire
+            Terms apply · VIP rewards are DEMO credits — no wagering, they {EXPIRY.many}
             <AgeBadge />
             <DemoBadge size="s" />
           </p>
         </div>
-        <div className="relative flex flex-col gap-3" data-testid="vip-hero-preview">
+        <div className="flex flex-col gap-3" data-testid="vip-hero-preview">
           <TierCard
             tier={previewTier}
             current={Boolean(mine)}
             label={mine ? undefined : 'Example tier'}
             className="shadow-elevation-3"
           />
-          {mine ? (
-            <div className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-raised p-3" data-testid="vip-hero-progress">
-              <p className="flex items-baseline justify-between gap-2 text-body-s">
-                <strong className="tabular-nums">
-                  {fmtPts(mine.statusPoints)}
-                  {next ? ` / ${fmtPts(next.minPoints)}` : ''} pts
-                </strong>
-                <span className="text-caption text-text-tertiary">{next ? `to ${next.name}` : 'top tier'}</span>
+          {/* The chip sits in the flow, beside the info row (it used to float over it). */}
+          <div className="flex items-center gap-3">
+            <span aria-hidden data-testid="vip-hero-chip" className="pointer-events-none hidden shrink-0 laptop:block">
+              <ChipArt value="100" tone="mint" className="size-12" />
+            </span>
+            {mine ? (
+              <div className="flex min-w-0 flex-1 flex-col gap-2 rounded-lg border border-border-subtle bg-surface-raised p-3" data-testid="vip-hero-progress">
+                <p className="flex items-baseline justify-between gap-2 text-body-s">
+                  <strong className="tabular-nums">
+                    {fmtPts(mine.statusPoints)}
+                    {next ? ` / ${fmtPts(next.minPoints)}` : ''} pts
+                  </strong>
+                  <span className="text-caption text-text-tertiary">{next ? `to ${next.name}` : 'top tier'}</span>
+                </p>
+                <ProgressBar percent={mine.tierPercent} tier={mine.tier} label="Status points to the next tier" />
+              </div>
+            ) : (
+              <p
+                className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-raised p-3 text-caption text-text-secondary"
+                data-testid="vip-hero-info"
+              >
+                {member
+                  ? 'Loading your level…'
+                  : 'Example only — sign in to see your own tier and progress, computed from your settled DEMO bets.'}
               </p>
-              <ProgressBar percent={mine.tierPercent} tier={mine.tier} label="Status points to the next tier" />
-            </div>
-          ) : (
-            <p className="text-caption text-text-tertiary">
-              {member
-                ? 'Loading your level…'
-                : 'Example only — sign in to see your own tier and progress, computed from your settled DEMO bets.'}
-            </p>
-          )}
-          <ChipArt
-            value="100"
-            tone="mint"
-            className="pointer-events-none absolute -left-8 bottom-12 hidden size-14 laptop:block"
-          />
+            )}
+          </div>
         </div>
       </div>
     </section>
@@ -227,7 +232,7 @@ function WeeklyExample() {
       <p className="text-body-s text-text-secondary">
         Every Monday at {String(VIP_REWARDS.weeklyCalcHourUtc).padStart(2, '0')}:00 UTC we calculate your tier’s reward for the
         week’s settled DEMO play: your points of that week × your tier’s published rate ÷ 1,000. It is added to your Rewards
-        page — claim it whenever you like. No wagering, no cash value, no expiry.
+        page — {EXPIRY.claim}. No wagering, no cash value, {EXPIRY.noun}.
       </p>
       <dl className="flex flex-col gap-2.5 rounded-lg bg-surface-raised p-4 text-body-s">
         <div className="flex justify-between gap-3">
@@ -271,13 +276,13 @@ function Steps() {
       n: '02',
       icon: <TrendingUp aria-hidden />,
       title: 'Level up',
-      body: `${VIP_LEVEL_COUNT} levels across 5 tiers. Every new level pays a one-off reward in DEMO credits — from ${tierRewardRange('bronze')!.min} at Bronze up to ${tierRewardRange('diamond')!.max} at Diamond.`,
+      body: `${VIP_LEVEL_COUNT} levels across ${VIP_TIERS.length} tiers. Every level you reach after the first pays a one-off reward in DEMO credits — from ${tierRewardRange('bronze')!.min} at Bronze up to ${tierRewardRange('diamond')!.max} at Diamond.`,
     },
     {
       n: '03',
       icon: <Gift aria-hidden />,
       title: 'Collect rewards',
-      body: 'From Silver up, a weekly reward is calculated every Monday; Platinum and Diamond add a monthly one. Claim whenever you like — nothing expires.',
+      body: `From Silver up, a weekly reward is calculated every Monday; Platinum and Diamond add a monthly one. ${EXPIRY.never ? 'Claim whenever you like — nothing expires.' : `Claim within ${EXPIRY.days} days of calculation.`}`,
     },
     {
       n: '04',
@@ -408,9 +413,10 @@ function PromoAndRg() {
           <p className="flex items-center gap-2 text-overline uppercase text-text-gold">
             VIP level-up rewards <DemoBadge size="xs" />
           </p>
-          <h3 className="text-h3">A reward at every one of {VIP_LEVEL_COUNT} levels</h3>
+          <h3 className="text-h3">A reward for every level you reach after the first</h3>
           <p className="text-body-s text-text-secondary">
-            {range} DEMO credits per level, added to your play balance when you claim — no wagering, no cash value, never expires.
+            {range} DEMO credits per level ({REWARDED_LEVELS} of the {LEVEL_COUNT} levels pay one), added to your play balance
+            when you claim — no wagering, no cash value, {EXPIRY.never ? EXPIRY.one : EXPIRY.claim}.
           </p>
         </div>
         <div className="relative flex flex-wrap items-center gap-3">
@@ -479,11 +485,11 @@ function Faq() {
           <h3 className="text-h5">Questions about VIP?</h3>
         </div>
         <p className="text-body-s text-text-secondary">
-          Our support team answers questions about points, levels and rewards. We never ask for passwords, 2FA codes or seed
-          phrases — and never pressure you to deposit or play.
+          The rules are in the FAQ and the published terms on this page. In this DEMO build nobody answers support messages. We
+          never ask for passwords, 2FA codes or seed phrases — and never pressure you to deposit or play.
         </p>
         <Button asChild variant="secondary" size="m">
-          <Link href="/support">Contact support</Link>
+          <Link href={VIP_ROUTES.terms}>Read the terms</Link>
         </Button>
       </Card>
     </div>
@@ -598,7 +604,7 @@ export function VipProgrammePage() {
         <ComparisonTable current={currentTier} />
         <p className="flex items-start gap-2 text-caption text-text-tertiary">
           Reward amounts are DEMO terms. Every VIP reward is paid in DEMO credits to your play balance — no wagering, no cash
-          value and no expiry. {VIP_SAME_FOR_EVERYONE.length} protections are identical at every tier.
+          value and {EXPIRY.noun}. {VIP_SAME_FOR_EVERYONE.length} protections are identical at every tier.
         </p>
       </section>
 
@@ -606,8 +612,8 @@ export function VipProgrammePage() {
         <SectionHead
           id="all-levels"
           overline="Every level"
-          title={`${VIP_LEVEL_COUNT} levels, one reward each`}
-          body="Status points needed for each level and the one-off reward it pays in DEMO credits."
+          title={`${VIP_LEVEL_COUNT} levels, a reward for each level after the first`}
+          body="Status points needed for each level and the one-off reward it pays in DEMO credits. Level 1 is where everyone starts and pays nothing."
         />
         <LevelsGrid currentLevel={currentLevel} />
       </section>

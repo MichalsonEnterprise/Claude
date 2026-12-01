@@ -105,6 +105,17 @@ export function BalancePill({
             )}
           >
             {formatUSDT(member.available, { symbol: false })}
+            {/* The chip is the wallet's USDT (test-USDT) — the unit is printed so it is never read as the DEMO-credit
+                play balance that the promotion / VIP / referral pages show next to it (verify2 runner#10). */}
+            <span
+              className={cn(
+                'ml-1 font-normal text-text-secondary',
+                compact ? 'text-[10px]' : 'text-caption',
+              )}
+              data-testid="balance-unit"
+            >
+              USDT
+            </span>
           </span>
         )}
         {member.demo && <DemoBadge size="xs" />}

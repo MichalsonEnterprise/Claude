@@ -7,6 +7,7 @@ import {
   ChevronRight,
   CircleX,
   Clock,
+  EyeOff,
   Hash,
   Hourglass,
   Info,
@@ -25,6 +26,13 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { CreditsAmount } from '@/components/games/kit';
+import {
+  HIDDEN_PLAYER,
+  crashPlayerRef,
+  isHiddenPlayer,
+  publicPlayerInitials,
+  publicPlayerLabel,
+} from '@/components/pool/public-player';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -40,7 +48,6 @@ import {
   MAX_MULTIPLIER,
   RULES,
   fmtX,
-  initialsOf,
   medianOf,
   pointTone,
   shortHash,
@@ -416,15 +423,32 @@ export function LiveBetsPanel({
               </tr>
             )}
             {visible.map((b) => {
-              const mine = b.id === myBetId;
+              // "You": the bet this tab placed, or the server's own-bet flag on the snapshot it sent to this socket
+              const mine = b.id === myBetId || b.mine === true;
+              const who = crashPlayerRef(b);
+              const hiddenRow = isHiddenPlayer(who);
               return (
                 <tr key={b.id} className={cn('border-t border-border-subtle/60', mine && 'bg-brand-tint-subtle')} data-testid={mine ? 'my-live-bet' : undefined}>
                   <td className="py-2 pr-2">
                     <span className="flex min-w-0 items-center gap-2">
-                      <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border-brand/50 bg-brand-tint-subtle text-[9px] font-bold text-text-brand">
-                        {initialsOf(b.player)}
+                      <span
+                        aria-hidden
+                        className={cn(
+                          'flex size-6 shrink-0 items-center justify-center rounded-full border text-[9px] font-bold',
+                          hiddenRow
+                            ? 'border-border-subtle bg-surface-raised text-icon-muted'
+                            : 'border-border-brand/50 bg-brand-tint-subtle text-text-brand',
+                        )}
+                      >
+                        {hiddenRow ? <EyeOff className="size-3.5" /> : publicPlayerInitials(who)}
                       </span>
-                      <span className={cn('truncate', mine ? 'text-text-brand' : 'text-text-primary')}>{b.player}</span>
+                      <span
+                        className={cn('truncate', mine ? 'text-text-brand' : hiddenRow ? 'text-text-secondary' : 'text-text-primary')}
+                        data-testid="live-bet-player"
+                        data-hidden={hiddenRow || undefined}
+                      >
+                        {hiddenRow ? HIDDEN_PLAYER : publicPlayerLabel(who)}
+                      </span>
                       {mine && <span className="shrink-0 text-text-brand">(you)</span>}
                     </span>
                   </td>

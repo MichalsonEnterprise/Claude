@@ -46,18 +46,31 @@ import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import { compactRemaining, fmt, windowEndLabel } from './format';
+import {
+  CASHBACK_CLAIM_TIME,
+  PUBLIC_BOARDS_HELP,
+  compactRemaining,
+  fmt,
+  isPositive,
+  showPlayCta,
+  windowEndLabel,
+} from './format';
 import {
   BlockedNotice,
   ClaimErrorNote,
+  OnboardingPending,
   PROMO_ROUTES,
   ProgressBar,
   PromoPage,
   PromoSkeleton,
   RgStrip,
   TermsLink,
+  TermsTextLink,
+  useOnboardingPending,
   useServerNow,
 } from './parts';
+import type { PromoTermsSection } from './terms-anchors';
+import { VIP_TERMS_HREF } from './terms-anchors';
 
 /** A promotion banner: overline status, big title, key terms right next to the call to action, original art. */
 function PromoBanner({
@@ -65,6 +78,7 @@ function PromoBanner({
   overline,
   title,
   terms,
+  termsSection,
   cta,
   href,
   icon,
@@ -75,6 +89,8 @@ function PromoBanner({
   overline: React.ReactNode;
   title: string;
   terms: string;
+  /** "Terms apply" opens THIS promotion's section of the terms (`'vip'` = the VIP Club's own published terms). */
+  termsSection: PromoTermsSection;
   cta: string;
   href: string;
   icon: React.ReactNode;
@@ -116,10 +132,13 @@ function PromoBanner({
           <h3 className="text-h4">{title}</h3>
           <p className="text-caption text-text-secondary">{terms}</p>
           <div className="mt-auto flex flex-wrap items-center gap-3 pt-1">
-            <Button asChild size="m" disabled={disabled}>
+            <Button asChild size="m" className="max-tablet:min-h-11" disabled={disabled}>
               <Link href={href}>{cta}</Link>
             </Button>
-            <TermsLink />
+            <TermsLink
+              section={termsSection}
+              href={termsSection === 'vip' ? VIP_TERMS_HREF : undefined}
+            />
             <AgeBadge />
           </div>
         </div>
@@ -133,6 +152,7 @@ export function PromotionsHubPage() {
   const auth = useAuth();
   const q = usePromoSummary();
   const member = auth.status === 'member';
+  const pending = useOnboardingPending();
   const failure = failedQueries(q);
   const d = q.data;
   const name = auth.profile?.handle ?? null;
@@ -148,12 +168,18 @@ export function PromotionsHubPage() {
           : 'Every offer with its key terms up front. Rewards are DEMO credits with no cash value, optional, and never pre-selected. Sign in to see what you can claim.'
       }
       balances={
-        member
+        member && !pending
           ? { play: d?.playBalance, bonus: d?.welcome.bonusBalance, loading: q.isPending }
           : undefined
       }
       actions={
-        <Button asChild variant="secondary" size="m" leadingIcon={<Gift aria-hidden />}>
+        <Button
+          asChild
+          variant="secondary"
+          size="m"
+          className="max-tablet:min-h-11"
+          leadingIcon={<Gift aria-hidden />}
+        >
           <Link href={PROMO_ROUTES.daily}>Open Rewards</Link>
         </Button>
       }
@@ -162,6 +188,11 @@ export function PromotionsHubPage() {
         <PromoSkeleton />
       ) : !member ? (
         <GuestHub />
+      ) : pending ? (
+        <>
+          <OnboardingPending />
+          <OffersGrid />
+        </>
       ) : failure.failed ? (
         <ErrorState
           error={failure.error}
@@ -197,7 +228,9 @@ function GuestHub() {
             DEMO bets.
           </p>
         </div>
-        <Button onClick={() => auth.signIn()}>Sign in</Button>
+        <Button className="max-tablet:min-h-11" onClick={() => auth.signIn()}>
+          Sign in
+        </Button>
       </Card>
       <OffersGrid />
     </>
@@ -219,12 +252,9 @@ function OffersGrid({ data }: { data?: HubView }) {
             them before you opt in.
           </p>
         </div>
-        <Link
-          href={PROMO_ROUTES.terms}
-          className="inline-flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap text-label-m text-text-brand hover:underline"
-        >
+        <TermsTextLink className="shrink-0">
           Compare all terms <ArrowRight aria-hidden className="size-4" />
-        </Link>
+        </TermsTextLink>
       </div>
       <ul className="grid gap-4 laptop:grid-cols-2">
         <PromoBanner
@@ -237,7 +267,8 @@ function OffersGrid({ data }: { data?: HubView }) {
                 : 'Welcome offer'
           }
           title={`${fmt(WELCOME_OFFER.bonus)} DEMO credits when you opt in`}
-          terms={`${WELCOME_OFFER.wageringMultiple}× wagering on the bonus · ${WELCOME_OFFER.durationDays} days to complete · max bet ${fmt(WELCOME_OFFER.maxBet)} · opt-in, never pre-ticked`}
+          terms={`${WELCOME_OFFER.wageringMultiple}× wagering on the bonus · ${WELCOME_OFFER.durationDays} days to complete · max opening bet ${fmt(WELCOME_OFFER.maxBet)} · opt-in, never pre-ticked`}
+          termsSection="welcome"
           cta={
             w?.status === 'active'
               ? 'View bonus progress'
@@ -252,12 +283,13 @@ function OffersGrid({ data }: { data?: HubView }) {
         <PromoBanner
           id="rakeback"
           overline={
-            data && Number(data.rakeback.claimable) > 0
+            data && isPositive(data.rakeback.claimable)
               ? `Rakeback · ${fmt(data.rakeback.claimable)} DEMO ready`
               : 'Rakeback'
           }
           title={`Get ${RAKEBACK.sharePercent}% of the house edge back on every bet`}
-          terms="Credited per settled bet · claim any time · no wagering · shown before you claim"
+          terms="Accrues on every settled bet · credited to your play balance when you claim · no wagering · shown before you claim"
+          termsSection="rakeback"
           cta="See rakeback"
           href={PROMO_ROUTES.rakeback}
           icon={<Target aria-hidden />}
@@ -270,6 +302,7 @@ function OffersGrid({ data }: { data?: HubView }) {
           }
           title={`${top.title}, earn ${fmt(top.reward)} DEMO`}
           terms="Settled rounds only · paid in DEMO credits · progress resets Mon 00:00 UTC"
+          termsSection="missions"
           cta="View missions"
           href={PROMO_ROUTES.daily}
           icon={<ClipboardCheck aria-hidden />}
@@ -278,12 +311,13 @@ function OffersGrid({ data }: { data?: HubView }) {
         <PromoBanner
           id="cashback"
           overline={
-            data && Number(data.cashback.claimable) > 0
-              ? `Weekly cashback · ${fmt(data.cashback.claimable)} DEMO ready`
+            data && isPositive(data.cashback.claimable)
+              ? `Weekly cashback · ${fmt(data.cashback.claimable)} DEMO ready${data.cashback.weeks > 1 ? ` · ${data.cashback.weeks} weeks` : ''}`
               : 'Weekly cashback'
           }
           title={`${CASHBACK.percent}% of your net losses back every week`}
-          terms="Net losses Mon–Sun · claimable from Monday 10:00 UTC · the calculation is shown in Rewards"
+          terms={`Net losses Mon–Sun · claimable from Monday ${CASHBACK_CLAIM_TIME} · never expires · the calculation is shown in Rewards`}
+          termsSection="cashback"
           cta="View cashback"
           href={PROMO_ROUTES.rakeback}
           icon={<RotateCcw aria-hidden />}
@@ -298,6 +332,7 @@ function OffersGrid({ data }: { data?: HubView }) {
           }
           title={`${fmt(TOURNAMENT.prizePool)} DEMO prize pool — top ${TOURNAMENT.topPaid} paid`}
           terms={`${data ? `Ends ${windowEndLabel(data.tournament.endsAt)} · ` : 'Runs Mon 00:00 – Sun 23:59 UTC · '}1 point per 1.00 wagered on Orbit Rush`}
+          termsSection="tournament"
           cta="View leaderboard"
           href={PROMO_ROUTES.tournament}
           icon={<Trophy aria-hidden />}
@@ -308,6 +343,7 @@ function OffersGrid({ data }: { data?: HubView }) {
           overline="VIP Club"
           title="Level up and unlock a reward at every level"
           terms="Levels and their rewards are published in the VIP Club — it never changes odds, outcomes or limits"
+          termsSection="vip"
           cta="View VIP Club"
           href={PROMO_ROUTES.vip}
           icon={<Crown aria-hidden />}
@@ -361,7 +397,7 @@ function MemberHub({ data }: { data: HubView }) {
           <Button
             asChild
             size="s"
-            className="self-start"
+            className="self-start max-tablet:min-h-11"
             variant={data.ready.items.length ? 'primary' : 'secondary'}
           >
             <Link href={PROMO_ROUTES.daily}>Claim in Rewards</Link>
@@ -417,18 +453,24 @@ function MemberHub({ data }: { data: HubView }) {
             </span>
             <DemoBadge size="s" />
           </p>
+          {/* a state, not a number: display size wrapped it onto two lines and made the tile taller (runner#12) */}
           <p
             className={cn(
-              'text-number-xl tabular-nums',
-              t.rank ? 'text-text-gold' : 'text-text-secondary',
+              'tabular-nums',
+              t.rank
+                ? 'text-number-xl text-text-gold'
+                : 'text-h3 leading-[48px] text-text-secondary',
             )}
+            data-testid="tournament-rank"
           >
             {t.rank ? `#${t.rank}` : 'Not ranked'}
           </p>
           <p className="text-caption text-text-tertiary">
             {t.rank
               ? `${formatCount(t.points)} pts · currently ${fmt(t.prizeNow)} DEMO · `
-              : 'Play Orbit Rush to enter · '}
+              : showPlayCta(data.eligibility)
+                ? 'Play Orbit Rush to enter · '
+                : ''}
             ends {windowEndLabel(t.endsAt)}
           </p>
         </Card>
@@ -527,10 +569,11 @@ function MemberHub({ data }: { data: HubView }) {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-caption text-text-tertiary">
                 Resets 00:00 UTC · 7-day total {DAILY_REWARD.cycleTotal} DEMO credits ·{' '}
-                <TermsLink />
+                <TermsLink section="daily" />
               </p>
               <Button
                 size="m"
+                className="max-tablet:min-h-11"
                 loading={claim.isPending}
                 disabled={!dailyReady || blocked || claim.isPending}
                 data-testid="hub-claim-daily"
@@ -605,6 +648,7 @@ function MemberHub({ data }: { data: HubView }) {
               <Button
                 asChild
                 size="m"
+                className="max-tablet:min-h-11"
                 variant={data.missions.readyCount > 0 ? 'primary' : 'secondary'}
               >
                 <Link href={PROMO_ROUTES.daily}>View missions</Link>
@@ -671,10 +715,13 @@ function MemberHub({ data }: { data: HubView }) {
             </div>
           )}
           <div className="flex flex-wrap items-center gap-3">
-            <Button asChild size="m">
-              <Link href="/games/orbit-rush">Play Orbit Rush</Link>
-            </Button>
-            <Button asChild size="m" variant="ghost">
+            {/* HIDDEN (not disabled) while claims are closed — break, self-exclusion, hold, region … (truth#6) */}
+            {showPlayCta(data.eligibility) && (
+              <Button asChild size="m" className="max-tablet:min-h-11">
+                <Link href="/games/orbit-rush">Play Orbit Rush</Link>
+              </Button>
+            )}
+            <Button asChild size="m" variant="ghost" className="max-tablet:min-h-11">
               <Link href={PROMO_ROUTES.tournament}>
                 View leaderboard <ArrowRight aria-hidden />
               </Link>
@@ -724,14 +771,22 @@ function MemberHub({ data }: { data: HubView }) {
             Promotion preferences
           </CardTitle>
           <CheckboxField
-            label="Show my handle on public leaderboards"
-            description="Off by default. Others see “Private player”; your own rank is always visible to you."
+            label="Show me on public boards"
+            description={PUBLIC_BOARDS_HELP}
             checked={data.preferences.leaderboardPublic}
             disabled={setPref.isPending}
             onCheckedChange={(v) => setPref.mutate(v === true)}
             data-testid="hub-public-display"
           />
           {setPref.isError && <ClaimErrorNote error={setPref.error} />}
+          <Link
+            href={`${data.preferences.managedAt}#public-boards`}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1 text-label-m text-text-brand hover:underline"
+            data-testid="public-boards-link"
+          >
+            Choose masked name or @handle · Account → Notifications → Public boards{' '}
+            <ArrowRight aria-hidden className="size-4" />
+          </Link>
           <Link
             href="/account/notifications"
             className="inline-flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap text-label-m text-text-brand hover:underline"

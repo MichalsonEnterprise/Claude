@@ -241,6 +241,28 @@ describe('status page states (PUB-26 / ERR-06)', () => {
     expect(html).not.toContain('data-testid="component-table"');
   });
 
+  it('a failed background refresh keeps the last good answer and says so (verify2 truth#14a) — the error state is for "failed and nothing to show"', () => {
+    const html = render(<StatusPage />, (qc) => {
+      qc.setQueryData(publicKeys.status(), statusFixture());
+      const q = qc.getQueryCache().find({ queryKey: publicKeys.status() })!;
+      q.setState({ ...q.state, status: 'error', error: new Error('boom'), fetchStatus: 'idle', errorUpdateCount: 1 } as never);
+    });
+    const t = text(html);
+    expect(html).toContain('data-testid="component-table"');
+    expect(html).not.toContain('data-error-kind');
+    expect(t).toContain('showing the last answer');
+    expect(t).toContain('All systems operational');
+  });
+
+  it('the failed-and-empty state no longer sends people to a support inbox nobody reads', () => {
+    const html = render(<StatusPage />, (qc) => {
+      const q = qc.getQueryCache().build(qc, { queryKey: publicKeys.status() });
+      q.setState({ status: 'error', error: new Error('boom'), fetchStatus: 'idle' } as never);
+    });
+    expect(html).not.toContain('Contact support');
+    expect(text(html)).toContain('nobody answers support messages');
+  });
+
   it('operational → every component row, sources, environment and "no incidents" empty state', () => {
     const html = render(<StatusPage />, (qc) => qc.setQueryData(publicKeys.status(), statusFixture()));
     const t = text(html);
@@ -662,6 +684,20 @@ describe('Account recovery + reset password (AUTH-19 / AUTH-06)', () => {
     }
     expect(text(renderToStaticMarkup(<div>{RECOVERY_PATHS[2]!.steps}</div>))).toContain('backup code');
   });
+  it('recovery steps are conditional: a live service WOULD verify identity; this DEMO build reviews and completes nothing (verify2 truth#18)', () => {
+    for (const p of RECOVERY_PATHS) {
+      const stepsText = text(renderToStaticMarkup(<div>{p.steps.map((s, i) => <p key={i}>{s}</p>)}</div>));
+      const last = text(renderToStaticMarkup(<div>{p.steps[p.steps.length - 1]}</div>));
+      expect(last, p.id).toMatch(/nothing reviews or completes a request/);
+      // the old present-tense promises are gone
+      expect(stepsText + p.note, p.id).not.toMatch(/starts an identity check\.|send the recovery request below\.|A person (compares|reviews)/);
+    }
+    expect(text(renderToStaticMarkup(<div>{RECOVERY_PATHS[0]!.steps}</div>))).toContain('a live service would start an identity check');
+  });
+  it('before a path is chosen nothing mentions a person reviewing anything (the DEMO notice above the form is covered by e2e/public-b.spec.ts)', () => {
+    const html = render(<AccountRecoveryPage />);
+    expect(text(html)).not.toMatch(/A person (reviews|compares)/);
+  });
   it('reset password: no password exists, so no form and no reset flow — only guidance to recovery', () => {
     const html = render(<ResetPasswordPage />);
     const t = text(html);
@@ -860,6 +896,30 @@ describe('Cookie consent (PUB-23)', () => {
 // ── legal documents ───────────────────────────────────────────────────────────────────────────────────────────
 
 describe('Legal documents (PUB-16 / 17 / 19 / 20)', () => {
+  it('the privacy policy names referral clicks, the sign-up fraud hashes, what an inviter sees and the opt-in boards (verify2 privacy#4 / #6)', () => {
+    const doc = legalDoc('privacy');
+    const bySection = (id: string) =>
+      text(renderToStaticMarkup(<div>{doc.sections.find((x) => x.id === id)!.body}</div>));
+    const collect = bySection('collect');
+    expect(collect).toContain('Referral clicks');
+    expect(collect).toMatch(/keyed hash of the network address and the browser/);
+    expect(collect).toMatch(/salted with the day and the code/);
+    expect(collect).toContain('Referral sign-ups');
+    expect(collect).toMatch(/no retention\s+period is set/);
+    expect(collect).toContain('Public boards');
+    expect(collect).toMatch(/off by default, never pre-ticked/);
+    const who = bySection('sharing');
+    expect(who).toContain('The player who invited you');
+    expect(who).toMatch(/Never your name, e-mail, wallet address or balance/);
+    expect(who).toContain('only if you opted in to the public boards');
+  });
+
+  it('the cookie policy says when gp_ref is written: never for a finished member, a restricted-region or an under-18 visitor', () => {
+    const cookies = text(renderToStaticMarkup(<div>{legalDoc('cookies').sections.map((x) => <div key={x.id}>{x.body}</div>)}</div>));
+    expect(cookies).toContain('gp_ref');
+    expect(cookies).toMatch(/never for a signed-in member with a finished account/);
+  });
+
   it('Terms 11 sections, Privacy 10, AML/KYC 10 with unique anchors', () => {
     expect(legalDoc('terms').sections).toHaveLength(11);
     expect(legalDoc('privacy').sections).toHaveLength(10);

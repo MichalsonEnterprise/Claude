@@ -7,6 +7,8 @@ import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
+import { SCROLL_REGION_FOCUS, scrollRegionAttrs, useScrollRegion } from './scroll-region';
+
 /**
  * Sheet (Figma Sheet/Bottom + Drawer/Detail + Shell/Mobile Drawer):
  * - side="bottom": mobile bottom sheet, top radius 28, grabber, sticky footer, safe-area padding.
@@ -85,11 +87,34 @@ export function SheetHeader({ className, ...props }: React.ComponentProps<'div'>
   );
 }
 
-export function SheetBody({ className, ...props }: React.ComponentProps<'div'>) {
+/** Scrolling body of a sheet: focusable region while its content overflows (see `DialogBody`). */
+export function SheetBody({
+  className,
+  'aria-label': ariaLabel,
+  'aria-labelledby': labelledBy,
+  ref,
+  ...props
+}: React.ComponentProps<'div'>) {
+  const { ref: regionRef, overflowing } = useScrollRegion<HTMLDivElement>();
+  // `regionRef` is a stable state setter, so this callback only changes with the caller's own ref.
+  const setRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      regionRef(node);
+      if (typeof ref === 'function') ref(node);
+      else if (ref) ref.current = node;
+    },
+    [regionRef, ref],
+  );
   return (
     <div
+      ref={setRef}
       data-slot="sheet-body"
-      className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-4', className)}
+      className={cn(
+        'min-h-0 flex-1 overflow-y-auto px-4 py-4',
+        overflowing && SCROLL_REGION_FOCUS,
+        className,
+      )}
+      {...scrollRegionAttrs(overflowing, { label: ariaLabel, labelledBy })}
       {...props}
     />
   );

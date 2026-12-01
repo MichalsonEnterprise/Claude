@@ -9,7 +9,13 @@ import { useAuth, useAuthUi } from '@/lib/auth';
 
 import { AgeGateDialog } from './age-gate';
 import { GeoBlockInterstitial } from './geo-block';
-import { GATE_ROUTES, geoGateWaitsForQuery, isAgeGated, isGeoGated } from './routes';
+import {
+  GATE_ROUTES,
+  geoGateWaitsForQuery,
+  holdsForAgeGate,
+  isAgeGated,
+  isGeoGated,
+} from './routes';
 import { markUnderAge, readAgeConfirmation, readUnderAge, saveAgeConfirmation } from './storage';
 import { useGeoDecision } from './use-geo';
 
@@ -56,7 +62,19 @@ export function gateView(input: {
   return input.authDialogOpen ? 'page' : 'age';
 }
 
-const GateContext = React.createContext<{ hold: boolean }>({ hold: false });
+const GateContext = React.createContext<{ hold: boolean; view: GateView }>({
+  hold: false,
+  view: 'page',
+});
+
+/**
+ * The gate decision of the page being rendered. A page that does something the moment it mounts for a visitor (the
+ * invite landing records a click and saves `gp_ref`) must do it only when this is `page`: under `age` the 18+ modal is
+ * still open over it, and `hold` / `exit` / `geo` mean the visitor is not (yet) allowed to see a gambling surface.
+ */
+export function useGateView(): GateView {
+  return React.useContext(GateContext).view;
+}
 
 /**
  * PUB-21 / PUB-22 gate controller for the player app (`app/(app)/layout.tsx`): renders the geo interstitial INSTEAD
@@ -115,7 +133,12 @@ export function ComplianceGate({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <GateContext.Provider value={{ hold: view === 'hold' || view === 'exit' }}>
+    <GateContext.Provider
+      value={{
+        hold: view === 'hold' || view === 'exit' || (view === 'age' && holdsForAgeGate(pathname)),
+        view,
+      }}
+    >
       {probe}
       {children}
       <AgeGateDialog

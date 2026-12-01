@@ -169,7 +169,7 @@ export function BlockedNotice({
           </Button>
         ) : (
           <Button asChild variant="secondary" size="s">
-            <Link href="/support">Contact support</Link>
+            <Link href="/restricted">View account status</Link>
           </Button>
         )
       }
@@ -250,11 +250,9 @@ export function VipTabs({ active, rewardsCount }: { active: VipTab; rewardsCount
                 <span className="tablet:hidden">{t.short}</span>
                 <span className="hidden tablet:inline">{t.label}</span>
                 {count ? (
-                  <span
-                    aria-label={`${count} ready to claim`}
-                    className="inline-flex size-[18px] items-center justify-center rounded-full bg-brand text-[11px] font-bold text-text-on-primary"
-                  >
-                    {count}
+                  <span className="inline-flex size-[18px] items-center justify-center rounded-full bg-brand text-[11px] font-bold text-text-on-primary">
+                    <span aria-hidden>{count}</span>
+                    <span className="sr-only">{`${count} ready to claim`}</span>
                   </span>
                 ) : null}
                 {on && (

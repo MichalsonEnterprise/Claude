@@ -38,9 +38,11 @@ export class PromotionsProcessor extends WorkerHost implements OnApplicationBoot
 
   async process(job: Job): Promise<unknown> {
     if (job.name !== PROMOTIONS_TICK) return null;
-    const { settled } = await this.tournaments.settleDue();
+    const { settled, distributed } = await this.tournaments.settleDue();
     const bonuses = await this.welcome.sweepAll();
     if (settled.length) this.logger.log(`Tournaments settled: ${settled.join(', ')}`);
-    return { settled, bonusesChecked: bonuses };
+    if (distributed.length)
+      this.logger.log(`Prize distributions finished: ${distributed.join(', ')}`);
+    return { settled, distributed, bonusesChecked: bonuses };
   }
 }

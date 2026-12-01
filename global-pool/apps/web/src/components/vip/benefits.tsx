@@ -1,6 +1,6 @@
 'use client';
 
-import { VIP_NEVER_CHANGES, nextTierOf, tierDef } from '@gp/shared/vip';
+import { VIP_NEVER_CHANGES, VIP_TIERS, nextTierOf, tierDef } from '@gp/shared/vip';
 import type { VipSummaryView } from '@gp/shared/vip';
 import { ArrowRight, CheckCircle2, History, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
@@ -13,7 +13,7 @@ import { ErrorState } from '@/components/ui/error-state';
 import { failedQueries } from '@/lib/api/errors';
 import { useVipSummary } from '@/lib/api/vip';
 
-import { fmt, fmtPts, tierBenefits, tierName } from './format';
+import { LEVEL_COUNT, fmt, fmtPts, tierBenefits, tierName } from './format';
 import { BlockedNotice, ProgressBar, TierPill, VIP_ROUTES, VipFrame, VipSkeleton } from './parts';
 import { ComparisonTable, TierCarousel } from './tiers';
 
@@ -29,7 +29,7 @@ export function NextTierCard({ d }: { d: VipSummaryView }) {
           <h2 className="text-h5">You are at the top tier</h2>
         </div>
         <p className="text-body-s text-text-secondary">
-          Diamond is the highest tier. Levels keep paying a one-off reward up to Level 29; weekly and monthly rewards follow the
+          Diamond is the highest tier. Levels keep paying a one-off reward up to Level {LEVEL_COUNT}; weekly and monthly rewards follow the
           published rates below.
         </p>
       </Card>
@@ -98,8 +98,8 @@ export function VipBenefitsPage() {
     <VipFrame
       tab="benefits"
       title="Tiers & benefits"
-      description="Five tiers and 29 levels. Higher tiers add reward rates — never better odds or lighter security checks."
-      mobileSub="5 tiers · 29 levels · same odds for all"
+      description={`${VIP_TIERS.length} tiers and ${LEVEL_COUNT} levels. Higher tiers add reward rates — never better odds or lighter security checks.`}
+      mobileSub={`${VIP_TIERS.length} tiers · ${LEVEL_COUNT} levels · same odds for all`}
       rewardsCount={d?.rewards.claimableCount}
       actions={
         <Button asChild variant="secondary" size="m" leadingIcon={<History aria-hidden />}>

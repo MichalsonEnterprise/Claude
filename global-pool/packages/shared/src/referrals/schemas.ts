@@ -56,9 +56,10 @@ export const pageQuerySchema = z.object({
 /**
  * Payout REQUEST. The amount is a 2-decimal string; the confirmation is an explicit `true` (never pre-ticked) and names
  * the affiliate-terms version the player read, so the player always confirms the terms they were shown. 2FA comes as a
- * step-up token (`x-step-up-token`) or a fresh authenticator code in `totpCode`.
+ * step-up token (`x-step-up-token`) or a fresh authenticator code in `totpCode`. STRICT: an unexpected key (a `currency`,
+ * a destination address, …) answers 400 instead of being ignored — payout requests are DEMO credits only.
  */
-export const payoutRequestSchema = z.object({
+export const payoutRequestSchema = z.strictObject({
   amount: z
     .string()
     .trim()
@@ -74,4 +75,4 @@ export const payoutRequestSchema = z.object({
 });
 export type PayoutRequestInput = z.input<typeof payoutRequestSchema>;
 
-export const payoutCancelSchema = z.object({ idempotencyKey: referralIdempotencyKeySchema });
+export const payoutCancelSchema = z.strictObject({ idempotencyKey: referralIdempotencyKeySchema });

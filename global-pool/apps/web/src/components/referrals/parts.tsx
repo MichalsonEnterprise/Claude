@@ -174,9 +174,18 @@ export function BlockedBanner({ eligibility }: { eligibility: ReferralEligibilit
           <Button asChild variant="secondary" size="s" leadingIcon={<HeartHandshake aria-hidden />}>
             <Link href="/responsible-gaming">Responsible gaming</Link>
           </Button>
-        ) : (
+        ) : eligibility.blocked.reason === 'onboarding' ? (
           <Button asChild variant="secondary" size="s">
-            <Link href="/support">Contact support</Link>
+            <Link href="/onboarding">Finish setup</Link>
+          </Button>
+        ) : eligibility.blocked.reason === 'region' ? (
+          <Button asChild variant="secondary" size="s">
+            <Link href="/legal/restricted-countries">Restricted countries</Link>
+          </Button>
+        ) : (
+          // "Contact support" would be a dead end: nobody reads the DEMO support inbox. The status page has the case reference.
+          <Button asChild variant="secondary" size="s">
+            <Link href="/restricted">View account status</Link>
           </Button>
         )
       }
@@ -354,9 +363,17 @@ export interface Bar {
   label: string;
   /** Short axis label shown under the bar ('' = none). */
   tick?: string;
+  /** GEOMETRY ONLY (the bar's height): never printed, never summed for a label. */
   value: number;
-  /** A lighter segment stacked on top (pending, still open). */
+  /** A lighter segment stacked on top (pending, still open) — geometry only, like `value`. */
   pending?: number;
+  /**
+   * What the labels print, taken from the API's decimal strings with the site's truncating formatter (never `toFixed`,
+   * never a float sum): the bar's tooltip and the screen-reader table. Without them a label falls back to `format()`.
+   */
+  text?: string;
+  pendingText?: string;
+  totalText?: string;
 }
 
 /**
@@ -428,7 +445,7 @@ export function BarChart({
                 <div
                   key={b.label}
                   className="flex h-full min-w-0 flex-1 flex-col justify-end"
-                  title={`${b.label}: ${format(total)}`}
+                  title={`${b.label}: ${b.totalText ?? format(total)}`}
                 >
                   {b.pending ? (
                     <div
@@ -483,8 +500,8 @@ export function BarChart({
             {bars.map((b) => (
               <tr key={b.label}>
                 <th scope="row">{b.label}</th>
-                <td>{format(b.value)}</td>
-                <td>{format(b.pending ?? 0)}</td>
+                <td>{b.text ?? format(b.value)}</td>
+                <td>{b.pendingText ?? format(b.pending ?? 0)}</td>
               </tr>
             ))}
           </tbody>

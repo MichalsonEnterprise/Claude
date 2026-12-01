@@ -49,21 +49,18 @@ export function StatusPage() {
     >
       {q.isLoading ? (
         <StatusSkeleton />
-      ) : q.isError || !q.data ? (
+      ) : q.data ? (
+        // A failed background refresh keeps the last good answer on screen (marked as such), like every other wave-2 page:
+        // the error state is only for "failed and nothing to show".
+        <StatusBody data={q.data} nowMs={now} stale={q.isError} />
+      ) : (
         <ErrorState
           error={q.error}
           what="the platform status"
           onRetry={() => void q.refetch()}
           retrying={q.isFetching}
-          note="If this page cannot load, the API itself may be unreachable — your balance and entries are not changed by that."
-          actions={
-            <Button variant="ghost" size="s" asChild>
-              <Link href="/contact">Contact support</Link>
-            </Button>
-          }
+          note="If this page cannot load, the API itself may be unreachable — your balance and entries are not changed by that. In this DEMO build nobody answers support messages, so trying again is the only step."
         />
-      ) : (
-        <StatusBody data={q.data} nowMs={now} stale={q.isError} />
       )}
     </PublicPage>
   );
@@ -273,7 +270,7 @@ export function StatusBody({
         </BuildNote>
         <p className="flex flex-wrap items-center gap-4 text-body-s">
           <Link href="/contact" className="text-text-brand hover:underline">
-            Report a problem
+            Contact form (not answered in this DEMO)
           </Link>
           <Link href="/faq" className="text-text-brand hover:underline">
             FAQ

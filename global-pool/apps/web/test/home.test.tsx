@@ -8,7 +8,8 @@ import { NetworksSection } from '@/components/home/info-sections';
 import { niceCeil, monotonePath } from '@/components/home/pool-chart';
 import { PoolLiveSection } from '@/components/home/pool-live';
 import { initialsOf } from '@/components/home/primitives';
-import { affiliateEstimate } from '@/components/home/programs';
+import { GamesSection } from '@/components/home/games';
+import { AffiliateSection, VipSection, affiliateEstimate } from '@/components/home/programs';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import {
   mockLiveBets,
@@ -176,9 +177,11 @@ describe('homepage sections (SSR)', () => {
     expect(out).toContain('One global pool.');
     expect(out).toContain('186,400.00 USDT');
     expect(out).toContain('27 Nov 2026, 20:00 UTC');
-    expect(out).toContain(
+    // "Terms apply" is a real link to the terms (verify2 truth#15), not plain text next to the CTA
+    expect(out.replace(/<[^>]+>/g, '')).toContain(
       'Entry 10.00 + fee 0.05 USDT · 18+ · You can lose your stake · Terms apply',
     );
+    expect(out).toMatch(/<a[^>]*href="\/legal\/terms"[^>]*>Terms apply<\/a>/);
     expect(out).toContain('Platform fees (932.00 USDT) are not part of the pool');
     expect(out).toMatch(/role="timer"/);
     expect(out).toContain('Demo');
@@ -234,5 +237,47 @@ describe('homepage sections (SSR)', () => {
     expect(out).toContain('Deposit USDT on Arbitrum');
     expect(out).toContain('Coming soon');
     expect(out).toContain('Operational');
+  });
+});
+
+// ── verify2 truth#1 / #2 / #15: the programme sections say what the published terms say ────────────────────────
+
+describe('homepage programme sections follow the published terms (verify2)', () => {
+  const plain = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+
+  it('truth#1: the Affiliate section promises DEMO credits, not a USDT payout, and links the real terms anchor', async () => {
+    const out = await renderSections(DEFAULT_SCENARIO, {}, <AffiliateSection />);
+    const t = plain(out);
+    expect(t).not.toContain('Paid in USDT');
+    expect(t).not.toContain('In USDT');
+    expect(t).toContain(
+      'credited as DEMO credits (no cash value; payout execution is disabled in this DEMO build)',
+    );
+    expect(t).toContain(
+      'Payout request DEMO credits min 20.00 · KYC L2 + 2FA · execution disabled',
+    );
+    // the calculator result is DEMO credits, never a USDT figure
+    expect(t).toMatch(/Estimated monthly commission/);
+    expect(out).toMatch(
+      /data-testid="affiliate-commission"[^>]*>48\.00 <span[^>]*>DEMO credits<\/span>/,
+    );
+    expect(t).not.toMatch(/48\.00 USDT/);
+    // the anchor of the partner terms on /affiliates (it was /affiliates#terms, which does not exist)
+    expect(out).toContain('href="/affiliates#partner-terms"');
+    expect(out).not.toContain('href="/affiliates#terms"');
+  });
+
+  it('truth#15: "Terms apply" on the VIP and affiliate blocks is a link to that programme\'s terms', async () => {
+    const vip = await renderSections(DEFAULT_SCENARIO, {}, <VipSection />);
+    expect(vip).toMatch(/<a[^>]*href="\/vip#terms"[^>]*>\s*Terms apply\s*<\/a>/);
+    expect(vip).not.toMatch(/<span[^>]*>Terms apply<\/span>/);
+    const aff = await renderSections(DEFAULT_SCENARIO, {}, <AffiliateSection />);
+    expect(aff).toMatch(/<a[^>]*href="\/affiliates#partner-terms"[^>]*>\s*Terms apply\s*<\/a>/);
+  });
+
+  it('truth#2: the VIP category tile no longer promises "up to 0.5% of entries"', async () => {
+    const out = await renderSections(DEFAULT_SCENARIO, {}, <GamesSection />);
+    expect(out).not.toContain('0.5% of entries');
+    expect(plain(out)).toContain('5 tiers · weekly DEMO-credit reward from Silver');
   });
 });

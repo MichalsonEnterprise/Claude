@@ -3,17 +3,32 @@
  * copy of a claim refusal and of a blocked (break / region / hold) state. No wording here ever promises a
  * withdrawal: DEMO credits have no cash value and cannot be withdrawn or exchanged.
  */
-import { formatDateUTC, formatDateTimeUTC } from '@gp/shared/format';
-import { formatAmount } from '@gp/shared/money';
-import type { PromoBlockedReason, PromoEligibility } from '@gp/shared/promotions';
+import { formatDateUTC, formatDateTimeUTC, formatTimeUTC } from '@gp/shared/format';
+import { formatAmount, money } from '@gp/shared/money';
+import { CASHBACK, type PromoBlockedReason, type PromoEligibility } from '@gp/shared/promotions';
 
 import { ApiRequestError } from '@/lib/api/client';
 import { describeError } from '@/lib/api/errors';
+
+import { BREAK_CLOCK_NOTE, BREAK_SAFE_NOTE } from './break-copy';
 
 /** '1,234.50' — 2 decimals, truncated (never rounded up). */
 export const fmt = (v: string): string => formatAmount(v);
 /** '+1,000.00' */
 export const fmtSigned = (v: string): string => formatAmount(v, { sign: 'always' });
+
+/** Sign tests on a decimal string without ever turning it into a float (`Number('0.1') …` is not allowed for money). */
+export const isPositive = (v: string): boolean => money(v).gt(0);
+export const isNegative = (v: string): boolean => money(v).lt(0);
+
+/**
+ * May a Play / Continue / Play-Originals call to action be offered? Only when the server has ANSWERED for this member and
+ * said claims are open: a break, self-exclusion, suspension, gaming hold, restricted region, an unfinished onboarding —
+ * or a status that has not arrived yet — all HIDE it (hidden, not disabled: verify2 truth#6).
+ */
+export const showPlayCta = (
+  eligibility: Pick<PromoEligibility, 'canClaim'> | undefined | null,
+): boolean => eligibility?.canClaim === true;
 
 const SHORT_MONTHS = [
   'Jan',
@@ -48,6 +63,23 @@ export function windowEndLabel(endsAtIso: string): string {
   return `${day} ${formatDateUTC(last)}, 23:59 UTC`;
 }
 
+/**
+ * The ONE public-boards setting (verify2 truth#9): the same switch as Account → Notifications → Public boards, which also
+ * rules the Winners Hall and the leaderboards. The tournament board used to have its own flag and printed the raw handle.
+ */
+export const PUBLIC_BOARDS_HELP =
+  'One setting for the Winners Hall, the leaderboards and the weekly tournament board. Off by default: others then see “Hidden player”, and your own rank, points and prize always show to you. When on, you appear masked (n****k) unless you choose your @handle.';
+
+/** '10:00 UTC' — when a finished week's cashback becomes claimable (the published `CASHBACK.claimableHourUtc`). */
+export const CASHBACK_CLAIM_TIME = `${String(CASHBACK.claimableHourUtc).padStart(2, '0')}:00 UTC`;
+
+/** 'Mon 7 Dec 2026, 00:00 UTC' — one instant, weekday included (a reset time is printed once, not twice). */
+export function instantLabelUTC(iso: string): string {
+  const d = new Date(iso);
+  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getUTCDay()]!;
+  return `${day} ${formatDateUTC(d)}, ${formatTimeUTC(d)}`;
+}
+
 /** Whole days / hours / minutes until `targetIso` (never negative) from `nowMs`. */
 export function remaining(targetIso: string, nowMs: number) {
   const ms = Math.max(0, new Date(targetIso).getTime() - nowMs);
@@ -79,6 +111,11 @@ export interface BlockedCopy {
   type: 'info' | 'restricted' | 'warning';
   /** Offer the RG tools next to the message. */
   rgLinks: boolean;
+  /**
+   * The one page that really explains this state. Never "Contact support": in this DEMO build nobody reads the support
+   * inbox, so it is not offered as a next step (verify2 truth#24).
+   */
+  action?: { label: string; href: string };
 }
 
 /** Why promotions are locked for this player — never a hint about bypassing a restriction. */
@@ -87,13 +124,14 @@ export function blockedCopy(blocked: NonNullable<PromoEligibility['blocked']>): 
   const byReason: Record<PromoBlockedReason, BlockedCopy> = {
     cooling_off: {
       title: 'You are on a break',
-      body: `Claiming and earning rewards is paused${until}. Nothing is lost: your streak rules, history and balances stay as they are, and nothing accrues during a break.`,
+      // verify2 truth#3: "Nothing is lost: your streak rules … stay as they are" was false — the clocks keep running.
+      body: `Claiming and earning rewards is paused${until}. Nothing accrues during a break. ${BREAK_SAFE_NOTE} ${BREAK_CLOCK_NOTE}`,
       type: 'info',
       rgLinks: true,
     },
     self_excluded: {
       title: 'You are self-excluded',
-      body: `Claiming and earning rewards is paused${until || ' while your self-exclusion is active'}. Promotions cannot be used to return to play early.`,
+      body: `Claiming and earning rewards is paused${until || ' while your self-exclusion is active'}. Promotions cannot be used to return to play early. ${BREAK_CLOCK_NOTE}`,
       type: 'info',
       rgLinks: true,
     },
@@ -102,24 +140,28 @@ export function blockedCopy(blocked: NonNullable<PromoEligibility['blocked']>): 
       body: 'Rewards and offers are paused where GLOBAL POOL is not available. Your account and history are not affected.',
       type: 'restricted',
       rgLinks: false,
+      action: { label: 'Restricted countries', href: '/legal/restricted-countries' },
     },
     suspended: {
       title: 'Promotions are paused on your account',
-      body: 'Your account is suspended, so claims are paused. Contact support with the case reference on your account page.',
+      body: 'Your account is suspended, so claims are paused. The case reference is on your account status page. In this DEMO build nobody answers support messages, so there is no one to write to.',
       type: 'restricted',
       rgLinks: false,
+      action: { label: 'Account status', href: '/restricted/suspended' },
     },
     gaming_blocked: {
       title: 'Promotions are paused while gaming is on hold',
-      body: 'A review on your account has paused gaming, so claims and new offers are paused too. Contact support for the case reference.',
+      body: 'A review on your account has paused gaming, so claims and new offers are paused too. The case reference is on your account status page. In this DEMO build nobody answers support messages, so there is no one to write to.',
       type: 'restricted',
       rgLinks: false,
+      action: { label: 'Account status', href: '/restricted/under-review' },
     },
     onboarding: {
       title: 'Finish setting up your account',
       body: 'Confirm your age, country and consents before claiming any reward.',
       type: 'warning',
       rgLinks: false,
+      action: { label: 'Finish setup', href: '/onboarding' },
     },
   };
   return byReason[blocked.reason];

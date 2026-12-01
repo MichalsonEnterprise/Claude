@@ -408,21 +408,41 @@ describe('P4-J63 — a seeded settled DEMO snapshot round becomes verifiable (no
     expect(bundle.recomputed).toEqual({ matchesStoredWinners: true });
     expect(bundle.round).toMatchObject({ totalEntries: REAL.entries, pool: REAL.poolBalance });
 
-    // The winners are the published ones — same handles, same amounts, same ranks — now with their winning entry.
+    // The winners are the published ones — same ranks, same amounts — now with their winning entry. The page names a
+    // winner only when that player opted in to the public boards (verify2 privacy#0): nobody here did, so nobody is named
+    // and the proof (entry codes, sequence numbers, amounts) is unaffected.
     expect(bundle.winners).toHaveLength(13);
     bundle.winners.forEach(
       (
-        w: { place: number; handle: string; amount: string; entryId: string; entrySeq: number },
+        w: {
+          place: number;
+          handle: string | null;
+          hidden: boolean;
+          amount: string;
+          entryId: string;
+          entrySeq: number;
+        },
         i: number,
       ) => {
         expect(w).toMatchObject({
           place: i + 1,
-          handle: snap.handles[i],
+          handle: null,
+          hidden: true,
           amount: REAL.winners[i]!.amount,
         });
         expect(w.entryId).toBe(`E-${snap.number}-${String(w.entrySeq).padStart(5, '0')}`);
       },
     );
+    for (const h of snap.handles) expect(JSON.stringify(bundle)).not.toContain(h);
+    // …and a DEMO persona who opted in is named on the same page (their chosen style), the others stay hidden
+    const persona = snap.crowd.find((u) => u.handle === snap.handles[0])!;
+    await t.prisma.communityPreference.create({
+      data: { userId: persona.id, showOnPublicBoards: true, nameStyle: 'handle' },
+    });
+    const named = await verify(snap.number);
+    expect(
+      named.winners.map((w: { handle: string | null; hidden: boolean }) => [w.handle, w.hidden]),
+    ).toEqual([[snap.handles[0], false], ...Array.from({ length: 12 }, () => [null, true])]);
 
     // Independent recomputation with the contract-mirroring verifier (the code the browser uses), not the API's own.
     const indices = deriveWinners(

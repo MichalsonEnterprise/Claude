@@ -1,6 +1,7 @@
 'use client';
 
 import { formatRoundNumber, formatTimeUTC } from '@gp/shared/format';
+import { VIP_TIERS } from '@gp/shared/vip';
 import {
   ArrowRight,
   ChevronLeft,
@@ -332,7 +333,7 @@ function Categories({ games }: { games: GameView[] | undefined }) {
           tone="amber"
           icon={Crown}
           title="VIP Club"
-          description="5 tiers · weekly reward up to 0.5% of entries"
+          description={`${VIP_TIERS.length} tiers · weekly DEMO-credit reward from Silver`}
           chip="Bronze → Diamond"
           href={ROUTES.vip}
           art={<CrownArt className="absolute top-1/2 right-[2%] w-[150px] -translate-y-1/2" />}

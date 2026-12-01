@@ -397,6 +397,22 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
             <li>Identity checks: verification details and document hashes (not the images).</li>
             <li>Activity: deposits, withdrawals, entries and limits in an append-only ledger.</li>
             <li>Contact form: the details you type; only a keyed hash of your network address is kept, to rate-limit abuse.</li>
+            <li>
+              Referral clicks: when a signed-out visitor opens an invite link, one record per device, code and day holds a
+              keyed hash of the network address and the browser (not the address or the browser itself), kept for fraud
+              checks. It is salted with the day and the code, so two of your visits cannot be linked to each other.
+            </li>
+            <li>
+              Referral sign-ups: if you create an account with a referral code, we keep that code, the share channel and
+              two keyed hashes (of your network address, and of the address together with your browser) to catch
+              self-referrals and duplicate accounts. These records are append-only and, in this DEMO build, no retention
+              period is set.
+            </li>
+            <li>
+              Public boards: only if you switch on “Show me on public boards” (off by default, never pre-ticked), your
+              masked name or handle appears with your results on the Winners Hall, the leaderboards, the tournament table,
+              round and draw pages, live feeds and Orbit Rush bets. Switching it off applies on the next request.
+            </li>
           </ul>
         ),
       },
@@ -439,6 +455,15 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
             <li>Identity and AML checks use a mock provider in this build, so no document or detail leaves the platform.</li>
             <li>Blockchain data (addresses, transactions) is public by nature.</li>
             <li>Staff see personal details masked; revealing one is a logged action.</li>
+            <li>
+              The player who invited you, if you signed up with their referral code: your masked handle (a few
+              characters), the day you joined, your verification level, your qualifying entries, the platform fees on them
+              and the commission they earn. Never your name, e-mail, wallet address or balance.
+            </li>
+            <li>
+              Everyone, only if you opted in to the public boards: the name you chose with your results. Amounts, times
+              and proofs on those pages are public with or without a name.
+            </li>
           </ul>
         ),
       },
@@ -597,7 +622,7 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
             <li>Your 18+ confirmation and country check, so the gate is not repeated on every page.</li>
             <li>Sidebar layout preference and dismissed notices — remembered on this device.</li>
             <li>An unsent withdrawal draft — kept in this tab only, cleared when you finish.</li>
-            <li>The referral code of an invite link you opened (<code className="font-mono text-mono-s">gp_ref</code>, 30 days) — only until you sign up or remove it on the invite page; it is shown in the sign-up form, never applied silently.</li>
+            <li>The referral code of an invite link you opened (<code className="font-mono text-mono-s">gp_ref</code>, 30 days) — written only for a signed-out visitor, or a member who is still setting up an account, and never for a signed-in member with a finished account or from a restricted-region or under-18 visitor. It lasts only until you sign up or remove it on the invite page; it is shown in the sign-up form, never applied silently.</li>
             <li>Your cookie choice itself (<code className="font-mono text-mono-s">gp.cookieConsent</code>, on this device).</li>
           </ul>
         ),

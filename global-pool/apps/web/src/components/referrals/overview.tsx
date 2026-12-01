@@ -41,6 +41,7 @@ import {
 import { AddressQr } from '@/components/wallet/qr-code';
 import { failedQueries } from '@/lib/api/errors';
 import { useReferralOverview, type OverviewView } from '@/lib/api/referrals';
+import { currentOrigin, resolveInviteLink } from '@/lib/referrals/invite-link';
 import { REFERRAL_PROGRAM } from '@gp/shared/referrals';
 
 import {
@@ -55,6 +56,8 @@ import {
   copyText,
 } from './parts';
 import {
+  EARN_KYC,
+  PAYOUT_KYC,
   compositionLine,
   compositionSegments,
   fmt,
@@ -145,8 +148,8 @@ function OverviewBody({ d }: { d: OverviewView }) {
       <FairRow />
       <ComplianceStrip>
         Referral figures are DEMO credits with no cash value. Commission is{' '}
-        {REFERRAL_PROGRAM.ratePercent}% of platform fees only. We review referral activity; breaches
-        of the affiliate terms void commission. 18+ only.
+        {REFERRAL_PROGRAM.ratePercent}% of platform fees only. Rule-based checks hold or void commission on
+        self-referrals and duplicate accounts. 18+ only.
       </ComplianceStrip>
     </>
   );
@@ -155,7 +158,9 @@ function OverviewBody({ d }: { d: OverviewView }) {
 // ── hero: link, code, share ────────────────────────────────────────────────────────────────────
 
 function LinkHero({ d }: { d: OverviewView }) {
-  const { code } = d;
+  // An API on its localhost default would hand out http://localhost:3000/r/…: use the origin the member is on instead.
+  const link = resolveInviteLink(d.code.link, d.code.path, currentOrigin());
+  const code = { ...d.code, link };
   const share = shareLinks(code.link);
   const [qr, setQr] = React.useState(false);
   const [codeCopied, setCodeCopied] = React.useState(false);
@@ -371,7 +376,7 @@ function EarningsCard({ d }: { d: OverviewView }) {
       id: 'pending',
     },
     {
-      label: 'In review',
+      label: 'In an open request',
       value: s.inReview,
       icon: Receipt,
       color: 'text-text-secondary',
@@ -452,7 +457,7 @@ function EarningsCard({ d }: { d: OverviewView }) {
         </Button>
         <p className="text-caption text-text-secondary" data-testid="payout-eligibility-line">
           {unmet.length === 0
-            ? `Minimum ${d.payout.rules.minimum} · KYC Level 2 · 2FA — you’re eligible.`
+            ? `Minimum ${d.payout.rules.minimum} · ${PAYOUT_KYC} · 2FA — you’re eligible.`
             : `To request: ${unmet.map((r) => (r.detail.toLowerCase().startsWith('you ') ? `${r.label} (${r.detail.charAt(0).toLowerCase()}${r.detail.slice(1)})` : `${r.label} — ${r.detail}`)).join(' · ')}.`}
         </p>
       </div>
@@ -471,7 +476,7 @@ function EarningsCard({ d }: { d: OverviewView }) {
 function HowItWorks() {
   const steps = [
     ['1', 'Share your link or code', 'Friends must be 18+ and live in a permitted country.'],
-    ['2', 'They sign up and verify', 'Commission starts once they complete KYC Level 1.'],
+    ['2', 'They sign up and verify', `Commission starts once they complete ${EARN_KYC}.`],
     [
       '3',
       `You earn ${REFERRAL_PROGRAM.ratePercent}% of their platform fees`,

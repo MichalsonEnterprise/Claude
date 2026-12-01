@@ -104,3 +104,13 @@ export function useDeclaredCountry(code: string | null) {
     select: (d) => d.declared,
   });
 }
+
+/**
+ * Has the location decision answered "permitted"? `true` = permitted, `false` = restricted, `null` = not answered yet
+ * or the check failed. A play / sign-up call to action on a public page shows only for `true` (verify2 truth#5: never
+ * offer "Play …" to a visitor whose region has not been confirmed).
+ */
+export function useGeoPermitted(): boolean | null {
+  const geo = useGeoDecision({ enabled: true });
+  return geo.data ? geo.data.permitted : null;
+}

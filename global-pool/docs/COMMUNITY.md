@@ -35,7 +35,7 @@ tests `apps/api/test/community.e2e-spec.ts`, `src/modules/community/*.spec.ts`, 
   with that handle — never to a real player with the same handle — and follow that persona's opt-in.
 * **Switching off is immediate, history included**: names are resolved at request time; every cache key carries a fingerprint of the
   preference table (opted-in count + newest update), so no cache entry computed before the change is served after it, on any replica.
-* Public responses contain no id, email, DID, handle of a non-listed player or any PII (asserted in `community.e2e-spec.ts` and the browser e2e).
+* Public responses contain no id, email, DID, handle of a non-listed player or any PII (asserted in `community.e2e-spec.ts` and the browser e2e; the Global Pool and Orbit Rush surfaces in `public-identity.e2e-spec.ts`).
 * The opt-in switch is in **Account → Notification preferences → Public boards** (`/account/notifications#public-boards`): unchecked by default,
   saved the moment it is changed, the name choice disabled until it is on, a live preview of how you appear.
 
@@ -49,18 +49,25 @@ There is no route that creates, edits, ranks by hand or hides a result: POST/PUT
 
 ## Responsible gaming and honest promotion
 
-Play call-to-actions (e.g. "Play Orbit Rush" in the leaderboard hero) are **hidden** for a player on a break, self-excluded, in a restricted
-region or with a gaming hold — the page says why and links to limits (the server enforces all of it anyway). "Boards are optional" +
+Play call-to-actions (e.g. "Play Orbit Rush" in the leaderboard hero) are shown **only when something positive says play is open here**: a member's
+account status has answered and is not a break, self-exclusion, restricted region, suspension / gaming hold or unfinished onboarding, or a guest's location check
+says *permitted* — and the visitor has not answered "under 18" on the age gate. While a check has not answered, failed, or says restricted, there is no play link
+(the page says why for a member and links to limits; the server enforces all of it anyway). On top of that, `/winners`, `/leaderboard`, `/r/<code>`, `/vip`,
+`/affiliates` and the account referral / VIP pages are inside the compliance gates (`components/compliance/routes.ts` `GEO_GATED` / age gate), so a visitor from a
+restricted region or an under-18 visitor does not reach them at all (verify2 privacy#2 / truth#5; the gate wiring is fx3's). "Boards are optional" +
 "Set limits" sit next to every board. No fake countdown: the leaderboard timer exists only for windows that really reset (day / week /
 month) and shows the true reset time; all time has none. No fabricated winners, no scarcity, no loss-chasing copy, no VPN / geo hints.
 
-## Known gap (owner decision / next task — another module's code)
+## The proof pages and live feeds follow the same rule (verify2 privacy#0, closed)
 
-The pre-existing public Global Pool endpoints `GET /pool/winners` and `GET /pool/rounds/:n/verify` (and their pages, which the Winners
-Hall links to as the proof) return each winner's **raw handle regardless of the opt-in** — they were built before this setting existed. The
-community boards themselves honour it everywhere. To make "Hidden player" hold on the proof pages too, route `RoundsService.recentWinners` /
-`winnerViews` through `PreferencesService.playersOf()` (exported by `CommunityModule`); the pool module's tests currently expect raw handles, so
-this was **not** changed here.
+`PreferencesService.playersOf()` is the **single source of a public display name**. Besides the two boards it now names every winner / buyer /
+bettor on `GET /pool/winners`, `/pool/rounds`, `/pool/rounds/:n`, `/pool/rounds/:n/verify`, `/pool/rounds/:n/feed`, the `/pool` socket's
+`pool:update.lastPurchase`, `GET /games/orbit-rush/state` and the `/crash` socket — so a "Hidden player" on the Winners Hall is **not** one
+click away from a name on the proof page. A player who did not opt in is `hidden: true` with no name (never the account handle, never the
+internal `GP-xxxxx` id); an opted-in player is shown in their chosen style (masked by default). The proof itself is unaffected: it is checked by
+entry code, sequence number and amount, not by name. Contract, `mine` flag and caching rules: API.md "Public identity". Seed-pair game rows of a
+hidden player no longer publish their session seed commitment (it would group their wins), and `isDemo` marks seeded fictional personas only
+(`users.is_demo` / a DEMO snapshot — never the handle) so the web can tag them on the Winners Hall and the Leaderboard.
 
 ## DEMO seed
 
@@ -80,3 +87,10 @@ Real players are never opted in.
   appears); the proof stat is "Draws you can re-compute: x of y" (computed — snapshot rounds are not re-computable).
 * The mobile "Biggest multipliers this week" tile row is covered by Games → sort "Highest multiplier first"; below 1440 px (the 7-column table needs the full content width) and on mobile the wins are compact rows; < 768 also uses a
   Filters sheet; paging is page buttons (not "Load more").
+
+## Copy that names who is hidden (verify2 truth#8, closed after the API fix)
+
+"Off — no public board, round page, live feed or tournament table names you" is now literally true: `PreferencesService.playersOf()` names every winner / buyer / bettor on the two
+boards, the Global Pool pages and feeds, the `/pool` and `/crash` sockets and the tournament table (see above). What is **not** covered by the opt-in, and is therefore not claimed:
+the staff consoles (RBAC, masked), the masked handle that a referrer sees for the players they invited (REFERRALS.md §3), and the signed-in player's own rows. The web renders the contract
+in `components/pool/public-player.ts` (`Hidden player`, no `@`, no link, a neutral avatar; a masked name gets no `@` and no initials; "You" from the server's `mine` flag).

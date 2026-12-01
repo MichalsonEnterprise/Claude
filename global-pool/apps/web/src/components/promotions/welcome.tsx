@@ -2,9 +2,12 @@
 
 import { formatDateTimeUTC, formatTimeUTC } from '@gp/shared/format';
 import {
+  DAILY_REWARD,
   PROMO_TERMS_VERSION,
+  RAKEBACK,
   WELCOME_OFFER,
   welcomeConsent,
+  welcomeContribution,
   welcomeWageringRequired,
 } from '@gp/shared/promotions';
 import {
@@ -59,18 +62,26 @@ import {
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
-import { fmt, remaining, welcomeStatusLabel } from './format';
+import { WELCOME_BREAK_NOTE } from './break-copy';
+import { fmt, isPositive, remaining, showPlayCta, welcomeStatusLabel } from './format';
 import {
   BlockedNotice,
   ClaimErrorNote,
+  OnboardingPending,
   PROMO_ROUTES,
   ProgressBar,
   PromoPage,
   PromoSkeleton,
   RgStrip,
   TermsLink,
+  TermsTextLink,
+  useOnboardingPending,
   useServerNow,
 } from './parts';
+import type { PromoTermsSection } from './terms-anchors';
+
+/** The stake of the worked examples ("a 10.00 bet counts …") — the contribution itself comes from the published terms. */
+const EXAMPLE_STAKE = '10.00';
 
 /** The published key terms (guests read them too — they come from the same config the API enforces). */
 function publishedTerms(): WelcomeView['terms'] {
@@ -81,6 +92,7 @@ function publishedTerms(): WelcomeView['terms'] {
     wageringRequired: required,
     durationDays: WELCOME_OFFER.durationDays,
     maxBet: WELCOME_OFFER.maxBet,
+    maxBetRule: WELCOME_OFFER.maxBetRule,
     contribution: { ...WELCOME_OFFER.contributionPercent },
     consentText: welcomeConsent(),
   };
@@ -91,6 +103,7 @@ export function WelcomePage() {
   const auth = useAuth();
   const q = useWelcomeView();
   const member = auth.status === 'member';
+  const pending = useOnboardingPending();
   const failure = failedQueries(q);
   const d = q.data;
   return (
@@ -99,7 +112,9 @@ export function WelcomePage() {
       title="Rewards"
       description="Your welcome offer, its full key terms and — once active — live wagering progress. The bonus is always kept apart from your play balance."
       balances={
-        member ? { play: d?.playBalance, bonus: d?.bonusBalance, loading: q.isPending } : undefined
+        member && !pending
+          ? { play: d?.playBalance, bonus: d?.bonusBalance, loading: q.isPending }
+          : undefined
       }
     >
       {auth.status === 'loading' ? (
@@ -107,6 +122,19 @@ export function WelcomePage() {
       ) : !member ? (
         <>
           <OfferHero terms={publishedTerms()} cta={<SignInInline />} />
+          <KeyTerms terms={publishedTerms()} />
+        </>
+      ) : pending ? (
+        <>
+          <OnboardingPending />
+          <OfferHero
+            terms={publishedTerms()}
+            cta={
+              <Button asChild size="l" className="max-tablet:min-h-11">
+                <Link href="/onboarding">Finish setup</Link>
+              </Button>
+            }
+          />
           <KeyTerms terms={publishedTerms()} />
         </>
       ) : failure.failed ? (
@@ -136,7 +164,7 @@ export function WelcomePage() {
 function SignInInline() {
   const auth = useAuth();
   return (
-    <Button size="l" onClick={() => auth.signIn()}>
+    <Button size="l" className="max-tablet:min-h-11" onClick={() => auth.signIn()}>
       Sign in to opt in
     </Button>
   );
@@ -188,7 +216,7 @@ function OfferHero({
           {[
             [Scale, `${terms.wageringMultiple}× wagering on the bonus`],
             [CalendarClock, `${terms.durationDays} days to complete`],
-            [Gamepad2, `Max bet ${fmt(terms.maxBet)} while active`],
+            [Gamepad2, `Max opening bet ${fmt(terms.maxBet)} while active`],
             [Wallet, 'No deposit — DEMO credits, no cash value'],
           ].map(([Icon, text]) => {
             const I = Icon as typeof Scale;
@@ -206,7 +234,7 @@ function OfferHero({
         </p>
         <div className="flex flex-wrap items-center gap-3">
           {cta}
-          <TermsLink />
+          <TermsLink section="welcome" />
         </div>
       </div>
     </section>
@@ -227,12 +255,7 @@ function KeyTerms({ terms }: { terms: WelcomeView['terms'] }) {
             in. Terms version {PROMO_TERMS_VERSION}.
           </p>
         </div>
-        <Link
-          href={PROMO_ROUTES.terms}
-          className="inline-flex min-h-11 items-center text-label-m text-text-brand hover:underline"
-        >
-          Full bonus terms &amp; conditions
-        </Link>
+        <TermsTextLink section="welcome">Full bonus terms &amp; conditions</TermsTextLink>
       </div>
       <ul className="grid gap-4 tablet:grid-cols-2 laptop:grid-cols-4">
         {items.map((i) => (
@@ -267,7 +290,7 @@ function termsList(t: WelcomeView['terms']) {
     {
       icon: ic(<CalendarClock aria-hidden className="size-5" />),
       title: `Time limit: ${t.durationDays} days`,
-      body: 'An unfinished bonus expires at the stated UTC time. Your play balance is never affected.',
+      body: `An unfinished bonus expires at the stated UTC time. Your play balance is never affected. ${WELCOME_BREAK_NOTE}`,
     },
     {
       icon: ic(<Gamepad2 aria-hidden className="size-5" />),
@@ -276,8 +299,8 @@ function termsList(t: WelcomeView['terms']) {
     },
     {
       icon: ic(<Lock aria-hidden className="size-5" />),
-      title: `Max bet with a bonus: ${fmt(t.maxBet)}`,
-      body: 'Larger bets are blocked before they are placed — never voided afterwards. Forfeit the bonus to lift the cap.',
+      title: `Max opening bet with a bonus: ${fmt(t.maxBet)}`,
+      body: `A larger opening bet is blocked before it is placed — never voided afterwards. ${t.maxBetRule} Forfeit the bonus to lift the cap.`,
     },
     {
       icon: ic(<XCircle aria-hidden className="size-5" />),
@@ -318,7 +341,7 @@ function TermsDialog({
             {PROMO_TERMS_VERSION}
           </DialogDescription>
         </DialogHeader>
-        <DialogBody className="max-h-[60dvh] overflow-y-auto">
+        <DialogBody className="max-h-[60dvh] overflow-y-auto" aria-label="Welcome offer key terms">
           <ul className="flex flex-col gap-4">
             {items.map((i) => (
               <li key={i.title} className="flex gap-3">
@@ -334,13 +357,12 @@ function TermsDialog({
           </ul>
         </DialogBody>
         <DialogFooter>
-          <Link
-            href={PROMO_ROUTES.terms}
-            className="mr-auto inline-flex min-h-11 items-center text-label-m text-text-brand hover:underline"
-          >
+          <TermsTextLink section="welcome" className="mr-auto">
             Full bonus terms &amp; conditions
-          </Link>
-          <Button onClick={() => onOpenChange(false)}>Got it</Button>
+          </TermsTextLink>
+          <Button className="max-tablet:min-h-11" onClick={() => onOpenChange(false)}>
+            Got it
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -362,12 +384,18 @@ function OfferBody({ data }: { data: WelcomeView }) {
         terms={t}
         cta={
           <>
-            <Button asChild size="l" leadingIcon={<Gift aria-hidden />}>
+            <Button
+              asChild
+              size="l"
+              className="max-tablet:min-h-11"
+              leadingIcon={<Gift aria-hidden />}
+            >
               <a href="#opt-in">Opt in below</a>
             </Button>
             <Button
               size="l"
               variant="secondary"
+              className="max-tablet:min-h-11"
               leadingIcon={<FileText aria-hidden />}
               onClick={() => setTermsOpen(true)}
             >
@@ -386,7 +414,7 @@ function OfferBody({ data }: { data: WelcomeView }) {
             {[
               [
                 'Read the key terms',
-                'Wagering, time limit, max bet and how the bonus is released are listed above and in the full terms.',
+                'Wagering, time limit, max opening bet and how the bonus is released are listed above and in the full terms.',
               ],
               [
                 'Tick the box yourself',
@@ -420,6 +448,7 @@ function OfferBody({ data }: { data: WelcomeView }) {
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 size="l"
+                className="max-tablet:min-h-11"
                 loading={optIn.isPending}
                 disabled={!ticked || blocked || optIn.isPending}
                 leadingIcon={<CircleCheck aria-hidden />}
@@ -437,7 +466,7 @@ function OfferBody({ data }: { data: WelcomeView }) {
               >
                 {blocked ? 'Opt-in is paused' : 'Opt in and claim the bonus'}
               </Button>
-              <TermsLink />
+              <TermsLink section="welcome" />
             </div>
             <ClaimErrorNote error={optIn.error} />
           </div>
@@ -457,9 +486,15 @@ function OfferBody({ data }: { data: WelcomeView }) {
                 'Wagering needed',
                 `${t.wageringMultiple} × ${fmt(t.bonus)} = ${fmt(t.wageringRequired)} DEMO`,
               ],
-              [`On Twenty-One (${t.contribution.table}%)`, '10.00 bet counts 1.00'],
-              ['On Originals (100%)', '10.00 bet counts 10.00'],
-              ['Max bet while active', `${fmt(t.maxBet)} DEMO`],
+              [
+                `On Twenty-One (${t.contribution.table}%)`,
+                `${fmt(EXAMPLE_STAKE)} bet counts ${fmt(welcomeContribution('twenty-one', EXAMPLE_STAKE))}`,
+              ],
+              [
+                `On Originals (${t.contribution.originals}%)`,
+                `${fmt(EXAMPLE_STAKE)} bet counts ${fmt(welcomeContribution('orbit-rush', EXAMPLE_STAKE))}`,
+              ],
+              ['Max opening bet while active', `${fmt(t.maxBet)} DEMO`],
               ['Deadline', `${t.durationDays} days after opting in`],
             ].map(([k, v]) => (
               <div key={k} className="flex items-baseline justify-between gap-3">
@@ -499,8 +534,19 @@ function ActiveBody({ data }: { data: WelcomeView }) {
           title="Wagering is complete — the release is paused"
           data-testid="release-paused"
         >
-          Your bonus is released to your play balance when your break or self-exclusion ends.
-          Nothing accrues or is claimed until then.
+          Your bonus is released to your play balance as soon as your account can receive it again:
+          when a break or self-exclusion ends, a restriction or gaming hold is lifted, or you are in
+          a permitted region. Nothing is claimed until then.
+        </Alert>
+      )}
+      {w.releasePending && !w.releasePaused && (
+        <Alert
+          type="info"
+          title="Wagering is complete — your bonus is being released"
+          data-testid="release-pending"
+        >
+          The {fmt(g.bonusAmount)} DEMO bonus moves to your play balance within about a minute (a
+          background job does it; reading this page never changes anything).
         </Alert>
       )}
       <Card
@@ -551,7 +597,8 @@ function ActiveBody({ data }: { data: WelcomeView }) {
               {fmt(data.playBalance)} <span className="text-caption text-text-secondary">DEMO</span>
             </span>
             <span className="text-caption text-text-tertiary">
-              Used first for every bet. Never mixed with the bonus.
+              Every bet is placed from this balance. The locked bonus is never spent — it is
+              released here when wagering is complete.
             </span>
           </div>
           <div className="flex flex-col gap-1 rounded-lg bg-surface-raised p-4">
@@ -606,12 +653,21 @@ function ActiveBody({ data }: { data: WelcomeView }) {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Button asChild size="l" leadingIcon={<Gamepad2 aria-hidden />}>
-            <Link href="/games">Play Originals</Link>
-          </Button>
+          {/* HIDDEN (not disabled) while claims are closed: a break, self-exclusion, hold, region … (truth#6). */}
+          {showPlayCta(data.eligibility) && (
+            <Button
+              asChild
+              size="l"
+              className="max-tablet:min-h-11"
+              leadingIcon={<Gamepad2 aria-hidden />}
+            >
+              <Link href="/games">Play Originals</Link>
+            </Button>
+          )}
           <Button
             size="l"
             variant="secondary"
+            className="max-tablet:min-h-11"
             leadingIcon={<FileText aria-hidden />}
             onClick={() => setTermsOpen(true)}
           >
@@ -620,15 +676,16 @@ function ActiveBody({ data }: { data: WelcomeView }) {
           <Button
             size="l"
             variant="ghost"
+            className="max-tablet:min-h-11"
             leadingIcon={<XCircle aria-hidden />}
             onClick={() => setForfeitOpen(true)}
             data-testid="forfeit-open"
           >
             Forfeit bonus
           </Button>
-          <p className="text-caption text-text-tertiary tablet:ml-auto">
-            Max bet while active: {fmt(g.maxBet)} DEMO — larger bets are blocked before they are
-            placed, never voided.
+          <p className="text-caption text-text-tertiary tablet:ml-auto" data-testid="max-bet-rule">
+            Max opening bet while active: {fmt(g.maxBet)} DEMO — a larger opening bet is blocked
+            before it is placed, never voided. {data.terms.maxBetRule}
           </p>
         </div>
       </Card>
@@ -645,8 +702,8 @@ function ActiveBody({ data }: { data: WelcomeView }) {
           <p className="text-body-s text-text-secondary">
             You can forfeit the bonus at any time. Forfeiting removes only the locked{' '}
             {fmt(g.bonusAmount)} DEMO bonus — your play balance ({fmt(data.playBalance)} DEMO) is
-            never reduced, the {fmt(g.maxBet)} max-bet cap is lifted, and the offer cannot be taken
-            again. DEMO credits have no cash value and cannot be withdrawn either way.
+            never reduced, the {fmt(g.maxBet)} max opening bet cap is lifted, and the offer cannot
+            be taken again. DEMO credits have no cash value and cannot be withdrawn either way.
           </p>
           <div>
             <Button
@@ -749,10 +806,10 @@ function ActivityCard({ data }: { data: WelcomeView }) {
                   <TableCell
                     className={cn(
                       'text-right tabular-nums',
-                      Number(a.toward) > 0 && 'text-text-success',
+                      isPositive(a.toward) && 'text-text-success',
                     )}
                   >
-                    {Number(a.toward) > 0 ? `+${fmt(a.toward)}` : '0.00'}
+                    {isPositive(a.toward) ? `+${fmt(a.toward)}` : '0.00'}
                   </TableCell>
                 </TableRow>
               ))}
@@ -793,8 +850,11 @@ function ContributionCard({ data }: { data: WelcomeView }) {
         </div>
       ))}
       <p className="text-caption text-text-tertiary">
-        Example: a 10.00 DEMO hand of Twenty-One counts 1.00 toward wagering; 10.00 on Orbit Rush
-        counts 10.00. Global Pool entries are not DEMO bets.
+        Example: a {fmt(EXAMPLE_STAKE)} DEMO hand of Twenty-One counts{' '}
+        {fmt(welcomeContribution('twenty-one', EXAMPLE_STAKE))} toward wagering;{' '}
+        {fmt(EXAMPLE_STAKE)} on Orbit Rush counts{' '}
+        {fmt(welcomeContribution('orbit-rush', EXAMPLE_STAKE))}. Global Pool entries are not DEMO
+        bets.
       </p>
     </Card>
   );
@@ -929,26 +989,28 @@ function ClosedBody({ data }: { data: WelcomeView }) {
           {[
             [
               'Daily rewards',
-              'Claim up to 5.00 DEMO credits every day — a 7-day streak.',
+              `Claim up to ${fmt(DAILY_REWARD.streak[DAILY_REWARD.streak.length - 1]!)} DEMO credits every day — a ${DAILY_REWARD.streak.length}-day streak.`,
               PROMO_ROUTES.daily,
               'Open calendar',
+              'daily',
             ],
             [
               'Rakeback',
-              '5% of the house edge back on every settled bet — claim any time.',
+              `${RAKEBACK.sharePercent}% of the house edge accrues on every settled bet — credited when you claim, any time.`,
               PROMO_ROUTES.rakeback,
               'See rakeback',
+              'rakeback',
             ],
-          ].map(([t, b, href, cta]) => (
+          ].map(([t, b, href, cta, section]) => (
             <li key={t}>
               <Card padding="m" className="h-full gap-2">
                 <h3 className="text-label-l">{t}</h3>
                 <p className="text-body-s text-text-secondary">{b}</p>
                 <div className="mt-auto flex items-center gap-3 pt-2">
-                  <Button asChild size="m">
+                  <Button asChild size="m" className="max-tablet:min-h-11">
                     <Link href={href!}>{cta}</Link>
                   </Button>
-                  <TermsLink />
+                  <TermsLink section={section as PromoTermsSection} />
                 </div>
               </Card>
             </li>

@@ -5,7 +5,7 @@
  * - admin RBAC (roles, permissions, policies) + DEMO admins with argon2id passwords and active TOTP
  * - @nova.k with balances posted as real, balanced ledger postings:
  *     Available 9,215.30 · Locked 1,850.00 (350.00 entries #1,248 + 1,500.00 WD-20931) · Pending 1,000.00 (DP-77412)
- *     · Owed 415.20 (300.00 refund #1,245 + 115.20 VIP reward) = Total 12,480.50
+ *     · Owed 415.20 (300.00 refund #1,245 + 115.20 DEMO owed opening balance) = Total 12,480.50
  * - round #1,248 with 3,412 participants / 18,640 entries / pool 186,400.00 / fees 932.00 (DEMO crowd users; open in
  *   its window, else closed + #1,249 scheduled), history #1,244–#1,247 (snapshots: 13 prizes each, DEMO participant
  *   counts; the LATEST settled one, #1,247, also carries its entry list and a fixed DEV-mock randomness word so
@@ -949,23 +949,26 @@ async function seedNovaLedger(tx: Tx) {
     },
   });
 
-  // 5. VIP Gold weekly reward 115.20 (16–22 Nov) → Owed.
+  // 5. The second Owed line (115.20, with the 300.00 refund = Owed 415.20). It used to be labelled "VIP Gold weekly
+  //    reward" — but VIP rewards are DEMO credits only (never USDT; no Owed balance), so the line is an honestly labelled
+  //    DEMO opening balance in test USDT instead. The amount is unchanged so every balance of the Figma / demo-data
+  //    snapshot (Owed 415.20, Total 12,480.50) still reconciles.
   const reward = await tr({
     type: 'reward',
     status: 'pending',
-    reference: 'RW-VIP-2026-11-16',
+    reference: 'DEMO-OWED-48213',
     amount: '115.20',
     platformFee: '0.00',
     netAmount: '115.20',
     direction: 'in',
-    description: 'VIP Gold weekly reward (16–22 Nov)',
+    description: 'Owed opening balance (DEMO seed, test USDT)',
     createdAt: T('2026-11-23T10:00:00Z'),
-    metadata: { statusDetail: 'Owed — auto-settles Mon 30 Nov 2026 10:00 UTC' },
+    metadata: { statusDetail: 'Owed — claim to move it to Available' },
   });
   await bulkPost(tx, [
     {
       kind: 'reward',
-      description: 'VIP Gold weekly reward 16–22 Nov (DEMO)',
+      description: 'DEMO: owed opening balance in test USDT (seed data — not a VIP reward)',
       reference: reward.reference,
       eventKey: `reward:${reward.id}`,
       transactionId: reward.id,

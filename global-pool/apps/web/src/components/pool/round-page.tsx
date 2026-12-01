@@ -16,6 +16,7 @@ import {
   CircleCheck,
   CircleX,
   Copy,
+  EyeOff,
   Hourglass,
   ListOrdered,
   Lock,
@@ -31,7 +32,7 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { EntryTicket } from '@/components/home/art';
-import { initialsOf } from '@/components/home/primitives';
+import { isHiddenPlayer, publicPlayerInitials, publicPlayerLabel } from './public-player';
 import { Avatar } from '@/components/ui/avatar';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -821,7 +822,7 @@ function SettledView({ round, mine }: { round: PoolRoundView; mine: MyRoundEntri
             </Fact>
           </>
         }
-        ticketState={top[0] ? `1st prize · @${top[0].handle ?? 'hidden'}` : 'Settled'}
+        ticketState={top[0] ? `1st prize · ${publicPlayerLabel(top[0])}` : 'Settled'}
       >
         <p className="text-caption text-text-tertiary">
           Entries closed {formatTimeUTC(round.closedAt ?? round.closesAt, { seconds: true })}
@@ -841,10 +842,20 @@ function SettledView({ round, mine }: { round: PoolRoundView; mine: MyRoundEntri
           {top.map((w) => (
             <li key={w.place} className={cn(cardCls, 'flex flex-col gap-3 p-5')}>
               <div className="flex items-center gap-3">
-                <Avatar initials={initialsOf(w.handle ?? '??')} size="l" tone="brand" />
+                {isHiddenPlayer(w) ? (
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-raised text-icon-muted">
+                    <EyeOff aria-hidden className="size-5" />
+                  </span>
+                ) : (
+                  <Avatar initials={publicPlayerInitials(w)} size="l" tone="brand" />
+                )}
                 <div className="flex min-w-0 flex-col">
-                  <span className="truncate text-label-l text-text-primary">
-                    {w.handle ? `@${w.handle}` : 'Hidden'}
+                  <span
+                    className="truncate text-label-l text-text-primary"
+                    data-testid="winner-player"
+                    data-hidden={isHiddenPlayer(w) || undefined}
+                  >
+                    {publicPlayerLabel(w)}
                   </span>
                   <span className="font-mono text-mono-s text-text-tertiary">
                     {w.entryId ?? '—'}
@@ -955,7 +966,7 @@ const Overline2 = ({ children }: { children: React.ReactNode }) => (
   <p className="text-overline text-text-tertiary uppercase">{children}</p>
 );
 
-function WinnersTable({ round, highlight }: { round: PoolRoundView; highlight: string[] }) {
+export function WinnersTable({ round, highlight }: { round: PoolRoundView; highlight: string[] }) {
   const total = round.winners.reduce((a, w) => a.plus(money(w.amount)), money(0)).toFixed(2);
   return (
     <section
@@ -965,7 +976,7 @@ function WinnersTable({ round, highlight }: { round: PoolRoundView; highlight: s
       <CardHeading
         title={<span id="all-winners">All {round.winners.length} winners</span>}
         demo={round.isDemo}
-        sub="One entry can win at most one prize. Handles are public display names chosen by players."
+        sub="One entry can win at most one prize. A name appears only for players who switched on “Show me on public boards”; everyone else is a Hidden player. Entry codes and amounts are public."
       />
       {round.winners.length === 0 ? (
         <p className="text-body-s text-text-secondary">No winners recorded.</p>
@@ -990,7 +1001,8 @@ function WinnersTable({ round, highlight }: { round: PoolRoundView; highlight: s
             </thead>
             <tbody>
               {round.winners.map((w) => {
-                const me = Boolean(w.entryId && highlight.includes(w.entryId));
+                // "You": the server's own-row flag, or the entry ids this page already knows are the viewer's
+                const me = w.mine === true || Boolean(w.entryId && highlight.includes(w.entryId));
                 return (
                   <tr
                     key={w.place}
@@ -1010,9 +1022,19 @@ function WinnersTable({ round, highlight }: { round: PoolRoundView; highlight: s
                     </td>
                     <td className="px-3 py-2.5">
                       <span className="flex items-center gap-2">
-                        <Avatar initials={initialsOf(w.handle ?? '??')} size="xs" tone="brand" />
-                        <span className="text-text-primary">
-                          {w.handle ? `@${w.handle}` : 'Hidden'}
+                        {isHiddenPlayer(w) ? (
+                          <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-surface-raised text-icon-muted">
+                            <EyeOff aria-hidden className="size-3.5" />
+                          </span>
+                        ) : (
+                          <Avatar initials={publicPlayerInitials(w)} size="xs" tone="brand" />
+                        )}
+                        <span
+                          className="text-text-primary"
+                          data-testid="winner-player"
+                          data-hidden={isHiddenPlayer(w) || undefined}
+                        >
+                          {publicPlayerLabel(w)}
                         </span>
                         {me && <StatusBadge status="new" label="You" />}
                       </span>

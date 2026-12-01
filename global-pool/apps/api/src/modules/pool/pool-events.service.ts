@@ -11,7 +11,17 @@ export interface PoolUpdateEvent {
   poolBalance: string;
   platformFees: string;
   closesAt: string;
-  lastPurchase?: { handle: string | null; entries: number; amount: string; at: string };
+  /**
+   * Broadcast to EVERY connected client, so it carries no per-viewer data: the buyer is named only when they opted in to
+   * the public boards (`handle: null, hidden: true` otherwise) — see community/public-identity.ts.
+   */
+  lastPurchase?: {
+    handle: string | null;
+    hidden: boolean;
+    entries: number;
+    amount: string;
+    at: string;
+  };
   isDemo: boolean;
 }
 

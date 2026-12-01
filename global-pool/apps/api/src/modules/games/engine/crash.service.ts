@@ -18,7 +18,10 @@ import { AppError, notFound } from '../../../common/errors';
 import type { AuthUser } from '../../../common/request';
 import { AppConfig } from '../../../config/app-config';
 import { PrismaService, type Tx } from '../../../infra/prisma/prisma.service';
+import { utcTs } from '../../../infra/prisma/utc';
 import { REDIS } from '../../../infra/redis/redis.module';
+import { PreferencesService } from '../../community/preferences.service';
+import { HIDDEN_ORBIT, orbitIdentity, type OrbitIdentity } from '../../community/public-identity';
 import { IdempotencyService } from '../../idempotency/idempotency.service';
 import { CreditsService } from './credits.service';
 import { DEMO, GameClock, assertDemoOnly, credits, rules } from './games-common';
@@ -64,7 +67,14 @@ interface RoundSecret {
   crashAtMs: number;
 }
 
-type BetWithUser = CrashBet & { user: { handle: string | null; publicId: string } };
+/**
+ * What the state machine collects inside a DB transaction: bet / cash-out events still carry the RAW bet row (a user id,
+ * never a name). They are named only after the commit, by `flush()` — through `PreferencesService.playersOf`, so a bettor
+ * who did not opt in to the public boards is never named on the live socket, and an opt-out applies to the next event.
+ */
+type PendingEvent =
+  | Exclude<CrashEvent, { type: 'bet' | 'cashout' }>
+  | { type: 'bet' | 'cashout'; roundId: string; raw: CrashBet };
 
 /**
  * Orbit Rush — server-authoritative crash rounds (DEMO credits only).
@@ -93,6 +103,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
     private readonly policy: GamesPolicyService,
     private readonly clock: GameClock,
     @Inject(REDIS) private readonly redis: Redis,
+    private readonly prefs: PreferencesService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -193,7 +204,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
 
   /** Advance the live round to `now` (open, start, auto cash-outs, crash). Returns the public snapshot. */
   async tick(now: Date = this.clock.now()) {
-    const emitted: CrashEvent[] = [];
+    const emitted: PendingEvent[] = [];
     await this.prisma.tx(async (tx) => {
       let live = await this.lockLive(tx);
       if (!live) {
@@ -208,7 +219,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
       }
       await this.advance(tx, live, now, emitted);
     });
-    for (const e of emitted) this.events$.next(e);
+    await this.flush(emitted);
     return this.snapshot(now);
   }
 
@@ -235,7 +246,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
     tx: Tx,
     round: CrashRound,
     now: Date,
-    emitted: CrashEvent[],
+    emitted: PendingEvent[],
   ): Promise<CrashRound> {
     let r = round;
     if (r.status === 'betting') {
@@ -251,7 +262,6 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
     // auto cash-outs at exactly their target, in target order, for every target the curve has reached
     const autos = await tx.crashBet.findMany({
       where: { roundId: r.id, status: 'active', autoCashOut: { lte: reach } },
-      include: { user: { select: { handle: true, publicId: true } } },
       orderBy: { autoCashOut: 'asc' },
     });
     for (const b of autos) {
@@ -260,7 +270,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
       emitted.push({
         type: 'cashout',
         roundId: r.id,
-        bet: await this.cashOutBet(tx, b, target, 'auto', at),
+        raw: await this.cashOutBet(tx, b, target, 'auto', at),
       });
     }
     if (!crashed) {
@@ -276,7 +286,6 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
     const crashedAt = new Date(r.startedAt.getTime() + secret.crashAtMs);
     const open = await tx.crashBet.findMany({
       where: { roundId: r.id, status: 'active' },
-      include: { user: { select: { handle: true, publicId: true } } },
     });
     const capped = money(secret.crashPoint).gte(crash.CRASH_RULES.maxMultiplier);
     for (const b of open) {
@@ -284,7 +293,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
         emitted.push({
           type: 'cashout',
           roundId: r.id,
-          bet: await this.cashOutBet(tx, b, secret.crashPoint, 'cap', crashedAt),
+          raw: await this.cashOutBet(tx, b, secret.crashPoint, 'cap', crashedAt),
         });
       } else {
         await tx.crashBet.update({ where: { id: b.id }, data: { status: 'lost', payout: '0' } });
@@ -306,11 +315,11 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
 
   private async cashOutBet(
     tx: Tx,
-    b: BetWithUser,
+    b: CrashBet,
     multiplier: string,
     kind: 'manual' | 'auto' | 'cap',
     at: Date,
-  ) {
+  ): Promise<CrashBet> {
     const payout = crash.crashPayout(credits(b.stake), multiplier);
     const updated = await tx.crashBet.update({
       where: { id: b.id },
@@ -321,10 +330,43 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
         cashOutKind: kind,
         cashedOutAt: at,
       },
-      include: { user: { select: { handle: true, publicId: true } } },
     });
     await this.credits.credit(tx, b.userId, payout, { gameSlug: SLUG, betId: b.id });
-    return this.publicBet(updated);
+    return updated;
+  }
+
+  /** The display names (public identity contract) of a set of players. A failure hides everyone — never leaks a handle. */
+  private async identities(userIds: readonly string[]): Promise<Map<string, OrbitIdentity>> {
+    const ids = [...new Set(userIds)];
+    try {
+      const players = await this.prefs.playersOf(ids.map((userId) => ({ userId })));
+      return new Map(ids.map((id, i) => [id, orbitIdentity(players[i])]));
+    } catch (err) {
+      this.logger.warn(`could not resolve public names (bettors shown as hidden): ${String(err)}`);
+      return new Map(ids.map((id) => [id, HIDDEN_ORBIT]));
+    }
+  }
+
+  /**
+   * Names the events and publishes them AFTER the transaction committed. Broadcast events carry no per-viewer data
+   * (no `mine`); an event without a bet needs no lookup.
+   */
+  private async flush(pending: readonly PendingEvent[]): Promise<void> {
+    const bets = pending.flatMap((e) => ('raw' in e ? [e.raw] : []));
+    const who = bets.length
+      ? await this.identities(bets.map((b) => b.userId))
+      : new Map<string, OrbitIdentity>();
+    for (const e of pending) {
+      if ('raw' in e) {
+        this.events$.next({
+          type: e.type,
+          roundId: e.roundId,
+          bet: this.publicBet(e.raw, who.get(e.raw.userId) ?? HIDDEN_ORBIT),
+        });
+      } else {
+        this.events$.next(e);
+      }
+    }
   }
 
   // ── player actions ────────────────────────────────────────────────────────────────────────────
@@ -340,7 +382,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
     assertDemoOnly(body.currency, game);
     const stake = rules(() => creditString(parseStake(body.stake, info.minBet, info.maxBet)));
     const autoCashOut = rules(() => crash.validateCrashTarget(body.autoCashOut ?? null));
-    const emitted: CrashEvent[] = [];
+    const emitted: PendingEvent[] = [];
     const { value, replayed } = await this.idempotency.run(
       { scope: 'games.crash.bet', ownerId: user.id, key: body.idempotencyKey, request: body },
       async (tx) => {
@@ -376,19 +418,18 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
             autoCashOut,
             idempotencyKey: body.idempotencyKey,
           },
-          include: { user: { select: { handle: true, publicId: true } } },
         });
-        emitted.push({ type: 'bet', roundId: live.id, bet: this.publicBet(bet) });
+        emitted.push({ type: 'bet', roundId: live.id, raw: bet });
         return { ...this.myBet(bet, live), balance };
       },
     );
-    for (const e of emitted) this.events$.next(e);
+    await this.flush(emitted);
     return { ...(value as Record<string, unknown>), replayed };
   }
 
   /** Manual cash-out at the current server multiplier (refused once the round has crashed). */
   async cashOut(user: AuthUser, betId: string, body: { idempotencyKey: string }) {
-    const emitted: CrashEvent[] = [];
+    const emitted: PendingEvent[] = [];
     const { value, replayed } = await this.idempotency.run(
       {
         scope: `games.crash.cashout:${betId}`,
@@ -403,14 +444,11 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
         const locked = await this.lockLive(tx);
         let round = await tx.crashRound.findUniqueOrThrow({ where: { id: bet.roundId } });
         if (locked && locked.id === round.id) round = await this.advance(tx, round, now, emitted);
-        const fresh = await tx.crashBet.findUniqueOrThrow({
-          where: { id: betId },
-          include: { user: { select: { handle: true, publicId: true } } },
-        });
+        const fresh = await tx.crashBet.findUniqueOrThrow({ where: { id: betId } });
         if (fresh.status === 'active' && round.status === 'running') {
           const m = crash.multiplierAt(Math.max(0, now.getTime() - round.startedAt.getTime()));
-          const pub = await this.cashOutBet(tx, fresh, m, 'manual', now);
-          emitted.push({ type: 'cashout', roundId: round.id, bet: pub });
+          const cashed = await this.cashOutBet(tx, fresh, m, 'manual', now);
+          emitted.push({ type: 'cashout', roundId: round.id, raw: cashed });
         } else if (fresh.status === 'active') {
           throw new AppError('CONFLICT', 'The round has not started yet', {
             reason: 'NOT_RUNNING',
@@ -425,7 +463,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
         };
       },
     );
-    for (const e of emitted) this.events$.next(e);
+    await this.flush(emitted);
     return { ...(value as Record<string, unknown>), replayed };
   }
 
@@ -453,11 +491,19 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
     };
   }
 
-  publicBet(b: BetWithUser) {
+  /**
+   * A bet as everyone sees it. `who` is the bettor's public identity (see community/public-identity.ts: the name only when
+   * they opted in to the public boards, "Hidden player" + `hidden: true` otherwise — never the account handle or the
+   * internal public id). `viewerId` (a signed-in viewer, or null for an anonymous request) adds `mine`; leave it
+   * `undefined` for anything that is broadcast to every client.
+   */
+  publicBet(b: CrashBet, who: OrbitIdentity, viewerId?: string | null) {
     return {
       id: b.id,
       ref: `CRB-${b.refNumber}`,
-      player: b.user.handle ? `@${b.user.handle}` : b.user.publicId,
+      player: who.player,
+      hidden: who.hidden,
+      ...(viewerId !== undefined ? { mine: viewerId !== null && b.userId === viewerId } : {}),
       stake: credits(b.stake),
       autoCashOut: b.autoCashOut ? money(b.autoCashOut.toFixed()).toFixed(2) : null,
       status: b.status,
@@ -496,7 +542,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
   }
 
   /** Public snapshot: live round (no crash point before the crash), current multiplier, live bets, last 20 points. */
-  async snapshot(now: Date = this.clock.now()) {
+  async snapshot(now: Date = this.clock.now(), viewerId?: string | null) {
     const live =
       (await this.prisma.crashRound.findFirst({ where: { status: { not: 'crashed' } } })) ??
       (await this.prisma.crashRound.findFirst({ orderBy: { number: 'desc' } }));
@@ -509,11 +555,11 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
     const bets = live
       ? await this.prisma.crashBet.findMany({
           where: { roundId: live.id },
-          include: { user: { select: { handle: true, publicId: true } } },
           orderBy: { createdAt: 'asc' },
           take: 100,
         })
       : [];
+    const who = await this.identities(bets.map((b) => b.userId));
     const elapsed =
       live && live.status === 'running' ? Math.max(0, now.getTime() - live.startedAt.getTime()) : 0;
     return {
@@ -525,7 +571,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
             ? money(live.crashPoint!.toFixed()).toFixed(2)
             : '1.00',
       elapsedMs: elapsed,
-      bets: bets.map((b) => this.publicBet(b)),
+      bets: bets.map((b) => this.publicBet(b, who.get(b.userId) ?? HIDDEN_ORBIT, viewerId)),
       history: history.map((h) => ({
         number: h.number,
         crashPoint: money(h.crashPoint!.toFixed()).toFixed(2),
@@ -612,7 +658,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
              count(*) FILTER (WHERE crash_point >= 10 AND crash_point < 100)::bigint AS b5,
              count(*) FILTER (WHERE crash_point >= 100)::bigint AS b6
         FROM crash_rounds
-       WHERE status = 'crashed' AND crashed_at >= ${from}`;
+       WHERE status = 'crashed' AND crashed_at >= ${utcTs(from)}`;
     const top = await this.prisma.crashRound.findFirst({
       where: { status: 'crashed', crashedAt: { gte: from } },
       orderBy: [{ crashPoint: 'desc' }, { number: 'desc' }],

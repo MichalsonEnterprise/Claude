@@ -278,7 +278,7 @@ function OnboardingFormView({ next, onDone }: { next?: string; onDone: () => voi
       >
         <Field
           label="Public handle"
-          helper="Shown on leaderboards and winner lists instead of your name. 3–24 letters, digits, dots or underscores."
+          helper="Your public name — shown on boards and winner lists only if you later switch on “Show me on public boards” (off by default). 3–24 letters, digits, dots or underscores."
           error={form.formState.errors.handle?.message}
         >
           <Input

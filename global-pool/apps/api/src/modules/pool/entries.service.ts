@@ -6,6 +6,8 @@ import { formatRoundNumber } from '@gp/shared/format';
 import { AppError } from '../../common/errors';
 import type { AuthUser } from '../../common/request';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PreferencesService } from '../community/preferences.service';
+import { HIDDEN_POOL, poolIdentity, type PoolIdentity } from '../community/public-identity';
 import { ResponsibleGamingService } from '../compliance/responsible-gaming.service';
 import { FeatureFlagsService } from '../feature-flags/feature-flags.service';
 import { IdempotencyService } from '../idempotency/idempotency.service';
@@ -49,7 +51,21 @@ export class EntriesService {
     private readonly notifications: NotificationsService,
     private readonly events: PoolEventsService,
     private readonly flags: FeatureFlagsService,
+    private readonly prefs: PreferencesService,
   ) {}
+
+  /**
+   * The buyer as the live `pool:update` broadcast may name them: only when they opted in to the public boards, resolved
+   * NOW (switching off takes effect on the very next event). Any failure hides the buyer — never the account handle.
+   */
+  private async publicBuyer(userId: string): Promise<PoolIdentity> {
+    try {
+      const [player] = await this.prefs.playersOf([{ userId }]);
+      return poolIdentity(player);
+    } catch {
+      return HIDDEN_POOL;
+    }
+  }
 
   quote(entries: number) {
     return entryQuote(entries);
@@ -185,6 +201,7 @@ export class EntriesService {
     );
     if (!result.replayed) {
       const round = await this.prisma.round.findUniqueOrThrow({ where: { id: roundId } });
+      const buyer = await this.publicBuyer(user.id);
       this.events.emit({
         type: 'pool.update',
         roundId,
@@ -196,7 +213,7 @@ export class EntriesService {
         platformFees: round.platformFees.toFixed(2),
         closesAt: round.closesAt.toISOString(),
         lastPurchase: {
-          handle: user.handle,
+          ...buyer,
           entries,
           amount: result.value.entryAmount,
           at: result.value.purchasedAt,

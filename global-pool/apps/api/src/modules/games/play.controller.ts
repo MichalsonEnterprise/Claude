@@ -30,6 +30,7 @@ import {
 import { CurrentUser, ReqMeta, type AuthUser, type RequestMeta } from '../../common/request';
 import { createZodDto } from '../../common/zod';
 import { GAMING_POLICY, PlayerAuth, type PlayerPolicyOptions } from '../auth/guards';
+import { OptionalViewer, ViewerAwareRead } from '../community/viewer';
 import { BetsService } from './engine/bets.service';
 import { CreditsService } from './engine/credits.service';
 import { CrashEngineService } from './engine/crash.service';
@@ -227,12 +228,13 @@ export class CrashController {
   constructor(private readonly crash: CrashEngineService) {}
 
   @Get('state')
+  @ViewerAwareRead()
   @ApiOperation({
     summary:
-      'Live round (commitment, phase, multiplier — never the crash point before the crash), live bets, last 20 crash points',
+      'Live round (commitment, phase, multiplier — never the crash point before the crash), live bets (a bettor is named only when they opted in to the public boards: `hidden`, and `mine` for the signed-in viewer), last 20 crash points',
   })
-  state() {
-    return this.crash.snapshot();
+  state(@OptionalViewer() viewer: AuthUser | null) {
+    return this.crash.snapshot(undefined, viewer?.id ?? null);
   }
 
   @Get('rounds')

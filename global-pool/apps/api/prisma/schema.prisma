@@ -1892,7 +1892,9 @@ model PromoBonusGrant {
   @@map("promo_bonus_grants")
 }
 
-/// Per-player promotion settings. Public leaderboard display is OFF unless the player turned it on.
+/// DEPRECATED (kept for audit, no longer read): the old separate tournament-board flag. The tournament board names a player
+/// only through the community opt-in (`community_preferences.show_on_public_boards`, masked by default). The value of this
+/// flag is NOT copied into the new setting, so a consent given for one scope is never widened.
 model PromoPreference {
   userId            String   @id @map("user_id") @db.Uuid
   leaderboardPublic Boolean  @default(false) @map("leaderboard_public")
@@ -1919,7 +1921,11 @@ model PromoTournament {
   termsVersion String    @map("terms_version")
   /// scheduled (live or upcoming) | settled
   status       String    @default("scheduled")
+  /// The ranking was frozen (status → settled) at this moment.
   settledAt    DateTime? @map("settled_at")
+  /// Every prize of the frozen ranking was either credited or deliberately held (the player cannot receive it right now).
+  /// Null while the distribution is still to run / retry (crash-safe: the job picks it up again).
+  payoutsCompletedAt DateTime? @map("payouts_completed_at")
   createdAt    DateTime  @default(now()) @map("created_at")
 
   results PromoTournamentResult[]
@@ -1948,6 +1954,7 @@ model PromoTournamentResult {
 
   @@unique([tournamentId, userId])
   @@index([userId])
+  @@index([tournamentId, rank])
   @@map("promo_tournament_results")
 }
 

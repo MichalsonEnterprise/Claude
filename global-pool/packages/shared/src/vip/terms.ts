@@ -235,11 +235,14 @@ export const VIP_FAQ: readonly { q: string; a: string }[] = [
   },
   {
     q: 'Do VIP rewards expire, or have a cash value?',
-    a: 'VIP rewards are DEMO credits with no cash value: they can’t be withdrawn or exchanged, they carry no wagering requirement and — by the published terms — they never expire.',
+    a:
+      VIP_REWARDS.claimWindowDays === null
+        ? 'VIP rewards are DEMO credits with no cash value: they can’t be withdrawn or exchanged, they carry no wagering requirement and — by the published terms — they never expire.'
+        : `VIP rewards are DEMO credits with no cash value: they can’t be withdrawn or exchanged and they carry no wagering requirement. A calculated reward can be claimed for ${VIP_REWARDS.claimWindowDays} days.`,
   },
   {
     q: 'What happens during a break or self-exclusion?',
-    a: 'Nothing accrues and nothing can be claimed while a break or self-exclusion is active. Bets settled in that period earn no points. Your tier and unclaimed rewards are kept.',
+    a: `Nothing accrues and nothing can be claimed while a break or self-exclusion is active. Bets settled in that period earn no points. Unclaimed rewards are kept. Status points are a rolling ${VIP_POINTS.windowDays}-day total, so older points still roll off during a break and your tier can drop once they do.`,
   },
 ];
 

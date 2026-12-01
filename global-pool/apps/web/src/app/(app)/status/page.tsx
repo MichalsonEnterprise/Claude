@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 
+import { ApiOnly } from '@/components/states/api-only';
 import { StatusPage } from '@/components/status/status-page';
 
 export const metadata: Metadata = {
@@ -10,5 +11,10 @@ export const metadata: Metadata = {
 
 /** PUB-26 / ERR-06 — live component table from `GET /public/status`. */
 export default function StatusRoute() {
-  return <StatusPage />;
+  // The whole page is the live component table of `GET /public/status` (nothing static to keep).
+  return (
+    <ApiOnly title="Platform status">
+      <StatusPage />
+    </ApiOnly>
+  );
 }

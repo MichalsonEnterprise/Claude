@@ -54,6 +54,7 @@ import {
 import { MQ, useMediaQuery } from '@/lib/hooks/use-media-query';
 import {
   PAYOUT_EXECUTION_DISABLED,
+  PAYOUT_EXECUTION_DISABLED_DETAIL,
   REFERRAL_PROGRAM,
   checkPayoutAmount,
   type PayoutRequirement,
@@ -69,7 +70,14 @@ import {
   REFERRAL_ROUTES,
   ReferralsPage,
 } from './parts';
-import { PAYOUT_BADGE, fmt, fmtDateTime, payoutErrorText } from './format';
+import {
+  PAYOUT_BADGE,
+  PAYOUT_KYC,
+  fmt,
+  fmtDateTime,
+  payoutErrorText,
+  requirementDetail,
+} from './format';
 
 /** USR-R5 — payout history and the payout REQUEST. Nothing is ever paid out in this build. */
 export function ReferralPayoutsPage() {
@@ -89,7 +97,7 @@ export function ReferralPayoutsPage() {
     <ReferralsPage
       section="payouts"
       title="Payouts"
-      description="Ask to move settled commission out of your affiliate balance. Requests are reviewed by two admins; payout execution is disabled in this DEMO build, and DEMO credits have no cash value."
+      description="Ask to move settled commission out of your affiliate balance. In this DEMO build a request is only recorded: no review is running, nothing is paid and DEMO credits have no cash value."
       actions={
         <Button asChild variant="ghost" leadingIcon={<BookOpen aria-hidden />}>
           <Link href={REFERRAL_ROUTES.terms}>Payout rules</Link>
@@ -133,7 +141,7 @@ function RequirementCard({ r }: { r: PayoutRequirement }) {
       <span className="min-w-0">
         <span className="sr-only">{r.met ? 'Met: ' : 'Not met: '}</span>
         <span className="block text-text-primary">{r.label}</span>
-        <span className="block text-caption text-text-secondary">{r.detail}</span>
+        <span className="block text-caption text-text-secondary">{requirementDetail(r)}</span>
       </span>
     </li>
   );
@@ -146,9 +154,9 @@ function PayoutsBody({ d, onRequest }: { d: PayoutsView; onRequest: () => void }
   const cancel = useCancelPayout();
   const lockedTitle =
     kycUnmet && minUnmet
-      ? `Payouts unlock at KYC Level 2 and ${REFERRAL_PROGRAM.minimumPayout} DEMO credits`
+      ? `Payouts unlock at ${PAYOUT_KYC} and ${REFERRAL_PROGRAM.minimumPayout} DEMO credits`
       : kycUnmet
-        ? 'Payouts unlock at KYC Level 2'
+        ? `Payouts unlock at ${PAYOUT_KYC}`
         : minUnmet
           ? `Payouts unlock at ${REFERRAL_PROGRAM.minimumPayout} DEMO credits`
           : null;
@@ -215,9 +223,7 @@ function PayoutsBody({ d, onRequest }: { d: PayoutsView; onRequest: () => void }
 
           <NoteBox tone="info" icon={Info} className="py-3" title={PAYOUT_EXECUTION_DISABLED}>
             <span data-testid="execution-disabled">
-              A request moves nothing: it reserves the amount while two admins review it, and
-              nothing is paid to a wallet — DEMO credits have no cash value. Usually reviewed within{' '}
-              {REFERRAL_PROGRAM.reviewWithinHours} hours once review is enabled.
+              {PAYOUT_EXECUTION_DISABLED_DETAIL}
             </span>
           </NoteBox>
         </Card>
@@ -228,9 +234,9 @@ function PayoutsBody({ d, onRequest }: { d: PayoutsView; onRequest: () => void }
             {[
               `Minimum ${d.rules.minimum} DEMO credits per request; maximum = your available commission.`,
               'One open request at a time.',
-              'KYC Level 2 and 2FA are required, and you confirm the affiliate terms.',
+              `${PAYOUT_KYC} and 2FA are required, and you confirm the affiliate terms.`,
               `Payout fee ${d.rules.fee}. A request never moves cash: execution is disabled in this DEMO build.`,
-              'Requests that break the affiliate terms are rejected with a reason; your balance stays intact.',
+              'No review queue runs in this DEMO build: a request is only recorded and stays open until you cancel it. Nothing is approved, rejected or paid.',
               'You can cancel an open request yourself: the amount becomes available again.',
             ].map((t) => (
               <li key={t} className="flex gap-2 text-caption text-text-secondary">
@@ -251,7 +257,7 @@ function PayoutsBody({ d, onRequest }: { d: PayoutsView; onRequest: () => void }
           <EmptyState
             icon={<Receipt aria-hidden />}
             title="No payout requests yet"
-            description={`Your first request appears here once you reach ${REFERRAL_PROGRAM.minimumPayout} DEMO credits and verify to KYC Level 2.`}
+            description={`Your first request appears here once you reach ${REFERRAL_PROGRAM.minimumPayout} DEMO credits and verify to ${PAYOUT_KYC}.`}
           />
         ) : (
           <>
@@ -263,7 +269,7 @@ function PayoutsBody({ d, onRequest }: { d: PayoutsView; onRequest: () => void }
                     <th className="h-10 px-4 text-left font-medium">Requested</th>
                     <th className="h-10 px-4 text-right font-medium">Amount</th>
                     <th className="h-10 px-4 text-left font-medium">Status</th>
-                    <th className="h-10 px-4 text-left font-medium">Reviewed / reason</th>
+                    <th className="h-10 px-4 text-left font-medium">Detail</th>
                     <th className="h-10 px-4" />
                   </tr>
                 </thead>
@@ -304,10 +310,8 @@ function PayoutsBody({ d, onRequest }: { d: PayoutsView; onRequest: () => void }
 
       <p className="flex flex-wrap items-center gap-3 text-caption text-text-secondary">
         <MessageCircle aria-hidden className="size-4 text-icon-muted" />
-        Questions about a payout? Contact support and quote the payout ID.
-        <Button asChild variant="ghost" size="s">
-          <Link href="/support">Contact support</Link>
-        </Button>
+        The payout ID is the record of a request. In this DEMO build nobody answers support
+        messages, so there is no one to ask about a payout.
       </p>
       <ComplianceStrip>
         Payout IDs and amounts are DEMO. Affiliate payouts are subject to the affiliate terms and
@@ -349,7 +353,8 @@ function Detail({ r }: { r: PayoutRow }) {
   if (r.status === 'requested')
     return (
       <span className="text-text-secondary">
-        In review. Nothing is paid out in this DEMO build.
+        Requested — recorded only. No review queue runs in this DEMO build and nothing is paid. Cancel to
+        release the amount.
       </span>
     );
   if (r.status === 'approved')
@@ -527,12 +532,13 @@ function RequestForm({
       <>
         <Header>
           <Title>Request {result.reference} filed</Title>
-          <Description>It is in review. Nothing is paid out in this DEMO build.</Description>
+          <Description>It is recorded only: nothing is reviewed or paid out in this DEMO build.</Description>
         </Header>
         <Body className="flex flex-col gap-3" data-testid="payout-success">
           <NoteBox tone="success" title={`${fmt(result.amount)} DEMO credits reserved`}>
-            The amount stays out of your available commission while two admins review the request.
-            You can cancel it from the payout history at any time.
+            The amount stays out of your available commission while the request is open. No review queue
+            is running in this DEMO build, so nothing will be approved or paid. You can cancel it from the
+            payout history at any time to release the amount.
           </NoteBox>
           <p className="text-caption text-text-tertiary">
             {PAYOUT_EXECUTION_DISABLED} DEMO credits have no cash value.
@@ -565,7 +571,7 @@ function RequestForm({
           toast({
             type: 'success',
             title: `Request ${res.payout.reference} filed`,
-            description: 'It is in review — nothing is paid out in this DEMO build.',
+            description: 'It is recorded only — nothing is reviewed or paid out in this DEMO build.',
           });
         },
         onError: (err) => setError(payoutErrorText(err)),
@@ -636,7 +642,7 @@ function RequestForm({
               )}
               <span>
                 <span className="sr-only">{r.met ? 'Met: ' : 'Not met: '}</span>
-                {r.label} — {r.detail}
+                {r.label} — {requirementDetail(r)}
               </span>
             </li>
           ))}

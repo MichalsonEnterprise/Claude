@@ -24,8 +24,13 @@ export const REFERRAL_PLACEHOLDER_NOTE =
   'DEMO placeholder values — the commission rate, the 12-month window, the minimum payout and the KYC level are the owner’s decision.';
 /** Shown wherever a payout is requested or listed: nothing is ever paid out in this build. */
 export const PAYOUT_EXECUTION_DISABLED = 'Payout execution is disabled in this DEMO build.';
+/**
+ * What a filed request really is in this build (verify2 truth#7): a RECORD. The amount is reserved, no review queue runs, no
+ * admin approves or rejects anything and nothing is paid. When the owner builds the review (four-eyes, reasons) this
+ * wording changes with it — see docs/REFERRALS.md.
+ */
 export const PAYOUT_EXECUTION_DISABLED_DETAIL =
-  'You can file a payout request and it is reviewed by our team (two admins must approve it). Because this is a DEMO build, no payout is executed, nothing is paid to a wallet and DEMO credits have no cash value.';
+  'In this DEMO build a payout request is only recorded: the amount is reserved, no review queue is running and nothing is paid to a wallet. Cancel the request any time to release the amount. DEMO credits have no cash value.';
 
 export type KycLevelKey = 'none' | 'level_1' | 'level_2' | 'level_3';
 export const KYC_ORDER: readonly KycLevelKey[] = ['none', 'level_1', 'level_2', 'level_3'];
@@ -50,8 +55,6 @@ export const REFERRAL_PROGRAM = {
   twoFactorRequired: true,
   /** One open payout request at a time. */
   oneOpenRequest: true,
-  /** Payout requests are reviewed by two admins (four-eyes); published target. */
-  reviewWithinHours: 24,
   /** Repeat clicks from one device on the same UTC day count once. */
   clickDedupe: 'once per device per UTC day',
   /** ≥ this many sign-ups from one network address for one referrer within `ipClusterWindowDays` are put under review. */

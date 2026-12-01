@@ -31,6 +31,7 @@ import type { EntryHistoryItem, EntryResultKind, PoolRoundView } from '@/lib/api
 import { cn } from '@/lib/utils';
 
 import { hasVerifiableDraw, isSnapshotRound } from './logic';
+import { publicPlayerCsv, publicPlayerLabel } from './public-player';
 import {
   LicenceStrip,
   POOL_ROUTES,
@@ -120,7 +121,8 @@ export function HistoryPage() {
         r.entries,
         r.poolBalance,
         r.platformFees,
-        r.winners[0]?.handle ?? '',
+        // empty for a hidden winner: a column of "Hidden player" would read as a name
+        r.winners[0] ? publicPlayerCsv(r.winners[0]) : '',
         r.winners[0]?.amount ?? '',
         r.isDemo,
       ]),
@@ -499,7 +501,7 @@ function ResultCell({ round }: { round: PoolRoundView }) {
     return (
       <span className="flex flex-col gap-0.5">
         <span className="text-label-m text-text-primary">
-          1st {w ? (w.handle ? `@${w.handle}` : 'Hidden') : '—'} ·{' '}
+          1st {w ? publicPlayerLabel(w) : '—'} ·{' '}
           <span className="text-text-gold">{w ? formatUSDT(w.amount) : '—'}</span>
         </span>
         <span className="text-caption text-text-tertiary">

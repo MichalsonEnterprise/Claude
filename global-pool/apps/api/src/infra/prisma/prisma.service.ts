@@ -1,6 +1,9 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 
+import { withUtcSession } from './connection-url';
+import { assertUtcTimezone } from './timezone-guard';
+
 /** Interactive-transaction client (what `prisma.$transaction(async (tx) => …)` hands you). */
 export type Tx = Prisma.TransactionClient;
 /** Either the root client or a transaction client — services accept both so they compose inside one DB tx. */
@@ -12,6 +15,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   constructor() {
     super({
+      // every connection starts in UTC (money#4): windowed amounts compare UTC instants with `timestamp` columns
+      datasourceUrl: withUtcSession(process.env.DATABASE_URL),
       log: [
         { emit: 'event', level: 'warn' },
         { emit: 'event', level: 'error' },
@@ -21,7 +26,15 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   async onModuleInit(): Promise<void> {
     await this.$connect();
-    this.logger.log('Connected to PostgreSQL');
+    // refuse to boot on a non-UTC session (verify2 money#4): the message names the fix
+    try {
+      await assertUtcTimezone(this);
+    } catch (err) {
+      await this.$disconnect();
+      this.logger.error(err instanceof Error ? err.message : String(err));
+      throw err;
+    }
+    this.logger.log('Connected to PostgreSQL (session time zone UTC)');
   }
 
   async onModuleDestroy(): Promise<void> {

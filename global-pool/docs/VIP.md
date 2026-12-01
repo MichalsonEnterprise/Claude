@@ -24,7 +24,7 @@ Code: `packages/shared/src/vip/**` (`@gp/shared/vip`: published terms, pure calc
 | Weekly reward | Silver and up. The Mon 00:00 – Sun 23:59:59 UTC week is calculated **Monday 10:00 UTC after it**: `week points × rate ÷ 1,000`, rounded down to 0.01, with the **tier at the end of the week** (rolling total). Rates per 1,000 points: Silver 2.00 · Gold 4.00 · Platinum 6.00 · Diamond 8.00. |
 | Monthly reward | Platinum and Diamond. The UTC month is calculated on the **1st at 10:00 UTC**: 2.00 / 4.00 per 1,000 points of the month. |
 | Claiming | Optional, idempotent, no wagering. By the published terms a calculated reward **never expires** (`VIP_REWARDS.claimWindowDays = null`; the claim states and the server support a real expiry — `expiresAt` — if the owner sets one). |
-| Break / self-exclusion / suspension / gaming hold / restricted region | **Nothing accrues and nothing can be claimed.** Bets that settle in a break or self-exclusion window are recorded with 0 points (`note = 'excluded'`) once the player is back; unclaimed rewards and the tier are kept. |
+| Break / self-exclusion / suspension / gaming hold / restricted region | **Nothing accrues and nothing can be claimed.** Bets that settle in a break or self-exclusion window are recorded with 0 points (`note = 'excluded'`) once the player is back. **Unclaimed rewards are kept. The tier and level are NOT frozen:** status points are a rolling 365-day total, so older points still roll off during a break or a long self-exclusion and the tier can drop once they do (the roll-off schedule on the points page shows when). The web copy (`blockedCopy`, VIP_FAQ #5) says exactly this — verify2 truth#4. |
 
 Claim states (derived by `rewardState()`): `locked` (not yet available — the "Coming up" list) · `available` · `claimed` ·
 `expired` (only with a real `expiresAt` that has passed).
@@ -115,3 +115,35 @@ guest, error state, 390 px).
    published rates and "same limits at every tier".
 10. Homepage section H9 (`components/home/programs.tsx`, not part of this slice) still says "Weekly reward up to 0.5 % of
     entries… paid weekly in USDT" and shows mock tier data — it should be aligned with this programme.
+
+## 8. Exactly which states stop points, zero points or block claims (additive; documents the code, invents nothing)
+
+| State | Points accrue (sync) | Settled play of that period | Claims |
+| --- | --- | --- | --- |
+| Break (cooling-off) / self-exclusion (incl. a long exclusion that still awaits its reopening) | **No** — the sync is skipped (`accruing: false`) | Bets whose `settled_at` lies inside a recorded `rg_self_exclusions` window are written **once the player is back with `points = 0`, `note = 'excluded'`** (they never earn points later) | Refused (`403 SELF_EXCLUDED`) |
+| Suspension (`account_suspended`) or gaming hold (`gaming_blocked`) | **No** — the sync is skipped (`VipEligibilityService.canAccrue`) | **Not zeroed**: only `rg_self_exclusions` windows mark a bet `excluded`. New bets cannot be placed in these states (games policy), so this only concerns a round that was opened before the restriction and settles during it; after the restriction is lifted the next sync records it with its full points | Refused by the route policy (`GAMING_POLICY`) |
+| Restricted region (request location or declared country) | Not checked by the sync (a player in a restricted region cannot place new bets, so nothing new settles) | n/a | Refused (`451 GEO_RESTRICTED`) |
+| Onboarding not finished | n/a (no VIP data readable) | n/a | `403 ONBOARDING_REQUIRED` |
+
+Unclaimed rewards are kept in every state (the tier is not: it follows the rolling 365-day window, see §1); the weekly / monthly *calculation* (creating the reward row) is a pure function of the point ledger and is not paused.
+
+**`credited` (VipRewardView).** A reward row says whether a DEMO credit grant was actually booked: `credited = claim exists AND claim.grant_key is not null` — derived from the
+claim / grant, never from `source`. A seeded persona reward that is left claimable and then really claimed by the tester has `source: 'demo_seed'` **and** `credited: true`;
+seeded history rows that were marked claimed without a grant stay `credited: false`. Labels such as "demo history, nothing credited" must follow `credited`, not `source`.
+
+**VIP rewards are DEMO credits only.** The seeded wallet's former "VIP Gold weekly reward 115.20 USDT" Owed line (a Figma artefact) is now an honestly labelled "Owed opening balance
+(DEMO seed, test USDT)" of the same amount, so the Owed bucket (415.20) and the 12,480.50 total still reconcile; nothing in the VIP module ever writes the USDT ledger.
+
+## 9. Copy rules of the web pages (verify2 fx4 — what the pages may and may not say)
+
+- **"Nothing credited" follows `credited`, never `source`.** The reward history labels a row "demo history, nothing credited" and "Paid to: Nothing credited" only when `VipRewardView.credited === false`
+  (no grant booked). A seeded persona reward that the tester really claims is `source: 'demo_seed'` **and** `credited: true`: it reads "Play balance" and carries no such label.
+- **Claim window wording is derived.** Every "never expires / nothing expires / no expiry" sentence comes from `rewardExpiry()` (`components/vip/format.ts`, input `VIP_REWARDS.claimWindowDays`); setting a window
+  rewrites the hero, the FAQ (`VIP_FAQ` #4), the weekly card and the notes at once. Nothing types it by hand.
+- **Level counts are derived.** "Level n of 29" is `levelOf(n)` (`VIP_LEVEL_COUNT`); level 1 (Bronze I) pays **no** level-up reward, so pages say "a reward for every level you reach after the first" and count
+  rewarded levels with `REWARDED_LEVELS` (28), never "a reward at every one of 29 levels".
+- **Points KPI.** "To Platinum 7,160 pts" is captioned "40% of the way from Gold to Platinum (20,000 pts)" — progress from the current tier's threshold to the next one, not 40% of 20,000.
+- **Pause notices have no dead end.** Suspended / gaming-hold notices link to the account status page (`/restricted`, where the case reference is) and say that nobody answers support messages in this DEMO build; the
+  programme FAQ box points at the FAQ and the published terms.
+- **Accessibility.** The tier carousel is a labelled, focusable `role="region"` (keyboard scrolling); its arrows jump instead of gliding when the visitor asked for reduced motion (`prefersReducedMotion()`); the
+  rewards-ready count is visually hidden text, not an `aria-label` on a role-less span.

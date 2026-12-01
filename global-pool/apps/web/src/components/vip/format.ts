@@ -8,6 +8,8 @@ import { formatCount, formatDateTimeUTC, formatDateUTC } from '@gp/shared/format
 import { formatAmount } from '@gp/shared/money';
 import {
   VIP_LEVELS,
+  VIP_LEVEL_COUNT,
+  VIP_POINTS,
   VIP_REWARDS,
   tierDef,
   tierRewardRange,
@@ -34,6 +36,48 @@ export const fmtSignedPts = (n: number): string =>
   n > 0 ? `+${formatCount(n)}` : n < 0 ? formatCount(n) : '0';
 
 export const NO_CASH_VALUE = 'DEMO credits · no cash value';
+
+/**
+ * How long a calculated reward can be claimed, worded for every VIP surface from the published terms
+ * (`VIP_REWARDS.claimWindowDays`) — never typed by hand, so setting a window can not leave a hero, FAQ or note false.
+ * `days` is a parameter only so the windowed wording can be unit-tested.
+ */
+export function rewardExpiry(days: number | null = VIP_REWARDS.claimWindowDays) {
+  const never = days === null;
+  return {
+    never,
+    days,
+    /** 'a reward never expires' / 'a reward can be claimed for 30 days after it is calculated' */
+    one: never ? 'never expires' : `can be claimed for ${days} days after it is calculated`,
+    /** 'rewards never expire' / 'rewards can be claimed for 30 days after they are calculated' */
+    many: never ? 'never expire' : `can be claimed for ${days} days after they are calculated`,
+    /** 'no expiry' / 'a 30-day claim window' */
+    noun: never ? 'no expiry' : `a ${days}-day claim window`,
+    /** 'nothing expires' / 'claim within 30 days of calculation' */
+    nothing: never ? 'nothing expires' : `claim within ${days} days of calculation`,
+    /** 'claim whenever you like' / 'claim within 30 days of calculation' */
+    claim: never ? 'claim whenever you like' : `claim within ${days} days of calculation`,
+  } as const;
+}
+export const EXPIRY = rewardExpiry();
+
+/**
+ * The levels that pay a one-off reward, derived from the published level table (level 1 pays none). Used wherever a
+ * page says how many levels reward — never a hand-typed 29 / 28.
+ */
+export const REWARDED_LEVELS = VIP_LEVELS.filter((l) => l.reward !== null).length;
+/** Levels in the table ('29'), from `VIP_LEVEL_COUNT`. */
+export const LEVEL_COUNT = VIP_LEVEL_COUNT;
+/** 'Level 14 of 29' — the count is the table's, not a literal. */
+export const levelOf = (level: number): string => `Level ${level} of ${LEVEL_COUNT}`;
+/** The one status-points window: '365'. */
+export const WINDOW_DAYS = VIP_POINTS.windowDays;
+
+/**
+ * 'a reward for every level you reach after the first' — level 1 (Bronze I) is where everyone starts and pays nothing,
+ * so "a reward at every one of 29 levels" would be false.
+ */
+export const REWARD_PER_LEVEL_HEADLINE = `A reward for every level you reach after the first`;
 
 /** '25 Nov 2026, 19:32 UTC' */
 export const dateTime = (iso: string): string => formatDateTimeUTC(iso);
@@ -206,13 +250,13 @@ export function blockedCopy(blocked: NonNullable<VipEligibility['blocked']>): Bl
   const byReason: Record<VipBlockedReason, BlockedCopy> = {
     cooling_off: {
       title: 'You are on a break',
-      body: `Points and claims are paused${until}. Nothing is lost: your tier, level and unclaimed rewards are kept, nothing accrues during a break and bets that settle in it earn no points.`,
+      body: `Points and claims are paused${until}. Unclaimed rewards are kept; nothing accrues during a break and bets that settle in it earn no points. Status points are a rolling ${WINDOW_DAYS}-day total, so older points still roll off during a break and your tier can drop once they do.`,
       type: 'info',
       rgLinks: true,
     },
     self_excluded: {
       title: 'You are self-excluded',
-      body: `Points and claims are paused${until || ' while your self-exclusion is active'}. VIP rewards cannot be used to return to play early.`,
+      body: `Points and claims are paused${until || ' while your self-exclusion is active'}. Unclaimed rewards are kept, but status points are a rolling ${WINDOW_DAYS}-day total: older points still roll off during the exclusion and your tier can drop once they do. VIP rewards cannot be used to return to play early.`,
       type: 'info',
       rgLinks: true,
     },
@@ -224,13 +268,13 @@ export function blockedCopy(blocked: NonNullable<VipEligibility['blocked']>): Bl
     },
     suspended: {
       title: 'VIP is paused on your account',
-      body: 'Your account is suspended, so points and claims are paused. Contact support with the case reference on your account page.',
+      body: 'Your account is suspended, so points and claims are paused. Your case reference is on your account status page. In this DEMO build nobody answers support messages, so there is no one to contact.',
       type: 'restricted',
       rgLinks: false,
     },
     gaming_blocked: {
       title: 'VIP is paused while gaming is on hold',
-      body: 'A review on your account has paused gaming, so points and claims are paused too. Contact support for the case reference.',
+      body: 'A review on your account has paused gaming, so points and claims are paused too. Your case reference is on your account status page. In this DEMO build nobody answers support messages, so there is no one to contact.',
       type: 'restricted',
       rgLinks: false,
     },

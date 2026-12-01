@@ -41,7 +41,7 @@ import {
   ReferralsPage,
   downloadText,
 } from './parts';
-import { FILTER_LABEL, INVITED_BADGE, fmt, fmtDate, fmtInt, invitedCsv, kycText } from './format';
+import { EARN_KYC, FILTER_LABEL, INVITED_BADGE, fmt, fmtDate, fmtInt, invitedCsv, kycText } from './format';
 
 const PAGE_SIZE = 10;
 
@@ -232,24 +232,23 @@ function InvitedBody({
       <div className="flex flex-col gap-2 text-caption text-text-secondary tablet:flex-row tablet:gap-8">
         <p className="flex gap-2">
           <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
-          Unverified friends don’t earn you commission until they complete KYC Level 1. We never
-          share their details with you.
+          Unverified friends don’t earn you commission until they complete {EARN_KYC}. You see each friend masked
+          (a few characters of the handle), when they joined, their verification level, and their qualifying
+          entries, platform fees and your commission on them — never a name, e-mail, wallet or balance. They are
+          told this on your invite link.
         </p>
         <p className="flex gap-2">
           <Flag aria-hidden className="mt-0.5 size-4 shrink-0 text-text-warning" />
           <span>
-            Seeing a handle you don’t recognise?{' '}
-            <Link href="/support" className="text-text-brand underline underline-offset-2">
-              Tell support
-            </Link>{' '}
-            — self-referrals and fake accounts earn no commission.
+            Seeing a handle you don’t recognise? Self-referrals and fake accounts earn no commission. In this DEMO
+            build nobody answers support messages, so there is nobody to report it to.
           </span>
         </p>
       </div>
       <ComplianceStrip>
         Counts and amounts are DEMO credits. Commission = {REFERRAL_PROGRAM.ratePercent}% of the{' '}
         {REFERRAL_PROGRAM.platformFeePerEntry} platform fee on referred qualifying entries (settled
-        rounds). Players under review earn nothing until the review ends.
+        rounds). A player held by a fraud check earns nothing, and in this DEMO build nothing clears the hold.
       </ComplianceStrip>
     </div>
   );

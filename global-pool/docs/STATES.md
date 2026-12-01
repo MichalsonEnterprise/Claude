@@ -286,6 +286,43 @@ Figma ERR-07 board is not started, so the copy follows the ledger and the module
   not used for money or RG** (balances, entries, deposits, withdrawals, limits, breaks): the server ledger is the
   authority, so these views wait for the confirmed response and then invalidate (`invalidatePlayerFinancials`).
 
+## Default build without the API — the "needs the API" state (verify2 runner#2)
+
+`NEXT_PUBLIC_DATA_SOURCE` unset = the **mock** data source: the web build a plain preview serves, with **no API behind it**. The wave-2 pages
+(promotions, VIP, referrals, Winners Hall / Leaderboard, status …) show *live DEMO data that only the API has*. Before this change every one of
+them fired requests at `http://localhost:4000`, logged `ERR_CONNECTION_REFUSED` and showed "You seem to be offline" — the wrong diagnosis for an
+outage that is really "this build has no API".
+
+**Decision:** one shared wrapper, `<ApiOnly>` (`src/components/states/api-only.tsx`, hook `useApiAvailable()`), used by every wave-2 page shell
+(`app/(app)/**/page.tsx`). In a mock build it renders ONE designed, honest state and **never mounts the page**, so no query of the page can fire;
+with the API (`NEXT_PUBLIC_DATA_SOURCE=api`) it renders its children unchanged.
+
+| Variant | Where | What the visitor sees |
+| --- | --- | --- |
+| `page` (default) | pages that are entirely live: `/promotions/tournament`, `/winners`, `/leaderboard`, `/r/<code>`, `/status`, `/maintenance`, `/account/vip/**`, `/account/referrals/**` | the page title (H1) + a card: *"This page shows live DEMO data from the GLOBAL POOL API. This preview build runs without it, so there is nothing to show here."* with **Open the full DEMO environment** (the hosted app) and **API documentation** (the hosted Swagger), and links to the pages that do work in this build (Lobby, Games, How it works, Provably fair, Responsible gaming) |
+| `page` + `guests="static"` | pages with a public, static guest view (the published terms): `/promotions`, `/promotions/{daily,rakeback,welcome}`, `/vip`, `/affiliates` | guests keep their static content (their live hooks are disabled without a session, so nothing is sent); only a signed-in mock member — whose own data lives in the API — gets the state |
+| `panel` | the live panel of a mostly static page: `/legal/restricted-countries` (the live country list under the written policy) | the static text stays; only the panel is replaced (*"This panel shows live DEMO data …"*) |
+| not wrapped | static pages: `/about`, `/official-channels`, `/promotions/terms` | unchanged; `/security` and `/networks` keep their static content, their live status panel is the hand-off below |
+
+The two links are the hosted DEMO environment of `docs/DEPLOY.md` (`https://global-pool.vercel.app`, API docs
+`https://api-production-bf1f910a.up.railway.app/docs`) — constants `HOSTED_DEMO_URL` / `HOSTED_API_DOCS_URL`; when the page is itself served from the
+hosted origin the "open the hosted environment" button is not shown (it would only loop). Whether the Vercel preview should instead be wired to the
+hosted API (then none of this state is ever seen there) is an **owner decision** (DEPLOY.md).
+
+**Smoke check** (`e2e/default-build-smoke.spec.ts`, skipped unless `E2E_DEFAULT_BUILD=1`): build without `NEXT_PUBLIC_DATA_SOURCE`, serve it with **no API**,
+then every wave-2 route must answer **200**, log **no console error**, send **no failed request** and **no wave-2 request** (`/promotions`, `/vip`,
+`/referrals`, `/community`, `/public`), and show no "You seem to be offline"; live pages show `data-testid="needs-api"`; a signed-in mock member of a
+live page gets the state and sends nothing.
+
+```bash
+NEXT_DIST_DIR=.next-smoke pnpm --filter @gp/web build        # no NEXT_PUBLIC_DATA_SOURCE
+NEXT_DIST_DIR=.next-smoke pnpm --filter @gp/web exec next start -p 3175 &    # and nothing listening on :4000
+E2E_DEFAULT_BUILD=1 E2E_BASE_URL=http://localhost:3175 E2E_API_URL=http://localhost:4000 \
+  pnpm --filter @gp/web test:e2e -- e2e/default-build-smoke.spec.ts
+```
+
+The same wrapper is for crawler runs: a mock build's wave-2 routes are expected to be `needs-api`, never `error`.
+
 ## Tests
 
 - `apps/web/test/states.test.tsx` (unit, 54 tests): transport timeouts / network errors / proxy pages / Retry-After,
@@ -307,3 +344,16 @@ Figma ERR-07 board is not started, so the copy follows the ledger and the module
 4. The shell's wrong-network warning appears only when the member's **own linked wallet** is connected to the site
    on another chain (prompt-free reads), never just because a wallet extension is installed.
 5. No owner decision was needed for this work.
+
+## E2E environment for the public pages and the community boards (verify2 runner#3 / runner#4)
+
+- **`e2e/public-b.spec.ts` (contact + recovery forms).** The contact API is rate-limited by design: `CONTACT_THROTTLE_LIMIT` (default **5 posts per client per minute**), plus 3 messages per address and
+  10 per client per hour. One full run sends 6 real posts, so the API must be started with **`TRUST_PROXY=true`** (the normal e2e start: every test that posts to the real API presents its own RFC 5737 client
+  address in `X-Forwarded-For` via `ownClient()`, so the last submission of the run does not depend on the earlier ones) **or** `CONTACT_THROTTLE_LIMIT=1000` (any value ≥ 10). Without either, the final
+  submission shows "You have sent several messages recently" and the run fails. `E2E_DATABASE_URL` (a local `globalpool_<key>` scratch database) clears the e2e messages before a run. The header of the spec
+  says the same. `public-status.e2e-spec.ts` on the API side sets `CONTACT_THROTTLE_LIMIT=100000` for its own reasons.
+- **`e2e/community.spec.ts` (privacy path).** Must pass on a database seeded with the Docker seed chain, which lists ~20 opted-in DEMO personas on the daily board — more than one page of 15. The spec never
+  assumes how many players are listed: the player's row is found by the rank the API reports (`GET /community/leaderboard/me`), checked against the "Your standing" card, then opened by paging
+  ("Next page") to the page that holds it. It needs `E2E_DATABASE_URL` (scratch database) because it seeds one settled DEMO win.
+- **`e2e/referrals.spec.ts`:** the invite-link tests run signed-out; the "signed-in member writes no cookie and records no click" test uses a DEV MOCK player. **`e2e/pool.spec.ts` / `e2e/games-crash.spec.ts`:** read
+  public names from the API, so they only see names for players who opted in (the seeded personas do; a fresh player does not).

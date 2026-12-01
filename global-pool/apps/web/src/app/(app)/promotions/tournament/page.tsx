@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { TournamentPage } from '@/components/promotions/tournament';
+import { ApiOnly } from '@/components/states/api-only';
 
 export const metadata: Metadata = {
   title: 'Weekly tournament (DEMO credits)',
@@ -8,5 +9,10 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <TournamentPage />;
+  // The public tournament board is live data from the API: no board and no request in the default (mock) build.
+  return (
+    <ApiOnly title="Weekly tournament">
+      <TournamentPage />
+    </ApiOnly>
+  );
 }

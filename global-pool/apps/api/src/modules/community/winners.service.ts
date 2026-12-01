@@ -19,6 +19,7 @@ import { FAIR_GAMES } from '@gp/shared/fair';
 import { sum } from '@gp/shared/money';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { utcTs } from '../../infra/prisma/utc';
 import { refOf } from '../games/engine/games-common';
 import { COMMUNITY_CACHE_TTL_MS, TtlCache } from './community-common';
 import { PreferencesService } from './preferences.service';
@@ -40,6 +41,8 @@ interface RawWin {
   snapshot_handle: string | null;
   is_demo: boolean;
   seed_hash: string | null;
+  /** The player is a seeded DEMO persona (users.is_demo) or a DEMO snapshot without an account. */
+  persona_demo: boolean;
 }
 
 interface RoundProof {
@@ -84,8 +87,10 @@ export class WinnersService {
                w.amount::text AS amount, NULL::text AS stake, NULL::text AS multiplier, NULL::int AS ref_number,
                r.number AS round_number, w.rank AS place, r.prize_split_bps[w.rank] AS share_bps,
                r.pool_amount::text AS pool_amount, w.user_id::text AS user_id, w.handle_snapshot AS snapshot_handle,
-               w.is_demo AS is_demo, NULL::text AS seed_hash, w.amount AS amount_n, NULL::numeric AS mult_n
+               w.is_demo AS is_demo, NULL::text AS seed_hash, w.amount AS amount_n, NULL::numeric AS mult_n,
+               COALESCE(uu.is_demo, w.is_demo, false) AS persona_demo
         FROM winners w JOIN rounds r ON r.id = w.round_id
+        LEFT JOIN users uu ON uu.id = w.user_id
         WHERE r.status = 'settled' AND r.settled_at IS NOT NULL AND w.amount > 0`);
     }
     if (wantsGames) {
@@ -96,17 +101,20 @@ export class WinnersService {
                r.ref_number AS ref_number, NULL::int AS round_number, NULL::int AS place, NULL::int AS share_bps,
                NULL::text AS pool_amount, r.user_id::text AS user_id, NULL::text AS snapshot_handle,
                true AS is_demo, gs.server_seed_hash AS seed_hash, r.payout AS amount_n,
-               COALESCE(r.multiplier, CASE WHEN r.stake > 0 THEN r.payout / r.stake END) AS mult_n
+               COALESCE(r.multiplier, CASE WHEN r.stake > 0 THEN r.payout / r.stake END) AS mult_n,
+               COALESCE(uu.is_demo, false) AS persona_demo
         FROM game_results r
         JOIN game_sessions gs ON gs.id = r.session_id
         JOIN games g ON g.id = gs.game_id
+        LEFT JOIN users uu ON uu.id = r.user_id
         WHERE r.status = 'settled' AND r.currency = 'DEMO' AND r.payout > r.stake`);
       parts.push(Prisma.sql`
         SELECT 'game'::text, b.id::text, 'orbit-rush'::text, COALESCE(b.cashed_out_at, cr.crashed_at),
                b.payout::text, b.stake::text, b.cash_out_multiplier::text, b.ref_number, cr.number, NULL::int,
                NULL::int, NULL::text, b.user_id::text, NULL::text, true, NULL::text, b.payout,
-               b.cash_out_multiplier
+               b.cash_out_multiplier, COALESCE(uu.is_demo, false)
         FROM crash_bets b JOIN crash_rounds cr ON cr.id = b.round_id
+        LEFT JOIN users uu ON uu.id = b.user_id
         WHERE b.status = 'cashed_out' AND b.currency = 'DEMO' AND b.payout > b.stake`);
     }
     if (parts.length === 0) return null;
@@ -154,7 +162,12 @@ export class WinnersService {
     );
   }
 
-  private proofOf(row: RawWin, rounds: Map<number, RoundProof>): WinProof {
+  /**
+   * `listed` = the player may be named on the boards. A seed-pair game row publishes the player's session seed commitment,
+   * which is the same for every win of that session: for a hidden player it would group their wins into one profile
+   * (verify2 privacy#7), and it is labelled "not verifiable" anyway, so it is only shown for listed players.
+   */
+  private proofOf(row: RawWin, rounds: Map<number, RoundProof>, listed: boolean): WinProof {
     if (row.kind === 'pool') {
       const p = rounds.get(row.round_number ?? -1);
       return {
@@ -181,7 +194,7 @@ export class WinnersService {
       label: 'Fairness',
       href: '/provably-fair',
       verifiable: false,
-      commitment: row.seed_hash ? shortHash(row.seed_hash) : null,
+      commitment: listed && row.seed_hash ? shortHash(row.seed_hash) : null,
       provider: null,
     };
   }
@@ -215,7 +228,7 @@ export class WinnersService {
     if (!union) return this.cache.set(key, view([], 0)) as WinnersView;
 
     const where = Prisma.sql`WHERE x.amount_n >= ${minPrizeValue(q.minPrize)}::numeric
-      ${from ? Prisma.sql`AND x.at >= ${from}` : Prisma.empty}
+      ${from ? Prisma.sql`AND x.at >= ${utcTs(from)}` : Prisma.empty}
       ${q.game && q.game !== POOL_GAME_SLUG ? Prisma.sql`AND x.slug = ${q.game}` : Prisma.empty}`;
     const [counted] = await this.prisma.$queryRaw<{ n: number }[]>(
       Prisma.sql`SELECT count(*)::int AS n FROM (${union}) x ${where}`,
@@ -223,7 +236,8 @@ export class WinnersService {
     const total = counted?.n ?? 0;
     const rows = await this.prisma.$queryRaw<RawWin[]>(Prisma.sql`
       SELECT x.kind, x.row_id, x.slug, x.at, x.amount, x.stake, x.multiplier, x.ref_number, x.round_number,
-             x.place, x.share_bps, x.pool_amount, x.user_id, x.snapshot_handle, x.is_demo, x.seed_hash
+             x.place, x.share_bps, x.pool_amount, x.user_id, x.snapshot_handle, x.is_demo, x.seed_hash,
+             x.persona_demo
       FROM (${union}) x ${where}
       ORDER BY ${this.orderBy(sort)}
       LIMIT ${q.pageSize} OFFSET ${(q.page - 1) * q.pageSize}`);
@@ -264,8 +278,8 @@ export class WinnersService {
               poolAmount: fixedDown(r.pool_amount ?? '0'),
             }
           : null,
-        proof: this.proofOf(r, rounds),
-        isDemo: r.is_demo,
+        proof: this.proofOf(r, rounds, !players[i]!.hidden),
+        isDemo: r.persona_demo,
       };
     });
     return this.cache.set(key, view(out, total)) as WinnersView;

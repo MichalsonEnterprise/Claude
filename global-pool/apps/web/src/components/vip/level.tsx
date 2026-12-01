@@ -28,11 +28,14 @@ import { useClaimMutation, useVipSummary } from '@/lib/api/vip';
 import { cn } from '@/lib/utils';
 
 import {
+  EXPIRY,
+  LEVEL_COUNT,
   compactRemaining,
   dateOnly,
   fmt,
   fmtPts,
   ladderTiles,
+  levelOf,
   tierBenefits,
   tierName,
   weekdayDateTime,
@@ -83,7 +86,7 @@ export function progressSentence(d: VipSummaryView): string {
 
 function TierTrack({ d }: { d: VipSummaryView }) {
   const p = d.progress;
-  const max = p.nextTier ? p.nextTier.minPoints : levelByNumber(29)!.minPoints;
+  const max = p.nextTier ? p.nextTier.minPoints : levelByNumber(LEVEL_COUNT)!.minPoints;
   const percent = Math.min(100, Math.floor((p.statusPoints * 100) / max));
   const ticks = VIP_TIERS.filter((t) => t.minPoints > 0 && t.minPoints <= max);
   return (
@@ -134,7 +137,7 @@ function StatusHero({ d }: { d: VipSummaryView }) {
         <CrownArt className="pointer-events-none absolute -right-3 -top-1 w-[96px] tablet:hidden" />
         <div className="flex flex-wrap items-center gap-2.5 max-tablet:pr-20">
           <TierPill tier={p.tier} size="m" />
-          <span className="text-label-m text-text-secondary">Level {p.level} of 29</span>
+          <span className="text-label-m text-text-secondary">{levelOf(p.level)}</span>
           <DemoBadge size="s" />
         </div>
         <h2 className="text-h2 tablet:text-h1" data-testid="vip-level-label">
@@ -233,7 +236,7 @@ function WeeklyCard({ d }: { d: VipSummaryView }) {
           </p>
           <p className="text-body-s text-text-secondary">
             {w.title.replace('Weekly reward — ', '')} weekly reward for your play {w.detail.replace('Your play ', '')}. It
-            waits for you in your rewards — nothing expires.
+            waits for you in your rewards — {EXPIRY.nothing}.
           </p>
           <p className="flex items-start gap-2 text-body-s text-text-secondary">
             <Clock aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
@@ -241,7 +244,7 @@ function WeeklyCard({ d }: { d: VipSummaryView }) {
           </p>
           <ClaimButton reward={w} canClaim={d.eligibility.canClaim} />
           <p className="text-caption text-text-tertiary">
-            Optional — claiming adds it to your DEMO play balance. No wagering, no cash value, nothing expires.
+            Optional — claiming adds it to your DEMO play balance. No wagering, no cash value, {EXPIRY.nothing}.
           </p>
         </>
       ) : def.weeklyPer1000 ? (
@@ -270,7 +273,7 @@ function WeeklyCard({ d }: { d: VipSummaryView }) {
             </Button>
           ) : (
             <p className="text-caption text-text-tertiary">
-              Nothing to claim yet. When a week’s reward is calculated it appears here and in Rewards — optional, never expiring.
+              Nothing to claim yet. When a week’s reward is calculated it appears here and in Rewards — optional, {EXPIRY.never ? 'never expiring' : EXPIRY.claim}.
             </p>
           )}
         </>
@@ -317,8 +320,8 @@ function Ladder({ d }: { d: VipSummaryView }) {
         <div className="flex flex-col gap-1">
           <h2 className="text-h4">Your path through {tn}</h2>
           <p className="max-w-[640px] text-body-s text-text-secondary">
-            Every level pays a one-off reward in DEMO credits when you reach it — no wagering, no cash value. Claim it in Rewards,
-            whenever you like.
+            Every level after the first pays a one-off reward in DEMO credits when you reach it — no wagering, no cash value.
+            Claim it in Rewards{EXPIRY.never ? ', whenever you like' : `: ${EXPIRY.claim}`}.
           </p>
         </div>
         <DemoBadge size="s" />
@@ -465,7 +468,7 @@ export function VipLevelPage() {
       tab="level"
       title="VIP Club"
       description="Your tier, level and the rewards you have unlocked. Status points count your settled DEMO play from the last 365 days."
-      mobileSub={d ? `${d.progress.levelLabel} · Level ${d.progress.level} of 29` : undefined}
+      mobileSub={d ? `${d.progress.levelLabel} · ${levelOf(d.progress.level)}` : undefined}
       rewardsCount={d?.rewards.claimableCount}
       actions={
         <>

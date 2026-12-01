@@ -61,6 +61,7 @@ import {
 import { FOOTER_COLUMNS } from '@/components/shell/footer-mega';
 import { PRIMARY_NAV, ROUTES } from '@/components/shell/nav-config';
 import { accountKeys } from '@/lib/api/account';
+import { complianceKeys } from '@/lib/api/compliance';
 import { ApiNetworkError, ApiRequestError } from '@/lib/api/client';
 import { communityKeys, type WinnersFilters } from '@/lib/api/community';
 import { PLAYER_DATA_PREFIXES } from '@/lib/api/player-cache';
@@ -239,6 +240,7 @@ const board = (over: Partial<LeaderboardView> = {}): LeaderboardView => ({
     {
       rank: 1,
       player: { name: '@orbit_77', hidden: false },
+      isDemo: false,
       bets: 10,
       wagered: '9210.00',
       bestMultiplier: '2.00',
@@ -247,6 +249,7 @@ const board = (over: Partial<LeaderboardView> = {}): LeaderboardView => ({
     {
       rank: 2,
       player: { name: 'm****l', hidden: false },
+      isDemo: false,
       bets: 12,
       wagered: '8180.00',
       bestMultiplier: '10.00',
@@ -255,6 +258,7 @@ const board = (over: Partial<LeaderboardView> = {}): LeaderboardView => ({
     {
       rank: 3,
       player: { name: 'n****k', hidden: false },
+      isDemo: false,
       bets: 9,
       wagered: '7130.00',
       bestMultiplier: '3.00',
@@ -889,6 +893,22 @@ describe('LeaderboardPage', () => {
     noLeaks(html);
   });
 
+  it('a seeded fictional DEMO persona carries the DEMO tag on the podium, in the standings and in the mobile rows; real players do not (verify2 truth#17)', () => {
+    const rows = board().rows.map((r, i) => (i === 1 ? { ...r, isDemo: true } : r));
+    const html = ok(board({ rows }));
+    // every PlayerName wrapper is one chunk; its DEMO tag (if any) lives inside the same chunk
+    const chunks = html.split('<span class="inline-flex min-w-0 items-center gap-2').slice(1);
+    const tagOf = (name: string) =>
+      chunks.filter((c) => c.includes(`>${name}`)).map((c) => c.slice(0, c.indexOf('</span></span>') + 14).includes('data-slot="demo-badge"'));
+    // rank 2 (m****l) is tagged in all three places (podium + table + mobile list); the others never
+    expect(tagOf('m****l')).toEqual([true, true, true]);
+    expect(tagOf('@orbit_77').some(Boolean)).toBe(false);
+    expect(tagOf('n****k').some(Boolean)).toBe(false);
+    // and a board with no persona has no per-row tag at all
+    const plain = chunks.length;
+    expect(plain).toBe(9);
+  });
+
   it('the hero shows the real window, a countdown for a resetting board, and the totals of listed players', () => {
     const html = ok();
     expect(html).toContain('Weekly board');
@@ -990,6 +1010,19 @@ describe('LeaderboardPage', () => {
     expect(normal).toContain('Play Orbit Rush');
   });
 
+  it('a guest gets a play link only once the location check says permitted — never while it is unknown or restricted (verify2 truth#5)', () => {
+    const guestWith = (extra: Seed[]) => ok(board(), 'guest', extra);
+    expect(guestWith([])).not.toContain('Play Orbit Rush'); // location not answered yet
+    expect(guestWith([[complianceKeys.location(null), { permitted: false, decision: 'restricted' }]])).not.toContain(
+      'Play Orbit Rush',
+    );
+    expect(guestWith([[complianceKeys.location(null), { permitted: true, decision: 'permitted' }]])).toContain(
+      'Play Orbit Rush',
+    );
+    // a member whose account status has not answered yet is not offered a play link either
+    expect(ok(board(), 'member', [[communityKeys.me('week', 'wagered'), me()]])).not.toContain('Play Orbit Rush');
+  });
+
   it('explains the rules, says boards are optional and links to limits — without urging play or promising a prize', () => {
     const html = ok();
     expect(html).toContain('How the boards work');
@@ -1018,8 +1051,8 @@ describe('PublicBoardsSetting (Account → Notification preferences)', () => {
     const html = view(prefs());
     expect(switchTag(html)).toContain('aria-checked="false"');
     expect(html).toContain('Show me on public boards');
-    expect(html).toContain('Off — you are hidden everywhere');
-    expect(html).toContain('You are hidden from every public board.');
+    expect(html).toContain('Off — no public board, round page, live feed or tournament table names you');
+    expect(html).toContain('You are not named on any public board, round page or live feed.');
     expect(html).toMatch(/<fieldset[^>]*disabled/);
     // no name is chosen for anyone who has not opted in
     expect(radioTag(html, 'masked')).toContain('checked'); // the privacy-preserving style is the default selection

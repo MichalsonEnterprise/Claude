@@ -10,14 +10,23 @@ import { paginate, type PaginationQuery } from '@gp/shared/schemas';
 import { notFound } from '../../common/errors';
 import { usdt } from '../../common/money';
 import { PrismaService, type Db } from '../../infra/prisma/prisma.service';
+import { PreferencesService } from '../community/preferences.service';
+import { HIDDEN_POOL, poolIdentity, type PoolIdentity } from '../community/public-identity';
 import { LedgerService } from '../ledger/ledger.service';
 import { DEFAULT_PRIZE_SPLIT_BPS, WINNERS_DOMAIN, selectWinners } from '../randomness/selection';
 import { PoolEventsService } from './pool-events.service';
 
+type WinnerRow = Winner & { user: { handle: string | null } | null; entry: { code: string } | null };
 type RoundWith = Round & {
-  winners?: (Winner & { user: { handle: string | null } | null; entry: { code: string } | null })[];
+  winners?: WinnerRow[];
   randomnessRequests?: RandomnessRequest[];
 };
+
+/** Who asks: the signed-in player (their own rows carry `mine`) or nobody. */
+export type RoundViewer = { id: string } | null | undefined;
+
+/** How one winner row is named on a public surface (see community/public-identity.ts). */
+type WinnerNames = Map<string, PoolIdentity & { mine: boolean }>;
 
 export const entryCode = (roundNumber: number, seq: number) =>
   `E-${roundNumber}-${String(seq).padStart(5, '0')}`;
@@ -28,6 +37,7 @@ export class RoundsService {
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
     private readonly events: PoolEventsService,
+    private readonly prefs: PreferencesService,
   ) {}
 
   /** Open a round with immutable rules (+ its POOL ledger account). Admins cannot change rules or outcomes later. */
@@ -109,10 +119,15 @@ export class RoundsService {
     return round;
   }
 
-  /** Past rounds. Optional filters (additive): `statuses` ⊆ closed/drawing/settled/cancelled, exact round `number`. */
+  /**
+   * Past rounds. Optional filters (additive): `statuses` ⊆ closed/drawing/settled/cancelled, exact round `number`.
+   * `publicFor` (even `null` = anonymous) makes it the PUBLIC view: winners are named only when they opted in; without it
+   * this is the staff view (admin consoles) with the account handle.
+   */
   async history(
     query: PaginationQuery,
     filters: { statuses?: RoundStatus[]; number?: number } = {},
+    publicFor?: RoundViewer,
   ) {
     const past: RoundStatus[] = ['settled', 'cancelled', 'closed', 'drawing'];
     const statuses = filters.statuses?.length
@@ -132,11 +147,23 @@ export class RoundsService {
       }),
       this.prisma.round.count({ where }),
     ]);
+    const names =
+      publicFor === undefined
+        ? undefined
+        : await this.winnerNames(
+            rows.flatMap((r) => r.winners ?? []),
+            publicFor,
+          );
     return paginate(
-      rows.map((r) => this.view(r)),
+      rows.map((r) => this.view(r, names)),
       total,
       query,
     );
+  }
+
+  /** The PUBLIC round view: winners are named only when they opted in; the viewer's own rows carry `mine`. */
+  async publicView(round: RoundWith, viewer: RoundViewer) {
+    return this.view(round, await this.winnerNames(round.winners ?? [], viewer));
   }
 
   async myEntries(userId: string, roundId: string) {
@@ -174,6 +201,7 @@ export class RoundsService {
     };
   }
 
+  /** STAFF view of the latest entry purchases (admin consoles): the account handle. Public routes use `publicFeed`. */
   async feed(roundId: string, limit = 10) {
     const rows = await this.prisma.transaction.findMany({
       where: { roundId, type: 'entry_purchase' },
@@ -194,18 +222,43 @@ export class RoundsService {
     });
   }
 
-  async recentWinners(limit = 10) {
+  /**
+   * PUBLIC latest entry purchases of a round. The buyer is named only when they opted in to the public boards (otherwise
+   * `handle: null, hidden: true`); the amounts, entry counts and times stay visible. `mine` marks the viewer's own rows.
+   */
+  async publicFeed(roundId: string, limit: number, viewer: RoundViewer) {
+    const rows = await this.prisma.transaction.findMany({
+      where: { roundId, type: 'entry_purchase' },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      select: { id: true, userId: true, metadata: true, amount: true, createdAt: true, isDemo: true },
+    });
+    const players = await this.prefs.playersOf(rows.map((r) => ({ userId: r.userId })));
+    return rows.map((r, i) => ({
+      id: r.id,
+      ...poolIdentity(players[i]),
+      mine: !!viewer && r.userId === viewer.id,
+      entries: Number((r.metadata as { entries?: number } | null)?.entries ?? 0),
+      amount: usdt(r.amount),
+      at: r.createdAt.toISOString(),
+      isDemo: r.isDemo,
+    }));
+  }
+
+  /**
+   * PUBLIC recent winners (any player's prize of a settled round). Named only when the player opted in; `id` is the
+   * public row key `pool-<round>-<place>` (never the internal row id).
+   */
+  async recentWinners(limit = 10, viewer?: RoundViewer) {
     const rows = await this.prisma.winner.findMany({
       orderBy: [{ createdAt: 'desc' }, { rank: 'asc' }],
       take: limit,
-      include: {
-        round: { select: { number: true, settledAt: true } },
-        user: { select: { handle: true } },
-      },
+      include: { round: { select: { number: true, settledAt: true } } },
     });
+    const names = await this.winnerNames(rows, viewer);
     return rows.map((w) => ({
-      id: w.id,
-      handle: w.user?.handle ?? w.handleSnapshot,
+      id: `pool-${w.round.number}-${w.rank}`,
+      ...this.nameOf(names, w.id),
       roundNumber: w.round.number,
       tier: w.tier,
       rank: w.rank,
@@ -215,9 +268,13 @@ export class RoundsService {
     }));
   }
 
-  /** Public verification bundle: anyone can recompute the winners from the VRF word + entry list. */
-  async verification(number: number) {
+  /**
+   * Public verification bundle: anyone can recompute the winners from the VRF word + entry list. The proof uses entry
+   * codes and sequence numbers, never a name: winners are named only when they opted in to the public boards.
+   */
+  async verification(number: number, viewer?: RoundViewer) {
     const round = await this.byNumber(number);
+    const names = await this.winnerNames(round.winners ?? [], viewer);
     const request = round.randomnessRequests?.find((r) => r.status === 'fulfilled') ?? null;
     const base = {
       round: {
@@ -248,7 +305,7 @@ export class RoundsService {
         : null,
     };
     if (!request?.randomWord || round.status !== 'settled' || round.entriesCount === 0) {
-      return { ...base, winners: this.winnerViews(round), recomputed: null };
+      return { ...base, winners: this.winnerViews(round, names), recomputed: null };
     }
     const entries = await this.prisma.entry.findMany({
       where: { roundId: round.id },
@@ -275,12 +332,16 @@ export class RoundsService {
     }
     return {
       ...base,
-      winners: this.winnerViews(round),
+      winners: this.winnerViews(round, names),
       recomputed: { matchesStoredWinners: matches },
     };
   }
 
-  view(round: RoundWith) {
+  /**
+   * The round as a view. WITHOUT `names` this is the STAFF view (admin consoles, internal callers): winners carry the
+   * account handle. Public routes always pass the resolved names (`publicView` / `history(..., publicFor)`).
+   */
+  view(round: RoundWith, names?: WinnerNames) {
     const pool = usdt(round.poolAmount);
     const req = round.randomnessRequests?.at(-1) ?? null;
     const met =
@@ -323,7 +384,7 @@ export class RoundsService {
             settledAt: round.settledAt?.toISOString() ?? null,
           }
         : null,
-      winners: this.winnerViews(round),
+      winners: this.winnerViews(round, names),
       cancellation:
         round.status === 'cancelled'
           ? {
@@ -337,17 +398,47 @@ export class RoundsService {
     };
   }
 
-  private winnerViews(round: RoundWith) {
+  private winnerViews(round: RoundWith, names?: WinnerNames) {
     return [...(round.winners ?? [])]
       .sort((a, b) => a.rank - b.rank)
       .map((w) => ({
         place: w.rank,
         tier: w.tier,
-        handle: w.user?.handle ?? w.handleSnapshot,
+        ...(names
+          ? this.nameOf(names, w.id)
+          : { handle: w.user?.handle ?? w.handleSnapshot }),
         entryId: w.entry?.code ?? null,
         entrySeq: w.entrySeq,
         amount: usdt(w.amount),
       }));
+  }
+
+  /**
+   * THE name of every winner row on a public surface: `PreferencesService.playersOf` (opt-in, style, active account; a
+   * DEMO history snapshot resolves to its DEMO persona only). One query for all rows; the viewer's own rows are `mine`.
+   */
+  private async winnerNames(
+    winners: readonly Pick<Winner, 'id' | 'userId' | 'handleSnapshot' | 'isDemo'>[],
+    viewer: RoundViewer,
+  ): Promise<WinnerNames> {
+    const players = await this.prefs.playersOf(
+      winners.map((w) => ({
+        userId: w.userId,
+        snapshotHandle: w.handleSnapshot,
+        isDemo: w.isDemo,
+      })),
+    );
+    return new Map(
+      winners.map((w, i) => [
+        w.id,
+        { ...poolIdentity(players[i]), mine: !!viewer && !!w.userId && w.userId === viewer.id },
+      ]),
+    );
+  }
+
+  /** A winner's resolved name; a row that was not resolved is hidden (never the raw handle). */
+  private nameOf(names: WinnerNames, winnerId: string) {
+    return names.get(winnerId) ?? { ...HIDDEN_POOL, mine: false };
   }
 
   private include() {

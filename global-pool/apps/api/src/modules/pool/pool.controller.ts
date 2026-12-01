@@ -18,6 +18,7 @@ import { notFound } from '../../common/errors';
 import { CurrentUser, type AuthUser } from '../../common/request';
 import { createZodDto } from '../../common/zod';
 import { GAMING_POLICY, PlayerAuth } from '../auth/guards';
+import { OptionalViewer, ViewerAwareRead } from '../community/viewer';
 import { EntriesService } from './entries.service';
 import { EntryHistoryService } from './entry-history.service';
 import { RoundsService } from './rounds.service';
@@ -62,21 +63,28 @@ export class PoolController {
   ) {}
 
   @Get('rounds/current')
+  @ViewerAwareRead()
   @ApiOperation({
-    summary: 'Current round (open → next scheduled → latest) with pool, thresholds and prize table',
+    summary:
+      'Current round (open → next scheduled → latest) with pool, thresholds and prize table; winners named only when they opted in (`hidden`, `mine`)',
   })
-  async current() {
+  async current(@OptionalViewer() viewer: AuthUser | null) {
     const round = await this.rounds.current();
     if (!round) throw notFound('Round');
-    return this.rounds.view(round);
+    return this.rounds.publicView(round, viewer);
   }
 
   @Get('rounds')
-  @ApiOperation({ summary: 'Round history (closed, drawing, settled, cancelled)' })
-  history(@Query() query: RoundHistoryDto) {
+  @ViewerAwareRead()
+  @ApiOperation({
+    summary:
+      'Round history (closed, drawing, settled, cancelled); winners named only when they opted in (`hidden`, `mine`)',
+  })
+  history(@Query() query: RoundHistoryDto, @OptionalViewer() viewer: AuthUser | null) {
     return this.rounds.history(
       { page: query.page, pageSize: query.pageSize },
       { statuses: query.status, number: query.number },
+      viewer,
     );
   }
 
@@ -99,30 +107,53 @@ export class PoolController {
   }
 
   @Get('winners')
-  @ApiOperation({ summary: 'Recent winners' })
-  winners(@Query() query: LimitDto) {
-    return this.rounds.recentWinners(query.limit);
+  @ViewerAwareRead()
+  @ApiOperation({
+    summary:
+      'Recent winners; a winner is named only when they opted in to the public boards (`handle: null, hidden: true` otherwise)',
+  })
+  winners(@Query() query: LimitDto, @OptionalViewer() viewer: AuthUser | null) {
+    return this.rounds.recentWinners(query.limit, viewer);
   }
 
   @Get('rounds/:number')
-  @ApiOperation({ summary: 'Round by public number (e.g. 1248)' })
-  async byNumber(@Param('number', ParseIntPipe) number: number) {
-    return this.rounds.view(await this.rounds.byNumber(number));
+  @ViewerAwareRead()
+  @ApiOperation({
+    summary: 'Round by public number (e.g. 1248); winners named only when they opted in',
+  })
+  async byNumber(
+    @Param('number', ParseIntPipe) number: number,
+    @OptionalViewer() viewer: AuthUser | null,
+  ) {
+    return this.rounds.publicView(await this.rounds.byNumber(number), viewer);
   }
 
   @Get('rounds/:number/verify')
+  @ViewerAwareRead()
   @ApiOperation({
-    summary: 'Verification bundle: VRF word, algorithm, recomputed winners vs stored winners',
+    summary:
+      'Verification bundle: VRF word, algorithm, recomputed winners vs stored winners (by entry code; named only when they opted in)',
   })
-  verify(@Param('number', ParseIntPipe) number: number) {
-    return this.rounds.verification(number);
+  verify(
+    @Param('number', ParseIntPipe) number: number,
+    @OptionalViewer() viewer: AuthUser | null,
+  ) {
+    return this.rounds.verification(number, viewer);
   }
 
   @Get('rounds/:number/feed')
-  @ApiOperation({ summary: 'Latest entry purchases in a round' })
-  async feed(@Param('number', ParseIntPipe) number: number, @Query() query: LimitDto) {
+  @ViewerAwareRead()
+  @ApiOperation({
+    summary:
+      'Latest entry purchases in a round; a buyer is named only when they opted in (amounts and times stay public)',
+  })
+  async feed(
+    @Param('number', ParseIntPipe) number: number,
+    @Query() query: LimitDto,
+    @OptionalViewer() viewer: AuthUser | null,
+  ) {
     const round = await this.rounds.byNumber(number);
-    return this.rounds.feed(round.id, query.limit);
+    return this.rounds.publicFeed(round.id, query.limit, viewer);
   }
 
   @Post('rounds/:roundId/entries')

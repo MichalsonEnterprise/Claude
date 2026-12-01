@@ -42,6 +42,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { readUnderAge } from '@/components/compliance/storage';
+import { useGeoDecision } from '@/components/compliance/use-geo';
 import { useLeaderboard, useMyStanding } from '@/lib/api/community';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
@@ -325,6 +327,7 @@ function Podium({
               <PlayerName
                 player={r.player}
                 you={meRank === r.rank}
+                demo={r.isDemo === true}
                 avatar="tablet"
                 className="max-w-full text-label-s tablet:text-label-m"
               />
@@ -416,7 +419,7 @@ function Standings({
                 >
                   <TableCell className="tabular-nums text-text-secondary">{r.rank}</TableCell>
                   <TableCell className="max-w-[240px]">
-                    <PlayerName player={r.player} you={you} />
+                    <PlayerName player={r.player} you={you} demo={r.isDemo === true} />
                   </TableCell>
                   <TableCell className={cn('text-right tabular-nums', col('wagered'))}>
                     {fmt(r.wagered)}
@@ -453,7 +456,7 @@ function Standings({
                 {r.rank}
               </span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <PlayerName player={r.player} you={you} className="text-body-s-strong" />
+                <PlayerName player={r.player} you={you} demo={r.isDemo === true} className="text-body-s-strong" />
                 <span className="text-caption text-text-tertiary">
                   {fmtCount(r.bets)} {r.bets === 1 ? 'bet' : 'bets'} · best{' '}
                   {fmtMult(r.bestMultiplier)}
@@ -654,7 +657,14 @@ export function LeaderboardPage() {
   const current = useLeaderboard(period, metric, page, BOARD_PAGE_SIZE);
   const me = useMyStanding(period, metric);
   const account = useAccountStatus();
+  const auth = useAuth();
+  const geo = useGeoDecision();
   const gate = playBlocked(account.data);
+  // A play link is shown only when something POSITIVE says play is open here (verify2 truth#5): a member's account status
+  // has answered "ok", or a guest's location check says permitted — never because a check has not answered / failed, and never
+  // for a visitor who answered "under 18". (The compliance gate also covers this page; this does not depend on it.)
+  const playChecked =
+    !readUnderAge() && (auth.status === 'member' ? account.data !== undefined : geo.data?.permitted === true);
   const meRank = me.data?.rank ?? null;
   const board = current.data ?? first.data;
   const refetchAll = () => {
@@ -699,7 +709,7 @@ export function LeaderboardPage() {
               <BoardHero
                 board={first.data}
                 period={period}
-                playOk={!gate.blocked}
+                playOk={!gate.blocked && playChecked}
                 refetch={refetchAll}
               />
               {first.data.rows.length === 0 ? (

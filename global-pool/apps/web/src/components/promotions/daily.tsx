@@ -32,18 +32,20 @@ import {
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
-import { compactRemaining, fmt, windowEndLabel } from './format';
+import { compactRemaining, fmt, instantLabelUTC, showPlayCta, windowEndLabel } from './format';
 import {
   BlockedNotice,
   ClaimErrorNote,
   Credits,
-  PROMO_ROUTES,
+  OnboardingPending,
   ProgressBar,
   PromoPage,
   PromoSkeleton,
   RgStrip,
   SignInPrompt,
   TermsLink,
+  TermsTextLink,
+  useOnboardingPending,
   useServerNow,
 } from './parts';
 
@@ -52,6 +54,7 @@ export function DailyRewardsPage() {
   const auth = useAuth();
   const q = useDailyView();
   const member = auth.status === 'member';
+  const pending = useOnboardingPending();
   const failure = failedQueries(q);
   const d = q.data;
 
@@ -60,13 +63,18 @@ export function DailyRewardsPage() {
       tab="daily"
       title="Rewards"
       description="Claim your daily reward and complete weekly missions. Rewards are DEMO credits added straight to your play balance — never withdrawable, never convertible."
-      balances={member ? { play: d?.playBalance, loading: q.isPending } : undefined}
+      balances={member && !pending ? { play: d?.playBalance, loading: q.isPending } : undefined}
     >
       {auth.status === 'loading' ? (
         <PromoSkeleton />
       ) : !member ? (
         <>
           <SignInPrompt what="claim your daily reward" />
+          <DailyGuestPreview />
+        </>
+      ) : pending ? (
+        <>
+          <OnboardingPending />
           <DailyGuestPreview />
         </>
       ) : failure.failed ? (
@@ -111,7 +119,7 @@ function DailyGuestPreview() {
         ))}
       </ol>
       <p className="text-caption text-text-tertiary">
-        7-day total {DAILY_REWARD.cycleTotal} DEMO credits · <TermsLink />
+        7-day total {DAILY_REWARD.cycleTotal} DEMO credits · <TermsLink section="daily" />
       </p>
     </Card>
   );
@@ -205,11 +213,11 @@ function DailyBody({ data }: { data: DailyView }) {
                 Resets {daily.resetTimeUtc} UTC
               </span>
               <br />
-              7-day total {daily.cycleTotal} DEMO credits · <TermsLink />
+              7-day total {daily.cycleTotal} DEMO credits · <TermsLink section="daily" />
             </p>
             <Button
               size="l"
-              className="w-full tablet:w-auto"
+              className="w-full max-tablet:min-h-11 tablet:w-auto"
               loading={claim.isPending}
               disabled={!canClaim}
               leadingIcon={<Gift aria-hidden />}
@@ -250,11 +258,12 @@ function DailyBody({ data }: { data: DailyView }) {
           </p>
           <p className="text-caption text-text-tertiary">
             No wagering · added to your play balance when you claim · no deposit or purchase needed
-            · DEMO credits have no cash value · <TermsLink />
+            · DEMO credits have no cash value · <TermsLink section="daily" />
           </p>
           <Button
             size="l"
             block
+            className="max-tablet:min-h-11"
             loading={claim.isPending}
             disabled={!canClaim}
             leadingIcon={<Gift aria-hidden />}
@@ -291,7 +300,7 @@ function DailyBody({ data }: { data: DailyView }) {
             {[
               `Claim once per UTC day — the day resets at ${DAILY_REWARD.resetTimeUtc} UTC (server time, shown above).`,
               `Claim on consecutive days to climb the 7-day streak: ${DAILY_REWARD.streak[0]} → ${DAILY_REWARD.streak[6]} DEMO credits (${DAILY_REWARD.cycleTotal} in total), then a new cycle starts.`,
-              'Miss a day and the streak restarts at day 1. Nothing you already claimed is lost.',
+              'Miss a day and the streak restarts at day 1 — also during a break or self-exclusion, because the UTC day does not pause. Nothing you already claimed is lost.',
               'Rewards are DEMO credits for your play balance: no wagering and no expiry — they have no cash value and cannot be withdrawn or exchanged.',
               'No deposit or purchase needed. Claims pause automatically during a break or self-exclusion.',
             ].map((t) => (
@@ -301,12 +310,9 @@ function DailyBody({ data }: { data: DailyView }) {
               </li>
             ))}
           </ul>
-          <Link
-            href={PROMO_ROUTES.terms}
-            className="inline-flex min-h-11 items-center gap-1 text-label-m text-text-brand hover:underline"
-          >
+          <TermsTextLink section="daily" className="self-start">
             Full promotion terms <ArrowRight aria-hidden className="size-4" />
-          </Link>
+          </TermsTextLink>
         </Card>
       </div>
     </>
@@ -315,8 +321,10 @@ function DailyBody({ data }: { data: DailyView }) {
 
 function MissionsSection({ data, blocked }: { data: DailyView; blocked: boolean }) {
   const { missions } = data;
-  const claim = useClaimMutation(({ key: missionKey }: { key: string }, key) =>
-    promotionsApi.claimMission(missionKey, key),
+  // One idempotency key PER MISSION: a lost answer for mission A must never be reused for mission B (truth#13).
+  const claim = useClaimMutation(
+    ({ key: missionKey }: { key: string }, key) => promotionsApi.claimMission(missionKey, key),
+    ({ key: missionKey }) => missionKey,
   );
   const [active, setActive] = React.useState<string | null>(null);
   return (
@@ -327,8 +335,9 @@ function MissionsSection({ data, blocked }: { data: DailyView; blocked: boolean 
             Weekly missions
           </h2>
           <p className="max-w-[640px] text-body-s text-text-secondary">
-            Progress counts settled rounds only. Missions reset {windowEndLabel(missions.resetsAt)}{' '}
-            (Mon 00:00 UTC). Rewards are DEMO credits added to your play balance.
+            Progress counts settled rounds only. Missions reset{' '}
+            <span data-testid="missions-reset">{instantLabelUTC(missions.resetsAt)}</span>. Rewards
+            are DEMO credits added to your play balance. <TermsLink section="missions" />
           </p>
         </div>
         {missions.readyCount > 0 && (
@@ -399,6 +408,7 @@ function MissionsSection({ data, blocked }: { data: DailyView; blocked: boolean 
                   {ready ? (
                     <Button
                       size="m"
+                      className="max-tablet:min-h-11"
                       loading={claim.isPending && active === m.key}
                       disabled={blocked || claim.isPending}
                       onClick={() => {
@@ -420,12 +430,17 @@ function MissionsSection({ data, blocked }: { data: DailyView; blocked: boolean 
                     </Button>
                   ) : claimed ? (
                     <span className="text-label-m text-text-tertiary">Claimed</span>
-                  ) : (
-                    <Button asChild variant="secondary" size="m">
+                  ) : showPlayCta(data.eligibility) ? (
+                    <Button asChild variant="secondary" size="m" className="max-tablet:min-h-11">
                       <Link href={m.href}>
                         Continue <ArrowRight aria-hidden />
                       </Link>
                     </Button>
+                  ) : (
+                    // HIDDEN, not disabled, while claims are closed (break, hold, region …): no way to "continue" playing.
+                    <span className="text-label-m text-text-tertiary" data-testid="mission-paused">
+                      Paused
+                    </span>
                   )}
                 </div>
                 {active === m.key && <ClaimErrorNote error={claim.error} />}

@@ -21,6 +21,7 @@ import {
 import { RegulatoryGuard, RegulatoryState } from '@/components/compliance/regulatory-state';
 import {
   GATE_ROUTES,
+  holdsForAgeGate,
   isAgeGated,
   isFocusedGatePage,
   isGeoGated,
@@ -40,7 +41,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { authKeys, type AccountStatus } from '@/lib/api/auth';
 import { ApiRequestError } from '@/lib/api/client';
 import { AuthContext } from '@/lib/auth/context';
-import { onboardingExempt } from '@/lib/auth/routes';
+import { memberDataOpenBeforeOnboarding, onboardingExempt } from '@/lib/auth/routes';
 import type { AuthContextValue } from '@/lib/auth/types';
 
 // ── helpers ───────────────────────────────────────────────────────────────────────────────────
@@ -190,6 +191,103 @@ describe('gate coverage (routes)', () => {
     }
   });
 
+  it('verify2 privacy#2 / truth#5: the wave-2 programme pages carry sign-up / invite / play CTAs and are gated too', () => {
+    const wave2 = [
+      '/vip',
+      '/account/vip',
+      '/account/vip/rewards',
+      '/account/vip/points',
+      '/account/vip/benefits',
+      '/affiliates',
+      '/account/referrals',
+      '/account/referrals/payouts',
+      '/account/referrals/statistics',
+      '/r/NOVAK27',
+      '/r/NOVAK27?src=telegram',
+      '/winners',
+      '/leaderboard',
+      '/promotions/tournament',
+      '/promotions/terms',
+    ];
+    for (const p of wave2) {
+      expect(isGeoGated(p), `geo ${p}`).toBe(true);
+      expect(isAgeGated(p), `age ${p}`).toBe(true);
+    }
+    // a restricted visitor / an under-18 visitor sees the interstitial / the exit page, never the CTAs
+    const restricted = { status: 'success', permitted: false } as const;
+    const under18 = {
+      pathname: '/leaderboard',
+      auth: 'guest',
+      ageConfirmed: false,
+      underAge: true,
+    } as const;
+    expect(
+      gateView({
+        pathname: '/r/NOVAK27',
+        geo: restricted,
+        auth: 'guest',
+        ageConfirmed: true,
+        underAge: false,
+      }),
+    ).toBe('geo');
+    expect(
+      gateView({
+        pathname: '/vip',
+        geo: restricted,
+        auth: 'member',
+        ageConfirmed: null,
+        underAge: false,
+      }),
+    ).toBe('geo');
+    expect(gateView({ ...under18, geo: { status: 'success', permitted: true } })).toBe('exit');
+    // the invite landing and the boards wait for the location decision before anything mounts (no click recorded early)
+    expect(
+      gateView({
+        pathname: '/r/NOVAK27',
+        geo: { status: 'pending', permitted: null },
+        auth: 'guest',
+        ageConfirmed: true,
+        underAge: false,
+      }),
+    ).toBe('hold');
+    // information that must stay reachable
+    for (const p of [
+      '/legal/terms',
+      '/legal/restricted-countries',
+      '/status',
+      '/about',
+      '/security',
+      '/networks',
+      '/official-channels',
+      '/responsible-gaming',
+      '/support',
+      '/account/notifications',
+      '/account/kyc',
+      '/rx',
+      '/vipx',
+    ]) {
+      expect(isGeoGated(p), `geo ${p}`).toBe(false);
+      expect(isAgeGated(p), `age ${p}`).toBe(false);
+    }
+  });
+
+  it('the invite landing is held back (not mounted behind the modal) until the 18+ question is answered', () => {
+    expect(holdsForAgeGate('/r/NOVAK27')).toBe(true);
+    expect(holdsForAgeGate('/r/NOVAK27?src=qr')).toBe(true);
+    for (const p of ['/', '/vip', '/winners', '/promotions', '/games', '/restricted', '/rx'])
+      expect(holdsForAgeGate(p), p).toBe(false);
+    // the decision stays `age` (the modal opens); the page it covers is the one that is held
+    expect(
+      gateView({
+        pathname: '/r/NOVAK27',
+        geo: { status: 'success', permitted: true },
+        auth: 'guest',
+        ageConfirmed: false,
+        underAge: false,
+      }),
+    ).toBe('age');
+  });
+
   it('PUB-22 covers the lobby and every geo-gated surface, never the exit / legal / RG / sign-in pages', () => {
     for (const p of ['/', '/games', '/pool', '/games/double-side', '/wallet/deposit'])
       expect(isAgeGated(p), p).toBe(true);
@@ -213,6 +311,42 @@ describe('gate coverage (routes)', () => {
     expect(isFocusedGatePage('/games')).toBe(false);
     expect(onboardingExempt('/region-unavailable')).toBe(true);
     expect(onboardingExempt('/age-restricted')).toBe(true);
+  });
+
+  it('verify2 runner#6 / truth#14b: public programme pages stay reachable before onboarding; money screens do not', () => {
+    for (const p of [
+      '/vip',
+      '/winners',
+      '/leaderboard',
+      '/affiliates',
+      '/promotions',
+      '/promotions/terms',
+      '/promotions/daily',
+      '/promotions/rakeback',
+      '/promotions/tournament',
+      '/promotions/welcome',
+      '/r/NOVAK27',
+    ]) {
+      expect(onboardingExempt(p), p).toBe(true);
+      // …but their member-only data is onboarding-gated on the API: no member request before onboarding
+      expect(memberDataOpenBeforeOnboarding(p), `member data ${p}`).toBe(false);
+    }
+    for (const p of [
+      '/wallet',
+      '/wallet/withdraw',
+      '/account/vip',
+      '/account/referrals',
+      '/account/referrals/payouts',
+      '/pool',
+      '/games/orbit-rush',
+      '/vipx',
+      '/rx',
+      '/promotionsx',
+    ])
+      expect(onboardingExempt(p), p).toBe(false);
+    // the pages whose API ALSO answers before onboarding keep their member data open
+    for (const p of ['/responsible-gaming', '/2fa/setup', '/status', '/legal/terms'])
+      expect(memberDataOpenBeforeOnboarding(p), p).toBe(true);
   });
 });
 

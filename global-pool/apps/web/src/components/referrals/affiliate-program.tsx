@@ -9,7 +9,6 @@ import {
   FileText,
   IdCard,
   Lock,
-  Mail,
   Megaphone,
   Info,
   Receipt,
@@ -41,7 +40,7 @@ import {
 } from '@gp/shared/referrals';
 import { cn } from '@/lib/utils';
 
-import { fmt, fmtInt } from './format';
+import { PAYOUT_KYC, fmt, fmtInt } from './format';
 import { REFERRAL_ROUTES } from './parts';
 
 /**
@@ -465,8 +464,10 @@ function Calculator() {
           </dl>
           <p className="flex gap-2 rounded-md bg-status-info-tint p-3 text-caption text-text-secondary">
             <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-text-info" />
-            Illustration only. Commission depends on real qualifying entries and is never based on
-            what players lose.
+            <span data-testid="calc-disclaimer">
+              Illustration only. Not a forecast or an income promise, DEMO credits only. Commission depends on
+              real qualifying entries and is never based on what players lose.
+            </span>
           </p>
           <Button asChild size="l" block>
             <Link href={REFERRAL_ROUTES.overview}>Get your referral link</Link>
@@ -496,22 +497,22 @@ function Payouts() {
     {
       icon: Wallet,
       title: 'Request a payout',
-      body: `From ${REFERRAL_PROGRAM.minimumPayout} DEMO credits, with KYC Level 2 and 2FA. Smaller amounts simply keep accruing — commission never expires.`,
+      body: `From ${REFERRAL_PROGRAM.minimumPayout} DEMO credits, with ${PAYOUT_KYC} and 2FA. Smaller amounts simply keep accruing — commission never expires.`,
       when: 'Any time',
     },
     {
       icon: Shield,
-      title: 'Reviewed by two admins',
-      body: `A request reserves its amount and is reviewed within ${REFERRAL_PROGRAM.reviewWithinHours} hours once review is enabled. ${PAYOUT_EXECUTION_DISABLED}`,
-      when: 'Review',
+      title: 'Recorded only in this DEMO build',
+      body: `A request reserves its amount and is recorded. No review queue is running, nothing is approved or paid, and you can cancel it any time to release the amount. ${PAYOUT_EXECUTION_DISABLED}`,
+      when: 'Request',
     },
   ];
   return (
     <section aria-labelledby="aff-pay" className="flex flex-col gap-6">
       <SectionHead
         overline="Payouts"
-        title="Requested by you, reviewed by two admins"
-        body="Commission is added round by round after each draw settles. You can request a payout once you have 20.00 DEMO credits or more. In this DEMO build a request is only a record — nothing is executed and DEMO credits have no cash value."
+        title="Requested by you, recorded only in this DEMO build"
+        body={`Commission is added round by round after each draw settles. You can request a payout once you have ${REFERRAL_PROGRAM.minimumPayout} DEMO credits or more. In this DEMO build a request is only a record: the amount is reserved, no review queue is running and nothing is paid. DEMO credits have no cash value. When a review is built, this page changes with it.`}
       />
       <h3 id="aff-pay" className="sr-only">
         Payout cycle
@@ -547,7 +548,7 @@ function Payouts() {
             <ul className="flex flex-col gap-2 text-body-s text-text-primary">
               {[
                 `Minimum ${REFERRAL_PROGRAM.minimumPayout} DEMO credits per request`,
-                'KYC Level 2 and 2FA on your account',
+                `${PAYOUT_KYC} and 2FA on your account`,
                 'You confirm the affiliate terms (never pre-ticked)',
                 'One open request at a time',
               ].map((t) => (
@@ -561,10 +562,11 @@ function Payouts() {
           <Card className="gap-2">
             <p className="text-label-l text-text-primary">A request’s life</p>
             <ol className="flex flex-col gap-1.5 text-body-s text-text-secondary">
-              <li>Requested — the amount is reserved</li>
-              <li>Approved or rejected — by two admins, with a reason</li>
-              <li>Cancelled — by you, any time before review</li>
-              <li className="text-text-tertiary">Paid — not available in this DEMO build</li>
+              <li>Requested — recorded, and the amount is reserved</li>
+              <li>Cancelled — by you, any time: the amount is released</li>
+              <li className="text-text-tertiary">
+                Approved, rejected or paid — not available in this DEMO build (no review runs)
+              </li>
             </ol>
           </Card>
         </div>
@@ -580,7 +582,7 @@ function Terms() {
     {
       icon: IdCard,
       title: 'Eligibility',
-      body: '18+, based in a permitted jurisdiction. KYC Level 2 and 2FA are needed before your first payout request.',
+      body: `18+, based in a permitted jurisdiction. ${PAYOUT_KYC} and 2FA are needed before your first payout request.`,
     },
     {
       icon: Calendar,
@@ -600,7 +602,7 @@ function Terms() {
     {
       icon: UserX,
       title: 'No self-referral',
-      body: 'Your own accounts, shared wallets or duplicate devices are caught by rule-based checks, recorded for admin review and earn no commission.',
+      body: 'Your own accounts, shared wallets or duplicate devices are caught by rule-based checks, recorded as flags and earn no commission. In this DEMO build nothing reviews or clears a flag.',
     },
     {
       icon: Shield,
@@ -611,6 +613,11 @@ function Terms() {
       icon: Undo2,
       title: 'Corrections',
       body: 'Accruals are append-only. A mistake is corrected by a new, visible line — history is never edited.',
+    },
+    {
+      icon: Users,
+      title: 'What you see about the people you invite',
+      body: 'Each invited player is masked (a few characters of the handle) with their join date, verification level, qualifying entries, platform fees and your commission on them. Never a name, e-mail, wallet address or balance. Players are told this on your invite link.',
     },
     {
       icon: Scale,
@@ -669,14 +676,12 @@ function ApplyBand() {
           <p className="max-w-[560px] text-body-m text-text-secondary">
             Every player gets a referral code of their own — sign in, open your dashboard and copy
             your link. Media-partner plans (revenue share, CPA) are not offered in this DEMO build.
-            Questions first? Write to us.
+            Questions first? In this DEMO build nobody answers messages, so the terms above are the whole
+            programme.
           </p>
         </div>
         <Demo size="s" />
         <div className="flex flex-col gap-3 tablet:flex-row">
-          <Button asChild variant="secondary" size="l" leadingIcon={<Mail aria-hidden />}>
-            <Link href="/contact">Contact us</Link>
-          </Button>
           <Button asChild size="l" leadingIcon={<Ticket aria-hidden />}>
             <Link href={REFERRAL_ROUTES.overview}>Get your referral link</Link>
           </Button>

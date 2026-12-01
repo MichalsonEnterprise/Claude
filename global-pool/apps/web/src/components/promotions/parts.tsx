@@ -14,7 +14,8 @@ import { usePromoSummary } from '@/lib/api/promotions';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
-import { blockedCopy, claimErrorText, clockOffset, fmt } from './format';
+import { blockedCopy, claimErrorText, clockOffset, fmt, isPositive } from './format';
+import { promoTermsHref, type PromoTermsSection } from './terms-anchors';
 import type { PromoEligibility } from '@gp/shared/promotions';
 
 /** Routes of the promotions area (the hub keeps the full terms at /promotions/terms). */
@@ -110,17 +111,53 @@ export function Credits({
   );
 }
 
-/** Row of the published key terms ("Terms apply" next to every call to action). */
-export function TermsLink({ className }: { className?: string }) {
+/**
+ * "Terms apply" next to a call to action: a real link to the section of the promotion's OWN terms
+ * (`/promotions/terms#<section>`), 44 px tall on touch widths.
+ */
+export function TermsLink({
+  className,
+  section,
+  href,
+}: {
+  className?: string;
+  /** The promotion this link belongs to (`/promotions/terms#<its section>`); omitted = the top of the terms page. */
+  section?: PromoTermsSection;
+  /** A promotion that publishes its terms elsewhere (the VIP Club: `/vip#terms`). */
+  href?: string;
+}) {
   return (
     <Link
-      href={PROMO_ROUTES.terms}
+      href={href ?? promoTermsHref(section)}
       className={cn(
-        'inline-flex min-h-6 items-center rounded-xs text-label-s text-text-secondary underline underline-offset-2 hover:text-text-primary',
+        'inline-flex min-h-11 items-center rounded-xs text-label-s text-text-secondary underline underline-offset-2 hover:text-text-primary tablet:min-h-6',
         className,
       )}
     >
       Terms apply
+    </Link>
+  );
+}
+
+/** A longer terms link ("Full promotion terms", "Compare all terms") to a promotion's section of the terms page. */
+export function TermsTextLink({
+  section,
+  children,
+  className,
+}: {
+  section?: PromoTermsSection;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <Link
+      href={promoTermsHref(section)}
+      className={cn(
+        'inline-flex min-h-11 items-center gap-1 whitespace-nowrap text-label-m text-text-brand hover:underline',
+        className,
+      )}
+    >
+      {children}
     </Link>
   );
 }
@@ -207,7 +244,7 @@ export function PromoTabs({ active }: { active: PromoTab }) {
       ? {
           daily: (data.daily.claimedToday ? 0 : 1) + data.missions.readyCount,
           rakeback:
-            Number(data.rakeback.claimable) > 0 || Number(data.cashback.claimable) > 0 ? 1 : 0,
+            isPositive(data.rakeback.claimable) || isPositive(data.cashback.claimable) ? 1 : 0,
         }
       : {};
   return (
@@ -389,21 +426,46 @@ export function BlockedNotice({
       data-testid="promo-blocked"
       actions={
         copy.rgLinks ? (
-          <Button asChild variant="secondary" size="s">
+          <Button asChild variant="secondary" size="s" className="max-tablet:min-h-11">
             <Link href="/responsible-gaming">Responsible gaming</Link>
           </Button>
-        ) : eligibility.blocked.reason === 'onboarding' ? (
-          <Button asChild variant="secondary" size="s">
-            <Link href="/onboarding">Finish setup</Link>
+        ) : copy.action ? (
+          <Button asChild variant="secondary" size="s" className="max-tablet:min-h-11">
+            <Link href={copy.action.href}>{copy.action.label}</Link>
           </Button>
-        ) : (
-          <Button asChild variant="secondary" size="s">
-            <Link href="/support">Contact support</Link>
-          </Button>
-        )
+        ) : undefined
       }
     >
       {copy.body}
+    </Alert>
+  );
+}
+
+/**
+ * A signed-in member who has not finished onboarding. The public promotion pages stay visible to them
+ * (`onboardingExempt`), but their own data needs an onboarded account: no request is sent, nothing is claimable, and
+ * this says why instead of an endless skeleton or a 403 panel.
+ */
+export function useOnboardingPending(): boolean {
+  const auth = useAuth();
+  return auth.status === 'member' && !auth.syncing && auth.profile?.onboardingRequired === true;
+}
+
+export function OnboardingPending({ className }: { className?: string }) {
+  const copy = blockedCopy({ reason: 'onboarding', endsAt: null });
+  return (
+    <Alert
+      type={copy.type}
+      title={copy.title}
+      className={className}
+      data-testid="promo-onboarding"
+      actions={
+        <Button asChild variant="secondary" size="s" className="max-tablet:min-h-11">
+          <Link href="/onboarding">Finish setup</Link>
+        </Button>
+      }
+    >
+      {copy.body} Until then you can read every offer and its terms; nothing can be claimed.
     </Alert>
   );
 }

@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
 import { WinnersPage } from '@/components/community/winners';
+import { ApiOnly } from '@/components/states/api-only';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export const metadata: Metadata = {
@@ -13,8 +14,10 @@ export const metadata: Metadata = {
 /** PUB-05 — `useSearchParams` (shareable filters) needs a Suspense boundary. */
 export default function WinnersRoute() {
   return (
-    <Suspense fallback={<Skeleton className="mx-auto h-96 w-full max-w-[1200px] rounded-lg" />}>
-      <WinnersPage />
-    </Suspense>
+    <ApiOnly title="Winners Hall">
+      <Suspense fallback={<Skeleton className="mx-auto h-96 w-full max-w-[1200px] rounded-lg" />}>
+        <WinnersPage />
+      </Suspense>
+    </ApiOnly>
   );
 }

@@ -2,6 +2,7 @@
  * PROMOTIONS — API view contracts (`/promotions/**`). Every amount is a DEMO credit decimal string ("DEMO credits ·
  * no cash value"); every time is an ISO string; `serverTime` is the server clock the countdowns are based on.
  */
+import type { BoardPlayer } from '../community/types';
 import type { MissionMetric, PrizeTier } from './terms';
 
 export type PromoBlockedReason =
@@ -113,6 +114,23 @@ export interface CashbackWeekView {
   claimedAt: string | null;
 }
 
+/**
+ * Claimable cashback weeks that are OLDER than the 4-week table (the published terms say a week's cashback never
+ * expires, so none may be hidden): unclaimed weeks with a net loss, newest first, one bounded page at a time.
+ */
+export interface CashbackOlderView {
+  /** This page, newest first (`status` is always `claimable`). */
+  weeks: CashbackWeekView[];
+  /** Number of older claimable weeks in total (all pages). */
+  total: number;
+  /** Σ of the cashback of ALL older claimable weeks (all pages) — already part of `claimableTotal`. */
+  totalAmount: string;
+  /** Page size used (the first page ships with the rakeback view). */
+  pageSize: number;
+  /** Pass as `?before=` to get the next page (older weeks); null = this was the last page. */
+  nextBefore: string | null;
+}
+
 export interface RakebackView extends PromoBase {
   rakeback: {
     sharePercent: string;
@@ -128,8 +146,14 @@ export interface RakebackView extends PromoBase {
   cashback: {
     percent: string;
     thisWeek: CashbackWeekView;
+    /** The 4-week history table (this week + 3 finished weeks). */
     weeks: CashbackWeekView[];
+    /** Σ of EVERY claimable week: the 4-week table AND the older weeks. The hub's "Ready to claim" uses this. */
     claimableTotal: string;
+    /** Number of claimable weeks counted in `claimableTotal` (table + older). */
+    claimableCount: number;
+    /** Claimable weeks older than the table (first page; `GET /promotions/cashback/older` for the rest). */
+    older: CashbackOlderView;
     lastPaid: { amount: string; at: string } | null;
   };
 }
@@ -138,10 +162,21 @@ export interface RakebackView extends PromoBase {
 
 export interface TournamentRowView {
   rank: number;
-  /** Handle of a player who opted in to public display; null = private player. */
+  /**
+   * The name the player may be shown under — resolved by the community opt-in (Account → Notifications → Public
+   * boards, the SAME setting as the Winners Hall and the leaderboard): '@handle' or 'n****k' (masked, the default
+   * once opted in) or 'Hidden player' (not opted in, suspended, closed). Rank, points and prize always show.
+   */
+  player: BoardPlayer;
+  /**
+   * @deprecated Use `player`. The raw handle (no '@') ONLY for a player who opted in with the name style 'handle';
+   * null otherwise (masked and hidden players are null). Kept so existing clients never print a hidden name.
+   */
   handle: string | null;
   points: number;
   prize: string;
+  /** A fictional DEMO persona (seeded) — label it with the DEMO tag; real players are never flagged. */
+  isDemo: boolean;
 }
 
 export interface TournamentView {
@@ -163,6 +198,8 @@ export interface TournamentView {
     topPaid: number;
     tiers: PrizeTier[];
     pointsRule: string;
+    /** The complete published order of the ranking (equal points → …); tied prizes are not split. */
+    tieBreak: string[];
     settledAt: string | null;
     /** Mon 00:00 UTC of the next window and the previous one (for navigation). */
     nextStartsAt: string;
@@ -180,9 +217,20 @@ export interface TournamentMeView extends PromoBase {
   rank: number | null;
   points: number;
   prizeNow: string;
+  /**
+   * Whether the board may name YOU: the community opt-in 'Show me on public boards' (read-only mirror; one setting for
+   * the Winners Hall, the leaderboard and this tournament). Your own rank is always visible to you.
+   */
   publicDisplay: boolean;
-  /** The player ranked immediately above (handle only when that player opted in). */
-  toPass: { rank: number; handle: string | null; points: number; gap: number } | null;
+  /** The player ranked immediately above (named only when that player opted in to public boards). */
+  toPass: {
+    rank: number;
+    player: BoardPlayer;
+    /** @deprecated Use `player` (raw handle only for the name style 'handle', else null). */
+    handle: string | null;
+    points: number;
+    gap: number;
+  } | null;
   /** The next prize tier above the player's rank. */
   toReachTier: { topRank: number; prize: string; gap: number } | null;
   /** Prizes of settled tournaments that are held (not credited yet, e.g. during a break) and claimable now. */
@@ -191,8 +239,20 @@ export interface TournamentMeView extends PromoBase {
   final: { rank: number; points: number; prize: string; paid: boolean } | null;
 }
 
+/**
+ * `leaderboardPublic` is a MIRROR of the single community setting 'Show me on public boards' (Winners Hall, Leaderboard
+ * and the weekly tournament board). The old separate tournament flag (`promo_preferences.leaderboard_public`) is no
+ * longer read: nobody is named on the tournament board because of it, and its value is not copied into the new
+ * setting (a consent given for one scope is never widened). `PUT /promotions/preferences` is kept as an alias that
+ * writes the community setting (audited as `user.community.boards_display_changed`).
+ */
 export interface PromoPreferencesView {
+  /** = community `showOnPublicBoards` (default false). */
   leaderboardPublic: boolean;
+  /** 'masked' (default, 'n****k') or 'handle' ('@handle') — the name style of the same setting. */
+  nameStyle: 'masked' | 'handle';
+  /** Where the setting lives: always the public-boards setting in the account notification preferences. */
+  managedAt: '/account/notifications';
   updatedAt: string | null;
 }
 
@@ -224,7 +284,10 @@ export interface WelcomeView extends PromoBase {
     wageringMultiple: number;
     wageringRequired: string;
     durationDays: number;
+    /** Largest OPENING bet of a bet / round while the bonus is active. */
     maxBet: string;
+    /** How the cap treats a stake added inside a round (Twenty-One double / split): the published rule. */
+    maxBetRule: string;
     contribution: { originals: number; table: number; globalPool: number };
     consentText: string;
   };
@@ -248,8 +311,16 @@ export interface WelcomeView extends PromoBase {
     remaining: string;
     percent: string;
     complete: boolean;
-    /** Wagering is complete but the release waits (a break or self-exclusion is active). */
+    /**
+     * Wagering is complete but the release waits because the account cannot receive it right now (a break, a
+     * self-exclusion, a restriction / hold, a restricted region). It is released after that ends.
+     */
     releasePaused: boolean;
+    /**
+     * Wagering is complete and nothing blocks the release: the promotions job releases the bonus within about a
+     * minute. Reading this page never releases (or expires) anything — GET is side-effect free.
+     */
+    releasePending: boolean;
     settledBets: number;
   };
   activity: WelcomeActivityRow[];
@@ -263,6 +334,8 @@ export interface HubReadyItem {
   label: string;
   note: string;
   amount: string;
+  /** How many separate claims the line adds up (cashback: one per week — older weeks included). */
+  count?: number;
 }
 
 export interface HubView extends PromoBase {
@@ -288,7 +361,8 @@ export interface HubView extends PromoBase {
     }[];
   };
   rakeback: { claimable: string };
-  cashback: { claimable: string; nextClaimableAt: string };
+  /** `claimable` = Σ of EVERY claimable week (older weeks included); `weeks` = how many weeks that is. */
+  cashback: { claimable: string; weeks: number; nextClaimableAt: string };
   tournament: {
     title: string;
     endsAt: string;

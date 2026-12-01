@@ -13,7 +13,12 @@ import type {
   TournamentView,
   WelcomeView,
 } from '@gp/shared/promotions';
-import { PROMO_TERMS_VERSION, WELCOME_OFFER, welcomeConsent } from '@gp/shared/promotions';
+import {
+  PROMO_TERMS_VERSION,
+  TOURNAMENT,
+  WELCOME_OFFER,
+  welcomeConsent,
+} from '@gp/shared/promotions';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -240,6 +245,8 @@ const rakeback = (
       week('2026-11-09', '-64.50', '6.45', 'claimed'),
     ],
     claimableTotal: '12.80',
+    claimableCount: 1,
+    older: { weeks: [], total: 0, totalAmount: '0.00', pageSize: 12, nextBefore: null },
     lastPaid: { amount: '6.45', at: '2026-11-16T10:05:00.000Z' },
   },
 });
@@ -270,16 +277,46 @@ const tview = (
       { from: 11, to: 20, prize: '22.50' },
     ],
     pointsRule: '1 point per 1.00 DEMO credit wagered on Orbit Rush',
+    tieBreak: [...TOURNAMENT.tieBreak],
     settledAt: over.status === 'settled' ? '2026-12-07T00:01:00.000Z' : null,
     nextStartsAt: '2026-12-07T00:00:00.000Z',
     previousWeek: '2026-11-23',
   },
   leaderboard: over.rows ?? [
-    { rank: 1, handle: 'orbit_77', points: 9210, prize: '1000.00' },
-    { rank: 2, handle: null, points: 8180, prize: '500.00' },
-    { rank: 3, handle: 'kestrel', points: 7405, prize: '250.00' },
+    {
+      rank: 1,
+      player: { name: '@orbit_77', hidden: false },
+      handle: 'orbit_77',
+      points: 9210,
+      prize: '1000.00',
+      isDemo: true,
+    },
+    {
+      rank: 2,
+      player: { name: 'Hidden player', hidden: true },
+      handle: null,
+      points: 8180,
+      prize: '500.00',
+      isDemo: false,
+    },
+    {
+      rank: 3,
+      player: { name: 'k****l', hidden: false },
+      handle: null,
+      points: 7405,
+      prize: '250.00',
+      isDemo: false,
+    },
+    {
+      rank: 4,
+      player: { name: 'm****s', hidden: false },
+      handle: null,
+      points: 6100,
+      prize: '75.00',
+      isDemo: false,
+    },
   ],
-  participants: (over.rows ?? [1, 2, 3]).length,
+  participants: (over.rows ?? [1, 2, 3, 4]).length,
   updatedAt: '2026-12-01T09:00:00.000Z',
 });
 
@@ -290,7 +327,13 @@ const tme = (over: Partial<TournamentMeView> = {}): TournamentMeView => ({
   points: 7405,
   prizeNow: '250.00',
   publicDisplay: false,
-  toPass: { rank: 2, handle: null, points: 8180, gap: 776 },
+  toPass: {
+    rank: 2,
+    player: { name: 'Hidden player', hidden: true },
+    handle: null,
+    points: 8180,
+    gap: 776,
+  },
   toReachTier: { topRank: 2, prize: '500.00', gap: 776 },
   heldPrizes: { amount: '0.00', count: 0 },
   final: null,
@@ -303,6 +346,7 @@ const terms = (): WelcomeView['terms'] => ({
   wageringRequired: '1500.00',
   durationDays: 14,
   maxBet: '5.00',
+  maxBetRule: WELCOME_OFFER.maxBetRule,
   contribution: { originals: 100, table: 10, globalPool: 0 },
   consentText: welcomeConsent(),
 });
@@ -344,6 +388,7 @@ const welcome = (status: WelcomeView['status'], over: Partial<WelcomeView> = {})
           percent: status === 'completed' ? '100.0' : '42.8',
           complete: status === 'completed',
           releasePaused: false,
+          releasePending: false,
           settledBets: 214,
         },
   activity:
@@ -409,7 +454,7 @@ const hub = (over: Partial<HubView> = {}): HubView => ({
     ],
   },
   rakeback: { claimable: '3.42' },
-  cashback: { claimable: '0.00', nextClaimableAt: '2026-12-07T10:00:00.000Z' },
+  cashback: { claimable: '0.00', weeks: 0, nextClaimableAt: '2026-12-07T10:00:00.000Z' },
   tournament: {
     title: 'Orbit Rush Sprint',
     endsAt: '2026-12-07T00:00:00.000Z',
@@ -426,7 +471,12 @@ const hub = (over: Partial<HubView> = {}): HubView => ({
     required: '1500.00',
     expiresAt: '2026-12-15T23:59:59.000Z',
   },
-  preferences: { leaderboardPublic: false, updatedAt: null },
+  preferences: {
+    leaderboardPublic: false,
+    nameStyle: 'masked',
+    managedAt: '/account/notifications',
+    updatedAt: null,
+  },
   ...over,
 });
 
@@ -648,9 +698,20 @@ describe('PROMO-04 weekly tournament — states', () => {
     expect(html).toContain('Ends Sun 6 Dec 2026, 23:59 UTC');
     expect(html).toContain('The countdown follows the real server end time.');
     expect(html).toContain('@orbit_77');
-    expect(html).toContain('Private player');
+    // names come from the ONE community opt-in: masked, '@handle' or 'Hidden player' — never "Private player"
+    expect(html).toContain('m****s');
+    expect(html).toContain('Hidden player');
+    expect(html).not.toContain('Private player');
     expect(html).toContain('(you)');
-    expect(html).toContain('Show my handle on public leaderboards');
+    // seeded fictional personas carry a DEMO tag on their row (isDemo from the API), real players do not
+    expect(html).toMatch(
+      /data-testid="lb-row-1"[\s\S]*?@orbit_77[\s\S]*?DEMO[\s\S]*?data-testid="lb-row-2"/,
+    );
+    expect(html).not.toMatch(/data-testid="lb-row-4"[^]*?DEMO<\/span>[^]*?<\/tr>/);
+    // the switch is the single public-boards setting, with a link to where it lives
+    expect(html).toContain('Show me on public boards');
+    expect(html).not.toContain('Show my handle on public leaderboards');
+    expect(html).toContain('href="/account/notifications#public-boards"');
     expect(html).not.toMatch(/aria-checked="true"/);
     expect(html).toContain('Next prize tier: top 2 pays 500.00 DEMO');
     expect(html).toContain('Prize tiers');
@@ -724,7 +785,8 @@ describe('PROMO-05 welcome offer & bonus — states', () => {
     expect(html).toContain(PROMO_TERMS_VERSION);
     expect(html).toContain('30× the bonus');
     expect(html).toContain('1,500.00 DEMO credits in settled bets');
-    expect(html).toContain('Max bet with a bonus: 5.00');
+    expect(html).toContain('Max opening bet with a bonus: 5.00');
+    expect(html).toContain(WELCOME_OFFER.maxBetRule);
     expect(html).toContain('Forfeit or expiry');
     expect(html).toContain('Worked example');
     expect(html).toContain('Terms apply');
@@ -753,7 +815,8 @@ describe('PROMO-05 welcome offer & bonus — states', () => {
     expect(html).toContain('Play balance');
     expect(html).toContain('Locked until wagering is met');
     expect(html).toContain('15 Dec 2026, 23:59 UTC');
-    expect(html).toContain('Max bet while active: 5.00 DEMO');
+    expect(html).toContain('Max opening bet while active: 5.00 DEMO');
+    expect(html).toContain(WELCOME_OFFER.maxBetRule);
     expect(html).toContain('Forfeit bonus');
     expect(html).toContain('removes only the locked 50.00 DEMO bonus');
     expect(html).toContain('role="progressbar"');
@@ -818,7 +881,9 @@ describe('PROMO-01 promotions hub — states', () => {
     expect(html).toContain('Bonus balance');
     expect(html).toContain('#14');
     expect(html).toContain('Day 4');
-    expect(html).toContain('Show my handle on public leaderboards');
+    expect(html).toContain('Show me on public boards');
+    expect(html).not.toContain('Private player');
+    expect(html).toContain('href="/account/notifications#public-boards"');
     expect((html.match(/Terms apply/g) ?? []).length).toBeGreaterThanOrEqual(6);
     expect(html).toContain('id="welcome-offer"');
     expect(html).toContain('id="other-promotions"');

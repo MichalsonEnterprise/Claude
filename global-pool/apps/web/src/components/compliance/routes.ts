@@ -1,8 +1,8 @@
 /**
  * Which pages the compliance gates cover (server- and client-safe, unit-tested in test/gates.test.ts).
  *
- * - Geo interstitial (PUB-21): gaming and financial pages — games, Global Pool, promotions, game lists and NEW
- *   deposits. Tracking a deposit already sent (`/wallet/deposit?ref=DP-…`: confirmations, DEMO blocks, receipt)
+ * - Geo interstitial (PUB-21): gaming and financial pages — games, Global Pool, promotions, the VIP / affiliate /
+ *   invite / Winners Hall / Leaderboard programme pages, game lists and NEW deposits. Tracking a deposit already sent (`/wallet/deposit?ref=DP-…`: confirmations, DEMO blocks, receipt)
  *   stays open like the API's `GET /deposits/ref/…`. Withdrawals, wallet overview, history, account, RG tools,
  *   legal pages and support always stay open,
  *   so a restricted visitor can sign in, see the licence and withdraw. The homepage keeps its own restricted
@@ -34,8 +34,15 @@ export const GATE_ROUTES = {
 /** Where "Leave" / "Leave GLOBAL POOL" goes: a neutral page outside the product. */
 export const LEAVE_URL = 'https://www.google.com/';
 
+/**
+ * Gaming, promotion and financial pages. verify2 privacy#2 / truth#5 added the wave-2 programme surfaces that carry a
+ * play, sign-up, invite or claim call to action: the VIP Club (`/vip`, `/account/vip/*`), the affiliate programme and
+ * the invite landing (`/affiliates`, `/account/referrals/*`, `/r/<code>`), the Winners Hall and the Leaderboard
+ * (`/winners`, `/leaderboard`, which carry "Play Orbit Rush" buttons). `/legal`, `/status`, `/about`, `/security`, RG
+ * and support stay open (ALWAYS_OPEN / not listed).
+ */
 const GEO_GATED =
-  /^\/(games|pool|promotions|favourites|recently-played|casino|originals)(\/|$)|^\/wallet\/deposit(\/|$)/;
+  /^\/(games|pool|promotions|favourites|recently-played|casino|originals|vip|affiliates|winners|leaderboard|r)(\/|$)|^\/account\/(vip|referrals)(\/|$)|^\/wallet\/deposit(\/|$)/;
 
 /** Pages that are always reachable, whatever the gates say (sign-in, withdraw, legal, RG, support, gates). */
 const ALWAYS_OPEN =
@@ -78,6 +85,16 @@ export function isAgeGated(pathname: string): boolean {
   const p = normalise(pathname);
   if (ALWAYS_OPEN.test(p)) return false;
   return p === '/' || GEO_GATED.test(p);
+}
+
+/**
+ * Pages that DO something the moment they mount for a visitor (the invite landing `/r/<code>` records a click and saves
+ * the `gp_ref` cookie). While the 18+ question is still open over such a page it is held back instead of mounted behind
+ * the dialog: a visitor who has not answered (or answers "under 18") never has a click recorded or a cookie written
+ * (verify2 privacy#2). Ordinary pages keep showing behind the modal as the design has it.
+ */
+export function holdsForAgeGate(pathname: string): boolean {
+  return /^\/r(\/|$)/.test(normalise(pathname));
 }
 
 /** Focused gate pages rendered without the casino shell (no game navigation, no tab bar). */

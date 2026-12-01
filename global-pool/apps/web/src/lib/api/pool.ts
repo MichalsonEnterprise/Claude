@@ -29,7 +29,15 @@ import { ApiRequestError, apiRequest } from './client';
 export interface PoolWinnerView {
   place: number;
   tier: PrizeTier;
+  /**
+   * The BARE public name ('nova.k' · masked 'n****k') of a winner who opted in to the public boards; null when hidden. The account
+   * handle is never a fallback (API.md "Public identity"). Render it with `publicPlayerLabel()` — never print `@${handle}`.
+   */
   handle: string | null;
+  /** The stable discriminator: true = this player is not named publicly. Optional only for the DEMO mock data. */
+  hidden?: boolean;
+  /** The row is the signed-in viewer's own (soft-auth flag on viewer-aware GETs). */
+  mine?: boolean;
   entryId: string | null;
   entrySeq: number | null;
   amount: string;
@@ -83,7 +91,11 @@ export interface Page<T> {
 
 export interface PoolFeedItem {
   id: string;
+  /** Bare public name or null — see `PoolWinnerView.handle`. */
   handle: string | null;
+  hidden?: boolean;
+  /** The purchase is the viewer's own (absent on rows pushed by the live socket: a broadcast carries no per-viewer data). */
+  mine?: boolean;
   entries: number;
   amount: string;
   at: string;
@@ -297,7 +309,8 @@ const clone = <T>(v: T): Promise<T> => Promise.resolve(structuredClone(v));
 export async function getCurrentRound(): Promise<PoolRoundView | null> {
   if (!api) return clone(mockRounds()[0]!);
   try {
-    return await apiRequest<PoolRoundView>('/pool/rounds/current', { auth: 'none' });
+    // The viewer's token is sent when there is one (rows then carry the server's `mine` flag); a guest sends none.
+    return await apiRequest<PoolRoundView>('/pool/rounds/current');
   } catch (err) {
     if (err instanceof ApiRequestError && err.status === 404) return null;
     throw err;
@@ -310,7 +323,7 @@ export async function getRound(number: number): Promise<PoolRoundView> {
     if (!r) mockNotFound(`/pool/rounds/${number}`);
     return clone(r);
   }
-  return apiRequest<PoolRoundView>(`/pool/rounds/${number}`, { auth: 'none' });
+  return apiRequest<PoolRoundView>(`/pool/rounds/${number}`);
 }
 
 function mockNotFound(path: string): never {
@@ -350,7 +363,6 @@ export async function listRounds(q: RoundListQuery = {}): Promise<Page<PoolRound
     });
   }
   return apiRequest<Page<PoolRoundView>>('/pool/rounds', {
-    auth: 'none',
     query: { page, pageSize, status: q.status?.join(','), number: q.number },
   });
 }
@@ -370,7 +382,6 @@ export async function getRoundFeed(number: number, limit = 10): Promise<PoolFeed
     );
   }
   return apiRequest<PoolFeedItem[]>(`/pool/rounds/${number}/feed`, {
-    auth: 'none',
     query: { limit },
   });
 }
@@ -400,7 +411,7 @@ export async function getVerification(number: number): Promise<PoolVerification>
       recomputed: null,
     });
   }
-  return apiRequest<PoolVerification>(`/pool/rounds/${number}/verify`, { auth: 'none' });
+  return apiRequest<PoolVerification>(`/pool/rounds/${number}/verify`);
 }
 
 export async function getRegion(): Promise<RegionView> {

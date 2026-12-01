@@ -313,7 +313,8 @@ test.describe('Promotions — DEMO credits only (daily · missions · rakeback �
     await expect(gp.getByRole('heading', { name: 'Key terms' })).toBeVisible();
     await expect(gp.getByRole('button', { name: 'Sign in to opt in' })).toBeVisible();
     await gp.goto((process.env.E2E_BASE_URL ?? 'http://localhost:3000') + '/promotions/terms');
-    await expect(gp.getByRole('heading', { name: 'Promotions', level: 1 })).toBeVisible();
+    await expect(gp.getByRole('heading', { name: 'Promotion terms', level: 1 })).toBeVisible();
+    await expect(gp.getByTestId('promo-terms-headline')).toContainText('never bought, withdrawn or converted');
     await guest.close();
   });
 

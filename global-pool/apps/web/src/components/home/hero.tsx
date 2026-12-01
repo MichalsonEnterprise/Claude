@@ -8,6 +8,7 @@ import {
 } from '@gp/shared/format';
 import { formatAmount, formatUSDT } from '@gp/shared/money';
 import { displayOddsPercent } from '@gp/shared/pool';
+import { DAILY_REWARD, RAKEBACK, TOURNAMENT, WELCOME_OFFER } from '@gp/shared/promotions';
 import {
   Ban,
   BellRing,
@@ -25,6 +26,8 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { GameArt } from '@/components/brand/game-art';
+import { publicPlayerLabel } from '@/components/pool/public-player';
+import { promoTermsHref } from '@/components/promotions/terms-anchors';
 import { byWithdrawals } from '@/components/compliance/withdrawals-state';
 import { Countdown } from '@/components/domain/countdown';
 import { JackpotMeter } from '@/components/domain/jackpot-meter';
@@ -50,6 +53,18 @@ import { MemberEntryCta } from './member-cta';
 import { ArrowLink, GoldText } from './primitives';
 
 // ── hero slides ─────────────────────────────────────────────────────────────────────────────────
+
+/** "Terms apply" next to a call to action is a REAL link to that offer's terms, never plain text (verify2 truth#15). */
+function TermsApply({ href, className }: { href: string; className?: string }) {
+  return (
+    <Link
+      href={href}
+      className={cn('underline underline-offset-2 hover:text-text-primary', className)}
+    >
+      Terms apply
+    </Link>
+  );
+}
 
 interface Slide {
   id: string;
@@ -152,7 +167,12 @@ function PoolSlide() {
   const round = snapshot.current;
   const last = snapshot.last;
   const demo = snapshot.isDemo ? <DemoBadge size="s" /> : null;
-  const fine = 'Entry 10.00 + fee 0.05 USDT · 18+ · You can lose your stake · Terms apply';
+  const fine = (
+    <>
+      Entry 10.00 + fee 0.05 USDT · 18+ · You can lose your stake ·{' '}
+      <TermsApply href="/legal/terms" />
+    </>
+  );
 
   if (!round) {
     return (
@@ -300,7 +320,7 @@ function TournamentSlide() {
           Weekly tournament · Orbit Rush Sprint <DemoBadge size="s" />
         </>
       }
-      amount={<GoldText>{formatAmount('2500.00')} DEMO</GoldText>}
+      amount={<GoldText>{formatAmount(TOURNAMENT.prizePool)} DEMO</GoldText>}
       amountNote={<span className="sr-only">DEMO credits prize pool</span>}
       headline={
         <>
@@ -321,13 +341,31 @@ function TournamentSlide() {
             <Link href={`${ROUTES.promotions}/tournament`}>See leaderboard</Link>
           </Button>
           <Button variant="ghost" size="l" asChild>
-            <Link href={`${ROUTES.promotions}/terms`}>Rules</Link>
+            <Link href={promoTermsHref('tournament')}>Rules</Link>
           </Button>
         </>
       }
-      fine="DEMO credits, no cash value · 1st 1,000.00 · 2nd 500.00 · 3rd 250.00 · 4th–10th 75.00 · 11th–20th 22.50 · 18+ · Terms apply"
+      fine={
+        <>
+          DEMO credits, no cash value ·{' '}
+          {TOURNAMENT.prizeTiers
+            .map(
+              (t) =>
+                `${t.from === t.to ? ordinalRank(t.from) : `${ordinalRank(t.from)}–${ordinalRank(t.to)}`} ${formatAmount(t.prize)}`,
+            )
+            .join(' · ')}{' '}
+          · 18+ · <TermsApply href={promoTermsHref('tournament')} />
+        </>
+      }
     />
   );
+}
+
+/** '1st' / '2nd' / '3rd' / '4th' … for the prize line. */
+function ordinalRank(n: number): string {
+  const v = n % 100;
+  const suffix = ['th', 'st', 'nd', 'rd'][(v - 20) % 10] ?? ['th', 'st', 'nd', 'rd'][v] ?? 'th';
+  return `${n}${suffix}`;
 }
 
 function DailySlide() {
@@ -338,7 +376,7 @@ function DailySlide() {
           Daily rewards · 7-day streak <DemoBadge size="s" />
         </>
       }
-      amount={<GoldText>{formatAmount('13.75')} DEMO</GoldText>}
+      amount={<GoldText>{formatAmount(DAILY_REWARD.cycleTotal)} DEMO</GoldText>}
       amountNote={<span className="sr-only">DEMO credits over 7 days</span>}
       headline={
         <>
@@ -347,13 +385,18 @@ function DailySlide() {
           Your streak adds up.
         </>
       }
-      meta="Day 1 0.50 · Day 4 1.50 · Day 7 5.00 DEMO credits · resets 00:00 UTC"
+      meta={`Day 1 ${DAILY_REWARD.streak[0]} · Day 4 ${DAILY_REWARD.streak[3]} · Day ${DAILY_REWARD.streak.length} ${DAILY_REWARD.streak[DAILY_REWARD.streak.length - 1]} DEMO credits · resets ${DAILY_REWARD.resetTimeUtc} UTC`}
       actions={
         <Button size="l" asChild>
           <Link href={`${ROUTES.promotions}/daily`}>See rewards</Link>
         </Button>
       }
-      fine="DEMO credits, no cash value · no wagering · 18+ · Terms apply"
+      fine={
+        <>
+          DEMO credits, no cash value · no wagering · 18+ ·{' '}
+          <TermsApply href={promoTermsHref('daily')} />
+        </>
+      }
     />
   );
 }
@@ -611,13 +654,21 @@ function PromoRow() {
           className="bg-surface-default"
           demo={false}
           overline={<span className="text-text-brand">Rakeback</span>}
-          title="5% of the house edge back"
+          title={`${RAKEBACK.sharePercent}% of the house edge back`}
           extra={
             <p className="mt-1 max-w-[62%] text-caption text-text-secondary">
-              Claim any time · DEMO credits · no wagering
+              Accrues as bets settle · credited when you claim · DEMO credits · no wagering
             </p>
           }
-          link={<ArrowLink href={`${ROUTES.promotions}/rakeback`}>See your rakeback</ArrowLink>}
+          link={
+            <span className="flex items-center gap-3">
+              <ArrowLink href={`${ROUTES.promotions}/rakeback`}>See your rakeback</ArrowLink>
+              <TermsApply
+                href={promoTermsHref('rakeback')}
+                className="text-caption text-text-tertiary"
+              />
+            </span>
+          }
           art={<WelcomeArt />}
         />
       ) : viewer === 'member' ? (
@@ -629,16 +680,19 @@ function PromoRow() {
               <span className="text-text-brand">Rakeback</span> <DemoBadge size="s" />
             </>
           }
-          title="5% of the house edge back"
+          title={`${RAKEBACK.sharePercent}% of the house edge back`}
           extra={
             <p className="mt-1 text-caption text-text-secondary">
-              Claim any time · DEMO credits · no wagering
+              Accrues as bets settle · credited when you claim · DEMO credits · no wagering
             </p>
           }
           link={
             <span className="flex items-center gap-3">
               <ArrowLink href={`${ROUTES.promotions}/rakeback`}>See your rakeback</ArrowLink>
-              <span className="text-caption text-text-tertiary">Terms apply</span>
+              <TermsApply
+                href={promoTermsHref('rakeback')}
+                className="text-caption text-text-tertiary"
+              />
             </span>
           }
           art={<WelcomeArt />}
@@ -654,16 +708,23 @@ function PromoRow() {
           }
           title={
             <span className="text-h4 leading-[26px]">
-              50.00 DEMO
+              {formatAmount(WELCOME_OFFER.bonus)} DEMO
               <br />
               credits bonus
             </span>
           }
-          extra={<p className="mt-0.5 text-caption text-text-secondary">30× wagering · 14 days</p>}
+          extra={
+            <p className="mt-0.5 text-caption text-text-secondary">
+              {WELCOME_OFFER.wageringMultiple}× wagering · {WELCOME_OFFER.durationDays} days
+            </p>
+          }
           link={
             <span className="flex items-center gap-3">
               <ArrowLink href={`${ROUTES.promotions}/welcome`}>See the offer</ArrowLink>
-              <span className="text-caption text-text-tertiary">Terms apply</span>
+              <TermsApply
+                href={promoTermsHref('welcome')}
+                className="text-caption text-text-tertiary"
+              />
             </span>
           }
           art={<WelcomeArt />}
@@ -760,7 +821,7 @@ function DrawCard() {
         {first && (
           <p className="flex items-center justify-between gap-2 rounded-md bg-bg-secondary px-3 py-2 text-body-s">
             <span className="text-text-secondary">
-              1st prize <span className="text-text-primary">@{first.handle}</span>
+              1st prize <span className="text-text-primary">{publicPlayerLabel(first)}</span>
             </span>
             <span className="text-label-m text-text-gold tabular-nums">
               {formatUSDT(first.amount)}

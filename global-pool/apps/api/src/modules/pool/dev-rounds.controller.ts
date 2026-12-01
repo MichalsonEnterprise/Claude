@@ -65,7 +65,7 @@ export class DevRoundsService {
       reason: 'DEMO / QA lifecycle step',
       metadata: { number: round.number, from: round.status, to: fresh.status, outcome, demo: true },
     });
-    return { step, outcome, round: this.rounds.view(fresh), isDemo: true };
+    return { step, outcome, round: await this.rounds.publicView(fresh, user), isDemo: true };
   }
 
   private async settleStep(round: Round): Promise<string> {

@@ -2,13 +2,15 @@
 
 import { formatCount } from '@gp/shared/format';
 import { PLATFORM_FEE_PER_ENTRY } from '@gp/shared/fees';
-import { formatUSDT, money, mul, percentOf } from '@gp/shared/money';
+import { formatAmount, formatUSDT, money, mul, percentOf } from '@gp/shared/money';
 import { RAKEBACK } from '@gp/shared/promotions';
-import { VIP_LEVEL_COUNT, VIP_TIERS, type VipTierDef } from '@gp/shared/vip';
+import { REFERRAL_PROGRAM } from '@gp/shared/referrals';
+import { VIP_LEVEL_COUNT, VIP_REWARDS, VIP_TIERS, type VipTierDef } from '@gp/shared/vip';
 import { ArrowRight, Crown, Info } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
+import { AFFILIATE_TERMS_HREF, VIP_TERMS_HREF } from '@/components/promotions/terms-anchors';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { ROUTES } from '@/components/shell/nav-config';
@@ -168,13 +170,18 @@ export function VipSection() {
           }
           overline="Level-up rewards"
           title={`${VIP_LEVEL_COUNT} levels, a reward at each level-up`}
-          body={`Every level-up grants a one-off DEMO credit reward — no wagering, no expiry. Rakeback: ${RAKEBACK.sharePercent}% of the house edge back, claim any time.`}
+          body={`Every level-up grants a one-off DEMO credit reward — no wagering${VIP_REWARDS.claimWindowDays === null ? ', no expiry' : `, claimable for ${VIP_REWARDS.claimWindowDays} days`}. Rakeback: ${RAKEBACK.sharePercent}% of the house edge accrues on every settled bet and is credited when you claim.`}
           actions={
             <>
               <Button variant="secondary" size="s" asChild>
                 <Link href={`${ROUTES.vip}#levels`}>How levels work</Link>
               </Button>
-              <span className="text-caption text-text-tertiary">Terms apply</span>
+              <Link
+                href={VIP_TERMS_HREF}
+                className="text-caption text-text-tertiary underline underline-offset-2 hover:text-text-primary"
+              >
+                Terms apply
+              </Link>
             </>
           }
         />
@@ -191,8 +198,14 @@ export function VipSection() {
       </ul>
       <p className="flex items-start gap-2 text-caption text-text-secondary">
         <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
-        VIP status never changes odds or outcomes. Rewards are DEMO credits with no cash value and are
-        never withdrawable, with key terms shown before you claim. Terms apply · 18+
+        <span>
+          VIP status never changes odds or outcomes. Rewards are DEMO credits with no cash value and
+          are never withdrawable, with key terms shown before you claim.{' '}
+          <Link href={VIP_TERMS_HREF} className="underline underline-offset-2 hover:text-text-primary">
+            Terms apply
+          </Link>{' '}
+          · 18+
+        </span>
       </p>
     </HomeSection>
   );
@@ -200,8 +213,8 @@ export function VipSection() {
 
 // ── H10 Affiliate ───────────────────────────────────────────────────────────────────────────────
 
-/** Referral commission = 20% of the 0.05 USDT platform fee on referred players' qualifying entries. */
-export const AFFILIATE_RATE_PERCENT = '20';
+/** Referral commission = the published share of the 0.05 USDT platform fee on referred players' qualifying entries. */
+export const AFFILIATE_RATE_PERCENT = REFERRAL_PROGRAM.ratePercent;
 
 const clampInt = (raw: string, max: number) => {
   const n = Number.parseInt(raw.replace(/\D/g, '').slice(0, 7), 10);
@@ -250,7 +263,7 @@ function Calculator() {
       </div>
       <dl className="flex flex-col gap-2 text-body-s">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <dt className="text-text-secondary">Platform fees generated</dt>
+          <dt className="text-text-secondary">Platform fees generated (the base, in USDT)</dt>
           <dd className="text-label-m text-text-primary tabular-nums">
             {formatCount(p)} × {formatCount(e)} × {PLATFORM_FEE_PER_ENTRY} = {formatUSDT(est.fees)}
           </dd>
@@ -266,16 +279,27 @@ function Calculator() {
       >
         <div>
           <p className="text-body-s text-text-primary">Estimated monthly commission</p>
-          <p className="text-caption text-text-tertiary">Illustrative only — not a guarantee</p>
+          <p className="text-caption text-text-tertiary">
+            Illustrative only — not a guarantee · credited as DEMO credits, no cash value
+          </p>
         </div>
-        <p className="text-number-l text-text-brand tabular-nums">{formatUSDT(est.commission)}</p>
+        <p className="text-number-l text-text-brand tabular-nums" data-testid="affiliate-commission">
+          {formatAmount(est.commission)} <span className="text-body-s">DEMO credits</span>
+        </p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <Button asChild>
           <Link href={ROUTES.affiliates}>Become an affiliate</Link>
         </Button>
         <p className="max-w-[340px] text-caption text-text-tertiary">
-          Paid on platform fees only — never on player losses. Terms apply.
+          Paid on platform fees only — never on player losses.{' '}
+          <Link
+            href={AFFILIATE_TERMS_HREF}
+            className="underline underline-offset-2 hover:text-text-primary"
+          >
+            Terms apply
+          </Link>
+          .
         </p>
       </div>
     </article>
@@ -292,7 +316,7 @@ export function AffiliateSection() {
         title="Affiliate program"
         action={
           <Button variant="secondary" size="s" asChild>
-            <Link href={`${ROUTES.affiliates}#terms`}>Affiliate terms</Link>
+            <Link href={AFFILIATE_TERMS_HREF}>Affiliate terms</Link>
           </Button>
         }
       />
@@ -306,8 +330,8 @@ export function AffiliateSection() {
               </span>
             }
             overline="Affiliates"
-            title="Earn 20% of platform fees"
-            body="You receive 20% of the 0.05 USDT fee on entries made by players you refer. Paid in USDT."
+            title={`Earn ${REFERRAL_PROGRAM.ratePercent}% of platform fees`}
+            body={`You earn ${REFERRAL_PROGRAM.ratePercent}% of the ${PLATFORM_FEE_PER_ENTRY} USDT platform fee on entries made by players you refer, credited as DEMO credits (no cash value; payout execution is disabled in this DEMO build).`}
             actions={
               <Button variant="secondary" size="s" asChild>
                 <Link href={ROUTES.affiliates}>
@@ -318,9 +342,13 @@ export function AffiliateSection() {
           />
           <dl className={cn(card, 'grid grid-cols-1 gap-4 p-5 min-[480px]:grid-cols-3')}>
             {[
-              ['Commission', '20%', 'of platform fees'],
-              ['Tracking', '12 months', 'from the referred sign-up'],
-              ['Payout', 'In USDT', 'min 20.00 · KYC L2 + 2FA'],
+              ['Commission', `${REFERRAL_PROGRAM.ratePercent}%`, 'of platform fees'],
+              ['Tracking', `${REFERRAL_PROGRAM.earningMonths} months`, 'from the referred sign-up'],
+              [
+                'Payout request',
+                'DEMO credits',
+                `min ${REFERRAL_PROGRAM.minimumPayout} · KYC L2 + 2FA · execution disabled`,
+              ],
             ].map(([k, v, note]) => (
               <div key={k} className="flex flex-col gap-1">
                 <dt className="text-overline tracking-[0.08em] text-text-tertiary uppercase">

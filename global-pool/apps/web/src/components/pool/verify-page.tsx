@@ -37,6 +37,7 @@ import type { PoolVerification } from '@/lib/api/pool';
 import { cn } from '@/lib/utils';
 
 import { shortHash, verifyDraw, type VerifyCheck, type VerifyReport } from './logic';
+import { publicPlayerLabel } from './public-player';
 import {
   Callout,
   CardHeading,
@@ -498,8 +499,8 @@ function RecomputedWinners({
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="text-label-m text-text-gold">
                 {['1st', '2nd', '3rd'][w.place - 1]}{' '}
-                <span className="text-caption text-text-tertiary">
-                  {w.handle ? `@${w.handle}` : ''}
+                <span className="text-caption text-text-tertiary" data-testid="verify-player">
+                  {publicPlayerLabel(w)}
                 </span>
               </span>
               <span className="font-mono text-mono-s text-text-tertiary">

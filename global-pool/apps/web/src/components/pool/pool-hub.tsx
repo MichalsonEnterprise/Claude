@@ -27,7 +27,7 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { EntryTicket } from '@/components/home/art';
-import { initialsOf } from '@/components/home/primitives';
+import { publicPlayerInitials, publicPlayerLabel, isHiddenPlayer } from './public-player';
 import { ShellOverride } from '@/components/shell/shell-overrides';
 import {
   AccountPauseNotice,
@@ -579,8 +579,14 @@ function ActiveHero({
 function ParticipantsPill({ round }: { round: PoolRoundView }) {
   // avatars = the latest public buyers from the round feed (shared query cache); Hidden players are never shown
   const feed = useRoundFeed(round.number);
+  // Hidden buyers (and masked names, which carry no initials) are never turned into avatars: only named players are shown.
   const handles = [
-    ...new Set((feed.data ?? []).map((e) => e.handle).filter((h): h is string => Boolean(h))),
+    ...new Set(
+      (feed.data ?? [])
+        .filter((e) => !isHiddenPlayer(e))
+        .map((e) => e.handle)
+        .filter((h): h is string => Boolean(h)),
+    ),
   ].slice(0, 5);
   return (
     <div className="flex w-fit items-center gap-3 rounded-full border border-border-subtle bg-bg-secondary/70 py-1.5 pr-4 pl-1.5">
@@ -589,7 +595,7 @@ function ParticipantsPill({ round }: { round: PoolRoundView }) {
           {handles.map((h) => (
             <Avatar
               key={h}
-              initials={initialsOf(h)}
+              initials={publicPlayerInitials({ handle: h })}
               size="s"
               tone="brand"
               className="ring-2 ring-surface-default"
@@ -1139,7 +1145,7 @@ function OddsCard({
   );
 }
 
-function RecentEntries({
+export function RecentEntries({
   round,
   now,
   live,
@@ -1203,8 +1209,8 @@ function RecentEntries({
                 >
                   <td className="px-4 py-3">
                     <span className="flex items-center gap-3">
-                      {e.handle ? (
-                        <Avatar initials={initialsOf(e.handle)} size="s" tone="brand" />
+                      {!isHiddenPlayer(e) ? (
+                        <Avatar initials={publicPlayerInitials(e)} size="s" tone="brand" />
                       ) : (
                         <span className="flex size-6 items-center justify-center rounded-full bg-surface-raised text-icon-muted">
                           <EyeOff aria-hidden className="size-3.5" />
@@ -1212,13 +1218,16 @@ function RecentEntries({
                       )}
                       <span className="flex min-w-0 flex-col">
                         <span
+                          data-testid="feed-player"
+                          data-hidden={isHiddenPlayer(e) || undefined}
                           className={
-                            e.handle
+                            !isHiddenPlayer(e)
                               ? 'text-label-m text-text-primary'
                               : 'text-label-m text-text-secondary'
                           }
                         >
-                          {e.handle ? `@${e.handle}` : 'Hidden'}
+                          {publicPlayerLabel(e)}
+                          {e.mine === true && ' (you)'}
                         </span>
                         <span
                           className="text-caption text-text-tertiary tablet:hidden"
@@ -1256,7 +1265,7 @@ function RecentEntries({
         )}
         <p className="border-t border-border-subtle px-4 py-2.5 text-caption text-text-tertiary">
           Each entry adds {round.entryPrice} USDT to the pool. Platform fees are kept separate.
-          Players who opted out of public feeds show as Hidden.
+          A player is named only if they switched on “Show me on public boards”; everyone else shows as Hidden player.
         </p>
       </div>
     </section>
@@ -1374,10 +1383,17 @@ export function RoundCard({ round }: { round: PoolRoundView }) {
         <div className="mt-auto flex items-center justify-between gap-3 rounded-lg bg-surface-raised p-3">
           {first ? (
             <span className="flex min-w-0 items-center gap-2">
-              <Avatar initials={initialsOf(first.handle ?? '??')} size="s" tone="brand" />
+              {isHiddenPlayer(first) ? (
+                <span className="flex size-6 items-center justify-center rounded-full bg-surface-raised text-icon-muted">
+                  <EyeOff aria-hidden className="size-3.5" />
+                </span>
+              ) : (
+                <Avatar initials={publicPlayerInitials(first)} size="s" tone="brand" />
+              )}
               <span className="flex min-w-0 flex-col">
                 <span className="truncate text-label-m text-text-primary">
-                  {first.handle ? `@${first.handle}` : 'Hidden'}
+                  {publicPlayerLabel(first)}
+                  {first.mine === true && ' (you)'}
                 </span>
                 <span className="text-caption text-text-tertiary">1st prize</span>
               </span>

@@ -196,9 +196,14 @@ export function BulletList({
 }
 
 /** Honest "what is true in this build" strip shown on pages that describe product behaviour. */
-export function BuildNote({ children, className }: { children: React.ReactNode; className?: string }) {
+export function BuildNote({
+  children,
+  className,
+  ...rest
+}: { children: React.ReactNode; className?: string } & Omit<React.ComponentProps<'p'>, 'children' | 'className'>) {
   return (
     <p
+      {...rest}
       className={cn(
         'rounded-lg border border-dashed border-status-warning/50 bg-status-warning-tint px-4 py-3 text-body-s text-text-secondary',
         className,

@@ -10,6 +10,9 @@
  * with Try again (offline, 429, 500), an empty answer shows an honest empty state (no placeholder rows); no horizontal
  * overflow at 390.
  *
+ * The specs do not assume how many players the board lists (the Docker seed chain lists ~20 opted-in DEMO personas, i.e.
+ * more than one page of 15): a player's row is found by the rank the API reports for them.
+ *
  * The privacy tests seed ONE settled DEMO win for the fresh player straight into the database (the engine's own row shape —
  * wins cannot be forced by playing). They need an explicit scratch database so the shared dev database is never touched:
  *
@@ -61,6 +64,23 @@ function seedWin(userId: string, stake: string, payout: string): void {
     INSERT INTO game_results (id, session_id, nonce, outcome, stake, payout, user_id, game_id, status, currency, settled_at, created_at, updated_at)
     SELECT gen_random_uuid(), s.id, 0, '{}'::jsonb, ${stake}, ${payout}, '${userId}', g.id, 'settled', 'DEMO',
            (now() at time zone 'utc'), (now() at time zone 'utc'), (now() at time zone 'utc') FROM s, g;`);
+}
+
+// ── boards ──────────────────────────────────────────────────────────────────────────────────────
+
+/** Rows per leaderboard page (`BOARD_PAGE_SIZE` in components/community/format.ts). */
+const BOARD_PAGE_SIZE = 15;
+
+/**
+ * Walks the leaderboard's pagination ("Next page") to the page that holds `rank`; the page lives in component state, not the
+ * URL, so it cannot be opened by link. Works for any number of listed players (page 1 when the rank is ≤ 15).
+ */
+async function openBoardPageOf(page: Page, rank: number): Promise<void> {
+  const target = Math.max(1, Math.ceil(rank / BOARD_PAGE_SIZE));
+  for (let n = 1; n < target; n++) {
+    await page.getByRole('button', { name: 'Next page' }).click();
+    await expect(page.getByRole('button', { name: `Page ${n + 1}` })).toHaveAttribute('aria-current', 'page');
+  }
 }
 
 // ── players ─────────────────────────────────────────────────────────────────────────────────────
@@ -270,7 +290,7 @@ test.describe('Privacy: appear only by choice, hidden by default, gone at once w
     await expect(sw).toHaveAttribute('aria-checked', 'false');
     await expect(page.locator('#name-style-handle')).toBeDisabled(); // the name choice is inert until the player opts in
     await expect(page.locator('#name-style-masked')).toBeDisabled();
-    await expect(page.getByTestId('board-preview')).toContainText('hidden from every public board');
+    await expect(page.getByTestId('board-preview')).toContainText('not named on any public board');
 
     // 3) opt in → masked name (the safe style) on both boards
     const save = page.waitForResponse(
@@ -291,6 +311,17 @@ test.describe('Privacy: appear only by choice, hidden by default, gone at once w
     await page.goto('/leaderboard?period=day');
     await expect(page.getByTestId('standing-rank')).not.toHaveText('—');
     await expect(page.getByTestId('standing')).toContainText('on the public board');
+    // The seeded daily board already lists ~20 opted-in DEMO personas, so a player with one small win is NOT on page 1
+    // (verify2 runner#3). Never assume how many players are listed: take the rank from the API, check the "Your standing"
+    // card says the same number, then open the page that holds it and look for the row there.
+    const me = (await (
+      await request.get(`${API}/community/leaderboard/me?period=day`, {
+        headers: { authorization: `Bearer ${p.token}` },
+      })
+    ).json()) as { rank: number | null };
+    expect(me.rank, 'an opted-in player with a settled win has a rank').not.toBeNull();
+    await expect(page.getByTestId('standing-rank')).toContainText(String(me.rank));
+    await openBoardPageOf(page, me.rank!);
     await expect(page.getByTestId('board-row').filter({ hasText: `${mask} (you)` })).toBeVisible();
 
     // 4) choose the handle explicitly → the handle is shown

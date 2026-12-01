@@ -110,7 +110,7 @@ export function PointsLadderCard({ className }: { className?: string }) {
   );
 }
 
-/** All 29 levels grouped by tier — level, name, status points and the level-up reward. */
+/** Every level grouped by tier — level, name, status points and the level-up reward. */
 export function LevelsGrid({ currentLevel }: { currentLevel?: number }) {
   return (
     <div className="grid gap-4 tablet:grid-cols-2 laptop:grid-cols-3" data-testid="levels-grid">
@@ -351,12 +351,25 @@ export function ComparisonTable({ current }: { current?: VipTierKey }) {
   );
 }
 
+/** True when the visitor asked the OS / browser for reduced motion (programmatic scrolls must then jump, not glide). */
+export function prefersReducedMotion(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+  } catch {
+    return false;
+  }
+}
+
 /** A horizontally scrolling track of the five tier cards with arrow buttons (USR-V4 carousel). */
 export function TierCarousel({ current }: { current?: VipTierKey }) {
-  const ref = React.useRef<HTMLUListElement>(null);
+  const ref = React.useRef<HTMLDivElement>(null);
   const scroll = (dir: 1 | -1) => {
     const el = ref.current;
-    el?.scrollBy?.({ left: dir * Math.max(300, Math.round(el.clientWidth * 0.8)), behavior: 'smooth' });
+    el?.scrollBy?.({
+      left: dir * Math.max(300, Math.round(el.clientWidth * 0.8)),
+      // An explicit behavior overrides the global reduced-motion CSS (which only resets CSS scroll-behavior), so ask.
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
   };
   return (
     <section aria-label="All five tiers" className="flex flex-col gap-3">
@@ -371,17 +384,26 @@ export function TierCarousel({ current }: { current?: VipTierKey }) {
           </IconButton>
         </div>
       </div>
-      <ul
+      {/*
+        A scrollable region must be keyboard-focusable (WCAG 2.1.1; axe `scrollable-region-focusable`) — on a phone the cards
+        are the only content and none of them is focusable. `region` + a label is the pattern; arrow keys then scroll it.
+      */}
+      <div
         ref={ref}
+        role="region"
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region must be focusable (see above)
+        tabIndex={0}
         aria-label="Tier cards, scroll sideways"
-        className="-mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 [scrollbar-width:none] tablet:mx-0 tablet:px-0 [&::-webkit-scrollbar]:hidden"
+        className="-mx-4 overflow-x-auto px-4 pb-2 [scrollbar-width:none] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus tablet:mx-0 tablet:px-0 [&::-webkit-scrollbar]:hidden"
       >
-        {VIP_TIERS.map((t) => (
-          <li key={t.tier} className="flex w-[78%] shrink-0 snap-start tablet:w-[296px]">
-            <TierCard tier={t.tier} current={t.tier === current} className="w-full" />
-          </li>
-        ))}
-      </ul>
+        <ul className="flex snap-x snap-mandatory gap-4">
+          {VIP_TIERS.map((t) => (
+            <li key={t.tier} className="flex w-[78%] shrink-0 snap-start tablet:w-[296px]">
+              <TierCard tier={t.tier} current={t.tier === current} className="w-full" />
+            </li>
+          ))}
+        </ul>
+      </div>
     </section>
   );
 }

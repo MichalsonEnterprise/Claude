@@ -1,6 +1,7 @@
 'use client';
 
 import { formatDateTimeUTC, formatDateUTC } from '@gp/shared/format';
+import { money } from '@gp/shared/money';
 import { CASHBACK, RAKEBACK } from '@gp/shared/promotions';
 import { Info, Percent, RotateCcw, Target, TriangleAlert } from 'lucide-react';
 import Link from 'next/link';
@@ -28,21 +29,32 @@ import {
   promotionsApi,
   useClaimMutation,
   useRakebackView,
+  type CashbackOlderView,
   type RakebackView,
 } from '@/lib/api/promotions';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
-import { compactRemaining, fmt, fmtSigned, weekLabel } from './format';
+import {
+  CASHBACK_CLAIM_TIME,
+  compactRemaining,
+  fmt,
+  fmtSigned,
+  isNegative,
+  isPositive,
+  weekLabel,
+} from './format';
 import {
   BlockedNotice,
   ClaimErrorNote,
-  PROMO_ROUTES,
+  OnboardingPending,
   PromoPage,
   PromoSkeleton,
   RgStrip,
   SignInPrompt,
   TermsLink,
+  TermsTextLink,
+  useOnboardingPending,
   useServerNow,
 } from './parts';
 
@@ -51,6 +63,7 @@ export function RakebackPage() {
   const auth = useAuth();
   const q = useRakebackView();
   const member = auth.status === 'member';
+  const pending = useOnboardingPending();
   const failure = failedQueries(q);
   const d = q.data;
   return (
@@ -58,13 +71,18 @@ export function RakebackPage() {
       tab="rakeback"
       title="Rewards"
       description={`Rakeback returns ${RAKEBACK.sharePercent}% of the house edge on every settled bet; cashback returns ${CASHBACK.percent}% of a week’s net losses. Both are DEMO credits for your play balance — no wagering.`}
-      balances={member ? { play: d?.playBalance, loading: q.isPending } : undefined}
+      balances={member && !pending ? { play: d?.playBalance, loading: q.isPending } : undefined}
     >
       {auth.status === 'loading' ? (
         <PromoSkeleton />
       ) : !member ? (
         <>
           <SignInPrompt what="see your rakeback and cashback" />
+          <HowItWorks />
+        </>
+      ) : pending ? (
+        <>
+          <OnboardingPending />
           <HowItWorks />
         </>
       ) : failure.failed ? (
@@ -104,8 +122,9 @@ function RakebackBody({ data }: { data: RakebackView }) {
             Rakeback
           </h2>
           <p className="max-w-[720px] text-body-s text-text-secondary">
-            {RAKEBACK.sharePercent}% of the published house edge on your settled bets, credited as
-            bets settle. Claim any time — no minimum, no expiry. The same rate for every player.
+            {RAKEBACK.sharePercent}% of the published house edge on your settled bets accrues on
+            every settled bet and is credited to your play balance when you claim. Claim any time —
+            no minimum, no expiry, no wagering. The same rate for every player.
           </p>
         </div>
         <div className="grid gap-4 laptop:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] laptop:gap-6">
@@ -143,6 +162,7 @@ function RakebackBody({ data }: { data: RakebackView }) {
             <Button
               size="l"
               block
+              className="max-tablet:min-h-11"
               loading={claim.isPending}
               disabled={cannot || claim.isPending}
               leadingIcon={<Percent aria-hidden />}
@@ -202,7 +222,7 @@ function RakebackBody({ data }: { data: RakebackView }) {
                 title="No settled bets in this period"
                 description="Rakeback is computed from your own settled DEMO bets and the published house edge of each game."
                 actions={
-                  <Button asChild variant="secondary" size="m">
+                  <Button asChild variant="secondary" size="m" className="max-tablet:min-h-11">
                     <Link href="/games">Browse games</Link>
                   </Button>
                 }
@@ -265,8 +285,8 @@ function RakebackBody({ data }: { data: RakebackView }) {
           </h2>
           <p className="max-w-[720px] text-body-s text-text-secondary">
             {cashback.percent}% of your net DEMO losses from Monday 00:00 to Sunday 23:59 UTC,
-            calculated on settled bets. Claimable from Monday 10:00 UTC for the week before — it
-            never expires. Nothing is returned for a winning week.
+            calculated on settled bets. Claimable from Monday {CASHBACK_CLAIM_TIME} for the week
+            before — it never expires. Nothing is returned for a winning week.
           </p>
         </div>
         <div className="grid gap-4 laptop:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] laptop:gap-6">
@@ -287,7 +307,13 @@ function RakebackBody({ data }: { data: RakebackView }) {
                   ['This week', weekLabel(cashback.thisWeek.week)],
                   [
                     'Next claimable',
-                    `Mon ${formatDateUTC(cashback.thisWeek.claimableAt)}, 10:00 UTC`,
+                    `Mon ${formatDateUTC(cashback.thisWeek.claimableAt)}, ${CASHBACK_CLAIM_TIME}`,
+                  ],
+                  [
+                    'Claimable now',
+                    cashback.claimableCount > 0
+                      ? `${fmt(cashback.claimableTotal)} DEMO · ${cashback.claimableCount} ${cashback.claimableCount === 1 ? 'week' : 'weeks'}`
+                      : 'Nothing yet',
                   ],
                   [
                     'Last claimed',
@@ -303,7 +329,7 @@ function RakebackBody({ data }: { data: RakebackView }) {
                 ))}
               </dl>
               <p className="text-caption text-text-tertiary">
-                You see the amount before you claim it. <TermsLink />
+                You see the amount before you claim it. <TermsLink section="cashback" />
               </p>
             </Card>
             <Card padding="m" className="gap-3" aria-labelledby="week-so-far">
@@ -318,9 +344,9 @@ function RakebackBody({ data }: { data: RakebackView }) {
                 <span
                   className={cn(
                     'tabular-nums',
-                    Number(cashback.thisWeek.net) < 0
+                    isNegative(cashback.thisWeek.net)
                       ? 'text-text-danger'
-                      : Number(cashback.thisWeek.net) > 0
+                      : isPositive(cashback.thisWeek.net)
                         ? 'text-text-success'
                         : '',
                   )}
@@ -364,8 +390,9 @@ function RakebackBody({ data }: { data: RakebackView }) {
             </div>
           }
         >
-          Cashback returns {cashback.percent}% — the other {100 - Number(cashback.percent)}% of a
-          loss is still lost. Your loss limits and time limits apply to DEMO play too.
+          Cashback returns {cashback.percent}% — the other{' '}
+          {money(100).minus(cashback.percent).toString()}% of a loss is still lost. Your loss limits
+          and time limits apply to DEMO play too.
         </Alert>
       </div>
     </>
@@ -373,10 +400,37 @@ function RakebackBody({ data }: { data: RakebackView }) {
 }
 
 function CashbackHistory({ data, blocked }: { data: RakebackView; blocked: boolean }) {
-  const claim = useClaimMutation(({ week }: { week: string }, key) =>
-    promotionsApi.claimCashback(week, key),
+  // One idempotency key PER WEEK: a lost answer for week A must never be reused for week B (truth#13).
+  const claim = useClaimMutation(
+    ({ week }: { week: string }, key) => promotionsApi.claimCashback(week, key),
+    ({ week }) => week,
   );
   const [active, setActive] = React.useState<string | null>(null);
+  const claimWeek = (week: string) => {
+    setActive(week);
+    claim.mutate(
+      { week },
+      {
+        onSuccess: (r) =>
+          toast({
+            type: 'success',
+            title: 'Cashback claimed',
+            description: `+${fmt(r.claim.amount)} DEMO credits added to your play balance.`,
+          }),
+      },
+    );
+  };
+  const claimButton = (w: RakebackView['cashback']['weeks'][number]) => (
+    <Button
+      size="s"
+      className="max-tablet:min-h-11"
+      loading={claim.isPending && active === w.week}
+      disabled={blocked || claim.isPending}
+      onClick={() => claimWeek(w.week)}
+    >
+      Claim {fmt(w.amount)}
+    </Button>
+  );
   const statusCell = (w: RakebackView['cashback']['weeks'][number]) => {
     switch (w.status) {
       case 'accruing':
@@ -392,29 +446,7 @@ function CashbackHistory({ data, blocked }: { data: RakebackView; blocked: boole
       case 'no_loss':
         return <span className="text-text-tertiary">No net loss</span>;
       case 'claimable':
-        return (
-          <Button
-            size="s"
-            loading={claim.isPending && active === w.week}
-            disabled={blocked || claim.isPending}
-            onClick={() => {
-              setActive(w.week);
-              claim.mutate(
-                { week: w.week },
-                {
-                  onSuccess: (r) =>
-                    toast({
-                      type: 'success',
-                      title: 'Cashback claimed',
-                      description: `+${fmt(r.claim.amount)} DEMO credits added to your play balance.`,
-                    }),
-                },
-              );
-            }}
-          >
-            Claim {fmt(w.amount)}
-          </Button>
-        );
+        return claimButton(w);
     }
   };
   return (
@@ -445,9 +477,9 @@ function CashbackHistory({ data, blocked }: { data: RakebackView; blocked: boole
                 <TableCell
                   className={cn(
                     'text-right tabular-nums',
-                    Number(w.net) < 0
+                    isNegative(w.net)
                       ? 'text-text-danger'
-                      : Number(w.net) > 0
+                      : isPositive(w.net)
                         ? 'text-text-success'
                         : '',
                   )}
@@ -457,12 +489,18 @@ function CashbackHistory({ data, blocked }: { data: RakebackView; blocked: boole
                 <TableCell className="text-right tabular-nums">
                   {w.status === 'accruing' ? `≈${fmt(w.amount)}` : fmt(w.amount)}
                 </TableCell>
-                <TableCell>{statusCell(w)}</TableCell>
+                {/* wraps instead of being clipped at the card edge ("Pays Mon 7 Dec, 10:00 UTC", verify2 runner#12) */}
+                <TableCell className="min-w-[9rem] whitespace-normal">{statusCell(w)}</TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </TableContainer>
+      <OlderWeeks
+        older={data.cashback.older}
+        percent={data.cashback.percent}
+        renderClaim={claimButton}
+      />
       <div className="flex flex-col gap-2 p-5 pt-3">
         {active && <ClaimErrorNote error={claim.error} />}
         <p className="flex items-start gap-2 text-caption text-text-tertiary">
@@ -475,9 +513,109 @@ function CashbackHistory({ data, blocked }: { data: RakebackView; blocked: boole
   );
 }
 
+/**
+ * Cashback never expires, so EVERY unclaimed week with a loss stays claimable — not only the four of the table. The first
+ * page ships with the rakeback view; "Show older weeks" fetches the next bounded pages (`nextBefore`).
+ */
+function OlderWeeks({
+  older,
+  percent,
+  renderClaim,
+}: {
+  older: CashbackOlderView;
+  percent: string;
+  renderClaim: (w: RakebackView['cashback']['weeks'][number]) => React.ReactNode;
+}) {
+  const [extra, setExtra] = React.useState<CashbackOlderView['weeks']>([]);
+  const [nextBefore, setNextBefore] = React.useState<string | null>(older.nextBefore);
+  const [loading, setLoading] = React.useState(false);
+  const [failed, setFailed] = React.useState<unknown>(null);
+  // A claim refreshes the view: its first page is the truth again, so the pages fetched on top of it start over.
+  const signature = `${older.total}|${older.totalAmount}|${older.nextBefore ?? ''}`;
+  React.useEffect(() => {
+    setExtra([]);
+    setNextBefore(older.nextBefore);
+    setFailed(null);
+  }, [signature, older.nextBefore]);
+  if (older.total === 0) return null;
+  const weeks = [...older.weeks, ...extra];
+  const more = async () => {
+    if (!nextBefore || loading) return;
+    setLoading(true);
+    setFailed(null);
+    try {
+      const page = await promotionsApi.cashbackOlder(nextBefore, older.pageSize);
+      setExtra((e) => [...e, ...page.weeks]);
+      setNextBefore(page.nextBefore);
+    } catch (err) {
+      setFailed(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+  return (
+    <section
+      aria-labelledby="cb-older"
+      className="flex flex-col gap-2 border-t border-border-subtle"
+      data-testid="cashback-older"
+    >
+      <div className="flex flex-col gap-1 px-5 pt-4">
+        <h4 id="cb-older" className="text-label-l">
+          Older weeks · never expire
+        </h4>
+        <p className="text-caption text-text-tertiary">
+          {older.total} older {older.total === 1 ? 'week is' : 'weeks are'} still claimable —{' '}
+          {fmt(older.totalAmount)} DEMO in total at {percent}% of each week’s net loss.
+        </p>
+      </div>
+      <TableContainer className="rounded-none border-x-0 border-b-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Period</TableHead>
+              <TableHead className="text-right">Net result</TableHead>
+              <TableHead className="text-right">Cashback {percent}%</TableHead>
+              <TableHead>Status</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {weeks.map((w) => (
+              <TableRow key={w.week} data-testid={`cashback-older-${w.week}`}>
+                <TableCell className="whitespace-nowrap">{weekLabel(w.week)}</TableCell>
+                <TableCell className="text-right tabular-nums text-text-danger">
+                  {fmtSigned(w.net)}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{fmt(w.amount)}</TableCell>
+                <TableCell className="min-w-[9rem] whitespace-normal">{renderClaim(w)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
+      {(nextBefore || failed !== null) && (
+        <div className="flex flex-col items-start gap-2 px-5 pt-1 pb-1">
+          {failed !== null && <ClaimErrorNote error={failed} />}
+          {nextBefore && (
+            <Button
+              variant="secondary"
+              size="m"
+              className="max-tablet:min-h-11"
+              loading={loading}
+              onClick={() => void more()}
+              data-testid="cashback-older-more"
+            >
+              Show older weeks
+            </Button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 const shortPay = (iso: string) => {
   const d = new Date(iso);
-  return `Mon ${d.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]}, 10:00 UTC`;
+  return `Mon ${d.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]}, ${CASHBACK_CLAIM_TIME}`;
 };
 
 function HowItWorks() {
@@ -494,7 +632,7 @@ function HowItWorks() {
             lines: [
               'Based on how much you wager',
               'Win or lose, every settled bet counts',
-              'Claim any time',
+              'Accrues as bets settle · credited when you claim, any time',
             ],
           },
           {
@@ -503,7 +641,7 @@ function HowItWorks() {
             lines: [
               'Based on net losses over a week',
               'Nothing is returned for a winning week',
-              'Claimable from Monday 10:00 UTC',
+              `Claimable from Monday ${CASHBACK_CLAIM_TIME}`,
             ],
           },
         ].map((c) => (
@@ -523,9 +661,9 @@ function HowItWorks() {
       <p className="flex items-start gap-2 text-caption text-text-tertiary">
         <TriangleAlert aria-hidden className="mt-px size-4 shrink-0" />
         Rates are published, identical for every player and cannot be changed per account.{' '}
-        <Link href={PROMO_ROUTES.terms} className="underline">
+        <TermsTextLink section="rakeback" className="whitespace-normal underline">
           Promotion terms
-        </Link>
+        </TermsTextLink>
       </p>
     </Card>
   );

@@ -51,7 +51,14 @@ export interface VipRewardView {
   expiresAt: string | null;
   state: VipRewardState;
   claimedAt: string | null;
-  /** `demo_seed` = history of the seeded DEMO persona: nothing was credited. */
+  /**
+   * Whether a DEMO credit grant was actually booked for this reward: true once the claim carries a grant key (the
+   * `demo_credit_entries` grant of `CreditsService.grantCredits`), false for an unclaimed reward and for the seeded
+   * persona's history rows that were marked claimed without a credit. Derived from the claim / grant, NEVER from
+   * `source` — a seeded reward that the player really claims afterwards is `credited: true`.
+   */
+  credited: boolean;
+  /** `demo_seed` = a reward of the seeded DEMO persona (history). Says nothing about whether it was credited — see `credited`. */
   source: 'earned' | 'demo_seed';
 }
 

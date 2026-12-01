@@ -177,7 +177,7 @@ export function PersonalInfo() {
           <Card className="gap-5" padding="l">
             <SectionCardHeader
               title="Public profile"
-              description="Shown on winner lists and live feeds next to your handle. Contact details are never shown to other players."
+              description="Your handle is shown on winner lists, leaderboards and live feeds only if you switch on “Show me on public boards” in Notification preferences (off by default). Contact details are never shown to other players."
             />
             <div className="grid gap-4 tablet:grid-cols-2">
               <Field

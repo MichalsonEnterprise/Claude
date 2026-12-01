@@ -40,6 +40,10 @@ export interface WinRowView {
   /** Pool prizes only. */
   pool: { roundNumber: number; place: number; shareBps: number | null; poolAmount: string } | null;
   proof: WinProof;
+  /**
+   * The winner is a seeded fictional DEMO persona (`users.is_demo`) or a DEMO history snapshot without an account — never
+   * inferred from the name. A real player's DEMO-credit win is `false` (the page itself says every amount is DEMO).
+   */
   isDemo: boolean;
 }
 
@@ -95,6 +99,12 @@ export interface WinnersSummaryView {
 export interface BoardRowView {
   rank: number;
   player: BoardPlayer;
+  /**
+   * The player is a seeded fictional DEMO persona (`users.is_demo`) — never inferred from the name. Clients mark such rows
+   * with a DEMO tag so invented ranks cannot be mistaken for real players. The API always sends it; it is typed optional only
+   * so older fixtures / mocks that predate it still compile (treat a missing value as `false`).
+   */
+  isDemo?: boolean;
   bets: number;
   wagered: string;
   bestMultiplier: string;

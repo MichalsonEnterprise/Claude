@@ -5,6 +5,7 @@
  * button is disabled while claims are paused, and no screen invents an invite-only or hidden tier.
  */
 import {
+  VIP_FAQ,
   VIP_LEVELS,
   VIP_TERMS_VERSION,
   rollOff,
@@ -39,12 +40,15 @@ import {
   fmt,
   fmtPts,
   fmtSignedPts,
+  REWARDED_LEVELS,
   historyCsv,
   ladderStart,
+  levelOf,
   ladderTiles,
   monthShort,
   ratePer1000,
   remaining,
+  rewardExpiry,
   tierBenefits,
   weekAxis,
   weekdayDateTime,
@@ -52,7 +56,9 @@ import {
 import { VipLevelPage, progressSentence } from '@/components/vip/level';
 import { VipPointsPage } from '@/components/vip/points';
 import { VipProgrammePage } from '@/components/vip/programme';
+import { BlockedNotice } from '@/components/vip/parts';
 import { VipRewardsPage } from '@/components/vip/rewards';
+import { TierCarousel, prefersReducedMotion } from '@/components/vip/tiers';
 import { ApiRequestError } from '@/lib/api/client';
 import { vipKeys } from '@/lib/api/vip';
 import { AuthContext } from '@/lib/auth/context';
@@ -108,6 +114,7 @@ const reward = (over: Partial<VipRewardView> = {}): VipRewardView => ({
   expiresAt: null,
   state: 'available',
   claimedAt: null,
+  credited: false,
   source: 'earned',
   ...over,
 });
@@ -278,6 +285,7 @@ const rewardsView = (over: Partial<VipRewardsView> = {}): VipRewardsView => ({
         amount: '3.00',
         state: 'claimed',
         claimedAt: '2026-11-12T16:20:00.000Z',
+        credited: true,
       }),
       reward({
         id: 'r-exp',
@@ -751,5 +759,157 @@ describe('USR-V4 VIP — benefits and tier comparison', () => {
     expect(failed).toContain('Try again');
     const guest = page(undefined, 'guest');
     expect(guest).toContain('Sign in to see your place in the tiers');
+  });
+});
+
+
+// ── verify2 fx4: regressions of the independent verification ────────────────────────────────────────────────
+
+describe('verify2 · reward history says "nothing credited" only when nothing was booked (runner#5)', () => {
+  const page = (items: VipRewardView[]) =>
+    render(<VipRewardsPage />, {
+      data: [[REWARDS, rewardsView({ history: { items, total: items.length } })]],
+    });
+  const seededUncredited = reward({
+    id: 'r-seed-old',
+    title: 'Weekly reward — Gold (old)',
+    state: 'claimed',
+    claimedAt: '2026-11-10T10:00:00.000Z',
+    source: 'demo_seed',
+    credited: false,
+  });
+  const seededButClaimed = reward({
+    id: 'r-seed-claimed',
+    title: 'Weekly reward — Gold (claimed by the tester)',
+    state: 'claimed',
+    claimedAt: '2026-12-01T03:38:00.000Z',
+    source: 'demo_seed',
+    credited: true,
+  });
+  it('a seeded reward the player really claimed IS credited: Play balance, no "nothing credited"', () => {
+    const html = page([seededButClaimed]);
+    expect(html).not.toContain('nothing credited');
+    expect(html).toContain('Play balance');
+    expect(html).toContain('data-credited="true"');
+  });
+  it('a history row marked claimed without a credit says so, wherever it came from', () => {
+    const html = page([seededUncredited]);
+    expect(html).toContain('demo history, nothing credited');
+    expect(html).toContain('data-credited="false"');
+    expect(html).not.toContain('Play balance');
+    // an earned reward that was credited never gets the label
+    expect(page([reward({ state: 'claimed', claimedAt: '2026-12-01T03:00:00.000Z', credited: true })])).not.toContain(
+      'nothing credited',
+    );
+  });
+  it('the label follows `credited`, never `source`: an earned-but-uncredited row is labelled too', () => {
+    expect(page([reward({ state: 'claimed', claimedAt: '2026-12-01T03:00:00.000Z', source: 'earned', credited: false })])).toContain(
+      'nothing credited',
+    );
+  });
+  it('the history card has no stray screen-reader count (the page size used to be read out)', () => {
+    expect(page([seededUncredited])).not.toMatch(/<span class="sr-only">\d+<\/span>/);
+  });
+});
+
+describe('verify2 · a break never promises the tier is kept (truth#4)', () => {
+  it('break and self-exclusion say only unclaimed rewards are kept and that status points still roll off', () => {
+    for (const reason of ['cooling_off', 'self_excluded'] as const) {
+      const body = blockedCopy({ reason, endsAt: '2026-12-02T10:00:00.000Z' }).body;
+      expect(body, reason).toContain('Unclaimed rewards are kept');
+      expect(body, reason).toMatch(/rolling 365-day total/);
+      expect(body, reason).toMatch(/older points still roll off/);
+      expect(body, reason).toMatch(/your tier can drop/);
+      expect(body, reason).not.toMatch(/tier, level and unclaimed rewards are kept|Nothing is lost/);
+    }
+  });
+  it('FAQ #5 (shared terms) says the same, and no VIP page repeats the old promise', () => {
+    const a = VIP_FAQ.find((f) => f.q.startsWith('What happens during a break'))!.a;
+    expect(a).toContain('Unclaimed rewards are kept.');
+    expect(a).toMatch(/rolling 365-day total, so older points still roll off during a break and your tier can drop once they do/);
+    expect(a).not.toMatch(/Your tier and unclaimed rewards are kept/);
+    const html = render(<VipProgrammePage />, { auth: 'guest' });
+    expect(html).not.toMatch(/tier and unclaimed rewards are kept|tier, level and unclaimed rewards are kept/);
+  });
+});
+
+describe('verify2 · "a reward at every one of 29 levels" was false: level 1 pays nothing (truth#12)', () => {
+  it('the table has 29 levels and 28 rewarded ones, counted from VIP_LEVELS', () => {
+    expect(VIP_LEVELS.filter((l) => l.reward === null).map((l) => l.level)).toEqual([1]);
+    expect(REWARDED_LEVELS).toBe(VIP_LEVELS.length - 1);
+  });
+  it('the public page says "a reward for every level you reach after the first" and never "one reward each / every one of 29"', () => {
+    const html = render(<VipProgrammePage />, { auth: 'guest' });
+    expect(html).toContain('A reward for every level you reach after the first');
+    expect(html).toContain('29 levels, a reward for each level after the first');
+    expect(html).toContain('Level 1 is where everyone starts and pays nothing');
+    expect(html).not.toMatch(/every one of 29|one reward each|reward at every (new )?level/i);
+  });
+});
+
+describe('verify2 · numbers and claims come from the published terms (truth#22)', () => {
+  it('"Level n of N" and the expiry wording derive from the constants', () => {
+    expect(levelOf(14)).toBe(`Level 14 of ${VIP_LEVELS.length}`);
+    expect(rewardExpiry(null)).toMatchObject({ never: true, one: 'never expires', many: 'never expire', noun: 'no expiry' });
+    // a window set by the owner changes every sentence at once — nothing keeps saying "never expires"
+    const windowed = rewardExpiry(30);
+    expect(windowed.never).toBe(false);
+    for (const t of [windowed.one, windowed.many, windowed.noun, windowed.nothing, windowed.claim]) {
+      expect(t).toContain('30');
+      expect(t).not.toMatch(/never|nothing expires|no expiry|whenever you like/);
+    }
+  });
+});
+
+describe('verify2 · points KPI reads as progress between two tiers (runner#13)', () => {
+  it('"40% of 20,000" became "% of the way from Gold to Platinum"', () => {
+    const html = render(<VipPointsPage />, { data: [[POINTS, pointsView()]] });
+    expect(html).toMatch(/\d+% of the way from Gold to Platinum \(20,000 pts\)/);
+    expect(html).not.toMatch(/\d+% of 20,000/);
+  });
+});
+
+describe('verify2 · accessibility and motion (truth#21)', () => {
+  it('the rewards-ready badge is visually hidden text, not an aria-label on a role-less span', () => {
+    const html = render(<VipRewardsPage />, { data: [[REWARDS, rewardsView()]] });
+    expect(html).toMatch(/<span class="sr-only">2 ready to claim<\/span>/);
+    expect(html).not.toMatch(/<span[^>]*aria-label="\d+ ready to claim"/);
+  });
+  it('the tier carousel is a labelled, keyboard-focusable scroll region', () => {
+    const html = renderToStaticMarkup(<TierCarousel current="gold" />);
+    expect(html).toMatch(/role="region"[^>]*tabindex="0"[^>]*aria-label="Tier cards, scroll sideways"|tabindex="0"[^>]*aria-label="Tier cards, scroll sideways"/);
+  });
+  it('programmatic scrolling jumps for visitors who asked for reduced motion', () => {
+    const g = globalThis as unknown as { window?: unknown };
+    const before = g.window;
+    try {
+      g.window = { matchMedia: (q: string) => ({ matches: q.includes('prefers-reduced-motion') }) };
+      expect(prefersReducedMotion()).toBe(true);
+      g.window = { matchMedia: () => ({ matches: false }) };
+      expect(prefersReducedMotion()).toBe(false);
+      g.window = {};
+      expect(prefersReducedMotion()).toBe(false);
+    } finally {
+      if (before === undefined) delete g.window;
+      else g.window = before;
+    }
+    expect(prefersReducedMotion()).toBe(false); // no window (server render)
+  });
+});
+
+describe('verify2 · no dead end in the pause notices (truth#24)', () => {
+  it('a suspension or hold points at the account status page and says nobody answers support messages in this DEMO', () => {
+    for (const reason of ['suspended', 'gaming_blocked'] as const) {
+      const html = render(<BlockedNotice eligibility={{ canClaim: false, blocked: { reason, endsAt: null } }} />);
+      expect(html, reason).toContain('nobody answers support messages');
+      expect(html, reason).toContain('href="/restricted"');
+      expect(html, reason).not.toMatch(/Contact support|href="\/support"/);
+    }
+  });
+  it('the programme FAQ box does not offer support that does not answer', () => {
+    const html = render(<VipProgrammePage />, { auth: 'guest' });
+    expect(html).toContain('In this DEMO build nobody answers support messages');
+    expect(html).not.toContain('Contact support');
+    expect(html).not.toMatch(/Our support team answers/);
   });
 });

@@ -11,6 +11,7 @@ import { AppError } from '../../../common/errors';
 import { periodStart } from '../../../common/time';
 import type { RequestMeta } from '../../../common/request';
 import { PrismaService, type Tx } from '../../../infra/prisma/prisma.service';
+import { utcNow } from '../../../infra/prisma/utc';
 import { AuditService } from '../../audit/audit.service';
 import { ResponsibleGamingService } from '../../compliance/responsible-gaming.service';
 import { DEMO, GameClock, credits } from './games-common';
@@ -39,7 +40,7 @@ export class CreditsService {
   async ensureAccount(tx: Tx, userId: string): Promise<void> {
     const inserted = await tx.$queryRaw<{ id: string }[]>`
       INSERT INTO demo_credit_accounts (id, user_id, balance, created_at, updated_at)
-      VALUES (gen_random_uuid(), ${userId}::uuid, ${DEMO_CREDITS_START}::numeric, now(), now())
+      VALUES (gen_random_uuid(), ${userId}::uuid, ${DEMO_CREDITS_START}::numeric, ${utcNow}, ${utcNow})
       ON CONFLICT (user_id) DO NOTHING
       RETURNING id::text AS id`;
     const row = inserted[0];

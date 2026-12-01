@@ -18,6 +18,7 @@ import {
 
 import type { AuthUser } from '../../common/request';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { utcTs } from '../../infra/prisma/utc';
 import { COMMUNITY_CACHE_TTL_MS, TtlCache } from './community-common';
 import { PreferencesService } from './preferences.service';
 
@@ -26,6 +27,7 @@ interface RawRow {
   rank: number;
   handle: string | null;
   name_style: string | null;
+  is_demo: boolean;
   bets: number;
   wagered: string;
   best_mult: string;
@@ -62,8 +64,8 @@ export class LeaderboardService {
     const from = window.from ? new Date(window.from) : null;
     const to = window.resetsAt ? new Date(window.resetsAt) : null;
     const win = (col: Prisma.Sql) =>
-      Prisma.sql`${from ? Prisma.sql`AND ${col} >= ${from}` : Prisma.empty}
-                 ${to ? Prisma.sql`AND ${col} < ${to}` : Prisma.empty}`;
+      Prisma.sql`${from ? Prisma.sql`AND ${col} >= ${utcTs(from)}` : Prisma.empty}
+                 ${to ? Prisma.sql`AND ${col} < ${utcTs(to)}` : Prisma.empty}`;
     // The public board only ever reads opted-in players; "my standing" reads the caller's own bets whoever they are.
     const userFilter = (col: Prisma.Sql) =>
       onlyUser
@@ -71,7 +73,7 @@ export class LeaderboardService {
         : Prisma.sql`AND ${col} IN (SELECT user_id FROM listed)`;
     return Prisma.sql`
       WITH listed AS (
-        SELECT u.id AS user_id, u.handle, cp.name_style
+        SELECT u.id AS user_id, u.handle, cp.name_style, u.is_demo
         FROM community_preferences cp JOIN users u ON u.id = cp.user_id
         WHERE cp.show_on_public_boards AND u.status = 'active' AND u.handle IS NOT NULL
       ),
@@ -100,7 +102,7 @@ export class LeaderboardService {
         FROM bets GROUP BY user_id
       ),
       ranked AS (
-        SELECT a.user_id, a.bets, a.wagered, a.best_mult, a.best_win, l.handle, l.name_style,
+        SELECT a.user_id, a.bets, a.wagered, a.best_mult, a.best_win, l.handle, l.name_style, l.is_demo,
                row_number() OVER (
                  ORDER BY ${METRIC_COLUMN[metric]} DESC, a.wagered DESC, a.first_at ASC, a.user_id ASC
                )::int AS rank
@@ -123,7 +125,7 @@ export class LeaderboardService {
     );
     const offset = (q.page - 1) * q.pageSize;
     const rows = await this.prisma.$queryRaw<RawRow[]>(Prisma.sql`${ctes}
-      SELECT user_id::text AS user_id, rank, handle, name_style, bets, wagered::text AS wagered,
+      SELECT user_id::text AS user_id, rank, handle, name_style, is_demo, bets, wagered::text AS wagered,
              best_mult::text AS best_mult, best_win::text AS best_win
       FROM ranked WHERE rank > ${offset} AND rank <= ${offset + q.pageSize} ORDER BY rank`);
 
@@ -133,6 +135,7 @@ export class LeaderboardService {
         name: publicName(r.handle, r.name_style === 'handle' ? 'handle' : 'masked'),
         hidden: false,
       },
+      isDemo: r.is_demo,
       bets: r.bets,
       wagered: fixedDown(r.wagered),
       bestMultiplier: multiplierText(r.best_mult),

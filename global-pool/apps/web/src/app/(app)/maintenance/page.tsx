@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 
+import { ApiOnly } from '@/components/states/api-only';
 import { MaintenancePage } from '@/components/status/maintenance-page';
 
 export const metadata: Metadata = {
@@ -9,5 +10,9 @@ export const metadata: Metadata = {
 
 /** PUB-26 — maintenance state from `GET /public/status`. */
 export default function MaintenanceRoute() {
-  return <MaintenancePage />;
+  return (
+    <ApiOnly title="Maintenance">
+      <MaintenancePage />
+    </ApiOnly>
+  );
 }

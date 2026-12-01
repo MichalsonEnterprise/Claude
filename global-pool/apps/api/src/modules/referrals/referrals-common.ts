@@ -76,6 +76,22 @@ export class Hasher {
     const n = normalizeIp(ip);
     return n ? this.h(['dev', n, (userAgent ?? '').slice(0, 512)]) : null;
   }
+  /**
+   * The CLICK hash: the device hash salted with the UTC day AND the invite code. It can only be compared within one
+   * day and one code — the same device on another day, or on another code the same day, gives an unrelated value — so
+   * the click table cannot be used to follow a visitor across days or codes, while "counted once per device per code
+   * per day" (the unique key) still holds. (The sign-up hashes of the fraud rules stay stable on purpose: they must
+   * recognise the same device at sign-up time.)
+   */
+  clickDevice(
+    ip: string | null | undefined,
+    userAgent: string | null | undefined,
+    code: string,
+    day: string,
+  ): string | null {
+    const n = normalizeIp(ip);
+    return n ? this.h(['click', day, code, n, (userAgent ?? '').slice(0, 512)]) : null;
+  }
 }
 
 /** The masked-handle search: a query matches the pieces of the MASKED handle only (never the real handle). */

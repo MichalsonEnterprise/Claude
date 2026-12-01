@@ -1,6 +1,7 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 
+import { CommunityModule } from '../community/community.module';
 import { GamesModule } from '../games/games.module';
 import { BetsQueryService } from './bets-query.service';
 import { DailyService } from './daily.service';
@@ -19,7 +20,8 @@ import { WelcomeService } from './welcome.service';
  * ledger, wallet, pool or fee tables). Terms and rates come from `@gp/shared/promotions` (DEMO placeholders).
  */
 @Module({
-  imports: [GamesModule, BullModule.registerQueue({ name: PROMOTIONS_QUEUE })],
+  // CommunityModule (no imports of its own, so no cycle) exports the ONE opt-in that decides who a public board may name
+  imports: [GamesModule, CommunityModule, BullModule.registerQueue({ name: PROMOTIONS_QUEUE })],
   controllers: [PromotionsController],
   providers: [
     BetsQueryService,

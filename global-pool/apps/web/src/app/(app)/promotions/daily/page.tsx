@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { DailyRewardsPage } from '@/components/promotions/daily';
+import { ApiOnly } from '@/components/states/api-only';
 
 export const metadata: Metadata = {
   title: 'Daily rewards & missions (DEMO credits)',
@@ -9,5 +10,9 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <DailyRewardsPage />;
+  return (
+    <ApiOnly title="Daily rewards & missions" guests="static">
+      <DailyRewardsPage />
+    </ApiOnly>
+  );
 }

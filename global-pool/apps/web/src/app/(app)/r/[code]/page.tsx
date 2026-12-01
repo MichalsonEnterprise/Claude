@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { InviteLandingPage } from '@/components/referrals/invite-landing';
+import { ApiOnly } from '@/components/states/api-only';
 
 export const metadata: Metadata = {
   title: 'You’ve been invited',
@@ -18,5 +19,9 @@ export default async function Page({
   const { code } = await params;
   const sp = await searchParams;
   const src = Array.isArray(sp.src) ? sp.src[0] : sp.src;
-  return <InviteLandingPage code={decodeURIComponent(code)} src={src} />;
+  return (
+    <ApiOnly title="You’ve been invited">
+      <InviteLandingPage code={decodeURIComponent(code)} src={src} />
+    </ApiOnly>
+  );
 }
