@@ -473,8 +473,8 @@ describe('A4 payouts: two admins, reason + 2FA each; approval only marks the req
     // a decided request cannot be proposed again; the approved state needs no second round
     await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'reject', reason: REASON, mfaCode: await finance.code() }).expect(409);
     // the shared four-eyes inbox lists these requests by their module
-    const inbox = await get(superAdmin, '/admin/approvals?view=decided').expect(200);
-    expect(JSON.stringify(inbox.body)).toContain('affiliates.payout.approve');
+    const inbox = await get(superAdmin, '/admin/approvals/inbox?view=decided_today').expect(200);
+    expect(inbox.body.items.map((i: { action: string }) => i.action)).toContain('affiliates.payout.approve');
   });
 
   it('a rejection needs the second admin too, carries the category to the player, and an open fraud case or a suspension blocks an APPROVAL only', async () => {
