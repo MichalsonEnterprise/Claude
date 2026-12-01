@@ -1,6 +1,7 @@
 /**
  * Referrals (key "referrals", PUB-11 · USR-R1…R5) against a running web (DEV MOCK auth) + API with the DEMO seed
- * (@nova.k = referrer NOVAK27 with 10 DEMO invitees and 48.60 DEMO credits of seeded accrual).
+ * (@nova.k = referrer NOVAK27 with 10 DEMO invitees and a seeded DEMO accrual: 48.85 on a fresh seed — 48.60 of history plus the three current-month sample rows
+ * (runner#7) — so the specs read the available amount from the API instead of pinning it).
  *
  * Happy path: the public programme page + calculator → an invite link shows the (masked) inviter, saves the code on the
  * device and lets the visitor REMOVE it → a new player's sign-up form SHOWS the saved code (never silent) and attributes it
@@ -126,6 +127,16 @@ async function overview(request: APIRequestContext, p: Player) {
     attribution: { code: string; inviterMasked: string } | null;
   };
 }
+
+/** Whole-cent arithmetic for the expected amounts (BigInt: never a float, even in a test). */
+const cents = (amount: string): bigint => {
+  const [whole = '0', frac = ''] = amount.split('.');
+  return BigInt(whole) * 100n + BigInt(frac.padEnd(2, '0').slice(0, 2));
+};
+const minus = (a: string, b: string): string => {
+  const v = cents(a) - cents(b);
+  return `${v / 100n}.${String(v % 100n).padStart(2, '0')}`;
+};
 
 /** The 18+ confirmation (PUB-22) now also covers /affiliates, /r/<code> and the VIP / referral pages (verify2 privacy#2): pre-confirmed here, the gate itself is covered by gates.spec.ts. */
 const AGE_OK = () => ({
@@ -395,7 +406,8 @@ test.describe('Referrals — DEMO credits only (PUB-11 · USR-R1…R5)', () => {
     // USR-R4 earnings: reconciliation + by-round rows (seeded DEMO history + a REAL pending round)
     await page.getByRole('link', { name: 'Earnings' }).first().click();
     await expect(page.getByRole('heading', { name: 'Affiliate earnings', level: 1 })).toBeVisible();
-    await expect(page.getByTestId('reconciliation')).toContainText('48.60 available');
+    const seededAvailable = (await overview(request, nova)).earnings.available;
+    await expect(page.getByTestId('reconciliation')).toContainText(`${seededAvailable} available`);
     await expect(page.getByTestId('worked-example')).toContainText('× your share');
     await expect(page.getByTestId('rounds-table')).toContainText('Round #');
     await expect(page.getByTestId('monthly-chart')).toBeVisible();
@@ -403,7 +415,7 @@ test.describe('Referrals — DEMO credits only (PUB-11 · USR-R1…R5)', () => {
     // USR-R5 payouts: the seeded DEMO request is listed; nothing is ever "Paid"
     await page.getByRole('link', { name: 'Payouts' }).first().click();
     await expect(page.getByRole('heading', { name: 'Payouts', level: 1 })).toBeVisible();
-    await expect(page.getByTestId('payout-available')).toContainText('48.60');
+    await expect(page.getByTestId('payout-available')).toContainText(seededAvailable);
     await expect(page.getByTestId('execution-disabled')).toBeVisible();
     await expect(page.getByTestId('payout-history')).toContainText('PO-0351');
     await expect(page.getByTestId('payout-history')).toContainText(
@@ -433,6 +445,8 @@ test.describe('Referrals — DEMO credits only (PUB-11 · USR-R1…R5)', () => {
     const wallet: unknown = await (
       await request.get(`${API}/wallet/balances`, { headers: auth(nova) })
     ).json();
+    // the seeded accrual is read, not pinned: the current-month sample rows change it from month to month
+    const available = (await overview(request, nova)).earnings.available;
 
     await signIn(page, nova);
     await page.goto('/account/referrals/payouts');
@@ -469,19 +483,22 @@ test.describe('Referrals — DEMO credits only (PUB-11 · USR-R1…R5)', () => {
     await expect(success).toBeVisible();
     await expect(page.getByRole('heading', { name: /Request PO-\d+ filed/ })).toBeVisible();
     await expect(success).toContainText('25.00 DEMO credits reserved');
-    await expect(success).toContainText('No review queue');
-    await expect(success).not.toContainText(/two admins|reviewed|within \d+ hours/i);
+    // the success note describes the review that exists (verify wave 3, claim d): two admins, approve or reject, nothing paid
+    await expect(success).toContainText('Two admins review it in the DEMO admin console');
+    await expect(success).toContainText('an approval only marks it approved and nothing is paid');
+    await expect(success).toContainText('while it is still Requested');
+    await expect(success).not.toContainText(/no review queue|recorded only|within \d+ hours/i);
     await dialog.getByRole('button', { name: 'Done' }).click();
 
     // listed as an open request; a second one is blocked; the amount left the available commission
     const row = page.getByTestId('payout-row').first();
     await expect(row).toHaveAttribute('data-status', 'requested');
     await expect(row).toContainText('25.00');
-    // the row says what is true: recorded only, no review queue, nothing paid (verify2 truth#7)
-    await expect(row).toContainText('Requested — recorded only');
-    await expect(row).toContainText('No review queue runs in this DEMO build and nothing is paid');
-    await expect(row).not.toContainText(/in review|two admins|reviewed/i);
-    await expect(page.getByTestId('payout-available')).toContainText('23.60');
+    // the row says what is true: waiting for a two-admin review, nothing paid, cancel releases the amount (claim d)
+    await expect(row).toContainText('Requested — waiting for a review by two admins');
+    await expect(row).toContainText('Nothing is paid in this DEMO build');
+    await expect(row).not.toContainText(/recorded only|no review queue|within \d+ hours/i);
+    await expect(page.getByTestId('payout-available')).toContainText(minus(available, '25.00'));
     await expect(page.getByTestId('request-payout')).toBeDisabled();
     await expect(page.getByTestId('req-open_request')).toBeVisible();
     const after = await overview(request, nova);
@@ -493,7 +510,7 @@ test.describe('Referrals — DEMO credits only (PUB-11 · USR-R1…R5)', () => {
 
     // cancel: the amount is available again
     await row.getByRole('button', { name: 'Cancel request' }).click();
-    await expect(page.getByTestId('payout-available')).toContainText('48.60');
+    await expect(page.getByTestId('payout-available')).toContainText(available);
     await expect(page.getByTestId('payout-row').first()).toHaveAttribute(
       'data-status',
       'cancelled',

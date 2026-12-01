@@ -218,7 +218,8 @@ test.describe('ADMIN › Affiliates', () => {
     await adminSignIn(page2, moreau);
     await page2.goto('/admin/affiliates/payouts');
     await page2.getByRole('radio', { name: 'To decide' }).click();
-    await page2.getByRole('row').first().click();
+    // a request is only opened when somebody chooses it (nothing is pre-selected)
+    await page2.getByRole('row').filter({ hasText: blocked.reference }).first().click();
     await expect(page2.getByText(/can read payout requests but cannot decide them/)).toBeVisible();
     await expect(page2.getByRole('button', { name: /Propose (approval|rejection)/ })).toHaveCount(0);
     await ctx.close();

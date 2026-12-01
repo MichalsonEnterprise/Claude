@@ -62,7 +62,8 @@ export function CaseDetail({ id, canManage, canRelease }: { id: string; canManag
               <RiskPill risk={c.risk} />
             </div>
             <p className="mt-1 text-body-s text-text-secondary">{c.ruleDescription}</p>
-            <dl className="mt-3 grid gap-x-6 gap-y-1 text-body-s tablet:grid-cols-2">
+            {/* one column: the case panel is narrow (420 px) and handles are long — two columns overlapped them */}
+            <dl className="mt-3 grid grid-cols-1 gap-y-1 text-body-s [&_dd]:min-w-0 [&_dd]:break-all [&_dd]:text-right [&_dt]:shrink-0">
               <div className="flex justify-between gap-3"><dt className="text-text-tertiary">Affiliate</dt><dd className="text-text-primary">{c.affiliate.handle ? `@${c.affiliate.handle}` : c.affiliate.publicId}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-text-tertiary">Invited player</dt><dd className="text-text-primary">{c.referred.handle ? `@${c.referred.handle}` : c.referred.publicId}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-text-tertiary">Referral</dt><dd className="text-text-primary">{c.referralStatus === 'under_review' ? 'Held' : c.referralStatus === 'void' ? 'Void' : 'Active'}</dd></div>

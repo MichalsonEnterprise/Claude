@@ -210,9 +210,9 @@ describe('truth#8 — the permission matrix does not claim more (or less) than t
       'Banner messages, the web-component state and incidents are applied by one admin',
     );
   });
-  it('a "flagged" four-eyes policy is worded as "some changes", not as a vague flag', () => {
+  it('a "flagged" four-eyes policy is worded as "in some cases", not as a vague flag', () => {
     const t = text(page());
-    expect(t).toContain('4-eyes (some changes)');
+    expect(t).toContain('4-eyes (in some cases)');
     expect(t).not.toContain('(flagged)');
   });
   it('a permission without a note shows none', () => {
