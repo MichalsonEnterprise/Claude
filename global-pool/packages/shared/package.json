@@ -129,7 +129,37 @@
         "default": "./dist/fair.cjs"
       }
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./promotions": {
+      "import": {
+        "types": "./dist/promotions.d.ts",
+        "default": "./dist/promotions.js"
+      },
+      "require": {
+        "types": "./dist/promotions.d.cts",
+        "default": "./dist/promotions.cjs"
+      }
+    },
+    "./vip": {
+      "import": {
+        "types": "./dist/vip.d.ts",
+        "default": "./dist/vip.js"
+      },
+      "require": {
+        "types": "./dist/vip.d.cts",
+        "default": "./dist/vip.cjs"
+      }
+    },
+    "./referrals": {
+      "import": {
+        "types": "./dist/referrals.d.ts",
+        "default": "./dist/referrals.js"
+      },
+      "require": {
+        "types": "./dist/referrals.d.cts",
+        "default": "./dist/referrals.cjs"
+      }
+    }
   },
   "typesVersions": {
     "*": {
@@ -165,6 +195,15 @@
       ],
       "fair": [
         "./dist/fair.d.ts"
+      ],
+      "promotions": [
+        "./dist/promotions.d.ts"
+      ],
+      "vip": [
+        "./dist/vip.d.ts"
+      ],
+      "referrals": [
+        "./dist/referrals.d.ts"
       ]
     }
   },

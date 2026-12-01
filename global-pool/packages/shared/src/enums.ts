@@ -255,6 +255,8 @@ export const StepUpPurpose = {
   WITHDRAWAL: 'withdrawal',
   WHITELIST_CHANGE: 'whitelist_change',
   SECURITY_SETTINGS: 'security_settings',
+  /** Affiliate payout REQUEST (referrals module) — a request only; nothing is executed in the DEMO build. */
+  REFERRAL_PAYOUT: 'referral_payout',
 } as const;
 export type StepUpPurpose = ValuesOf<typeof StepUpPurpose>;
 export const STEP_UP_PURPOSES = valuesOf(StepUpPurpose);

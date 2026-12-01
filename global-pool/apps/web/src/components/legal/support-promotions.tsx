@@ -97,9 +97,17 @@ const SUPPORT_SECTIONS: InfoSection[] = [
     title: 'Contact',
     body: (
       <p>
-        Email <span className="text-text-primary">support@globalpool.example</span> with the
-        reference shown on the screen (DP-…, WD-…, EP-…). DEMO build: this is a placeholder address
-        and there is no live chat or ticket desk yet, so messages are not answered.
+        Use the{' '}
+        <Link href="/contact" className={linkCls}>
+          contact form
+        </Link>{' '}
+        with the reference shown on the screen (DP-…, WD-…, EP-…). DEMO build: the form stores your message, but nobody
+        reads that inbox and there is no live chat or ticket desk, so messages are not answered. Lost access to your
+        account?{' '}
+        <Link href="/account-recovery" className={linkCls}>
+          Account recovery
+        </Link>
+        .
       </p>
     ),
   },

@@ -32,7 +32,7 @@ import {
 
 /**
  * Casino-shell navigation, exactly as the Figma Shell/Sidebar (CASINO-01). Every href resolves to a built page:
- * game categories go to the games lobby (`/games?category=…`); planned sections (Winners, VIP Club, Affiliates)
+ * game categories go to the games lobby (`/games?category=…`); planned sections (Winners, Affiliates)
  * render an honest "not in this build yet" page. test/logic.test.ts checks every href against src/app.
  */
 export interface NavItem {
@@ -124,8 +124,22 @@ export const PRIMARY_NAV: NavItem[] = [
   { id: 'recent', label: 'Recently played', href: ROUTES.recent, icon: History },
   { id: 'winners', label: 'Winners', href: ROUTES.winners, icon: Trophy },
   { id: 'provably-fair', label: 'Provably Fair', href: ROUTES.provablyFair, icon: ShieldCheck },
-  { id: 'vip', label: 'VIP Club', href: ROUTES.vip, icon: Crown },
-  { id: 'affiliates', label: 'Affiliates', href: ROUTES.affiliates, icon: Users },
+  {
+    id: 'vip',
+    label: 'VIP Club',
+    href: ROUTES.vip,
+    icon: Crown,
+    // the member pages (level, points, rewards, benefits) live in the account dashboard
+    match: ['/account/vip'],
+  },
+  {
+    id: 'affiliates',
+    label: 'Affiliates',
+    href: ROUTES.affiliates,
+    icon: Users,
+    // the member pages (link, statistics, invited users, earnings, payouts) live in the account dashboard
+    match: ['/account/referrals'],
+  },
   { id: 'promotions', label: 'Promotions', href: ROUTES.promotions, icon: Gift },
 ];
 

@@ -1,19 +1,13 @@
 import type { Metadata } from 'next';
 
-import { ComingSoonPage } from '@/components/legal/info-page';
+import { VipProgrammePage } from '@/components/vip/programme';
 
-export const metadata: Metadata = { title: 'VIP Club (DEMO)' };
+export const metadata: Metadata = {
+  title: 'VIP Club — tiers, levels and rewards (DEMO credits)',
+  description:
+    'Five tiers and 29 levels. Earn status points from settled DEMO bets and unlock weekly, monthly and level-up rewards in DEMO credits — the same table for everyone, never changing odds or outcomes.',
+};
 
-/** Planned route linked from the navigation: an honest "not in this build yet" state (no dead link). */
-export default function VipPage() {
-  return (
-    <ComingSoonPage
-      title="VIP Club"
-      description="The VIP Club page with your level, points and rewards is planned."
-      alternatives={[
-        { label: 'VIP Club overview on the lobby', href: '/#vip' },
-        { label: 'Responsible gaming', href: '/responsible-gaming' },
-      ]}
-    />
-  );
+export default function Page() {
+  return <VipProgrammePage />;
 }

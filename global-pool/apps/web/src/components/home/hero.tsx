@@ -6,7 +6,7 @@ import {
   formatCount,
   formatTimeUTC,
 } from '@gp/shared/format';
-import { formatUSDT } from '@gp/shared/money';
+import { formatAmount, formatUSDT } from '@gp/shared/money';
 import { displayOddsPercent } from '@gp/shared/pool';
 import {
   Ban,
@@ -300,8 +300,8 @@ function TournamentSlide() {
           Weekly tournament · Orbit Rush Sprint <DemoBadge size="s" />
         </>
       }
-      amount={<GoldText>{formatUSDT('2500.00')}</GoldText>}
-      amountNote={<span className="sr-only">prize pool</span>}
+      amount={<GoldText>{formatAmount('2500.00')} DEMO</GoldText>}
+      amountNote={<span className="sr-only">DEMO credits prize pool</span>}
       headline={
         <>
           Climb the leaderboard.
@@ -311,21 +311,21 @@ function TournamentSlide() {
       }
       meta={
         <>
-          Ends <time dateTime="2026-11-29T23:59:00Z">Sun 29 Nov 2026, 23:59 UTC</time> · 1 point per
-          1.00 USDT wagered
+          Runs Monday 00:00 – Sunday 23:59 UTC every week · 1 point per 1.00 DEMO credit wagered on
+          Orbit Rush
         </>
       }
       actions={
         <>
           <Button size="l" asChild>
-            <Link href={`${ROUTES.promotions}#other-promotions`}>See leaderboard</Link>
+            <Link href={`${ROUTES.promotions}/tournament`}>See leaderboard</Link>
           </Button>
           <Button variant="ghost" size="l" asChild>
-            <Link href={`${ROUTES.promotions}#other-promotions`}>Rules</Link>
+            <Link href={`${ROUTES.promotions}/terms`}>Rules</Link>
           </Button>
         </>
       }
-      fine="1st 1,000.00 · 2nd 500.00 · 3rd 250.00 · 4th–10th 75.00 · 11th–20th 22.50 USDT · 18+ · Terms apply"
+      fine="DEMO credits, no cash value · 1st 1,000.00 · 2nd 500.00 · 3rd 250.00 · 4th–10th 75.00 · 11th–20th 22.50 · 18+ · Terms apply"
     />
   );
 }
@@ -338,8 +338,8 @@ function DailySlide() {
           Daily rewards · 7-day streak <DemoBadge size="s" />
         </>
       }
-      amount={<GoldText>{formatUSDT('13.75')}</GoldText>}
-      amountNote={<span className="sr-only">over 7 days</span>}
+      amount={<GoldText>{formatAmount('13.75')} DEMO</GoldText>}
+      amountNote={<span className="sr-only">DEMO credits over 7 days</span>}
       headline={
         <>
           Sign in daily.
@@ -347,13 +347,13 @@ function DailySlide() {
           Your streak adds up.
         </>
       }
-      meta="Day 1 0.50 · Day 4 1.50 · Day 7 5.00 USDT in bonus funds · resets 00:00 UTC"
+      meta="Day 1 0.50 · Day 4 1.50 · Day 7 5.00 DEMO credits · resets 00:00 UTC"
       actions={
         <Button size="l" asChild>
-          <Link href={`${ROUTES.promotions}#other-promotions`}>See rewards</Link>
+          <Link href={`${ROUTES.promotions}/daily`}>See rewards</Link>
         </Button>
       }
-      fine="Bonus funds · wagering applies · Global Pool contribution 0% · 18+ · Terms apply"
+      fine="DEMO credits, no cash value · no wagering · 18+ · Terms apply"
     />
   );
 }
@@ -611,13 +611,13 @@ function PromoRow() {
           className="bg-surface-default"
           demo={false}
           overline={<span className="text-text-brand">Rakeback</span>}
-          title="Not live in this build yet"
+          title="5% of the house edge back"
           extra={
             <p className="mt-1 max-w-[62%] text-caption text-text-secondary">
-              5% of house edge back, once live
+              Claim any time · DEMO credits · no wagering
             </p>
           }
-          link={<ArrowLink href={ROUTES.vip}>See VIP tiers</ArrowLink>}
+          link={<ArrowLink href={`${ROUTES.promotions}/rakeback`}>See your rakeback</ArrowLink>}
           art={<WelcomeArt />}
         />
       ) : viewer === 'member' ? (
@@ -629,15 +629,15 @@ function PromoRow() {
               <span className="text-text-brand">Rakeback</span> <DemoBadge size="s" />
             </>
           }
-          title="3.42 USDT claimable now"
+          title="5% of the house edge back"
           extra={
             <p className="mt-1 text-caption text-text-secondary">
-              5% of house edge back · claim any time
+              Claim any time · DEMO credits · no wagering
             </p>
           }
           link={
             <span className="flex items-center gap-3">
-              <ArrowLink href={ROUTES.promotions}>Claim</ArrowLink>
+              <ArrowLink href={`${ROUTES.promotions}/rakeback`}>See your rakeback</ArrowLink>
               <span className="text-caption text-text-tertiary">Terms apply</span>
             </span>
           }
@@ -654,15 +654,15 @@ function PromoRow() {
           }
           title={
             <span className="text-h4 leading-[26px]">
-              100% up to
+              50.00 DEMO
               <br />
-              500 USDT
+              credits bonus
             </span>
           }
           extra={<p className="mt-0.5 text-caption text-text-secondary">30× wagering · 14 days</p>}
           link={
             <span className="flex items-center gap-3">
-              <ArrowLink href={`${ROUTES.promotions}#welcome-offer`}>Claim offer</ArrowLink>
+              <ArrowLink href={`${ROUTES.promotions}/welcome`}>See the offer</ArrowLink>
               <span className="text-caption text-text-tertiary">Terms apply</span>
             </span>
           }

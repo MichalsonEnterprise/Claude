@@ -60,6 +60,8 @@ export const DEVICE_STORAGE_KEYS: readonly string[] = [
   'gp.devMockToken',
   'gp.admin.session',
   'gp.admin.expired',
+  // Cookie consent choice (PUB-23): a device-level choice, kept across sign-out and account switches.
+  'gp.cookieConsent',
 ];
 
 /** The two Web Storage areas a screen may use; `null` = unavailable (blocked, SSR). */

@@ -1,20 +1,13 @@
 import type { Metadata } from 'next';
 
-import { ComingSoonPage } from '@/components/legal/info-page';
+import { AboutPage } from '@/components/info/about';
 
-export const metadata: Metadata = { title: 'About GLOBAL POOL (DEMO)' };
+export const metadata: Metadata = {
+  title: 'About GLOBAL POOL (DEMO)',
+  description: 'A global jackpot anyone can check: verifiable draws, transparent fees, responsible by default — and what this DEMO build is.',
+};
 
-/** Planned route linked from the navigation: an honest "not in this build yet" state (no dead link). */
-export default function AboutPage() {
-  return (
-    <ComingSoonPage
-      title="About GLOBAL POOL"
-      description="The company page is planned."
-      alternatives={[
-        { label: 'How the Global Pool works', href: '/#how-it-works' },
-        { label: 'Licence details', href: '/legal/licence' },
-        { label: 'Terms of service', href: '/legal/terms' },
-      ]}
-    />
-  );
+/** PUB-12 */
+export default function AboutRoute() {
+  return <AboutPage />;
 }

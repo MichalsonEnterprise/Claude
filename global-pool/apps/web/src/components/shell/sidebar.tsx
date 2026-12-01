@@ -27,12 +27,25 @@ export interface SidebarCounts {
 export function resolveActiveHref(pathname: string): string | null {
   const all = [...PRIMARY_NAV, ...ACCOUNT_NAV].flatMap((i) => [i, ...(i.children ?? [])]);
   let best: string | null = null;
+  let bestLength = -1;
   for (const item of all) {
     const match =
       item.href === '/'
         ? pathname === '/'
         : pathname === item.href || pathname.startsWith(`${item.href}/`);
-    if (match && (best === null || item.href.length > best.length)) best = item.href;
+    // `match` = extra path prefixes that mark this item active too (VIP Club on /account/vip/*)
+    const viaMatch = (item.match ?? []).filter(
+      (m) => pathname === m || pathname.startsWith(`${m}/`),
+    );
+    const length = match
+      ? item.href.length
+      : viaMatch.length
+        ? Math.max(...viaMatch.map((m) => m.length))
+        : -1;
+    if (length >= 0 && length > bestLength) {
+      best = item.href;
+      bestLength = length;
+    }
   }
   return best;
 }

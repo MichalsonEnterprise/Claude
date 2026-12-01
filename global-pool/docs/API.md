@@ -89,6 +89,8 @@ pnpm --filter @gp/api start:dev                     # http://localhost:4000 · /
 | `randomness`     | provider interface, `MockVrfProvider` (dev), `ChainlinkVrfProvider` (VRF fulfilment watcher: `DrawRequested` / `DrawFulfilled` of `GlobalPoolRounds` with confirmations), winner selection |
 | `onchain-rounds` | round mirroring on `GlobalPoolRounds` (openRound → commitEntries with salted entry commitments → requestDraw → recordSettlement / cancelRound), public proofs and manifest                 |
 | `games`          | catalogue + provably-fair games engine (DEMO credits only, commit–reveal seeds, instant / stateful games, Orbit Rush crash loop + `/crash` socket, read-only admin monitoring) — see GAMES.md |
+| `promotions`     | DEMO-credit promotions — daily reward + weekly missions, rakeback + cashback, weekly Orbit Rush tournament (ranking from settled bets, idempotent settlement), welcome-offer bonus balance (opt-in, wagering from real bets) — every payout via `CreditsService.grantCredits`; see PROMOTIONS.md |
+| `vip`            | VIP Club on DEMO credits — status-point ledger from settled DEMO bets (append-only, rolling 365 days), levels derived from it, level-up / weekly / monthly rewards with idempotent claims and claim states, public tier table; see VIP.md |
 | `notifications`  | in-app notifications (email-worthy types are also queued for email)                                                                                                                        |
 | `email`          | email adapter: `log` (dev console) / `smtp` (nodemailer) / `disabled`; BullMQ `emails` worker; anti-phishing code + DEMO notice in every email; honours A9 preferences                     |
 | `compliance`     | geo rules + `RESTRICTED_COUNTRIES`, 18+, responsible gaming (limits, cool-down, self-exclusion, reality checks), admin restrictions                                                        |
@@ -99,6 +101,7 @@ pnpm --filter @gp/api start:dev                     # http://localhost:4000 · /
 | `blockchain`     | chain config, viem clients (Arbitrum Sepolia or local Anvil only) and `ChainSignerService` (testnet keys, eth_chainId check, DB nonce manager, signed-tx outbox, re-broadcast, tracking)   |
 | `feature-flags`  | operational kill switches (`pool.entries.enabled`, `deposits.enabled`, `withdrawals.enabled`, …)                                                                                           |
 | `platform`       | public config (`/config`): fees, limits, chains, round rules, auth mode                                                                                                                    |
+| `public-status`  | public status page (`/public/status`: components, RPC lag, VRF, breaker, maintenance, banners, incidents), `/public/restricted-countries`, `/public/contact`; `system_settings` store with audited `put()` (no HTTP write) |
 
 ## Endpoints
 
@@ -123,6 +126,45 @@ caller).
 | ------ | ---------------- | ------ | ---------------------------------------------------------------------------- |
 | GET    | `/config`        | public | Public platform configuration: DEMO flags, chains, fees, limits, round rules |
 | GET    | `/config/chains` | public | Chain configuration status (testnets only; no secrets)                       |
+
+### public (status page, restricted countries, contact — module `public-status`)
+
+All three are unauthenticated. `GET /public/status` is computed from real state on every request (cached for
+`PUBLIC_STATUS_CACHE_SECONDS`, default 5 s); nothing in this module can change a setting, flag, balance, round or result.
+
+| Method | Path                           | Auth   | Description                                                                                                                                                                                                                                                                                                                                         |
+| ------ | ------------------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/public/status`               | public | `{ status operational\|degraded\|outage\|maintenance, headline, checkedAt, environment, contract { configured, address, onchainMirror, randomnessProvider }, components[ web · api · chain · vrf · pool · deposits · withdrawals · games ], maintenance, banners[], incidents { active[], recent[] }, thresholds }` — see "Status components" below |
+| GET    | `/public/restricted-countries` | public | The countries the server blocks: `geo_rules` rows with status `blocked` plus the `RESTRICTED_COUNTRIES` default list (an `allowed` rule removes a default country — the same decision `GeoService.isPermitted` applies). `{ countries[{ code, name, origin rule\|default, since }], updatedAt, checkedAt, stillAvailable[], paused[] }`. The admin's free-text rule reason is **not** exposed. |
+| POST   | `/public/contact`              | public | `{ topic, name?, email, accountRef?, reference?, message (20–4000), idempotencyKey }` → `201 { reference "CT-n", topic, status, receivedAt, replayed, isDemo, notice }`. DEMO: the message is stored in `contact_messages`; nobody reads it and no email is sent (the notice says so). HTTP throttle `CONTACT_THROTTLE_LIMIT` (5/min/IP) **and** a rolling hour per email (3) and per client (10; only an HMAC of the IP is stored) → `429 RATE_LIMITED { details.retryAfterSeconds }`; same key + same message = replay, same key + other message = `409 IDEMPOTENCY_CONFLICT`. |
+
+**Status components** — `status`: `operational · degraded · paused · maintenance · outage · not_configured` (neutral: the
+environment has no such dependency); `source`: `measured` (probed now) · `control` (an operator kill switch) ·
+`reported` (operator-set; the web app, which the API cannot probe).
+
+| Component     | Rule                                                                                                                                                                                                                  |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api`         | database ping (2.5 s) — `outage` when it fails                                                                                                                                                                        |
+| `chain`       | head block + `eth_chainId` of the Arbitrum Sepolia RPC (2.5 s): `not_configured` without a URL, `outage` when unreachable or serving another chain, `degraded` when the head block is older than 60 s (not on Anvil); metrics: head age, RPC latency, deposit-watcher lag in blocks (`chain_cursors`) |
+| `vrf`         | oldest `randomness_requests.status = requested`: `degraded` after 15 min (`VRF_DELAYED_AFTER_MINUTES`); names the provider (`chainlink` / DEV `mock`)                                                                  |
+| `pool`        | `pool.entries.enabled` flag (the dual-approved circuit breaker) → `paused`                                                                                                                                            |
+| `deposits` · `withdrawals` · `games` | `deposits.enabled` · `withdrawals.enabled` · `games.simulation.enabled` flags → `paused`                                                                                                            |
+| `web`         | operator-reported via `status.components` (default `operational`)                                                                                                                                                     |
+
+`banners[]` (priority order, one is shown at a time by the web): maintenance in progress (10) · scheduled maintenance
+in progress (12) · entries paused (20) · VRF delayed (30) · chain degraded / down (40) · scheduled maintenance
+announced `NOTICE_LEAD_HOURS` = 72 h ahead (50) · info (60). Countdowns exist only for real `startsAt` / `endsAt`.
+
+**Settings and incidents store (migration `20261201090000_platform_status`).** `system_settings` (`key` unique, JSON
+`value`, `version`, `updated_by`) holds `status.maintenance` (`{ active, title, message, startsAt, endsAt, affects[] }` —
+active only until `endsAt`), `status.notices` and `status.components`; every value is zod-validated on read (an invalid
+row is ignored, never half-trusted). `platform_incidents` (`INC-n`, status, impact, components, `updates[]`) feeds
+`incidents`. The admin write side is built later: `SystemSettingsService.put({ key, value, updatedBy, reason,
+expectedVersion, audit })` is the only primitive — optimistic `version` compare-and-set, schema validation and a
+**mandatory audit hook that runs inside the same transaction** (pass `AuditService.record(…, tx)`); a failing hook rolls
+the write back. No HTTP route exposes it, and no code path lets a setting change a draw, a result or a balance. The
+maintenance flag informs (banner, `/maintenance`, status page); the server-side switches that really pause things are the
+feature flags above.
 
 ### auth
 
@@ -260,6 +302,46 @@ New bets use the gaming policy (onboarded, permitted region, not self-excluded /
 time rules, a due reality check (`409 REALITY_CHECK_DUE`, only between bets) and the player's loss limit counted in DEMO
 credits. Any currency other than `DEMO` or a non-simulation game → `403 REAL_MONEY_DISABLED`.
 
+### promotions (DEMO credits only — no cash value)
+
+Full rules, terms and decisions: **[PROMOTIONS.md](./PROMOTIONS.md)**. Every amount is a DEMO credit decimal string. Claims take
+`idempotencyKey` and run under `GAMING_POLICY` (+ self-exclusion re-checked in the transaction); reads need an onboarded player
+(`eligibility` explains a locked state). There is no endpoint that edits a ranking, a prize or a balance.
+
+| Method | Path | Auth | Description |
+| ------ | ---- | ---- | ----------- |
+| GET | `/promotions/summary` | player | PROMO-01 hub: ready-to-claim, daily, missions, rakeback, cashback, tournament rank, welcome status |
+| GET | `/promotions/claims` | player | Your promotion payouts |
+| GET · POST | `/promotions/daily` · `/daily/claim` | player | PROMO-02: 7-day streak (resets 00:00 UTC server time) + weekly missions · claim once per UTC day |
+| POST | `/promotions/missions/claim` | player · gaming | `{ missionKey }` — completed mission of the week (progress from settled bets) |
+| GET · POST | `/promotions/rakeback` · `/rakeback/claim` | player | PROMO-03: 5 % of the published house edge on settled wagers (per-game table) + weekly cashback (10 % of net losses) |
+| POST | `/promotions/cashback/claim` | player · gaming | `{ week }` — finished week, from Monday 10:00 UTC |
+| GET | `/promotions/tournament` | public | PROMO-04 weekly tournament, prize tiers, leaderboard (handles only for players who opted in) |
+| GET · POST | `/promotions/tournament/me` · `/tournament/claim` | player | own standing · prizes held during a break |
+| GET · PUT | `/promotions/preferences` | player | public leaderboard display (default off) |
+| GET | `/promotions/welcome` | player | PROMO-05 terms, bonus balance (apart from the play balance), wagering progress |
+| POST | `/promotions/welcome/opt-in` · `/welcome/forfeit` | player | opt-in needs `accepted: true` (never pre-ticked) + `termsVersion`; forfeit removes only the bonus |
+
+While a welcome bonus is active the games policy refuses a stake above the published max bet (`400 BONUS_MAX_BET`, before the
+bet is placed).
+
+### vip (DEMO credits only — no cash value)
+
+Full rules, terms and decisions: **[VIP.md](./VIP.md)**. Status points come from the player's own settled DEMO bets (1 per 1.00
+credit wagered, one published rate), levels are derived from the append-only point ledger (rolling 365 days), rewards are DEMO
+credit grants (`CreditsService.grantCredits`). Claims take `idempotencyKey` and run under `GAMING_POLICY` (+ self-exclusion
+re-checked in the transaction): a player on a break / self-excluded neither accrues nor claims. There is no endpoint that edits
+points, a level, a reward, a claim or a balance.
+
+| Method | Path | Auth | Description |
+| ------ | ---- | ---- | ----------- |
+| GET | `/vip/programme` | public | PUB-10 the published tier table: 5 tiers, 29 levels, thresholds, level-up rewards, weekly / monthly rates — identical for everyone |
+| GET | `/vip/me` | player | USR-V1 tier, level, status points, progress, levels reached + reward states, newest weekly reward, weekly estimate, roll-off, `eligibility`, `accruing` |
+| GET | `/vip/points` | player | USR-V2 `?filter=all\|originals\|table\|vip&page&pageSize` — KPIs, weekly bars, roll-off schedule, points history (bets + level-ups, running status total) |
+| GET | `/vip/rewards` | player | USR-V3 `?limit` — claimable rewards, coming up (locked), claimed / expired history |
+| POST | `/vip/rewards/{id}/claim` | player · gaming | `{ idempotencyKey }` — one reward, once (`409 ALREADY_CLAIMED \| NOT_CLAIMABLE_YET \| EXPIRED`) |
+| POST | `/vip/rewards/claim-all` | player · gaming | `{ idempotencyKey }` — everything claimable now (`409 NOTHING_TO_CLAIM`) |
+
 ### responsible-gaming
 
 All limits and breaks are enforced server-side (entries, game stakes and deposits); nothing here can block a withdrawal.
@@ -371,9 +453,26 @@ SHA-256 and check results in `kyc_records.details` — never the files.
 
 ### referrals
 
-| Method | Path            | Auth   | Description                                                              |
-| ------ | --------------- | ------ | ------------------------------------------------------------------------ |
-| GET    | `/referrals/me` | player | Your referral code / link and stats (STUB — accrual not implemented yet) |
+Referral / affiliate programme (PUB-11, USR-R1…R5) — **DEMO credits only, no cash value**; see REFERRALS.md. Commission =
+20 % of the invited players' platform-fee rows (`fee_ledger`, read-only) of SETTLED rounds, after their KYC, inside 12 months
+of sign-up; a payout is only a REQUEST (execution disabled, `REAL_MONEY_ENABLED=false`).
+
+| Method | Path                         | Auth                  | Description                                                                                                       |
+| ------ | ---------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| GET    | `/referrals/code/{code}`     | public (throttled)    | Is the code valid? Returns only a MASKED inviter handle                                                           |
+| POST   | `/referrals/clicks`          | public (throttled)    | `{ code, channel }` — one click per device per UTC day (pseudonymous hashes)                                      |
+| GET    | `/referrals/me`              | player                | USR-R1: code + link, KPIs, earnings (lifetime = paid + in review + available + pending), payout requirements     |
+| GET    | `/referrals/stats?range=`    | player                | USR-R2: `7d` \| `30d` \| `90d` — funnel, daily earnings, channels, active players                                |
+| GET    | `/referrals/invited`         | player                | USR-R3: `?filter=all\|active\|inactive\|unverified&q=&page=&pageSize=` — MASKED handles, totals only            |
+| GET    | `/referrals/earnings`        | player                | USR-R4: monthly chart, worked example, earnings by round (settled / pending / cancelled / skipped)                |
+| GET    | `/referrals/payouts`         | player                | USR-R5: available, requirements, open request, history (`executionDisabled: true`)                                |
+| POST   | `/referrals/payouts`         | player + step-up      | Payout REQUEST `{ amount, confirmTerms: true, termsVersion, idempotencyKey }` + `x-step-up-token` (purpose `referral_payout`) — ≥ 20.00, KYC L2, one open request, RG / geo / hold checks |
+| POST   | `/referrals/payouts/{id}/cancel` | player            | Cancel your own `requested` payout (idempotent)                                                                   |
+| GET    | `/admin/referrals/fraud-flags` | admin `affiliates.read` | Rule-based fraud flags (read-only; deciding on a flag is built in the admin wave)                              |
+
+`POST /auth/onboarding` accepts an optional `referralCode` (+ `referralChannel`): the code the player saw and kept on the
+sign-up form is attributed once, in the onboarding transaction (unknown code → 400 `VALIDATION_FAILED`, `details.field =
+referralCode`). There is no route that re-assigns an attribution, edits a code, approves or executes a payout.
 
 ### dev (DEMO only)
 

@@ -8,6 +8,7 @@ import type { AuthUser } from '../../common/request';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { GeoService } from '../compliance/geo.service';
+import { ReferralAttributionService } from '../referrals/referral-attribution.service';
 
 /** Versions of the legal documents accepted during onboarding (placeholder DEMO documents). */
 export const TERMS_VERSION = '2026-11-demo';
@@ -19,6 +20,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly geo: GeoService,
     private readonly audit: AuditService,
+    private readonly referrals: ReferralAttributionService,
   ) {}
 
   /**
@@ -64,6 +66,18 @@ export class AuthService {
             marketingOptInAt: input.consents.marketingOptIn ? now : null,
           },
         });
+        // Referral attribution (explicit): only from a code the player saw and kept on the onboarding screen; once,
+        // here, and never re-assigned afterwards. An unknown code refuses the onboarding with a field error.
+        if (input.referralCode) {
+          await this.referrals.attributeAtOnboarding(
+            tx,
+            user,
+            input.handle,
+            { code: input.referralCode, channel: input.referralChannel ?? null },
+            req,
+            now,
+          );
+        }
         await this.audit.record(
           {
             actorType: 'user',

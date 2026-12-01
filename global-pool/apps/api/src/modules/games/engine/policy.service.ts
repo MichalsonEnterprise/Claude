@@ -26,6 +26,7 @@ export class GamesPolicyService {
     const limits = await tx.rgLimit.findMany({ where: { userId } });
     await this.rg.assertTimeRules(userId, limits, tx, now);
     await this.assertRealityCheckAnswered(tx, userId, now);
+    await this.assertWelcomeBonusMaxBet(tx, userId, stake, now);
     for (const l of limits) {
       if (l.type !== 'loss' || l.amount === null) continue;
       const since = periodStart(l.period, now);
@@ -44,6 +45,31 @@ export class GamesPolicyService {
           },
         );
       }
+    }
+  }
+
+  /**
+   * Promotions: while a welcome-offer bonus is active its published maximum bet applies. A larger bet is refused
+   * BEFORE it is placed (never voided afterwards) and the message says how to lift the cap (forfeit the bonus).
+   */
+  private async assertWelcomeBonusMaxBet(tx: Tx, userId: string, stake: MoneyInput, now: Date) {
+    const bonus = await tx.promoBonusGrant.findFirst({
+      where: { userId, status: 'active', expiresAt: { gt: now } },
+      select: { maxBet: true },
+    });
+    if (!bonus) return;
+    const max = bonus.maxBet.toFixed();
+    if (money(stake).gt(money(max))) {
+      throw new AppError(
+        'BAD_REQUEST',
+        `While your welcome bonus is active the maximum bet is ${toUSDTString(max)} DEMO credits. Lower the bet, or forfeit the bonus in Promotions to bet more.`,
+        {
+          reason: 'BONUS_MAX_BET',
+          maxBet: toUSDTString(max),
+          stake: toUSDTString(stake),
+          currency: DEMO.currency,
+        },
+      );
     }
   }
 

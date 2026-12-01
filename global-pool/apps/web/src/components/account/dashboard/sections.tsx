@@ -104,9 +104,15 @@ export function VipStrip({
           />
           <p className="text-caption text-text-tertiary">
             {formatCount(me.vip.points)}
-            {next ? ` / ${formatCount(next.minPoints)}` : ''} points · 1 point per 100 USDT played.
-            VIP status never changes odds or outcomes.
+            {next ? ` / ${formatCount(next.minPoints)}` : ''} points · 1 point per 1.00 DEMO credit
+            wagered on a settled game bet. VIP status never changes odds or outcomes.
           </p>
+          <Link
+            href="/account/vip"
+            className="inline-flex min-h-11 items-center self-start rounded-sm text-label-m text-text-brand hover:underline"
+          >
+            Open VIP Club
+          </Link>
         </div>
       </div>
       {reward && (

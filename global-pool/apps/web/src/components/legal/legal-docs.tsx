@@ -12,17 +12,22 @@ import {
   MIN_WITHDRAWAL,
   NEW_ADDRESS_COOLDOWN_HOURS,
   RG_LIMIT_INCREASE_COOLDOWN_HOURS,
+  STEP_UP_LOCK_MINUTES,
+  STEP_UP_MAX_ATTEMPTS,
 } from '@gp/shared/limits';
 import { formatUSDT } from '@gp/shared/money';
 import { PRIZES_PER_ROUND, ROUND_THRESHOLDS } from '@gp/shared/pool';
 import Link from 'next/link';
 import type * as React from 'react';
 
+import { CookieSettingsButton } from './cookie-consent';
 import type { InfoLink, InfoSection } from './info-page';
 
 /**
  * DEMO summaries behind every legal link in the app (consent checkboxes, footer, KYC, licence card). They describe
  * how THIS testnet build behaves; they are not terms for real-money play, which is switched off server-side.
+ * PUB-16 Terms · PUB-17 Privacy · PUB-19 AML/KYC · PUB-20 Restricted countries (live list, see
+ * restricted-countries.tsx) · plus licence, fees and cookies.
  */
 export const LEGAL_DOC_KEYS = [
   'terms',
@@ -36,6 +41,9 @@ export const LEGAL_DOC_KEYS = [
 ] as const;
 export type LegalDocKey = (typeof LEGAL_DOC_KEYS)[number];
 
+/** Date the DEMO documents were last reviewed against the build. */
+export const LEGAL_UPDATED = '2026-12-01';
+
 export interface LegalDoc {
   title: string;
   description: string;
@@ -48,60 +56,146 @@ export function isLegalDocKey(v: string): v is LegalDocKey {
   return (LEGAL_DOC_KEYS as readonly string[]).includes(v);
 }
 
+/** The document list shown beside / above every legal page (one entry per distinct document). */
+export const LEGAL_NAV: readonly { key: LegalDocKey; label: string }[] = [
+  { key: 'terms', label: 'Terms of service' },
+  { key: 'privacy', label: 'Privacy policy' },
+  { key: 'aml-kyc', label: 'AML / KYC policy' },
+  { key: 'restricted-countries', label: 'Restricted countries' },
+  { key: 'fees', label: 'Fees' },
+  { key: 'cookies', label: 'Cookies' },
+  { key: 'licence', label: 'Licence details' },
+];
+
 const DEMO_NOTE =
   'DEMO / testnet build: real-money play is disabled, balances are test USDT on Arbitrum Sepolia and nothing here is an offer to gamble with real money.';
 
 const usdt = (v: string) => formatUSDT(v);
+const link = 'text-text-brand hover:underline';
 
 const AML: LegalDoc = {
   title: 'AML / KYC policy',
   description: 'How identity checks, withdrawal limits and anti-money-laundering reviews work.',
   intro: (
-    <p>We verify who you are before you can withdraw and review unusual activity. {DEMO_NOTE}</p>
+    <p>
+      We verify who you are before you can withdraw and review unusual activity. This policy describes how those checks
+      work in this build. {DEMO_NOTE}
+    </p>
   ),
   sections: [
     {
+      id: 'purpose',
+      title: '1. Why we check',
+      body: (
+        <p>
+          Operators must confirm age and identity, keep out sanctioned and prohibited users and watch for money
+          laundering. These checks are the reason withdrawals have limits and why some need a review.
+        </p>
+      ),
+    },
+    {
       id: 'levels',
-      title: 'Verification levels and daily withdrawal limits',
+      title: '2. Verification levels and daily withdrawal limits',
       body: (
         <ul>
-          <li>
-            Not verified: withdrawals {usdt(DAILY_WITHDRAWAL_LIMIT.none)} per day — verify first.
-          </li>
+          <li>Not verified: withdrawals {usdt(DAILY_WITHDRAWAL_LIMIT.none)} per day — verify first.</li>
           <li>Level 1 (identity details): up to {usdt(DAILY_WITHDRAWAL_LIMIT.level_1)} per day.</li>
-          <li>
-            Level 2 (ID document + liveness): up to {usdt(DAILY_WITHDRAWAL_LIMIT.level_2)} per day.
-          </li>
+          <li>Level 2 (ID document + liveness check): up to {usdt(DAILY_WITHDRAWAL_LIMIT.level_2)} per day.</li>
           <li>Level 3 (enhanced review): up to {usdt(DAILY_WITHDRAWAL_LIMIT.level_3)} per day.</li>
+          <li>
+            Start or continue your verification in <Link href="/account/kyc" className={link}>Account → Verification</Link>.
+          </li>
         </ul>
       ),
     },
     {
       id: 'documents',
-      title: 'What we keep from your documents',
+      title: '3. What we keep from your documents',
       body: (
         <p>
-          Document photos are hashed (SHA-256) in your browser; this build stores the hash and
-          metadata (type, size, time), not the image. Personal details are shown masked to staff.
+          Document photos are hashed (SHA-256) in your browser; this build stores the hash and metadata (type, size,
+          time), not the image. Personal details are shown masked to staff and revealing one is a logged action.
         </p>
       ),
     },
     {
       id: 'reviews',
-      title: 'Withdrawal checks',
+      title: '4. Withdrawal checks',
       body: (
         <ul>
-          <li>Every withdrawal needs your authenticator code (step-up 2FA).</li>
+          <li>Every withdrawal needs your authenticator code (step-up two-step check).</li>
           <li>
-            New destination addresses wait {NEW_ADDRESS_COOLDOWN_HOURS} h before first use and can
-            go to a routine AML review.
+            New destination addresses wait {NEW_ADDRESS_COOLDOWN_HOURS} h before first use and can go to a routine AML
+            review.
           </li>
           <li>
-            Flagged withdrawals need two different staff members to approve (four-eyes); every
+            Every request is screened. Flagged withdrawals need two different staff members to approve (four-eyes); every
             decision is recorded in a tamper-evident audit log.
           </li>
-          <li>Staff cannot change balances, edit ledger entries or pay out outside these flows.</li>
+          <li>You can see each step and the reason for any wait in the withdrawal tracker.</li>
         </ul>
+      ),
+    },
+    {
+      id: 'enhanced',
+      title: '5. Source of funds and enhanced checks',
+      body: (
+        <p>
+          We may ask for more information — for example proof of the source of your funds — when activity is unusual or
+          reaches a threshold. The request names what is needed and what stays available meanwhile.
+        </p>
+      ),
+    },
+    {
+      id: 'sanctions',
+      title: '6. Sanctions and restricted countries',
+      body: (
+        <p>
+          Withdrawals and accounts are screened against sanctions lists, and access from{' '}
+          <Link href="/legal/restricted-countries" className={link}>restricted countries</Link> is blocked.
+        </p>
+      ),
+    },
+    {
+      id: 'holds',
+      title: '7. Holds and restrictions',
+      body: (
+        <ul>
+          <li>A compliance hold can pause withdrawals on an account. Your account then says that it is on hold and why.</li>
+          <li>Staff cannot change balances, edit ledger entries or pay out outside these flows: a hold pauses, it never moves funds.</li>
+          <li>Responsible-gaming limits, breaks and self-exclusion keep working during a hold.</li>
+        </ul>
+      ),
+    },
+    {
+      id: 'records',
+      title: '8. Records',
+      body: (
+        <p>
+          Deposits, withdrawals, entries and fees are kept in an append-only ledger and cannot be edited or deleted; audit
+          records of staff actions are hash-chained. They are kept even after an account is closed.
+        </p>
+      ),
+    },
+    {
+      id: 'you',
+      title: '9. What we expect from you',
+      body: (
+        <ul>
+          <li>Give accurate details and keep them up to date.</li>
+          <li>Use your own account and your own funds only.</li>
+          <li>Answer verification requests promptly — until you do, limits stay where they are.</li>
+        </ul>
+      ),
+    },
+    {
+      id: 'contact',
+      title: '10. Questions',
+      body: (
+        <p>
+          Use the <Link href="/contact" className={link}>contact form</Link> (DEMO: nobody reads that inbox) or the
+          trackers in your account for the status of any check.
+        </p>
       ),
     },
   ],
@@ -121,38 +215,73 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
     sections: [
       {
         id: 'eligibility',
-        title: 'Who can use GLOBAL POOL',
+        title: '1. Who can use GLOBAL POOL',
         body: (
           <ul>
             <li>You must be {MIN_AGE} or older and use GLOBAL POOL from a permitted country.</li>
-            <li>One account per person. Keep your sign-in and authenticator to yourself.</li>
+            <li>One account per person. Keep your sign-in methods and authenticator to yourself.</li>
             <li>
               Access from{' '}
-              <Link href="/legal/restricted-countries" className="text-text-brand hover:underline">
-                restricted countries
-              </Link>{' '}
-              is blocked; you can still sign in to withdraw.
+              <Link href="/legal/restricted-countries" className={link}>restricted countries</Link> is blocked; the
+              server checks your location on every game, entry and deposit request.
+            </li>
+          </ul>
+        ),
+      },
+      {
+        id: 'account',
+        title: '2. Your account and verification',
+        body: (
+          <ul>
+            <li>You sign in with an email code, a social account or a wallet — players have no passwords.</li>
+            <li>
+              Withdrawals, whitelist changes and security settings ask for a fresh authenticator code; after{' '}
+              {STEP_UP_MAX_ATTEMPTS} wrong codes the check is locked for {STEP_UP_LOCK_MINUTES} minutes.
+            </li>
+            <li>
+              Your verification level sets your daily withdrawal limit — see the{' '}
+              <Link href="/legal/aml-kyc" className={link}>AML / KYC policy</Link>.
+            </li>
+            <li>You are responsible for what happens with your sign-in methods and devices. Lost access? See <Link href="/account-recovery" className={link}>Account recovery</Link>.</li>
+          </ul>
+        ),
+      },
+      {
+        id: 'money',
+        title: '3. Deposits and withdrawals',
+        body: (
+          <ul>
+            <li>
+              Deposits are credited after the required confirmations; minimum {usdt(MIN_DEPOSIT)}. Only test USDT on the
+              network shown next to your address is credited.
+            </li>
+            <li>
+              Withdrawals need step-up verification and a verified level; minimum {usdt(MIN_WITHDRAWAL)}. GLOBAL POOL
+              charges {usdt(PLATFORM_WITHDRAWAL_FEE)} — you pay the network fee shown before you confirm.
+            </li>
+            <li>
+              Your own funds can be withdrawn, also while you take a break or are in a restricted country — unless a
+              compliance hold applies to your account, which your account always names.
             </li>
           </ul>
         ),
       },
       {
         id: 'entries',
-        title: 'Global Pool entries',
+        title: '4. Global Pool entries',
         body: (
           <ul>
             <li>
-              One entry costs {usdt(ENTRY_PRICE)} plus a platform fee of{' '}
-              {usdt(PLATFORM_FEE_PER_ENTRY)} per qualifying entry (its own line, never added to the
-              pool). Network fee for entries: {usdt(ENTRY_NETWORK_FEE)}. Up to{' '}
+              One entry costs {usdt(ENTRY_PRICE)} plus a platform fee of {usdt(PLATFORM_FEE_PER_ENTRY)} per qualifying
+              entry (its own line, never added to the pool). Network fee for entries: {usdt(ENTRY_NETWORK_FEE)}. Up to{' '}
               {MAX_ENTRIES_PER_PURCHASE.toLocaleString('en-US')} entries per purchase.
             </li>
             <li>Entries are paid from your Available balance and are final once confirmed.</li>
             <li>
               A round draws only if it reaches {ROUND_THRESHOLDS.minParticipants} participants and{' '}
-              {usdt(ROUND_THRESHOLDS.minPool)}; otherwise it is cancelled and every stake is
-              refunded to Owed. {PRIZES_PER_ROUND} prizes are drawn per round with Chainlink VRF and
-              can be verified by anyone.
+              {usdt(ROUND_THRESHOLDS.minPool)}; otherwise it is cancelled and every stake is refunded to Owed (platform
+              fees are not). {PRIZES_PER_ROUND} prizes are drawn per round from a verifiable random number and can be
+              verified by anyone.
             </li>
             <li>You can lose your stake. Only enter with money you can afford to lose.</li>
           </ul>
@@ -160,39 +289,77 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
       },
       {
         id: 'games',
-        title: 'Games',
+        title: '5. Games',
         body: (
           <p>
-            Originals and casino games in this build use DEMO credits with no cash value. They
-            cannot be bought, withdrawn or exchanged.
+            Originals and casino games in this build use DEMO credits with no cash value. They cannot be bought,
+            withdrawn or exchanged. Each game publishes its fixed house edge, the same for every player.
           </p>
         ),
       },
       {
-        id: 'money',
-        title: 'Deposits and withdrawals',
+        id: 'fees',
+        title: '6. Fees',
         body: (
-          <ul>
-            <li>
-              Deposits are credited after the required confirmations; minimum {usdt(MIN_DEPOSIT)}.
-            </li>
-            <li>
-              Withdrawals need step-up 2FA and verified identity; minimum {usdt(MIN_WITHDRAWAL)}.
-              GLOBAL POOL charges {usdt(PLATFORM_WITHDRAWAL_FEE)} — you pay the network fee shown
-              before you confirm.
-            </li>
-            <li>Your own funds can always be withdrawn, also while you take a break.</li>
-          </ul>
+          <p>
+            Every fee is shown as its own line before you confirm. The full schedule is on the{' '}
+            <Link href="/legal/fees" className={link}>Fees page</Link>.
+          </p>
         ),
       },
       {
         id: 'rg',
-        title: 'Responsible gaming',
+        title: '7. Responsible gaming',
         body: (
           <p>
-            You can set deposit, participation, loss and time limits, take a break or self-exclude
-            at any time. Lower limits apply at once; increases wait{' '}
-            {RG_LIMIT_INCREASE_COOLDOWN_HOURS} h.
+            You can set deposit, participation, loss and time limits, take a break or self-exclude at any time. Lower
+            limits apply at once; increases wait {RG_LIMIT_INCREASE_COOLDOWN_HOURS} h. A break cannot be shortened and a
+            self-exclusion cannot be reversed early. See{' '}
+            <Link href="/responsible-gaming" className={link}>Responsible gaming</Link>.
+          </p>
+        ),
+      },
+      {
+        id: 'conduct',
+        title: '8. Fair play and prohibited conduct',
+        body: (
+          <ul>
+            <li>No second account, no account sharing and no use of someone else’s funds.</li>
+            <li>No automation, collusion or exploit that interferes with a draw, a game or the platform.</li>
+            <li>No attempt to hide your location to reach a restricted country.</li>
+          </ul>
+        ),
+      },
+      {
+        id: 'commitments',
+        title: '9. What we commit to',
+        body: (
+          <ul>
+            <li>Nobody — including staff — can choose winners, change a result or edit odds.</li>
+            <li>Staff cannot edit ledger entries or adjust balances; sensitive actions need a reason, a fresh authenticator check and are audited.</li>
+            <li>Consents are never pre-ticked, and marketing is opt-in only.</li>
+          </ul>
+        ),
+      },
+      {
+        id: 'suspension',
+        title: '10. Suspension and closing your account',
+        body: (
+          <p>
+            We can restrict or suspend an account for compliance reasons; your account then says what is paused and
+            why. You can self-exclude or ask support to close your account; ledger and audit records are kept as the law
+            requires.
+          </p>
+        ),
+      },
+      {
+        id: 'changes',
+        title: '11. Complaints and changes',
+        body: (
+          <p>
+            Send a complaint through the <Link href="/contact" className={link}>contact form</Link> (DEMO: nobody reads
+            that inbox). These terms are dated at the top of this page; a change would be announced on the status page and
+            in your notifications before it applies.
           </p>
         ),
       },
@@ -210,41 +377,106 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
     intro: <p>What we collect, why, and what you can ask us to do. {DEMO_NOTE}</p>,
     sections: [
       {
+        id: 'who',
+        title: '1. Who is responsible',
+        body: (
+          <p>
+            This DEMO build has no operating company: the operator named in the footer is a labelled placeholder. Questions
+            about your data: <Link href="/contact" className={link}>contact form</Link> (DEMO inbox).
+          </p>
+        ),
+      },
+      {
         id: 'collect',
-        title: 'What we collect',
+        title: '2. What we collect',
         body: (
           <ul>
-            <li>
-              Sign-in identifiers from Privy: email address, linked wallets, social sign-in id.
-            </li>
+            <li>Sign-in identifiers from our sign-in provider: email address, linked wallets, social sign-in id.</li>
             <li>Profile: handle, country, date of birth and the consents you gave (with time).</li>
-            <li>Security: devices, sign-in history, IP-derived country, 2FA status.</li>
+            <li>Security: devices, sign-in history, the country derived from your connection, two-step status.</li>
             <li>Identity checks: verification details and document hashes (not the images).</li>
             <li>Activity: deposits, withdrawals, entries and limits in an append-only ledger.</li>
+            <li>Contact form: the details you type; only a keyed hash of your network address is kept, to rate-limit abuse.</li>
           </ul>
         ),
       },
       {
         id: 'why',
-        title: 'Why',
+        title: '3. Why we use it',
         body: (
           <p>
-            To run your account, keep it secure, meet age, location and anti-money-laundering rules,
-            apply your responsible-gaming limits and show you your own history. Marketing messages
-            are sent only if you opted in, and you can opt out at any time.
+            To run your account, keep it secure, meet age, location and anti-money-laundering rules, apply your
+            responsible-gaming limits and show you your own history.
+          </p>
+        ),
+      },
+      {
+        id: 'marketing',
+        title: '4. Marketing',
+        body: (
+          <p>
+            Marketing messages are sent only if you opted in; the box is never pre-ticked and you can opt out at any time in
+            your notification settings.
+          </p>
+        ),
+      },
+      {
+        id: 'cookies',
+        title: '5. Cookies and local storage',
+        body: (
+          <p>
+            Essential storage only; optional categories are off by default and this build loads no analytics or advertising
+            code. See <Link href="/legal/cookies" className={link}>Cookies</Link>.
+          </p>
+        ),
+      },
+      {
+        id: 'sharing',
+        title: '6. Who sees it',
+        body: (
+          <ul>
+            <li>Our sign-in provider (Privy) handles email codes and social / wallet sign-in when it is configured.</li>
+            <li>Identity and AML checks use a mock provider in this build, so no document or detail leaves the platform.</li>
+            <li>Blockchain data (addresses, transactions) is public by nature.</li>
+            <li>Staff see personal details masked; revealing one is a logged action.</li>
+          </ul>
+        ),
+      },
+      {
+        id: 'keep',
+        title: '7. How long we keep it',
+        body: (
+          <p>
+            Records the law requires us to keep (the ledger, AML and audit records) are append-only and kept even after an
+            account is closed. A retention schedule for other data is not defined in this DEMO build.
           </p>
         ),
       },
       {
         id: 'rights',
-        title: 'Your choices',
+        title: '8. Your choices',
+        body: (
+          <ul>
+            <li>See your data in your account and change notification preferences.</li>
+            <li>Export your history from <Link href="/history" className={link}>History</Link> (CSV).</li>
+            <li>Ask support for a copy, a correction or deletion — except where records must be kept.</li>
+          </ul>
+        ),
+      },
+      {
+        id: 'security',
+        title: '9. How we protect it',
         body: (
           <p>
-            You can see your data in your account, change notification preferences, and ask support
-            for a copy, a correction or deletion. Records the law requires us to keep (ledger, AML)
-            are kept even after an account is closed.
+            Two-step secrets are encrypted at rest, document images are never stored, personal details are masked to staff,
+            sessions are revocable and sensitive staff actions are audited in a tamper-evident log.
           </p>
         ),
+      },
+      {
+        id: 'changes',
+        title: '10. Changes',
+        body: <p>This policy is dated at the top of the page; a change would be announced in your notifications.</p>,
       },
     ],
     related: [
@@ -260,40 +492,14 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
     description: 'Where GLOBAL POOL is not available, and what happens to your account there.',
     intro: (
       <p>
-        Games, deposits and new Global Pool entries are blocked from restricted countries. The list
-        is configured on the server and checked on every request. {DEMO_NOTE}
+        Games, deposits and new Global Pool entries are blocked from restricted countries. The list below is read live from
+        the server’s own rules and checked on every request. {DEMO_NOTE}
       </p>
     ),
-    sections: [
-      {
-        id: 'default-list',
-        title: 'Restricted in this build’s default configuration',
-        body: (
-          <ul>
-            <li>United States</li>
-            <li>Cuba</li>
-            <li>Iran</li>
-            <li>North Korea</li>
-            <li>Syria</li>
-          </ul>
-        ),
-      },
-      {
-        id: 'your-account',
-        title: 'If you are in a restricted country',
-        body: (
-          <ul>
-            <li>You can sign in, view your account and history, and withdraw your funds.</li>
-            <li>Entries you already hold stay in their round and settle normally.</li>
-            <li>
-              Play and deposits switch back on when you use GLOBAL POOL from a permitted country.
-            </li>
-          </ul>
-        ),
-      },
-    ],
+    sections: [],
     related: [
       { label: 'Terms of service', href: '/legal/terms' },
+      { label: 'Responsible gaming', href: '/responsible-gaming' },
       { label: 'Support', href: '/support' },
     ],
   },
@@ -302,9 +508,9 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
     description: 'The licensing status of the GLOBAL POOL DEMO build.',
     intro: (
       <p>
-        This DEMO build runs on testnets only and holds no gaming licence: real-money play is
-        disabled on the server, and test USDT has no value. Before any real-money launch, Global
-        Pool would be offered only where an applicable licence permits it.
+        This DEMO build runs on testnets only and holds no gaming licence: real-money play is disabled on the server, and
+        test USDT has no value. Before any real-money launch, Global Pool would be offered only where an applicable licence
+        permits it.
       </p>
     ),
     sections: [
@@ -313,8 +519,9 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
         title: 'Fairness',
         body: (
           <p>
-            Draws use Chainlink VRF v2.5 and are mirrored on Arbitrum Sepolia; anyone can re-derive
-            the winners in the browser. No one at GLOBAL POOL can choose winners or edit results.
+            Draws are designed around Chainlink VRF v2.5 and mirrored on Arbitrum Sepolia when the pool contract is deployed;
+            anyone can re-derive the winners in the browser. No one at GLOBAL POOL can choose winners or edit results. The
+            <Link href="/security" className={link}> Security Center</Link> shows the live contract and provider state.
           </p>
         ),
       },
@@ -339,12 +546,10 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
           <ul>
             <li>Entry price: {usdt(ENTRY_PRICE)} — all of it goes into the round’s pool.</li>
             <li>
-              Platform fee: {usdt(PLATFORM_FEE_PER_ENTRY)} per qualifying entry — kept separately,
-              never added to the pool, and not refunded if a round is cancelled (stakes are).
+              Platform fee: {usdt(PLATFORM_FEE_PER_ENTRY)} per qualifying entry — kept separately, never added to the pool,
+              and not refunded if a round is cancelled (stakes are).
             </li>
-            <li>
-              Network fee: {usdt(ENTRY_NETWORK_FEE)} — entries are paid from your platform balance.
-            </li>
+            <li>Network fee: {usdt(ENTRY_NETWORK_FEE)} — entries are paid from your platform balance.</li>
           </ul>
         ),
       },
@@ -355,8 +560,8 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
           <ul>
             <li>Deposits: no GLOBAL POOL fee. Your wallet charges the sender’s network fee.</li>
             <li>
-              Withdrawals: GLOBAL POOL fee {usdt(PLATFORM_WITHDRAWAL_FEE)}. The network fee is taken
-              from the amount and shown, with what arrives, before you confirm.
+              Withdrawals: GLOBAL POOL fee {usdt(PLATFORM_WITHDRAWAL_FEE)}. The network fee is taken from the amount and
+              shown, with what arrives, before you confirm.
             </li>
           </ul>
         ),
@@ -374,27 +579,54 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
   },
   cookies: {
     title: 'Cookies and local storage',
-    description: 'What GLOBAL POOL stores in your browser.',
+    description: 'What GLOBAL POOL stores in your browser, and your cookie choices.',
     intro: (
       <p>
-        This build uses only what it needs to work — no advertising or analytics cookies, so there
-        is nothing to opt in to or out of. {DEMO_NOTE}
+        Only essential storage is on. Preferences, analytics and marketing are off unless you switch them on — and this
+        build loads no analytics, advertising or marketing code at all, so your choice is recorded but changes nothing yet.{' '}
+        {DEMO_NOTE}
       </p>
     ),
     sections: [
       {
         id: 'essential',
-        title: 'Essential storage',
+        title: 'Essential storage (always on)',
         body: (
           <ul>
             <li>Sign-in session from our sign-in provider (Privy) — keeps you signed in.</li>
+            <li>Your 18+ confirmation and country check, so the gate is not repeated on every page.</li>
             <li>Sidebar layout preference and dismissed notices — remembered on this device.</li>
             <li>An unsent withdrawal draft — kept in this tab only, cleared when you finish.</li>
+            <li>Your cookie choice itself (<code className="font-mono text-mono-s">gp.cookieConsent</code>, on this device).</li>
           </ul>
         ),
       },
+      {
+        id: 'optional',
+        title: 'Optional categories (off by default)',
+        body: (
+          <ul>
+            <li><strong>Preferences</strong> — nothing in this build uses it yet.</li>
+            <li><strong>Analytics</strong> — no analytics code is loaded, whatever you choose.</li>
+            <li><strong>Marketing</strong> — no advertising or marketing code is loaded, whatever you choose.</li>
+          </ul>
+        ),
+      },
+      {
+        id: 'change',
+        title: 'Change your choice',
+        body: (
+          <div className="flex flex-col items-start gap-3">
+            <p>You can change it at any time; clearing site data also resets it and you will be asked again.</p>
+            <CookieSettingsButton>Open cookie preferences</CookieSettingsButton>
+          </div>
+        ),
+      },
     ],
-    related: [{ label: 'Privacy policy', href: '/legal/privacy' }],
+    related: [
+      { label: 'Privacy policy', href: '/legal/privacy' },
+      { label: 'Terms of service', href: '/legal/terms' },
+    ],
   },
 };
 

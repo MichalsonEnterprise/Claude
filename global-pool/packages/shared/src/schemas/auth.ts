@@ -90,6 +90,18 @@ export const onboardingSchema = z.object({
   country: countryCodeSchema,
   dateOfBirth: dateOfBirthSchema.optional(),
   consents: consentsSchema,
+  /**
+   * Optional referral code the player SAW and kept on the onboarding screen (captured from an invite link / typed in).
+   * It is attributed once, here; it is never silently re-assigned afterwards.
+   */
+  referralCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9]{4,16}$/, { error: 'A referral code has 4–16 letters or digits' })
+    .optional(),
+  /** Share channel of the invite link the code came from (absent = typed in by hand). */
+  referralChannel: z.enum(['link', 'telegram', 'x', 'email', 'qr']).optional(),
 });
 export type OnboardingInput = z.input<typeof onboardingSchema>;
 export type Onboarding = z.infer<typeof onboardingSchema>;

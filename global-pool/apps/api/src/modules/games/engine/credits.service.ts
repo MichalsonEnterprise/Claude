@@ -126,6 +126,91 @@ export class CreditsService {
     return credits(after.toFixed());
   }
 
+  /**
+   * Promotions (additive): grants DEMO credits to the PLAY balance — daily rewards, missions, rakeback, cashback,
+   * tournament prizes, the release of a completed welcome bonus. Never the USDT ledger, wallet, pool or fee tables:
+   * a grant is only a `demo_credit_entries` row (kind `grant`) plus a hash-chained audit row, in the caller's DB
+   * transaction. Idempotent by `idempotencyKey` (unique `grant_key`): booking the same key twice is a no-op that
+   * reports `replayed: true` — a grant can never be paid twice. DEMO credits have no cash value.
+   */
+  async grantCredits(
+    tx: Tx,
+    userId: string,
+    amount: MoneyInput,
+    reason: string,
+    idempotencyKey: string,
+    meta: {
+      actor?: 'user' | 'system';
+      request?: Partial<RequestMeta> | null;
+      details?: Record<string, unknown>;
+    } = {},
+  ): Promise<{ balance: string; replayed: boolean; entryId: string | null }> {
+    const value = money(amount);
+    if (value.lte(0)) {
+      throw new AppError('BAD_REQUEST', 'A DEMO credit grant must be a positive amount');
+    }
+    if (!/^[a-z0-9_]{1,40}$/.test(reason) || idempotencyKey.length < 8) {
+      throw new AppError(
+        'BAD_REQUEST',
+        'A DEMO credit grant needs a reason and an idempotency key',
+      );
+    }
+    const acc = await this.lock(tx, userId);
+    const existing = await tx.demoCreditEntry.findUnique({
+      where: { grantKey: idempotencyKey },
+      select: { id: true, userId: true },
+    });
+    if (existing) {
+      if (existing.userId !== userId) {
+        throw new AppError('IDEMPOTENCY_CONFLICT', 'This grant key belongs to another account');
+      }
+      return { balance: credits(acc.balance), replayed: true, entryId: existing.id };
+    }
+    const after = money(acc.balance).plus(value);
+    await tx.demoCreditAccount.update({
+      where: { id: acc.id },
+      data: { balance: after.toFixed() },
+    });
+    const entry = await tx.demoCreditEntry.create({
+      data: {
+        accountId: acc.id,
+        userId,
+        kind: 'grant',
+        amount: value.toFixed(),
+        balanceAfter: after.toFixed(),
+        gameSlug: `promo:${reason}`,
+        grantKey: idempotencyKey,
+      },
+    });
+    acc.balance = after.toFixed();
+    const actor = meta.actor ?? 'user';
+    await this.audit.record(
+      {
+        actorType: actor,
+        actorId: actor === 'user' ? userId : null,
+        actorLabel: actor === 'system' ? 'promotions' : null,
+        action: 'user.promotions.credits_granted',
+        targetType: 'demo_credit_account',
+        targetId: acc.id,
+        metadata: {
+          userId,
+          reason,
+          amount: credits(value.toFixed()),
+          balanceAfter: credits(after.toFixed()),
+          currency: DEMO.currency,
+          cashValue: false,
+          grantKey: idempotencyKey,
+          ...(meta.details ?? {}),
+        },
+        ip: meta.request?.ip ?? null,
+        userAgent: meta.request?.userAgent ?? null,
+        requestId: meta.request?.requestId ?? null,
+      },
+      tx,
+    );
+    return { balance: credits(after.toFixed()), replayed: false, entryId: entry.id };
+  }
+
   async balance(userId: string): Promise<string> {
     await this.prisma.tx((tx) => this.ensureAccount(tx, userId));
     const acc = await this.prisma.demoCreditAccount.findUniqueOrThrow({ where: { userId } });

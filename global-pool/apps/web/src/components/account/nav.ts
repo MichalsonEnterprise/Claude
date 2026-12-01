@@ -84,8 +84,8 @@ export const DASHBOARD_TABS: DashboardTab[] = [
     href: HISTORY_ROUTES.financial,
     icon: ArrowLeftRight,
   },
-  { id: 'vip', label: 'VIP', href: ROUTES.vip, icon: Crown },
-  { id: 'referrals', label: 'Referrals', href: ROUTES.affiliates, icon: Users },
+  { id: 'vip', label: 'VIP', href: '/account/vip', icon: Crown },
+  { id: 'referrals', label: 'Referrals', href: '/account/referrals', icon: Users },
   { id: 'rg', label: 'Responsible gaming', href: ROUTES.responsibleGaming, icon: HeartHandshake },
   { id: 'notifications', label: 'Notifications', href: ACCOUNT_ROUTES.notifications, icon: Bell },
 ];

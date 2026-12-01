@@ -1,19 +1,12 @@
 import type { Metadata } from 'next';
 
-import { ComingSoonPage } from '@/components/legal/info-page';
+import { OfficialChannelsPage } from '@/components/info/official-channels';
 
-export const metadata: Metadata = { title: 'Official channels (DEMO)' };
+export const metadata: Metadata = {
+  title: 'Official channels (DEMO)',
+  description: 'The only list of GLOBAL POOL channels. If a channel is not here, treat it as unofficial.',
+};
 
-/** Planned route linked from the navigation: an honest "not in this build yet" state (no dead link). */
-export default function OfficialChannelsPage() {
-  return (
-    <ComingSoonPage
-      title="Official channels"
-      description="The list of official GLOBAL POOL channels is planned. Until then, treat any account that is not linked from this site as unofficial."
-      alternatives={[
-        { label: 'Support', href: '/support' },
-        { label: 'Security tips', href: '/support#security' },
-      ]}
-    />
-  );
+export default function OfficialChannelsRoute() {
+  return <OfficialChannelsPage />;
 }

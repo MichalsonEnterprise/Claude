@@ -37,6 +37,7 @@ export const STEP_UP_PURPOSE_LABEL: Record<StepUpPurpose, string> = {
   withdrawal: 'Withdrawal',
   whitelist_change: 'Withdrawal address change',
   security_settings: 'Security settings',
+  referral_payout: 'Affiliate payout request',
 };
 
 export interface StepUpRequest {

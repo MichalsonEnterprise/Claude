@@ -1,19 +1,14 @@
 import type { Metadata } from 'next';
 
-import { ComingSoonPage } from '@/components/legal/info-page';
+import { AffiliateProgramPage } from '@/components/referrals/affiliate-program';
 
-export const metadata: Metadata = { title: 'Affiliates (DEMO)' };
+export const metadata: Metadata = {
+  title: 'Affiliate program (DEMO credits)',
+  description:
+    'Earn 20% of the 0.05 platform fee on qualifying Global Pool entries of players you refer, for 12 months — DEMO credits, with the terms and a calculator up front.',
+};
 
-/** Planned route linked from the navigation: an honest "not in this build yet" state (no dead link). */
-export default function AffiliatesPage() {
-  return (
-    <ComingSoonPage
-      title="Affiliates"
-      description="The affiliate programme page is planned."
-      alternatives={[
-        { label: 'Affiliate overview on the lobby', href: '/#affiliates' },
-        { label: 'Support', href: '/support' },
-      ]}
-    />
-  );
+/** PUB-11 Affiliate Program (public): the published terms, a calculator and the payout rules. */
+export default function Page() {
+  return <AffiliateProgramPage />;
 }

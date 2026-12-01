@@ -11,6 +11,8 @@ import {
   useWithdrawalsState,
   type WithdrawalsState,
 } from '@/components/compliance/withdrawals-state';
+import { ConnectionBanner } from '@/components/status/connection-banner';
+import { PlatformBanners } from '@/components/status/platform-banners';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { DemoBar } from '@/components/ui/demo-badge';
@@ -83,6 +85,8 @@ export interface AppShellFrameProps {
   collapseSidebar?: boolean;
   /** API reachability (`useApiConnectivity`): shows the ERR-02 connection banner with Try again. */
   connection?: { unreachable: boolean; offline: boolean; retry: () => void; retrying: boolean };
+  /** ERR-06 platform notice slot (`<PlatformBanners />` from ConnectedShell; absent in static previews / tests). */
+  platformBanner?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -109,6 +113,7 @@ export function AppShellFrame({
   poolAmount = DEMO_CURRENT_ROUND.poolBalance ?? '0.00',
   collapseSidebar = false,
   connection,
+  platformBanner = null,
   children,
 }: AppShellFrameProps) {
   const [mode, setMode] = React.useState<SidebarMode>('auto');
@@ -197,27 +202,10 @@ export function AppShellFrame({
           {regionBannerText(regionName, regionWithdrawals)}
         </Alert>
       )}
-      {connection?.unreachable && (
-        <Alert
-          type="warning"
-          layout="full"
-          data-testid="connection-banner"
-          title={connection.offline ? 'You’re offline' : 'Can’t reach GLOBAL POOL right now'}
-          actions={
-            <Button
-              size="s"
-              variant="secondary"
-              onClick={connection.retry}
-              loading={connection.retrying}
-            >
-              Try again
-            </Button>
-          }
-        >
-          Check your internet connection. Figures on this page may be out of date until we reconnect
-          — your balance and entries are safe.
-        </Alert>
-      )}
+      {/* ERR-04 offline / ERR-02 connection banner + "back online" toast (components/status/connection-banner). */}
+      <ConnectionBanner connection={connection} />
+      {/* ERR-06 platform notice (maintenance, entries paused, VRF delayed, degraded chain) — one slot, from ConnectedShell. */}
+      {platformBanner}
       {wrongNetwork && (
         <SecurityWarning
           kind="wrong-network"
@@ -497,6 +485,7 @@ function ConnectedShell({
       poolAmount={live.poolAmount}
       collapseSidebar={overrides.collapseSidebar}
       connection={connection}
+      platformBanner={<PlatformBanners />}
     >
       {children}
     </AppShellFrame>

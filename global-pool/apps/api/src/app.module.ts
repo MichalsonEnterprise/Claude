@@ -32,11 +32,15 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { OnchainRoundsModule } from './modules/onchain-rounds/onchain-rounds.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { PoolModule } from './modules/pool/pool.module';
+import { PromotionsModule } from './modules/promotions/promotions.module';
+import { PublicStatusModule } from './modules/public-status/public-status.module';
 import { RandomnessModule } from './modules/randomness/randomness.module';
+import { ReferralsModule } from './modules/referrals/referrals.module';
 import { ReportingModule } from './modules/reporting/reporting.module';
 import { SecurityModule } from './modules/security/security.module';
 import { TransactionsModule } from './modules/transactions/transactions.module';
 import { UsersModule } from './modules/users/users.module';
+import { VipModule } from './modules/vip/vip.module';
 import { WalletModule } from './modules/wallet/wallet.module';
 import { WithdrawalsModule } from './modules/withdrawals/withdrawals.module';
 
@@ -85,10 +89,14 @@ import { WithdrawalsModule } from './modules/withdrawals/withdrawals.module';
     WithdrawalsModule,
     PoolModule,
     GamesModule,
+    PromotionsModule,
+    VipModule,
+    ReferralsModule,
     HistoryModule,
     AdminModule,
     AdminOpsModule,
     PlatformModule,
+    PublicStatusModule,
     HealthModule,
   ],
   providers: [

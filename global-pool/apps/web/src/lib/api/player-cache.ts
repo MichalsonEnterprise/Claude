@@ -35,6 +35,11 @@ export const PLAYER_DATA_PREFIXES: readonly QueryKey[] = [
   ['history'],
   ['pool', 'me'],
   ['games-kit'],
+  ['promotions'],
+  ['vip', 'me'],
+  ['vip', 'points'],
+  ['vip', 'rewards'],
+  ['referrals'],
 ];
 
 /** Refresh every module's copy of the player's balances / limits / history after a financial or RG write. */

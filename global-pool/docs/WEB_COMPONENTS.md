@@ -35,7 +35,11 @@ pnpm --filter @gp/web visual             # Playwright screenshots → apps/web/t
 | `src/app/design-system/…`            | kitchen sink + shell preview (noindex)                                                |
 | `src/components/shell/nav-config.ts` | `ROUTES`, `PRIMARY_NAV`, `ACCOUNT_NAV`, `TAB_NAV` — every href is a built page (unit-tested) |
 | `src/app/(app)/legal/[doc]`, `/support`, `/promotions` | DEMO summaries behind consent / KYC / footer / bonus links (`components/legal/*`) |
-| `/winners` `/vip` `/affiliates` `/about` `/official-channels` `/status` `/security` | honest "not in this build yet" pages (`ComingSoonPage`) |
+| `src/app/(app)/promotions/**` | Promotions (PROMO-01…05, DEMO credits): hub `/promotions`, `/promotions/{daily,rakeback,tournament,welcome}`; the full terms stay at `/promotions/terms` (`components/promotions/*`, `lib/api/promotions.ts`; see PROMOTIONS.md) |
+| `/vip` · `/account/vip/**` | VIP Club (PUB-10 public programme, USR-V1…V4 member pages, DEMO credits; `components/vip/*`, `lib/api/vip.ts`; see VIP.md). The sidebar's VIP item is also active on `/account/vip/*` (`NavItem.match`) |
+| `/affiliates` · `/account/referrals/**` · `/r/[code]` | Referral / affiliate programme (PUB-11 public page + calculator, USR-R1…R5 member pages: overview `/account/referrals`, `/statistics`, `/invited`, `/earnings`, `/payouts`; DEMO credits; `components/referrals/*`, `lib/api/referrals.ts`; see REFERRALS.md). `/r/<code>` is the invite landing (code shown, saved in the `gp_ref` cookie, removable); the sign-up form shows it in an editable "Referral code (optional)" field. The sidebar's Affiliates item is also active on `/account/referrals/*` |
+| `/winners` | honest "not in this build yet" page (`ComingSoonPage`) unless another module has replaced it |
+| `/about` `/security` `/status` `/official-channels` `/how-it-works` `/networks` `/faq` `/contact` `/maintenance` `/account-recovery` `/reset-password` | real public pages — see "Public information, legal, status & error surfaces" below |
 
 ## Auth — `@/lib/auth` + `@/components/auth/*`
 
@@ -541,6 +545,23 @@ Dev-only previews (`next dev` or `NEXT_PUBLIC_STATE_PREVIEW=true`): `/wallet/dep
 pnpm --filter @gp/web test:e2e -- e2e/wallet.spec.ts`. `Button asChild` now renders `leadingIcon` / `trailingIcon` inside the
 child (Radix `Slottable`); without icons it is unchanged.
 
+## VIP Club (key vip) — `src/components/vip/*`, routes `/vip` · `/account/vip/{points,rewards,benefits}`
+
+PUB-10 + USR-V1…V4, DEMO credits only (full rules: **VIP.md**). Data: `src/lib/api/vip.ts` (`vipApi`, `vipKeys`,
+`useVipSummary` / `useVipPoints` / `useVipRewards`, `useClaimMutation` with one idempotency key per claim target). The published
+terms (levels, thresholds, rates, FAQ, "same for every tier") come from `@gp/shared/vip` — the same config the API enforces — so
+the public page needs no request.
+
+| File | Notes |
+| --- | --- |
+| `parts.tsx` | `VipFrame` (breadcrumb, title, 4-tab sub-nav as underline tabs ≥ 768 / scrolling pills below, guest sign-in gate, compliance footer), `ProgressBar`, `Credits`, `TierPill`, `BlockedNotice`, `ClaimErrorNote`, `PlayWithinLimitsCard`, `useServerNow` |
+| `format.ts` | pure helpers (unit-tested): DEMO / points formatting, UTC labels, countdowns, level ladder, blocked / claim-error copy, tier benefits, history CSV |
+| `tiers.tsx` | `TierCard`, `TierCarousel`, `ComparisonTable` (table ≥ 768, one tier at a time on phones), `PointsLadderCard`, `LevelsGrid` |
+| `programme.tsx` · `level.tsx` · `points.tsx` · `rewards.tsx` · `benefits.tsx` | PUB-10 · USR-V1 · USR-V2 · USR-V3 · USR-V4 |
+
+QA: `apps/web/test/vip.test.tsx` (state matrix), `apps/web/e2e/vip.spec.ts`
+(`E2E_BASE_URL=… E2E_API_URL=… pnpm --filter @gp/web test:e2e -- e2e/vip.spec.ts`), screenshots in `test-results/visual/vip/`.
+
 ## Games kit (P1) — `src/components/games/kit/*` (import from `@/components/games/kit`)
 
 **NON-MONETARY SIMULATION.** Every game uses **DEMO credits only** (label `CREDITS_LABEL` = "DEMO credits · no cash value",
@@ -841,3 +862,33 @@ Pool Keno frame's header chip says "Keno · 10 drawn from 40" and the House edge
 (1.003 % for 6 picks · Classic, the frame says 1.00 %); RTP is printed to 3 dp (98.997 %, 99.000 %) instead of 99.0 %; the recent
 strip is the kit's (last 10, newest first) with an extra "returned X on Y staked" figure; "Previous spin" starts as "—" (this
 session's last landed spin, never fabricated).
+
+## Public information, legal, status & error surfaces (key public-b) — `src/components/{info,status,legal}/*`
+
+API: `GET /public/status`, `GET /public/restricted-countries`, `POST /public/contact` (docs/API.md "public"); client in
+`src/lib/api/public-status.ts` (`usePublicStatus`, `useRestrictedCountries`, `contactSchema` — same rules as the API's
+`contact.dto.ts`, kept in step by hand; `@gp/shared` was not touched). Facts on every page come from `@gp/shared`
+constants (`components/info/facts.ts`), never hand-typed numbers; claims are limited to what this build does (no audit,
+no bug bounty, no multisig, no invented channels, no response-time promises, no VPN hints).
+
+| Route | Ledger | Notes |
+| --- | --- | --- |
+| `/how-it-works` | PUB-08 | five steps, fee table (platform fee on its own line), worked example (35 entries = 351.75, hypothetical), prize split via `prizeBreakdown`, thresholds, fairness, RG |
+| `/networks` | PUB-09 | Arbitrum Sepolia = only live network (live chain status chip); BNB / Polygon / Ethereum / Solana "Planned" with no fees or times |
+| `/about` | PUB-12 | mission, three principles, "what we will never do", "what this build is" (no team / company / numbers invented) |
+| `/security` | PUB-13 | hybrid custody, contract UNAUDITED + testnet-only (live: configured? address, provider, mirror), protections you control, "we will never ask", report path |
+| `/faq` | PUB-14 | 25 answers / 7 categories, `?q=` / `?cat=` search (pure `faq-search.ts`), highlight, counts, empty state, `#faq-<id>` deep links; restricted-region withdrawal answer composed from the account gate |
+| `/contact` | PUB-15 | `ContactForm` (RHF + zod): validation summary, sending, stored (CT- reference + DEMO notice), failed (same idempotency key on retry), rate-limited (countdown) |
+| `/legal/terms · privacy · aml-kyc · restricted-countries · fees · cookies · licence` | PUB-16 · 17 · 19 · 20 | 11 / 10 / 10 sections with contents + document list; restricted countries from the API with search + region check; withdrawal wording follows the account gate |
+| `/responsible-gaming` | PUB-18 | the existing RG hub (rg-history) — audited, see the report |
+| cookie banner + preferences | PUB-23 | `CookieConsent` mounted in `(app)/layout.tsx`: three equal buttons, Essential locked, optional OFF, choice in `localStorage` `gp.cookieConsent` (try/catch; device-level key); no analytics code exists in this build |
+| `app/not-found.tsx` · `error.tsx` · `global-error.tsx` | PUB-24 · 25 | 404 in the shell (hero art, FAQ search, where-to-next, live status strip); 500 standalone with the error digest as reference, Try again drops the query cache |
+| `/status` · `/maintenance` | PUB-26 | live component table, chain / contract / provider cards, incidents, how statuses are decided; maintenance state with real windows only |
+| `/account-recovery` · `/reset-password` | AUTH-19 · AUTH-06 | recovery guidance (email / wallet / authenticator) + identity-verification request via the contact API; AUTH-06 is N/A (no player passwords) — the page says so |
+| connection banner + platform banners | ERR-04 · ERR-06 | `ConnectionBanner` (offline / unreachable + last-answer time + "Back online" toast) and `PlatformBanners` (one full-width slot from `/public/status`) mounted by `ConnectedShell` |
+
+Official channels (`/official-channels`) read `components/info/channels.ts` (`OFFICIAL_CHANNELS`, empty on purpose) — the
+page and the footer's Community column show an honest "none published yet" until an owner adds one.
+`scripts/public-b-visual.mjs` screenshots every page at 1440 / 390; `e2e/public-b.spec.ts` covers the happy paths and the
+stubbed states.
+

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { ChainMark, TokenMark } from '@/components/brand/chain-mark';
+import { validChannels } from '@/components/info/channels';
 import { Logo } from '@/components/brand/logo';
 import { AgeBadge } from '@/components/ui/badge';
 import { DemoBadge } from '@/components/ui/demo-badge';
@@ -35,7 +36,8 @@ export const FOOTER_COLUMNS: FooterColumn[] = [
     title: 'Global Pool',
     links: [
       { label: 'Current round', href: ROUTES.pool },
-      { label: 'How it works', href: '/#how-it-works' },
+      { label: 'How it works', href: '/how-it-works' },
+      { label: 'Supported networks', href: '/networks' },
       { label: 'Past rounds', href: `${ROUTES.pool}/history` },
       { label: 'Winners', href: ROUTES.winners },
       { label: 'Draw verification (VRF)', href: ROUTES.provablyFair },
@@ -54,6 +56,7 @@ export const FOOTER_COLUMNS: FooterColumn[] = [
     title: 'Support / Legal',
     links: [
       { label: 'Help centre', href: ROUTES.support },
+      { label: 'FAQ', href: '/faq' },
       { label: 'Fairness', href: ROUTES.provablyFair },
       { label: 'Terms of service', href: '/legal/terms' },
       { label: 'Privacy policy', href: '/legal/privacy' },
@@ -61,13 +64,15 @@ export const FOOTER_COLUMNS: FooterColumn[] = [
       { label: 'AML / KYC policy', href: '/legal/aml-kyc' },
       { label: 'Restricted countries', href: '/legal/restricted-countries' },
       { label: 'Cookie settings', href: '/legal/cookies' },
+      { label: 'Account recovery', href: '/account-recovery' },
     ],
   },
   {
     title: 'About us',
     links: [
       { label: 'About GLOBAL POOL', href: '/about' },
-      { label: 'Contact', href: '/support#contact' },
+      { label: 'Contact', href: '/contact' },
+      { label: 'Security Center', href: '/security' },
       { label: 'Official channels', href: '/official-channels' },
       { label: 'Status page', href: '/status' },
     ],
@@ -82,7 +87,8 @@ const HELP_ORGS = [
   { label: 'National Council on Problem Gambling', href: 'https://www.ncpgambling.org' },
 ];
 
-const COMMUNITY = ['X', 'Tg', 'Dc', 'Yt'];
+/** The ONLY official channels (components/info/channels.ts) — empty until an owner publishes one. */
+const OFFICIAL = validChannels();
 
 function LinkColumn({ col }: { col: FooterColumn }) {
   return (
@@ -167,23 +173,19 @@ export function FooterMega({ className }: { className?: string }) {
           <div className="flex flex-col gap-3">
             <h2 className="text-h5">Help us improve</h2>
             <p className="text-body-s text-text-secondary">
-              Tell us what to fix or build next — we read every message.
+              Tell us what to fix or build next with the contact form. DEMO build: the form stores your
+              message, but nobody reads that inbox.
             </p>
             <p className="flex items-center gap-2 text-body-s text-text-secondary">
-              <Mail aria-hidden className="size-4 text-icon-muted" /> Feedback:
-              <a href="mailto:feedback@example.com" className="text-text-brand hover:underline">
-                feedback@example.com
-              </a>
+              <Mail aria-hidden className="size-4 text-icon-muted" />
+              <Link href="/contact" className="text-text-brand hover:underline">
+                Contact form
+              </Link>
             </p>
             <p className="text-body-s text-text-secondary">
-              Found a vulnerability? Security reports only — we follow coordinated disclosure and
-              never ask for your keys or seed phrase.
-            </p>
-            <p className="flex items-center gap-2 text-body-s text-text-secondary">
-              <Mail aria-hidden className="size-4 text-icon-muted" /> Security:
-              <a href="mailto:security@example.com" className="text-text-brand hover:underline">
-                security@example.com
-              </a>
+              Found a vulnerability? There is no bug-bounty programme in this build — send security reports
+              through the contact form (topic: Account &amp; security). We never ask for your keys or seed
+              phrase.
             </p>
           </div>
         </div>
@@ -192,10 +194,10 @@ export function FooterMega({ className }: { className?: string }) {
           <span className="text-overline uppercase text-text-tertiary">Trust &amp; fairness</span>
           <TrustPill icon={<Link2 aria-hidden />}>Chainlink VRF · Arbitrum</TrustPill>
           <TrustPill icon={<Box aria-hidden />}>
-            Smart contracts audited — DEMO placeholder
+            Pool contract unaudited · testnet only
           </TrustPill>
           <TrustPill icon={<Landmark aria-hidden />}>
-            Licensed operator — DEMO placeholder
+            No gaming licence — DEMO build
           </TrustPill>
         </div>
 
@@ -235,20 +237,30 @@ export function FooterMega({ className }: { className?: string }) {
           ))}
           <div className="mt-6 flex flex-col gap-3 tablet:mt-0">
             <h2 className="text-label-m text-text-primary">Community</h2>
-            <ul className="flex flex-wrap gap-2">
-              {COMMUNITY.map((c) => (
-                <li key={c}>
-                  <span
-                    className="flex size-10 items-center justify-center rounded-md border border-border-default bg-surface-default text-caption text-text-secondary"
-                    title="Official channel — placeholder"
-                  >
-                    {c}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            {OFFICIAL.length > 0 ? (
+              <ul className="flex flex-wrap gap-2">
+                {OFFICIAL.map((c) => (
+                  <li key={c.id}>
+                    <a
+                      href={c.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-10 items-center rounded-md border border-border-default bg-surface-default px-3 text-caption text-text-secondary hover:border-border-strong hover:text-text-primary"
+                    >
+                      {c.platform}
+                      <span className="sr-only"> (opens in a new tab)</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-body-s text-text-secondary">No official channels are published yet.</p>
+            )}
             <p className="text-caption text-text-tertiary">
-              Official channels only. We never DM first or ask for keys.
+              <Link href="/official-channels" className="text-text-brand hover:underline">
+                Official channels
+              </Link>{' '}
+              only. We never DM first or ask for keys.
             </p>
           </div>
         </div>

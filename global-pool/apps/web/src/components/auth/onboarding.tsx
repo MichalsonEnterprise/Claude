@@ -2,6 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { MIN_AGE } from '@gp/shared/limits';
+import { normalizeReferralCode } from '@gp/shared/referrals';
 import { dateOfBirthSchema, handleSchema } from '@gp/shared/schemas';
 import { countryCodeSchema } from '@gp/shared/schemas';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -21,6 +22,8 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 
 import { Logo } from '@/components/brand/logo';
+import { clearCapture, readCapture, type CapturedReferral } from '@/components/referrals/capture';
+import { ReferralCodeField } from '@/components/referrals/onboarding-field';
 import { Button } from '@/components/ui/button';
 import { CheckboxField } from '@/components/ui/checkbox';
 import { Field, Input } from '@/components/ui/input';
@@ -69,6 +72,10 @@ const onboardingForm = z.object({
     error: `Confirm that you are ${MIN_AGE} or older and live in a permitted jurisdiction`,
   }),
   marketingOptIn: z.boolean(),
+  /** Optional, never pre-checked: shown and editable; only a code the player kept is sent. */
+  referralCode: z.string().refine((v) => v.trim() === '' || normalizeReferralCode(v) !== null, {
+    error: 'A referral code has 4–16 letters or digits',
+  }),
 });
 type OnboardingForm = z.infer<typeof onboardingForm>;
 
@@ -167,8 +174,17 @@ function OnboardingFormView({ next, onDone }: { next?: string; onDone: () => voi
       termsAndPrivacy: false,
       ageAndJurisdiction: false,
       marketingOptIn: false,
+      referralCode: '',
     },
   });
+  // A code captured from an invite link opened on this device is SHOWN in the field (editable, clearable), never sent silently.
+  const [captured, setCaptured] = React.useState<CapturedReferral | null>(null);
+  React.useEffect(() => {
+    const c = readCapture();
+    if (!c) return;
+    setCaptured(c);
+    if (!form.getValues('referralCode')) form.setValue('referralCode', c.code);
+  }, [form]);
 
   // Prefill the detected country once (the player can change it; the API checks both).
   React.useEffect(() => {
@@ -188,8 +204,17 @@ function OnboardingFormView({ next, onDone }: { next?: string; onDone: () => voi
           privacyAccepted: v.termsAndPrivacy as true,
           marketingOptIn: v.marketingOptIn,
         },
+        ...(normalizeReferralCode(v.referralCode)
+          ? {
+              referralCode: normalizeReferralCode(v.referralCode)!,
+              ...(captured && captured.code === normalizeReferralCode(v.referralCode)
+                ? { referralChannel: captured.channel }
+                : {}),
+            }
+          : {}),
       }),
     onSuccess: async (profile) => {
+      clearCapture();
       qc.setQueriesData({ queryKey: authKeys.me }, profile);
       await qc.invalidateQueries({ queryKey: authKeys.all });
       setDone(true);
@@ -204,6 +229,10 @@ function OnboardingFormView({ next, onDone }: { next?: string; onDone: () => voi
       if (err instanceof ApiRequestError) {
         if (err.code === 'CONFLICT' && err.details?.field === 'handle') {
           form.setError('handle', { message: 'This handle is already taken — try another.' });
+        } else if (err.code === 'VALIDATION_FAILED' && err.details?.field === 'referralCode') {
+          form.setError('referralCode', {
+            message: 'This referral code is not valid — check it, or clear the box to continue without one.',
+          });
         } else if (err.code === 'GEO_RESTRICTED') {
           form.setError('country', { message: err.message });
         } else if (err.code === 'VALIDATION_FAILED' && err.issues) {
@@ -334,6 +363,22 @@ function OnboardingFormView({ next, onDone }: { next?: string; onDone: () => voi
             {mutation.error?.message}. If you’ve moved, choose your current country of residence.
           </Callout>
         )}
+
+        <Controller
+          control={form.control}
+          name="referralCode"
+          render={({ field, fieldState }) => (
+            <ReferralCodeField
+              value={field.value}
+              onChange={field.onChange}
+              onBlur={field.onBlur}
+              name={field.name}
+              inputRef={field.ref}
+              error={fieldState.error?.message}
+              captured={captured}
+            />
+          )}
+        />
 
         <fieldset className="flex flex-col gap-2 border-t border-border-subtle pt-5">
           <legend className="sr-only">Consents</legend>

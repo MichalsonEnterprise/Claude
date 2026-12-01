@@ -364,7 +364,7 @@ describe('homepage and shell links resolve (R11 · R57)', () => {
     }
     expect(hrefs.size).toBeGreaterThan(40);
     // A few that used to 404 (template-literal hrefs the static nav check cannot see).
-    for (const h of ['/promotions#welcome-offer', '/legal/terms#entries', '/games?category=table'])
+    for (const h of ['/promotions/welcome', '/legal/terms#entries', '/games?category=table'])
       expect(hrefs, h).toContain(h);
     expect([...hrefs].filter((h) => !resolves(h))).toEqual([]);
   });

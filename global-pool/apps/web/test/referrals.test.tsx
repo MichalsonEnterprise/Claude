@@ -1,0 +1,1071 @@
+/**
+ * Referrals (PUB-11, USR-R1…R5) — pure helpers + the rendered state matrix of every screen (guest · loading · error ·
+ * zero data · seeded data · paused by a break / region / hold · payouts locked by KYC and by the minimum · open request ·
+ * rejected request) and the explicit capture of an invite code. DEMO credits only: no rendered state mentions USDT as the
+ * reward, promises a payout or a withdrawal, hints at a bypass or pre-ticks the payout confirmation; invited players are
+ * only ever shown masked.
+ */
+import type {
+  EarningsView,
+  InvitedView,
+  OverviewView,
+  PayoutRow,
+  PayoutsView,
+  ReferralBase,
+  StatsView,
+} from '@gp/shared/referrals';
+import { REFERRAL_TERMS_VERSION } from '@gp/shared/referrals';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: () => undefined, replace: () => undefined, prefetch: () => undefined }),
+  usePathname: () => '/account/referrals',
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+import { AffiliateProgramPage } from '@/components/referrals/affiliate-program';
+import {
+  captureCookie,
+  captureFromCookieString,
+  clearCookie,
+  parseCapture,
+  serializeCapture,
+} from '@/components/referrals/capture';
+import { ReferralEarningsPage } from '@/components/referrals/earnings';
+import {
+  PAYOUT_BADGE,
+  INVITED_BADGE,
+  blockedCopy,
+  changeCaption,
+  compositionLine,
+  compositionSegments,
+  earningsCsv,
+  fmt,
+  invitedCsv,
+  niceScale,
+  payoutErrorText,
+  qrLink,
+  shareLinks,
+  signedPercent,
+  statsCsv,
+} from '@/components/referrals/format';
+import { InviteLandingPage } from '@/components/referrals/invite-landing';
+import { ReferralInvitedPage } from '@/components/referrals/invited';
+import { ReferralCodeField } from '@/components/referrals/onboarding-field';
+import { ReferralOverviewPage } from '@/components/referrals/overview';
+import { canRequestNow, ReferralPayoutsPage } from '@/components/referrals/payouts';
+import { ReferralStatsPage } from '@/components/referrals/stats';
+import { ApiRequestError } from '@/lib/api/client';
+import { referralKeys } from '@/lib/api/referrals';
+import { AuthContext } from '@/lib/auth/context';
+import type { AuthContextValue } from '@/lib/auth/types';
+
+// ── fixtures ───────────────────────────────────────────────────────────────────────────────────
+
+const AUTH = (status: 'member' | 'guest' | 'loading'): AuthContextValue => ({
+  mode: 'mock',
+  status,
+  user:
+    status === 'member'
+      ? ({ id: 'u1', handle: 'nova.k', displayName: null, initials: 'NK', isDemo: true } as never)
+      : null,
+  profile: status === 'member' ? ({ handle: 'nova.k', onboardingRequired: false } as never) : null,
+  syncing: false,
+  signIn: () => undefined,
+  signUp: () => undefined,
+  signOut: () => Promise.resolve(),
+  getAccessToken: () => Promise.resolve(null),
+  openAuth: () => undefined,
+});
+
+const OK = { canRequest: true, blocked: null } as const;
+const base = (over: Partial<ReferralBase> = {}): ReferralBase => ({
+  currency: 'DEMO',
+  label: 'DEMO credits · no cash value',
+  cashValue: false,
+  isDemo: true,
+  serverTime: '2026-12-01T09:00:00.000Z',
+  termsVersion: REFERRAL_TERMS_VERSION,
+  eligibility: OK,
+  ...over,
+});
+
+const summary = (over: Partial<OverviewView['earnings']> = {}): OverviewView['earnings'] => ({
+  lifetime: '49.22',
+  available: '48.60',
+  pending: '0.62',
+  inReview: '0.00',
+  paidOut: '0.00',
+  pendingRounds: [{ number: 1248, status: 'closed', commission: '0.62' }],
+  ...over,
+});
+
+const REQS_OK: OverviewView['payout']['requirements'] = [
+  { key: 'minimum', met: true, label: 'Minimum 20.00 DEMO credits', detail: 'You have 48.60' },
+  { key: 'kyc', met: true, label: 'KYC Level 2', detail: 'Verified' },
+  { key: 'two_factor', met: true, label: '2FA on', detail: 'Confirm with your authenticator code' },
+];
+const RULES: OverviewView['payout']['rules'] = {
+  minimum: '20.00',
+  fee: '0.00',
+  kycLevel: 'level_2',
+  currentKyc: 'level_2',
+  twoFactorEnabled: true,
+  stepUpPurpose: 'referral_payout',
+};
+
+const overview = (over: Partial<OverviewView> = {}): OverviewView => ({
+  ...base(),
+  code: {
+    code: 'NOVAK27',
+    link: 'https://globalpool.example/r/NOVAK27',
+    path: '/r/NOVAK27',
+    createdAt: '2026-12-01T00:00:00.000Z',
+  },
+  attribution: null,
+  kpis: {
+    clicks: { total: 190, last30: 64 },
+    signUps: { total: 10, last30: 1, ofClicksPercent: '5.2' },
+    verified: { total: 9, unverified: 1 },
+    active: { total: 9 },
+  },
+  earnings: summary(),
+  payout: { canRequest: true, requirements: REQS_OK, rules: RULES },
+  ...over,
+});
+
+const stats = (over: Partial<StatsView> = {}): StatsView => ({
+  ...base(),
+  range: '30d',
+  from: '2026-11-02T00:00:00.000Z',
+  to: '2026-12-02T00:00:00.000Z',
+  previousFrom: '2026-10-03T00:00:00.000Z',
+  previousTo: '2026-11-02T00:00:00.000Z',
+  kpis: {
+    clicks: { value: '62', previous: '63', changePercent: '-1.5' },
+    signUps: { value: '1', previous: '1', changePercent: '0.0' },
+    verified: { value: '0', previous: '1', changePercent: '-100.0' },
+    earned: { value: '48.60', previous: '0.00', changePercent: null },
+  },
+  signUpsOfClicksPercent: '1.6',
+  verifiedOfSignUpsPercent: '0.0',
+  pendingTotal: '0.62',
+  funnel: [
+    { key: 'clicks', label: 'Link clicks', value: 62, note: 'Unique devices, once per day' },
+    { key: 'signUps', label: 'Sign-ups', value: 1, note: '1.6% of clicks' },
+    { key: 'verified', label: 'KYC verified', value: 0, note: '0.0% of sign-ups' },
+    { key: 'firstEntry', label: 'First qualifying entry', value: 0, note: '— of verified' },
+  ],
+  daily: ['2026-11-26', '2026-11-27', '2026-11-28'].map((date, i) => ({
+    date,
+    amount: i === 2 ? '0.00' : '16.20',
+    pending: i === 2 ? '0.62' : '0.00',
+  })),
+  dailyTotal: '32.40',
+  notes: [
+    {
+      date: '2026-11-25',
+      kind: 'cancelled',
+      text: 'Round #1245 was cancelled — fees refunded, so no commission',
+    },
+    { date: '2026-12-01', kind: 'pending', text: '0.62 pending until round #1248 settles' },
+  ],
+  channels: [
+    { channel: 'link', label: 'Copied link', clicks: 30, signUps: 0, conversionPercent: '0.0' },
+    { channel: 'telegram', label: 'Telegram', clicks: 20, signUps: 0, conversionPercent: '0.0' },
+  ],
+  active: { count: 9, verified: 9 },
+  ...over,
+});
+
+const row = (over: Partial<InvitedView['items'][number]> = {}): InvitedView['items'][number] => ({
+  id: 'r1',
+  initials: 'JU',
+  handleMasked: '@ju•••88',
+  joinedAt: '2026-03-04T10:12:00.000Z',
+  kyc: 'level_2',
+  status: 'active',
+  entries: 1140,
+  fees: '57.00',
+  commission: '11.40',
+  earningUntil: '2027-03-04T10:12:00.000Z',
+  startsAfterKyc: false,
+  isDemo: true,
+  ...over,
+});
+
+const invited = (over: Partial<InvitedView> = {}): InvitedView => ({
+  ...base(),
+  filter: 'all',
+  counts: { all: 3, active: 1, inactive: 0, unverified: 2 },
+  items: [
+    row(),
+    row({
+      id: 'r2',
+      initials: 'SA',
+      handleMasked: '@s•••e',
+      kyc: 'none',
+      status: 'unverified',
+      entries: 0,
+      fees: '0.00',
+      commission: '0.00',
+      earningUntil: null,
+      startsAfterKyc: true,
+    }),
+    row({
+      id: 'r3',
+      initials: 'PI',
+      handleMasked: '@pi•••ox',
+      status: 'under_review',
+      entries: 0,
+      fees: '0.00',
+      commission: '0.00',
+    }),
+  ],
+  total: 3,
+  page: 1,
+  pageSize: 10,
+  totals: { players: 3, entries: 1140, fees: '57.00', commission: '11.40' },
+  ...over,
+});
+
+const earnings = (over: Partial<EarningsView> = {}): EarningsView => ({
+  ...base(),
+  summary: summary(),
+  monthly: [
+    '2026-04',
+    '2026-05',
+    '2026-06',
+    '2026-07',
+    '2026-08',
+    '2026-09',
+    '2026-10',
+    '2026-11',
+    '2026-12',
+  ].map((month, i) => ({
+    month,
+    amount: i === 7 ? '48.60' : '0.00',
+    partial: i === 8,
+  })),
+  worked: {
+    month: '2026-11',
+    entries: 4860,
+    feePerEntry: '0.05',
+    fees: '243.00',
+    ratePercent: '20',
+    commission: '48.60',
+  },
+  rounds: {
+    items: [
+      {
+        roundNumber: 1248,
+        roundStatus: 'closed',
+        state: 'pending',
+        entries: 62,
+        fees: '3.10',
+        commission: '0.62',
+        settledAt: null,
+        note: 'Pending — settles after the draw',
+        isDemo: false,
+      },
+      {
+        roundNumber: 1247,
+        roundStatus: 'settled',
+        state: 'available',
+        entries: 1620,
+        fees: '81.00',
+        commission: '16.20',
+        settledAt: '2026-11-27T20:02:10.000Z',
+        note: 'Available · 2026-11-27',
+        isDemo: true,
+      },
+      {
+        roundNumber: 1245,
+        roundStatus: 'cancelled',
+        state: 'cancelled',
+        entries: 30,
+        fees: '1.50',
+        commission: '0.00',
+        settledAt: null,
+        note: 'No commission — the round was cancelled and its 1.50 fees were refunded',
+        isDemo: false,
+      },
+    ],
+    total: 3,
+    page: 1,
+    pageSize: 8,
+  },
+  ...over,
+});
+
+const payout = (over: Partial<PayoutRow> = {}): PayoutRow => ({
+  id: 'p1',
+  reference: 'PO-0351',
+  amount: '25.00',
+  status: 'rejected',
+  requestedAt: '2026-11-27T21:10:00.000Z',
+  decidedAt: '2026-11-27T21:42:00.000Z',
+  reason:
+    'KYC Level 2 was still under review at that time. The 25.00 DEMO credits stayed in your available commission — nothing was lost.',
+  isDemo: true,
+  ...over,
+});
+
+const payouts = (over: Partial<PayoutsView> = {}): PayoutsView => ({
+  ...base(),
+  summary: summary(),
+  requirements: REQS_OK,
+  rules: RULES,
+  maxRequest: '48.60',
+  openRequest: null,
+  items: [payout()],
+  total: 1,
+  executionDisabled: true,
+  notice: 'Payout execution is disabled in this DEMO build. A request is only a record.',
+  ...over,
+});
+
+function render(
+  ui: React.ReactElement,
+  opts: {
+    auth?: 'member' | 'guest' | 'loading';
+    /** One seeded query: [key, data]. */
+    data?: [readonly unknown[], unknown];
+    /** One failed query: [key, error]. */
+    error?: [readonly unknown[], unknown];
+  } = {},
+): string {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity, retryOnMount: false } },
+  });
+  if (opts.data) qc.setQueryData(opts.data[0], opts.data[1]);
+  if (opts.error) {
+    qc.getQueryCache()
+      .build(qc, { queryKey: opts.error[0] })
+      .setState({
+        status: 'error',
+        error: opts.error[1],
+        errorUpdateCount: 1,
+        errorUpdatedAt: Date.now(),
+        fetchStatus: 'idle',
+      } as never);
+  }
+  return renderToStaticMarkup(
+    <QueryClientProvider client={qc}>
+      <AuthContext.Provider value={AUTH(opts.auth ?? 'member')}>{ui}</AuthContext.Provider>
+    </QueryClientProvider>,
+  );
+}
+
+const noLeaks = (html: string) => {
+  // USDT is only ever the platform's fee currency — never the reward; no promise of a payout, a withdrawal or a bypass
+  const text = html.replace(/<[^>]+>/g, ' ');
+  expect(text).not.toMatch(/\bVPN\b|proxy|bypass/i);
+  expect(text).not.toMatch(/you can withdraw|withdrawable|withdraw your|get paid/i);
+  expect(text).not.toMatch(/paid (to|into) your (wallet|account)/i);
+};
+
+const REAL_HANDLE_HINTS = ['juno88', 'pixelfox', 'sable'];
+
+// ── helpers ────────────────────────────────────────────────────────────────────────────────────
+
+describe('referral format helpers', () => {
+  it('amounts, percentages and captions', () => {
+    expect(fmt('1234.5')).toBe('1,234.50');
+    expect(signedPercent('12.4')).toBe('+12.4%');
+    expect(signedPercent('-1.5')).toBe('−1.5%');
+    expect(signedPercent('0')).toBe('0.0%');
+    expect(signedPercent(null)).toBe('—');
+    expect(changeCaption('12.4', '30d')).toBe('+12.4% vs the previous 30 days');
+    expect(changeCaption(null, '7d')).toBe('No data in the previous 7 days to compare');
+  });
+
+  it('the lifetime composition reconciles: segments sum to 100 and the line adds up', () => {
+    const s = summary({
+      lifetime: '142.50',
+      paidOut: '90.00',
+      inReview: '0.00',
+      available: '48.60',
+      pending: '3.90',
+    });
+    const segs = compositionSegments(s);
+    expect(segs.map((x) => x.key)).toEqual(['paidOut', 'inReview', 'available', 'pending']);
+    expect(Math.round(segs.reduce((n, x) => n + x.percent, 0))).toBe(100);
+    expect(compositionLine(s)).toBe(
+      '142.50 = 90.00 paid out + 0.00 in review + 48.60 available + 3.90 pending',
+    );
+    expect(
+      compositionSegments(summary({ lifetime: '0', available: '0', pending: '0' })).every(
+        (x) => x.percent === 0,
+      ),
+    ).toBe(true);
+  });
+
+  it('blocked copy never mentions withdrawing and always says what is paused', () => {
+    for (const r of [
+      'cooling_off',
+      'self_excluded',
+      'region',
+      'suspended',
+      'funds_hold',
+      'onboarding',
+    ] as const) {
+      const c = blockedCopy(r, '2026-12-02T10:00:00.000Z');
+      expect(c.title.length).toBeGreaterThan(5);
+      expect(`${c.title} ${c.body}`).not.toMatch(/withdraw/i);
+    }
+    expect(blockedCopy('cooling_off', '2026-12-02T10:00:00.000Z').rg).toBe(true);
+    expect(blockedCopy('cooling_off', '2026-12-02T10:00:00.000Z').body).toMatch(
+      /no commission accrues/,
+    );
+    expect(blockedCopy('region', null).type).toBe('restricted');
+    expect(blockedCopy('funds_hold', null).body).not.toMatch(/undefined/);
+  });
+
+  it('payout refusals read plainly and say nothing was booked', () => {
+    const err = (status: number, code: string, details?: Record<string, unknown>) =>
+      new ApiRequestError(status, '/referrals/payouts', 'x', code, undefined, undefined, details);
+    expect(payoutErrorText(err(400, 'VALIDATION_FAILED', { reason: 'BELOW_MINIMUM' }))).toMatch(
+      /minimum payout request is 20\.00/,
+    );
+    expect(payoutErrorText(err(400, 'VALIDATION_FAILED', { reason: 'ABOVE_AVAILABLE' }))).toMatch(
+      /more than your available commission/,
+    );
+    expect(payoutErrorText(err(409, 'CONFLICT', { reason: 'OPEN_REQUEST' }))).toMatch(
+      /already have a payout request/,
+    );
+    expect(payoutErrorText(err(409, 'CONFLICT', { reason: 'TERMS_CHANGED' }))).toMatch(
+      /terms changed/,
+    );
+    expect(payoutErrorText(err(403, 'KYC_REQUIRED'))).toMatch(/KYC Level 2/);
+    expect(payoutErrorText(err(403, 'SELF_EXCLUDED'))).toMatch(/break or self-exclusion/);
+    expect(payoutErrorText(err(451, 'GEO_RESTRICTED'))).toMatch(/not available in your region/);
+    expect(payoutErrorText(new Error('boom'))).not.toMatch(/boom|undefined|\[object/);
+  });
+
+  it('every payout and invited status has a badge', () => {
+    for (const s of ['requested', 'approved', 'rejected', 'cancelled', 'paid'] as const)
+      expect(PAYOUT_BADGE[s].label).toBeTruthy();
+    for (const s of ['active', 'inactive', 'unverified', 'under_review'] as const)
+      expect(INVITED_BADGE[s].label).toBeTruthy();
+  });
+
+  it('share links carry the channel and the text is responsible', () => {
+    const s = shareLinks('https://globalpool.example/r/NOVAK27');
+    expect(s.telegram.url).toBe('https://globalpool.example/r/NOVAK27?src=telegram');
+    expect(s.x.url).toBe('https://globalpool.example/r/NOVAK27?src=x');
+    expect(s.email.href.startsWith('mailto:?subject=')).toBe(true);
+    expect(decodeURIComponent(s.telegram.href)).toContain('18+');
+    expect(decodeURIComponent(s.x.href)).not.toMatch(/guarantee|win big|risk-free/i);
+    expect(qrLink('https://globalpool.example/r/NOVAK27')).toBe(
+      'https://globalpool.example/r/NOVAK27?src=qr',
+    );
+  });
+
+  it('chart scales are nice and never degenerate', () => {
+    expect(niceScale(19.7)).toEqual({ top: 20, ticks: [5, 10, 15, 20] });
+    expect(niceScale(52.5).top).toBeGreaterThanOrEqual(52.5);
+    expect(niceScale(0).ticks.length).toBeGreaterThan(0);
+    expect(niceScale(Number.NaN).top).toBe(1);
+    expect(niceScale(0.07).top).toBeGreaterThanOrEqual(0.07);
+  });
+
+  it('CSV exports only contain what the page shows (masked handles) and neutralise formulas', () => {
+    const csv = invitedCsv(invited().items);
+    expect(csv).toContain('@ju•••88');
+    for (const real of REAL_HANDLE_HINTS) expect(csv).not.toMatch(new RegExp(`\\b${real}\\b`));
+    expect(csv.split('\r\n')[0]).toContain('Player (masked)');
+    expect(earningsCsv(earnings().rounds.items)).toContain('#1248');
+    expect(statsCsv(stats())).toContain('2026-11-26,16.2');
+    expect(invitedCsv([row({ handleMasked: '=HYPERLINK("x")' })])).toContain("'=HYPERLINK");
+  });
+
+  it('canRequestNow is true only when every requirement is met', () => {
+    expect(canRequestNow(payouts())).toBe(true);
+    expect(
+      canRequestNow(payouts({ requirements: [{ ...REQS_OK[0]!, met: false }, REQS_OK[1]!] })),
+    ).toBe(false);
+  });
+});
+
+describe('referral capture (explicit, first-party, removable)', () => {
+  const c = { code: 'NOVAK27', channel: 'telegram' as const, at: '2026-12-01T09:00:00.000Z' };
+  it('round-trips and rejects anything malformed', () => {
+    expect(parseCapture(serializeCapture(c))).toEqual(c);
+    expect(parseCapture('')).toBeNull();
+    expect(parseCapture(null)).toBeNull();
+    expect(parseCapture('%7Bnot json')).toBeNull();
+    expect(
+      parseCapture(encodeURIComponent(JSON.stringify({ c: '<script>', s: 'link', t: 'x' }))),
+    ).toBeNull();
+    // unknown channel → plain link; bad time → epoch (never throws)
+    const odd = parseCapture(
+      encodeURIComponent(JSON.stringify({ c: 'abcd1', s: 'tiktok', t: 'nope' })),
+    );
+    expect(odd).toMatchObject({ code: 'ABCD1', channel: 'link' });
+  });
+  it('is picked out of a cookie string and written with safe attributes', () => {
+    expect(captureFromCookieString(`a=1; gp_ref=${serializeCapture(c)}; b=2`)).toEqual(c);
+    expect(captureFromCookieString('a=1')).toBeNull();
+    const w = captureCookie(c, true);
+    expect(w).toMatch(/^gp_ref=/);
+    expect(w).toMatch(/Max-Age=2592000/);
+    expect(w).toMatch(/Path=\//);
+    expect(w).toMatch(/SameSite=Lax/);
+    expect(w).toMatch(/Secure/);
+    expect(clearCookie()).toMatch(/Max-Age=0/);
+  });
+});
+
+// ── screens ────────────────────────────────────────────────────────────────────────────────────
+
+describe('USR-R1 overview', () => {
+  it('guests get the dashboard sign-in prompt, never member data', () => {
+    const html = render(<ReferralOverviewPage />, { auth: 'guest' });
+    expect(html).toContain('Sign in to see your dashboard');
+    expect(html).not.toContain('NOVAK27');
+  });
+
+  it('loading shows a labelled skeleton, never numbers', () => {
+    const html = render(<ReferralOverviewPage />);
+    expect(html).toContain('Loading your referral figures');
+    expect(html).not.toContain('Your earnings');
+  });
+
+  it('a failed request shows a readable error with Try again (no raw text)', () => {
+    const html = render(<ReferralOverviewPage />, {
+      error: [
+        referralKeys.overview,
+        new ApiRequestError(
+          500,
+          '/referrals/me',
+          'boom',
+          'INTERNAL_ERROR',
+          'req-1',
+          undefined,
+          undefined,
+        ),
+      ],
+    });
+    expect(html).toMatch(/Try again/);
+    expect(html).not.toMatch(/boom|INTERNAL_ERROR|undefined/);
+  });
+
+  it('seeded data: link, code, share, KPIs, reconciled earnings, DEMO credits, execution disabled', () => {
+    const html = render(<ReferralOverviewPage />, {
+      data: [[...referralKeys.overview], overview()],
+    });
+    for (const t of [
+      'https://globalpool.example/r/NOVAK27',
+      'NOVAK27',
+      'Copy link',
+      'Telegram',
+      'QR code',
+      'Link clicks',
+      '190',
+      'Verified players',
+      'Your earnings',
+      '49.22 = 0.00 paid out + 0.00 in review + 48.60 available + 0.62 pending',
+      'Request payout',
+      'Payout execution is disabled in this DEMO build',
+      'Keep it fair',
+      'Cancelled rounds refund their fees',
+      'DEMO credits',
+    ]) {
+      expect(html, t).toContain(t);
+    }
+    expect(html).toContain('href="/account/referrals/payouts?request=1"');
+    // share links open in a new tab with noopener and say so
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain('opens in a new tab');
+    noLeaks(html);
+  });
+
+  it('a new player sees zeros and the unmet requirements (no fake numbers)', () => {
+    const html = render(<ReferralOverviewPage />, {
+      data: [
+        [...referralKeys.overview],
+        overview({
+          kpis: {
+            clicks: { total: 0, last30: 0 },
+            signUps: { total: 0, last30: 0, ofClicksPercent: null },
+            verified: { total: 0, unverified: 0 },
+            active: { total: 0 },
+          },
+          earnings: summary({
+            lifetime: '0.00',
+            available: '0.00',
+            pending: '0.00',
+            pendingRounds: [],
+          }),
+          payout: {
+            canRequest: false,
+            requirements: [
+              {
+                key: 'minimum',
+                met: false,
+                label: 'Minimum 20.00 DEMO credits',
+                detail: 'You have 0.00 (20.00 to go)',
+              },
+              {
+                key: 'kyc',
+                met: false,
+                label: 'KYC Level 2',
+                detail: 'You are on no verification yet',
+              },
+              {
+                key: 'two_factor',
+                met: false,
+                label: '2FA on',
+                detail: 'Set up two-step sign-in first',
+              },
+            ],
+            rules: { ...RULES, currentKyc: 'none', twoFactorEnabled: false },
+          },
+        }),
+      ],
+    });
+    expect(html).toContain('0.00 = 0.00 paid out');
+    expect(html).toContain('To request:');
+    expect(html).toContain('Set up two-step sign-in first');
+    expect(html).not.toContain('you’re eligible');
+    expect(html).not.toContain('?request=1');
+  });
+
+  it('a player who was invited sees who invited them (masked) and that it is attached once', () => {
+    const html = render(<ReferralOverviewPage />, {
+      data: [
+        [...referralKeys.overview],
+        overview({
+          attribution: {
+            code: 'ABCD12',
+            inviterMasked: '@no•••va',
+            inviterInitials: 'NO',
+            since: '2026-11-20T10:00:00.000Z',
+            channel: 'link',
+          },
+        }),
+      ],
+    });
+    expect(html).toContain('You joined with a referral code');
+    expect(html).toContain('@no•••va');
+    expect(html).toContain('never');
+  });
+
+  it('paused by a break / region / hold: a banner says what is paused and why', () => {
+    const blocked = (reason: 'cooling_off' | 'region' | 'funds_hold') =>
+      render(<ReferralOverviewPage />, {
+        data: [
+          [...referralKeys.overview],
+          overview({
+            eligibility: {
+              canRequest: false,
+              blocked: {
+                reason,
+                endsAt: reason === 'cooling_off' ? '2026-12-02T10:00:00.000Z' : null,
+              },
+            },
+          }),
+        ],
+      });
+    const b = blocked('cooling_off');
+    expect(b).toContain('You are on a break');
+    expect(b).toContain('Responsible gaming');
+    expect(blocked('region')).toContain('not available in your region');
+    expect(blocked('funds_hold')).toContain('A hold on your account');
+    expect(b).not.toMatch(/withdraw/i);
+  });
+});
+
+describe('USR-R2 statistics', () => {
+  it('funnel, daily chart (with an accessible table), channels, active players, notes', () => {
+    const html = render(<ReferralStatsPage />, { data: [[...referralKeys.stats('30d')], stats()] });
+    for (const t of [
+      'From click to player',
+      'Step 4',
+      'Earnings per day',
+      'Clicks by channel',
+      'Copied link',
+      'Active players',
+      '9 of 9',
+      'Round #1245 was cancelled',
+      '0.62 pending until round #1248',
+      'Export CSV',
+      '−1.5% vs the previous 30 days',
+      'No data in the previous 30 days to compare',
+    ]) {
+      expect(html, t).toContain(t);
+    }
+    expect(html).toContain('<caption>Commission accrued per day in DEMO credits');
+    noLeaks(html);
+  });
+  it('a period without data says so honestly instead of drawing a made-up chart', () => {
+    const html = render(<ReferralStatsPage />, {
+      data: [
+        [...referralKeys.stats('30d')],
+        stats({
+          dailyTotal: '0.00',
+          pendingTotal: '0.00',
+          notes: [],
+          channels: [],
+          daily: [{ date: '2026-11-27', amount: '0.00', pending: '0.00' }],
+        }),
+      ],
+    });
+    expect(html).toContain('No commission yet in this period');
+    expect(html).toContain('No clicks in this period');
+  });
+  it('loading and error', () => {
+    expect(render(<ReferralStatsPage />)).toContain('Loading your referral figures');
+    const err = render(<ReferralStatsPage />, {
+      error: [referralKeys.stats('30d'), new Error('offline')],
+    });
+    expect(err).toMatch(/Try again/);
+  });
+});
+
+describe('USR-R3 invited users', () => {
+  const key = (over: object = {}) =>
+    referralKeys.invited({ filter: 'all', q: '', page: 1, pageSize: 10, ...over });
+  it('masked handles only, status badges, totals, privacy note, report link', () => {
+    const html = render(<ReferralInvitedPage />, { data: [[...key()], invited()] });
+    expect(html).toContain('@ju•••88');
+    expect(html).toContain('Handles are masked to protect their privacy');
+    expect(html).toContain('never your friends’ balances, deposits, wins or losses');
+    expect(html).toContain('Starts after KYC');
+    expect(html).toContain('Awaiting KYC');
+    expect(html).toContain('Under review');
+    expect(html).toContain('All 3 players');
+    expect(html).toContain('1–3 of 3');
+    expect(html).toContain('Tell support');
+    for (const real of REAL_HANDLE_HINTS) expect(html).not.toMatch(new RegExp(`\\b${real}\\b`));
+    noLeaks(html);
+  });
+  it('nobody yet → an empty state with the next step; no match → a no-results state', () => {
+    const empty = render(<ReferralInvitedPage />, {
+      data: [
+        [...key()],
+        invited({
+          counts: { all: 0, active: 0, inactive: 0, unverified: 0 },
+          items: [],
+          total: 0,
+          totals: { players: 0, entries: 0, fees: '0.00', commission: '0.00' },
+        }),
+      ],
+    });
+    expect(empty).toContain('Nobody has joined with your link yet');
+    expect(empty).toContain('Get your link');
+    const none = render(<ReferralInvitedPage />, {
+      data: [[...key()], invited({ items: [], total: 0 })],
+    });
+    expect(none).toContain('No players in this filter');
+  });
+  it('loading and error', () => {
+    expect(render(<ReferralInvitedPage />)).toContain('Loading your referral figures');
+    expect(render(<ReferralInvitedPage />, { error: [key(), new Error('x')] })).toMatch(
+      /Try again/,
+    );
+  });
+});
+
+describe('USR-R4 earnings', () => {
+  const key = referralKeys.earnings(1);
+  it('reconciled KPIs, monthly chart, the worked example, by-round rows incl. pending and cancelled', () => {
+    const html = render(<ReferralEarningsPage />, { data: [[...key], earnings()] });
+    for (const t of [
+      'Lifetime earned',
+      'Available for payout',
+      'Pending',
+      'Paid out',
+      'Payout execution is disabled in this DEMO build',
+      'Monthly earnings',
+      'How your 20% is calculated',
+      '4,860',
+      '243.00',
+      '× your share',
+      '20%',
+      'Earnings by round',
+      'Round #1,248',
+      'Pending — settles after the draw',
+      'Round #1,245',
+      'cancelled and its 1.50 fees were refunded',
+      '1–3 of 3 rounds',
+    ]) {
+      expect(html, t).toContain(t);
+    }
+    expect(html).toContain(
+      '49.22 = 0.00 paid out + 0.00 in review + 48.60 available + 0.62 pending',
+    );
+    noLeaks(html);
+  });
+  it('no rounds yet → empty state; loading; error', () => {
+    const empty = render(<ReferralEarningsPage />, {
+      data: [[...key], earnings({ rounds: { items: [], total: 0, page: 1, pageSize: 8 } })],
+    });
+    expect(empty).toContain('No rounds with commission yet');
+    expect(render(<ReferralEarningsPage />)).toContain('Loading your referral figures');
+    expect(render(<ReferralEarningsPage />, { error: [key, new Error('x')] })).toMatch(/Try again/);
+  });
+});
+
+describe('USR-R5 payouts', () => {
+  it('default: amount, requirements, execution disabled, history with the rejected request + reason', () => {
+    const html = render(<ReferralPayoutsPage />, { data: [[...referralKeys.payouts], payouts()] });
+    for (const t of [
+      'Available for payout',
+      '48.60',
+      'Request payout',
+      'Minimum 20.00 DEMO credits',
+      'KYC Level 2',
+      '2FA on',
+      'Payout execution is disabled in this DEMO build',
+      'Payout rules',
+      'Payout history',
+      'PO-0351',
+      'Rejected',
+      'stayed in your available commission',
+      'Paid out in total · 0.00 DEMO credits',
+      'Contact support',
+    ]) {
+      expect(html, t).toContain(t);
+    }
+    expect(html).not.toMatch(/data-testid="request-payout"[^>]*disabled/);
+    noLeaks(html);
+  });
+  it('locked by KYC and by the minimum: the button is disabled, the alert says what unlocks it and offers Verify identity', () => {
+    const html = render(<ReferralPayoutsPage />, {
+      data: [
+        [...referralKeys.payouts],
+        payouts({
+          summary: summary({
+            lifetime: '14.30',
+            available: '14.30',
+            pending: '0.00',
+            pendingRounds: [],
+          }),
+          maxRequest: '14.30',
+          rules: { ...RULES, currentKyc: 'level_1' },
+          items: [],
+          total: 0,
+          requirements: [
+            {
+              key: 'minimum',
+              met: false,
+              label: 'Minimum 20.00 DEMO credits',
+              detail: 'You have 14.30 (5.70 to go)',
+            },
+            { key: 'kyc', met: false, label: 'KYC Level 2', detail: 'You are on Level 1' },
+            {
+              key: 'two_factor',
+              met: true,
+              label: '2FA on',
+              detail: 'Confirm with your authenticator code',
+            },
+          ],
+        }),
+      ],
+    });
+    expect(html).toContain('Payouts unlock at KYC Level 2 and 20.00 DEMO credits');
+    expect(html).toContain('Verify identity');
+    expect(html).toContain('5.70 to go');
+    expect(html).toContain('No payout requests yet');
+    expect(html).toMatch(
+      /<button[^>]*data-testid="request-payout"[^>]*disabled|<button[^>]*disabled[^>]*data-testid="request-payout"/,
+    );
+    expect(html).toContain('Not met: ');
+  });
+  it('an open request is listed with Cancel; a second request is blocked by the requirements row', () => {
+    const open = payout({
+      id: 'p2',
+      reference: 'PO-1000',
+      status: 'requested',
+      amount: '25.00',
+      decidedAt: null,
+      reason: null,
+    });
+    const html = render(<ReferralPayoutsPage />, {
+      data: [
+        [...referralKeys.payouts],
+        payouts({
+          summary: summary({ available: '23.60', inReview: '25.00' }),
+          openRequest: open,
+          items: [open, payout()],
+          total: 2,
+          requirements: [
+            ...REQS_OK,
+            {
+              key: 'open_request',
+              met: false,
+              label: 'One open request at a time',
+              detail: 'You already have a request that is being reviewed',
+            },
+          ],
+        }),
+      ],
+    });
+    expect(html).toContain('PO-1000');
+    expect(html).toContain('Cancel request');
+    expect(html).toContain('In review. Nothing is paid out in this DEMO build.');
+    expect(html).toContain('One open request at a time');
+    expect(html).toMatch(
+      /data-testid="request-payout"[^>]*disabled|disabled[^>]*data-testid="request-payout"/,
+    );
+  });
+  it('paused by a break: the banner explains, the button is disabled', () => {
+    const html = render(<ReferralPayoutsPage />, {
+      data: [
+        [...referralKeys.payouts],
+        payouts({
+          eligibility: { canRequest: false, blocked: { reason: 'self_excluded', endsAt: null } },
+          requirements: [
+            ...REQS_OK,
+            {
+              key: 'account',
+              met: false,
+              label: 'Account in good standing',
+              detail: 'You are self-excluded — payout requests are paused',
+            },
+          ],
+        }),
+      ],
+    });
+    expect(html).toContain('You are self-excluded');
+    expect(html).toContain('payout requests are paused');
+    expect(html).not.toMatch(/withdraw/i);
+  });
+  it('loading and error', () => {
+    expect(render(<ReferralPayoutsPage />)).toContain('Loading your referral figures');
+    expect(
+      render(<ReferralPayoutsPage />, { error: [referralKeys.payouts, new Error('x')] }),
+    ).toMatch(/Try again/);
+  });
+});
+
+describe('PUB-11 affiliate program (public)', () => {
+  const html = render(<AffiliateProgramPage />, { auth: 'guest' });
+  it('states the published terms next to the call to action, in DEMO credits', () => {
+    for (const t of [
+      'Earn 20% of the platform fees your players pay',
+      'Never a share of player losses, deposits or stakes.',
+      'Get your referral link',
+      '18+',
+      'PLAYER PAYS',
+      '10.05',
+      'YOUR COMMISSION',
+      '0.01',
+      'You never earn on',
+      'Estimate your monthly commission',
+      'Illustration only',
+      'Requested by you, reviewed by two admins',
+      'Payout execution is disabled in this DEMO build.',
+      'id="partner-terms"',
+      'No self-referral',
+      'Media-partner plans (revenue share, CPA) are not offered in this DEMO build',
+      REFERRAL_TERMS_VERSION,
+    ]) {
+      expect(html, t).toContain(t);
+    }
+    noLeaks(html);
+  });
+  it('the calculator starts at the published worked example (40 × 120 × 0.05 × 20% = 48.00)', () => {
+    expect(html).toContain('4,800 entries');
+    expect(html).toContain('240.00');
+    expect(html).toContain('48.00');
+    expect(html).toContain('576.00');
+    expect(html).toContain('aria-pressed="true"');
+  });
+  it('no fabricated partner payouts, winners or income promises', () => {
+    expect(html).not.toMatch(/24\.60|23\.10|22\.40/);
+    expect(html).not.toMatch(/passive income|you will earn|earn up to/i);
+  });
+});
+
+describe('invite landing, sign-up field', () => {
+  it('an unseeded invite shows a checking state, never the code as accepted', () => {
+    const html = render(<InviteLandingPage code="NOVAK27" />, { auth: 'guest' });
+    expect(html).toContain('Checking the invite');
+    expect(html).not.toContain('Create account');
+  });
+  it('an invalid code is refused plainly and still lets the visitor sign up without one', () => {
+    const html = render(<InviteLandingPage code="!!" />, { auth: 'guest' });
+    expect(html).toContain('This invite link isn’t valid');
+    expect(html).toContain('Create account');
+  });
+  it('a valid code shows who invited you (masked), what the inviter earns, and that the code can be removed', () => {
+    const html = render(<InviteLandingPage code="novak27" src="telegram" />, {
+      auth: 'guest',
+      data: [
+        [...referralKeys.code('NOVAK27')],
+        { valid: true, code: 'NOVAK27', inviterMasked: '@no•••ova', inviterInitials: 'NO' },
+      ],
+    });
+    expect(html).toContain('@no•••ova invited you to GLOBAL POOL');
+    expect(html).toContain('NOVAK27');
+    expect(html).toContain('shared via Telegram');
+    expect(html).toContain('earns 20% of the 0.05 platform fee');
+    expect(html).toContain('costs you nothing extra');
+    expect(html).toContain('Remove this code');
+    expect(html).toContain('Create account');
+    noLeaks(html);
+  });
+  it('a signed-in member is told the code cannot be added to an existing account', () => {
+    const html = render(<InviteLandingPage code="NOVAK27" />, {
+      data: [
+        [...referralKeys.code('NOVAK27')],
+        { valid: true, code: 'NOVAK27', inviterMasked: '@no•••ova', inviterInitials: 'NO' },
+      ],
+    });
+    expect(html).toContain('A referral code can only be added when an account is created');
+    expect(html).not.toContain('Remove this code');
+  });
+  it('the sign-up field is optional, never claims a code is valid before the check, and shows the inviter masked', () => {
+    const empty = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <ReferralCodeField value="" onChange={() => undefined} captured={null} />
+      </QueryClientProvider>,
+    );
+    expect(empty).toContain('Referral code (optional)');
+    expect(empty).toContain('attached once');
+    expect(empty).not.toContain('Invited by');
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    qc.setQueryData(referralKeys.code('NOVAK27'), {
+      valid: true,
+      code: 'NOVAK27',
+      inviterMasked: '@no•••ova',
+      inviterInitials: 'NO',
+    });
+    const ok = renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <ReferralCodeField
+          value="NOVAK27"
+          onChange={() => undefined}
+          captured={{ code: 'NOVAK27', channel: 'telegram', at: '2026-12-01T00:00:00.000Z' }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(ok).toContain('Invited by @no•••ova');
+    expect(ok).toContain('saved from your invite link');
+    expect(ok).toContain('Clear the box to join without a code');
+    qc.setQueryData(referralKeys.code('NOSUCH99'), {
+      valid: false,
+      code: 'NOSUCH99',
+      inviterMasked: null,
+      inviterInitials: null,
+    });
+    const bad = renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <ReferralCodeField value="NOSUCH99" onChange={() => undefined} captured={null} />
+      </QueryClientProvider>,
+    );
+    expect(bad).toContain('We don’t recognise this code');
+    const malformed = renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <ReferralCodeField value="x" onChange={() => undefined} captured={null} />
+      </QueryClientProvider>,
+    );
+    expect(malformed).toContain('4–16 letters or digits');
+  });
+});

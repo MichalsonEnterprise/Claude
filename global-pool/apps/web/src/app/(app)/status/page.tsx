@@ -1,19 +1,14 @@
 import type { Metadata } from 'next';
 
-import { ComingSoonPage } from '@/components/legal/info-page';
+import { StatusPage } from '@/components/status/status-page';
 
-export const metadata: Metadata = { title: 'Status page (DEMO)' };
+export const metadata: Metadata = {
+  title: 'Platform status (DEMO)',
+  description:
+    'Live status of the GLOBAL POOL API, blockchain connection, draw randomness and the operator switches for entries, deposits, withdrawals and games.',
+};
 
-/** Planned route linked from the navigation: an honest "not in this build yet" state (no dead link). */
-export default function StatusPage() {
-  return (
-    <ComingSoonPage
-      title="Status page"
-      description="Live service and network status is planned."
-      alternatives={[
-        { label: 'Supported networks', href: '/#networks' },
-        { label: 'Support', href: '/support' },
-      ]}
-    />
-  );
+/** PUB-26 / ERR-06 — live component table from `GET /public/status`. */
+export default function StatusRoute() {
+  return <StatusPage />;
 }

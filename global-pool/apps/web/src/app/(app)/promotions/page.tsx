@@ -1,12 +1,13 @@
 import type { Metadata } from 'next';
 
-import { PromotionsPage } from '@/components/legal/support-promotions';
+import { PromotionsHubPage } from '@/components/promotions/hub';
 
 export const metadata: Metadata = {
-  title: 'Promotions (DEMO)',
-  description: 'Full terms of the welcome offer and other promotions (DEMO previews).',
+  title: 'Promotions (DEMO credits)',
+  description:
+    'Daily rewards, missions, rakeback, cashback, the weekly tournament and the welcome offer — DEMO credits, each with its key terms.',
 };
 
 export default function Page() {
-  return <PromotionsPage />;
+  return <PromotionsHubPage />;
 }
