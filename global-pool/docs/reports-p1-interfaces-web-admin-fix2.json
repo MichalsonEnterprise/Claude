@@ -1,0 +1,515 @@
+{
+ "results": [
+  {
+   "key": "fx12",
+   "report": "fx12 is done for the API, database and shared package. Everything assigned is fixed, or listed as an owner decision where it needed a business call. The web app and the Playwright admin specs were not touched or run (see Verified).\n\nOn a freshly created `globalpool_fx12_test` the full API e2e suite passes: 51 files, 656 tests, 293 s.\n\n**Main fixes**\n- **Games switch (power#0).** `games.simulation.enabled` is now enforced inside `GameConfigService.assertAcceptsNewBets`, the one gate every new stake passes. With it off, a new bet answers `503` with `details.reason = GAMES_PAUSED`. Settle, cash-out, stand, reveal, history and seeds still work.\n- **Disabled titles (power#1).** I stopped mirroring `enabled` into `games.enabled`. The approved configuration is the only source for \"not offered\". I chose this over a `gameRow` variant because there is one source of truth and no state that can drift. A new stake now answers `503 GAME_DISABLED`, which was unreachable before. History, seeds, open-round recovery, reveal, cash-out and verify keep working for a disabled title. The lobby hides the tile, and `GET /games/{slug}` returns 200 with `availability.state = 'disabled'`.\n- **Sanctions list leak (security#0).** `GET /admin/compliance/changes` is filtered per kind. Support and Marketing no longer receive `sanctions_confirm` rows. The single-request GET refuses as before.\n- **Announcement links (security#1).** Links are now judged on the resolved path in both `internalPathSchema` and `isAnnouncementLinkAllowed`, with the offer-wording scan on the resolved path too. 46 variants of `/legal/../…` are refused; the happy paths still pass.\n- **Audit-chain recomputation (power#2 / security#4).** One shared gate, `AuditChainCheckService`, now serves `GET /admin/audit-logs/verify`, the S5 route and the finance ledger-integrity panel. Callers get a cached result with `cached`, `computedAt` and `nextRunAt`.\n- **Database guards (power#7).** The new trigger `admin_approvals_guard` refuses DELETE and TRUNCATE. Identity columns and existing payload keys are frozen, only pending → decided is allowed, and an approval needs a decider who is not the requester. `gp_referral_payout_guard` now refuses `paid` unless the transaction sets `gp.real_money_payouts = 'on'`, which nothing sets.\n- **Approval expiry (power#9).** Game-config decisions and payout decisions now claim with an expiry predicate (`claimUnexpiredApproval`).\n- **Also done:**\n  - A shared public-text guard now covers the game-status `publicMessage`, which had none (security#5).\n  - A global `RejectNulPipe` turns NUL characters into 400 (security#6).\n  - S5 people lists are for `system.config.manage` only (security#7).\n  - The marketing audience uses the effective restricted-region list (security#8).\n  - CMS paths owned by the player app are reserved, with one live page per path (security#12).\n  - The three DEMO seeds refuse `REAL_MONEY_ENABLED=true` (security#13).\n  - RG report cells of 1 to 4 are masked for roles without `aml.read` (security#15).\n  - The audit-flag rate limit is now atomic (security#3).\n  - Payout pre-checks are neutral for Marketing and Finance (security#2).\n  - Two migrations: `20261203160000_rbac_games_cleanup` and `20261203170000_approval_payout_guards`.\n\n**M6 scanner (security#9, truth#19, runner#2).** The listed ordinary phrases pass: \"After a loss, take a break\", \"Never lose sight of your limits\", \"Guaranteed delivery of your monthly statement\" and the rest. The listed misses are caught: \"Win it all back\", \"Few places left\", \"Out of credits? Top up and keep going\", \"Down? Top up now\". The existing 40+ bypass table is still blocked. \"Blocking\" now means it blocks approval, not submission, and every report says so in `blockingMeaning`.\n- **\"Ends soon\" reconciliation:** the task's urgency pass-list conflicts with the old table, which blocks \"Ends soon!\" / \"Today only\" / \"Hurry\" with no context. I kept both. A new `serviceNotice` scan option (set for announcements) lets pressure wording without win/bonus/offer/deposit/play context through; a banner or promotion still blocks \"Ends soon!\".\n- **`OFFER_RE`:** only narrowed for `reload` and `claim`. \"reward points\" is still flagged in service notices, on purpose.\n\n**Test evidence.** The old code from HEAD allows all six link walk-arounds I probed, flags all 12 ordinary phrases, misses all four phrases that should be caught, and `publicTextProblem` passes every spelling the verifier named. Key new tests:\n- `marketing-copy.test.ts`: link walk-arounds, ordinary-copy and caught-phrase tables, reserved CMS paths.\n- `public-text.test.ts`: refused and accepted spellings for every public admin text.\n- `rg-logic.spec.ts`: small-cell masking.\n- `games.e2e-spec.ts`: Orbit Rush cash-out with the switch off.\n- `admin-games.e2e-spec.ts`: disabled-title reads, 15 parallel notes, a request that lapses during the code check.\n- `admin-compliance.e2e-spec.ts`: per-kind list, one audit gate, counts-only S5, RG masking.\n- `admin-growth.e2e-spec.ts`: neutral pre-checks, payout claim expiry.\n- `admin-growth-marketing.e2e-spec.ts`: blocking vs submission, CMS paths, audience.\n- `db-guards.e2e-spec.ts`: `admin_approvals` and the `paid` guard.\n- `rbac-catchup.e2e-spec.ts` now builds the pre-wave-3 matrix from a checked-in 662b583 fixture.\n- `fx12-wave3-pass2.e2e-spec.ts`: NUL on 13 lists and a body and a login, REAL_MONEY seeds.\n\n**Files outside the lists.** I added `tamperApprovals()` to `test/helpers.ts`, because the new trigger blocks the nine existing tests that backdate `created_at` or move `payload.expiresAt`. Docs touched beyond the five I own: none. I also edited `docs/REFERRALS.md`, `docs/DEPLOY.md`, `docs/GAMES.md`, `docs/API.md` and `docs/DEV_CONVENTIONS.md`, all in my ownership.",
+   "findings": [
+    {
+     "id": "power#0",
+     "status": "fixed",
+     "note": "games.simulation.enabled is enforced in GameConfigService.assertAcceptsNewBets only: 503 reason GAMES_PAUSED, details.flag. Verified by e2e (games.e2e-spec: pool-dice, double-side, skyline, Twenty-One, Vault Sweeper, High Card refused; Twenty-One stand, Vault Sweeper reveal/cash-out, Orbit Rush manual cash-out still 200; history/seeds/verify 200; availability paused) and a live probe on a built API: S6 flag approved by two admins, then bet 503, /public/status games paused, history/seeds 200. Flag cache: 15 s per instance (documented in DEPLOY.md)."
+    },
+    {
+     "id": "power#1",
+     "status": "fixed",
+     "note": "Chose 'stop mirroring enabled into games.enabled' over a gameRow variant: the configuration in force is the single source, no drifting second flag. New stake -> 503 GAME_DISABLED (now reachable); lobby hides the tile; GET /games/{slug} 200 with availability.state 'disabled'; history, seeds view/rotate, rounds/current, reveal, cash-out, verify keep working. Migration 20261203160000 restores games.enabled for every title that has an activation (the only former writer). e2e: Vault Sweeper with an open round and Skyline."
+    },
+    {
+     "id": "power#2",
+     "status": "fixed",
+     "note": "New AuditChainCheckService (cooldown, cache, in-flight dedupe, one audit.chain.verified row) serves GET /admin/audit-logs/verify, the S5 POST and the finance ledger-integrity panel. e2e: 20 calls by 4 roles produce 0 new audit rows after the first; response keeps ok/checked/headHash/total plus cached/computedAt/nextRunAt."
+    },
+    {
+     "id": "power#3",
+     "status": "fixed",
+     "note": "Migration 20261203160000 grants aml.note and aml.screen to every role that holds aml.resolve (INSERT..SELECT ON CONFLICT DO NOTHING); affiliates.release is not granted to affiliates.manage holders. rbac-catchup e2e uses a custom role. The comment in the applied 130000 migration cannot be edited (applied migrations are immutable); the corrected statement lives in the 160000 header and docs."
+    },
+    {
+     "id": "power#4",
+     "status": "owner-decision",
+     "note": "Suspend/review/escalate reason-only for Marketing: unchanged, listed as an owner question."
+    },
+    {
+     "id": "power#5",
+     "status": "owner-decision",
+     "note": "Hard code floor for embargoed countries: not built, listed."
+    },
+    {
+     "id": "power#6",
+     "status": "owner-decision",
+     "note": "Person-only vs person+role four-eyes per module: not decided, listed."
+    },
+    {
+     "id": "power#7",
+     "status": "fixed",
+     "note": "Migration 20261203170000: admin_approvals_guard + TRUNCATE guard (identity columns and existing payload keys frozen, only pending -> decided, approval needs a decider != requester, decided rows final; payload may only grow because three services append ref/execution). gp_referral_payout_guard refuses paid unless gp.real_money_payouts='on' (nothing sets it; a test greps that no source sets it). Service comment corrected. db-guards e2e (rolled-back scratch transactions); nine existing tests that backdate/rewrite approvals now use tamperApprovals(). Tamper-evident, not tamper-proof, as documented."
+    },
+    {
+     "id": "power#8",
+     "status": "owner-decision",
+     "note": "Resumable sweep for an approved chain retry: hardening backlog, not built."
+    },
+    {
+     "id": "power#9",
+     "status": "fixed",
+     "note": "claimUnexpiredApproval (payload.expiresAt else created_at + TTL) used by game decide and payout decide. e2e makes a request lapse during the fresh-code check (assertSensitive mocked to take 1.4 s, expiresAt +0.7 s): 409, row stays pending with no decider, nothing applied."
+    },
+    {
+     "id": "power#10",
+     "status": "fixed",
+     "note": "Phantom permission system.feature_flags.manage removed (enums + migration deleting row and grants); docs/API.md paragraph refreshed; PLAYER_MESSAGE.body (and the C5 pending-effect sentence) now say 'request withdrawals (the normal withdrawal checks still apply)'; the two contrived M6 false positives ('No risk assessment needed', 'A guaranteed 18+ age check applies') pass. Twenty-One double/split and one-admin public text are documented lenient owner decisions, unchanged."
+    },
+    {
+     "id": "security#0",
+     "status": "fixed",
+     "note": "GET /admin/compliance/changes filters actions by CHANGE_VIEW_PERMISSIONS (sanctions_confirm needs aml.read; geo_rule keeps aml.read/kyc.read/geo.manage). e2e: Support gets only geo_rule rows and no trace of the reason text, Marketing/Finance 403, Compliance/Super Admin/Read-only see it; GET /admin/approvals/{id} still 403 aml.read for Support."
+    },
+    {
+     "id": "security#1",
+     "status": "fixed",
+     "note": "resolveLinkPath: percent-decode repeatedly (max 5, malformed refused), NFKC, then refuse dot/dots segments, //, backslash raw or encoded, encoded slash, ';', control/invisible characters, schemes; allow-list matched on the resolved path in internalPathSchema, announcement schema and the report; offer scan reads the resolved path. 46-variant table + happy paths (shared test), e2e at API (400 on create)."
+    },
+    {
+     "id": "security#2",
+     "status": "fixed",
+     "note": "prechecks(row, rgDetail): without rg.read AND aml.read the row is key 'eligibility', 'Eligible for payout', 'Eligibility check failed', blocker 'the affiliate is not eligible for payout' (list, propose and decide refusals). Compliance, Super Admin and the Read-only auditor (who may read the register) keep key 'rg' and the detail. Server-side refusal unchanged. Unit + e2e per role."
+    },
+    {
+     "id": "security#3",
+     "status": "fixed",
+     "note": "flag(): pg_advisory_xact_lock per admin, count and audit.record in one transaction. e2e: 15 parallel requests -> exactly 10 x 201, 5 x 429, 10 audit rows."
+    },
+    {
+     "id": "security#4",
+     "status": "fixed",
+     "note": "Same fix as power#2."
+    },
+    {
+     "id": "security#5",
+     "status": "fixed",
+     "note": "Shared public-text.ts guard (NFKC, strip Cf/control, defanged dots/@/colons, any dotted host, schemes, @handle, e-mail, hex 40+ with 0x or digits+a-f, random-looking base58 32-44, BTC/Tron), applied to banner/notice, incident title/summary/updates, web-component note, maintenance and the game-status publicMessage. 49 refused / 14 accepted spellings; documented as best-effort. Trade-off: 'update.We' typos and 32+ char random-looking spaceless strings are refused."
+    },
+    {
+     "id": "security#6",
+     "status": "fixed",
+     "note": "Global RejectNulPipe (before the zod pipe): NUL in any body/query/param string or object key -> 400 VALIDATION_FAILED naming the field. e2e on 13 list routes, a body field and the admin login; ordinary text/tabs untouched; deep payload bounded. Live check: GET /games?category=%00 -> 400."
+    },
+    {
+     "id": "security#7",
+     "status": "fixed",
+     "note": "S5 admins, sessions and (stricter than asked) failed sign-in rows only for system.config.manage; others get counts. canSeePeople semantics changed; e2e for Finance, Read-only, Compliance, Super Admin. Owner question left open."
+    },
+    {
+     "id": "security#8",
+     "status": "fixed",
+     "note": "blockedRegionSql(): blocked rows UNION default list MINUS allowed overrides (GeoService logic). e2e on a database without rows: KP excluded, explicit allowed re-admits, explicit blocked excludes NZ; breakdown counts them."
+    },
+    {
+     "id": "security#9",
+     "status": "fixed",
+     "note": "loss_chasing/geo_bypass/fake_urgency/risk_free/guaranteed patterns narrowed or exempted for service copy; misses added; whole existing 40+ table still blocked; 'risk assessment' clean. No reviewer override (owner decision). See truth#19 for what stays flagged."
+    },
+    {
+     "id": "security#10",
+     "status": "fixed",
+     "note": "Same migration as power#3; enums comment now true."
+    },
+    {
+     "id": "security#11",
+     "status": "owner-decision",
+     "note": "aml.note reason-only policy: listed."
+    },
+    {
+     "id": "security#12",
+     "status": "fixed",
+     "note": "CMS_RESERVED_PREFIXES (/legal, /responsible-gaming, every first segment of the web app, cross-checked against apps/web by a test) + five existing /promotions/* pages: schema refusal, blocking cms_path finding for old content, and one live page per path at approval under an advisory lock (409 PATH_IN_USE). e2e incl. two parallel approvals -> one wins. The existing legal-page e2e had to move to /info/..."
+    },
+    {
+     "id": "security#13",
+     "status": "fixed",
+     "note": "seed-admin-ops, seed-adm-compliance, seed-history-demo throw 'Refusing to seed: REAL_MONEY_ENABLED=true' first; e2e spawns the five seeds with the flag and expects non-zero exit."
+    },
+    {
+     "id": "security#15",
+     "status": "fixed",
+     "note": "suppressSmallCells (threshold 5): cells 1-4 become null for roles without aml.read, totals/percentages that would reveal them are masked too, suppression{applied,threshold,maskedCells}; CSV prints '<5'. Contract change: cells are number|null. Unit + e2e (Support vs Compliance vs Read-only)."
+    },
+    {
+     "id": "truth#19",
+     "status": "partial",
+     "note": "Misses ('Win it all back', 'Few places left', top up/reload near out of credits/balance/down) caught; RG wording and the OFFER_RE 'Reload the page'/'Claim your account' false positives pass. 'reward points' is still flagged in service notices on purpose (rewards are promotional wording)."
+    },
+    {
+     "id": "truth#21",
+     "status": "fixed",
+     "note": "Note toast: 'Recorded in the audit log. Nobody was notified. Nothing about the round changed.' (no test pinned the old text; a new e2e does)."
+    },
+    {
+     "id": "runner#1",
+     "status": "fixed",
+     "note": "Same as power#10 PLAYER_MESSAGE; player-facing wording listed for the owner's review."
+    },
+    {
+     "id": "runner#2",
+     "status": "fixed",
+     "note": "Listed service samples pass (urgency/guaranteed rules need no win/bonus/offer/deposit/play context; service notices are exempt); report says 'blocks approval, not submission' (blockingMeaning + check detail); e2e: submit creates the in_review item with blocking>=1, approve answers 409 BLOCKING_FINDINGS. Nuance: bare 'Ends soon' passes only in a service notice."
+    },
+    {
+     "id": "runner#6",
+     "status": "fixed",
+     "note": "Spec retires leftover in-review items first so it no longer depends on prior rows; summary now returns reviewQueueTotal, reviewQueueLimit, reviewQueueTruncated (tested with limit 1)."
+    },
+    {
+     "id": "runner#8",
+     "status": "owner-decision",
+     "note": "Confirm-fraud single admin + code and reason-only suspend: listed."
+    },
+    {
+     "id": "runner#9",
+     "status": "fixed",
+     "note": "Flag audit metadata reworded to 'none - a note recorded for audit review; no queue, nobody notified' (e2e asserts the old text is gone). The read-only auditor's register/RG reads, Twenty-One add-stake and the rest stay listed owner decisions."
+    },
+    {
+     "id": "runner#10",
+     "status": "fixed",
+     "note": "The chain console limits catalogue now says '... test USDT' from the API (admin-chain e2e updated)."
+    },
+    {
+     "id": "runner#11",
+     "status": "fixed",
+     "note": "docs/DEV_CONVENTIONS.md: own scratch dir and DEMO_CREDENTIALS_DIR per agent, plus the tamperApprovals and 662b583-fixture conventions."
+    },
+    {
+     "id": "runner#12",
+     "status": "fixed",
+     "note": "rbac-catchup now builds the pre-wave-3 matrix from test/fixtures/role-permissions-662b583.json (generated from git show 662b583:...enums.ts) plus the grants of the two earlier wave-3 migrations, asserts only compliance and super_admin differ, then runs the catch-up + cleanup migrations and compares with ROLE_PERMISSIONS and PERMISSION_POLICY, twice."
+    }
+   ],
+   "changedFiles": [
+    "/home/user/Claude/global-pool/apps/api/prisma/migrations/20261203160000_rbac_games_cleanup/migration.sql",
+    "/home/user/Claude/global-pool/apps/api/prisma/migrations/20261203170000_approval_payout_guards/migration.sql",
+    "/home/user/Claude/global-pool/apps/api/prisma/seed-adm-compliance.ts",
+    "/home/user/Claude/global-pool/apps/api/prisma/seed-admin-ops.ts",
+    "/home/user/Claude/global-pool/apps/api/prisma/seed-history-demo.ts",
+    "/home/user/Claude/global-pool/apps/api/src/app.module.ts",
+    "/home/user/Claude/global-pool/apps/api/src/common/reject-nul.pipe.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/audit/audit-chain-check.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/audit/audit.module.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin/admin.controller.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin/four-eyes-support.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-chain/admin-chain-read.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-compliance/admin-compliance.controller.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-compliance/geo-rules.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-compliance/rg-logic.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-compliance/rg-logic.spec.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-compliance/rg-reports.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-games/admin-games.controller.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-games/config-admin.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-games/game-config.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-games/rounds.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-growth/admin-growth.spec.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-growth/affiliate-payouts.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-growth/marketing-audience.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-growth/marketing.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-ops/admin-finance.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-ops/admin-ops.controller.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-system/security.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-system/system-config.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/games/admin-games.controller.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/games/games.service.ts",
+    "/home/user/Claude/global-pool/apps/api/test/helpers.ts",
+    "/home/user/Claude/global-pool/apps/api/test/fixtures/role-permissions-662b583.json",
+    "/home/user/Claude/global-pool/apps/api/test/fx12-wave3-pass2.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/rbac-catchup.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/db-guards.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/games.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/admin-games.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/admin-compliance.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/admin-growth.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/admin-growth-marketing.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/admin-chain.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/admin-console.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/security-closeout.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/withdrawals-closeout.e2e-spec.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/enums.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/public-text.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/admin-system.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/admin-games.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/admin-compliance.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/admin-growth.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/marketing-copy.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/marketing.ts",
+    "/home/user/Claude/global-pool/packages/shared/test/marketing-copy.test.ts",
+    "/home/user/Claude/global-pool/packages/shared/test/public-text.test.ts",
+    "/home/user/Claude/global-pool/docs/API.md",
+    "/home/user/Claude/global-pool/docs/GAMES.md",
+    "/home/user/Claude/global-pool/docs/DEPLOY.md",
+    "/home/user/Claude/global-pool/docs/DEV_CONVENTIONS.md",
+    "/home/user/Claude/global-pool/docs/REFERRALS.md"
+   ],
+   "verified": [
+    "Shared: `pnpm --filter @gp/shared build && typecheck && lint && test` -> build OK, typecheck OK, lint clean, 19 files / 636 tests pass (marketing-copy.test.ts and new public-text.test.ts included).",
+    "API: `pnpm --filter @gp/api typecheck` OK; `pnpm --filter @gp/api lint` clean; `pnpm --filter @gp/api test:unit` 43 files / 307 tests pass; `tsc -p tsconfig.build.json` OK.",
+    "Full API e2e on a freshly created own DB (dropdb/createdb globalpool_fx12_test; DATABASE_URL_TEST=...globalpool_fx12_test, BULLMQ_PREFIX=gp-fx12, REDIS db 12): `pnpm exec vitest run --config vitest.e2e.config.mts` -> 51 files, 656 tests passed, 292.9 s. The first full run had 5 failures, all test-side and fixed: my new CMS rule makes /legal/... unusable for the old legal-page test; the queue-truncation test needed a second in-review item; two NUL routes were mis-pathed (/admin/compliance/kyc|aml); one grep assertion matched my own comment. Re-run of those three files: 89/89.",
+    "Live check on a built API (tsc -p tsconfig.build.json -> .dev/dist-fx12, port 4321, own DB and Redis): bet 201; S6 flag request proposed by Super Admin, approved by Compliance; next bet 503 {reason GAMES_PAUSED, flag games.simulation.enabled}; GET /public/status games 'paused'; history and seeds 200; availability paused; GET /games?category=%00 -> 400. (Switching it back on in that scratch DB failed in my script only because the TOTP step was reused; the e2e covers off and on.)",
+    "Before/after evidence for the shared fixes against HEAD code: all six link walk-arounds were allowed, 12 ordinary phrases were flagged, 4 phrases that should be caught were missed, and the old publicTextProblem returned null for 'evil.example', 'bit.ly', 'hxxps://evil[.]example', '@gp_support_help', 'support@evil.example', 'javascript:', a base58 address and a spaced 0x address.",
+    "`tsc --noEmit` of apps/web against the rebuilt @gp/shared dist: no errors (fx13 had already adapted no-access.tsx and the RG page). I did not edit apps/web.",
+    "Cleanup done: my API process killed, dist-fx12 removed, databases globalpool_fx12 and globalpool_fx12_test dropped, Redis db 12 flushed, /tmp/gp-fx12 reduced to the two e2e logs (credentials deleted)."
+   ],
+   "failing": [
+    "No Playwright admin specs, no API-data-mode web build and no screenshots were run: this round changed no web file (the task makes them conditional on web being touched).",
+    "The comment in the already-applied migration 20261203130000 still says aml.note/aml.screen are 'held by exactly the roles that hold aml.resolve' while granting by role key; an applied migration cannot be edited, so the correction is in migration 160000's header and the docs.",
+    "truth#19 residual: 'reward points' remains flagged by the service-notice offer scan on purpose.",
+    "apps/web/tsconfig.json and apps/web/next-env.d.ts show as modified in the working tree; I never built or touched them (build artefacts from another agent): restore with git checkout when the last web build is done."
+   ],
+   "decisions": [
+    "power#1: removed the games.enabled mirror (config in force = single source) instead of a gameRow variant; migration restores games.enabled for titles that ever had an activation. New public values: availability.state 'paused' (global switch) and 'disabled'; new 503 reason GAMES_PAUSED.",
+    "Stricter than asked: S5 failed sign-in rows (which account, which IP) are also counts-only for readers without system.config.manage; the admin_approvals trigger also refuses an approval without a decider other than the requester; CMS reserved prefixes cover every first segment of the player app, so legal-category CMS pages must live outside /legal.",
+    "security#2: the Read-only auditor keeps the payout pre-check detail because it already holds rg.read + aml.read (register access); the rule follows those permissions, so if the owner removes the auditor from the register the pre-check follows automatically.",
+    "security#5 guard is deliberately over-eager (a missing space after a full stop such as 'ok.Thanks', or a 32+ character random-looking spaceless string, is refused with a clear message) and is documented as best-effort.",
+    "M6: 'Ends soon' / 'Limited time maintenance window' / 'Act now to review your limits' pass only in a service notice (announcement) or with a service context and no win/bonus/offer/deposit/play wording; banners and promotions still block context-free 'Ends soon!'. The task's pass-list conflicted with the old table, so both were kept.",
+    "security#15: masked RG cells are null (contract change, number | null) with a suppression object; CSV prints '<5'.",
+    "Test-only: tamperApprovals() disables and re-enables admin_approvals_guard inside one transaction; production code never does this.",
+    "OWNER QUESTIONS (not decided): suspend / review / escalate reason-only for Marketing (power#4); hard code floor or delay for embargoed countries (power#5); person-only vs person+role four-eyes per module (power#6); resumable sweep for an approved chain retry (power#8, backlog); aml.note reason-only (security#11); an M6 reviewer override; whether the Read-only auditor may see the S5 people lists, the self-exclusion register and RG aggregates (runner#9); confirming a fraud case with one admin plus a code (runner#8); whether a player keeps access to existing rounds of a switched-off title (we keep reads and finishing open rounds, refuse only NEW stakes); wording of the restricted-region player message (runner#1, player-facing)."
+   ],
+   "handoffs": [
+    "fx13 / apps/web: S5 people lists rule is now system.config.manage; `controls.canSeePeople` false means counts only and `failedLogins` is empty for Finance and the Read-only auditor (the Security page should say so instead of an empty table).",
+    "fx13 / apps/web, marketing: `GET /admin/marketing/summary` adds `reviewQueueTotal`, `reviewQueueLimit` (50), `reviewQueueTruncated` -> render 'showing 50 of N'. Every check report may carry `blockingMeaning` (optional string): show it near blocking findings and the disabled Approve button ('blocks approval, not submission'). Any client-side call of `scanCopy` for an announcement should pass `{ serviceNotice: true }` (runMarketingChecks already does).",
+    "fx13 / apps/web, audit pages: `GET /admin/audit-logs/verify` and `GET /admin/finance/ledger/integrity` (auditChain) now return `cached`, `computedAt`, `nextRunAt` (verify also `total`): show 'last checked ... (cached)' instead of implying a fresh run on every click.",
+    "fx13 / apps/web, player games kit: new 503 reason `GAMES_PAUSED` (global switch; details.flag, details.game) and a now-reachable `GAME_DISABLED`; `play.availability.state` can be 'paused' or 'disabled' (new value) with a message; the game page for a disabled title loads (200) and must still show open-round recovery and history.",
+    "fx13 / apps/web, RG report: cells are `number | null` plus `suppression { applied, threshold: 5, maskedCells }` (the page already renders it in the working tree: confirm the CSV note and the 'less than 5' cell text).",
+    "fx13 / apps/web, payouts: the self-exclusion pre-check can arrive as `key: 'eligibility'` ('Eligible for payout' / 'Eligibility check failed') for Marketing and Finance; nothing may print 'self-excluded' for them.",
+    "fx13 / apps/web, CMS form: a reserved path is refused by the shared cmsPageContentSchema with `CMS_RESERVED_HELP` and a blocking 'Reserved page path' finding for old content; approval can answer 409 `PATH_IN_USE` {path, ref}.",
+    "fx13 / apps/web, S6 and chain copy: `games.simulation.enabled` is now truly enforced (FLAG_POLICY note updated server-side); the chain limits strings already say 'test USDT' from the API.",
+    "fx13: `apps/web/src/components/admin-a/no-access.tsx` already references system.config.manage (the phantom permission is gone from @gp/shared); WEB_COMPONENTS.md / STATES.md should record the masked-cell, truncated-queue and counts-only states (I do not own those files).",
+    "orchestrator: apply `pnpm --filter @gp/api db:migrate:deploy` to the shared dev database `globalpool` (migrations 20261203160000 and 20261203170000); the shared `globalpool_test` is re-migrated by the e2e global setup. docs/dev-ledger.json is yours; please record fx12 and the two migration prefixes.",
+    "orchestrator: restore apps/web/tsconfig.json and apps/web/next-env.d.ts with git checkout once fx13's last build is done (I never touched them)."
+   ],
+   "next": [
+    "Commit the migrations, shared package, API, tests, fixture and docs together; run the whole API e2e once more on the merged tree together with fx13's web changes (fresh _test database).",
+    "Re-run the Playwright admin specs (admin-games, admin-compliance, admin-growth, admin-chain) once fx13's UI lands: the S5 counts-only view, masked RG cells, truncated review queue and the neutral payout row are API-visible changes the specs have not exercised yet.",
+    "Owner round on the listed questions, in particular: Read-only auditor access to people lists and the self-exclusion register, an M6 reviewer override, and a hard floor for embargoed countries.",
+    "Hardening backlog: a Redis pub/sub invalidation for the 2 s game-config cache and the 15 s feature-flag cache (the global games switch now depends on the latter), and a resumable sweep for approved chain retries (power#8)."
+   ]
+  },
+  {
+   "key": "fx13",
+   "report": "fx13 (web half of wave-3 fix round 2) is finished and everything is in HEAD 1d94003 (the orchestrator's WIP commits). Every finding assigned to me is fixed except where a finding's note below says partial or not verified. Verified on my own stack (API 4331, web 3231, DB globalpool_fx13, API built from fx12's working tree), against the final code. Checks: `pnpm --filter @gp/web typecheck` and `lint` pass; `pnpm --filter @gp/web test` passes 57 files / 1958 tests; the production build in API-data mode passed (the final build ran before the last Playwright runs); new Playwright specs `e2e/fx13-admin-ui.spec.ts` 13/13 and `e2e/fx13-screens.spec.ts` 2/2 pass. Old specs run against the final build: admin-games 4/4, admin-chain 5/5, admin-compliance 4/4, admin-growth 7/7, admin-a 2/2, admin-b 1/1, fx9-admin-ui 10/10 (the file was run in full once, then truth#19 was re-run alone after its fix). The racy fx9 sanctions keyboard-rows test (runner#7) passed 3 times in a row.\n\nI did not touch apps/api, packages/shared or prisma. The shared package was only built. I did not run the full API e2e suite: the API is unchanged by me and fx12 owns it.\n\nWhat I did, in short:\n- **Shared reason dialog.** New `admin-b/reason-logic.ts` holds the pure logic: the failure text for a write, a one-request-at-a-time submit guard, the reset-on-open rule, the \"category required\" rule.\n  - `ReasonDialog` no longer pre-selects a category. A dialog that offers categories requires a choice and keeps confirm disabled until one is made.\n  - A failed write says \"Nothing was changed\" only for a definite 4xx. A timeout, network drop, 5xx/408 or in-flight 409 says \"We did not get an answer, so this may already have been applied. Check the request list or the audit log before trying again.\"\n  - A double click or double Enter sends one request.\n  - The form resets only on the closed-to-open transition.\n- **Same failure rules** applied in `ProposalDialog`, `four-eyes.tsx`, the G2 editor, the G3 status dialog and the marketing comment form.\n- **`QueryView` and `StaleBanner`.**\n  - A 401/403 on a refresh unmounts the data and shows the full panel. `/admin/approvals` does the same.\n  - Offline: a first load paused offline shows `OfflinePanel`; a paused refresh keeps the data under an offline `StaleBanner`.\n  - `liveState`/`liveCaption` drive the \"Live\" labels on the games list and rounds pages.\n  - New `AdminConnectionBanner` is mounted in `AdminShell`.\n- **Accessibility primitives.**\n  - `RevealRegion` and `useRevealToken` move focus to a detail that opens elsewhere; wired on 7 pages.\n  - `CopyHash`, `ExplorerLink` and the `DataTable` row handler no longer bubble a click on an inner control to the row.\n  - `ScrollX`, plus `DataTable` and `SettingsTable`, make a sideways-scrolling table a focusable named region while it overflows. `ui/scroll-region.ts` gained an optional axis; that change is additive.\n  - The Pool Dice histogram has a hidden table of its 20 bins.\n- **Copy and gating fixes:**\n  - **Sign-in:** the sign-in screens no longer claim IT security is alerted.\n  - **Escalation:** \"Escalate\" is now \"Mark as escalated\" and says no MLRO queue exists.\n  - **S6 maintenance:** a switched-off or finished window is labelled \"Last setting\" and says \"ended\".\n  - **Flags and country changes:** mobile feature-flag cards show the \"Change pending\" pill, and the permit dialog states the different-role rule.\n  - **Neutral icons:** neutral icons replace the green \"verified\" shields on rounds and marketing checks.\n  - **Game config and stats:** \"Compare versions\" is disabled with a visible reason when there is nothing to compare, and the stats table shows a dash for titles that are not compared.\n  - **Permission gating:** the games, affiliates and marketing headers drop actions and tabs for a role without read permission; exports say why in visible text; sanctions screening follows `controls.canRun`; cases follow `aml.note` and `aml.resolve`; the command palette honours `allOf`.\n  - **Smaller items:** inbox titles replace raw keys, chain limits say \"test USDT\", and the policy rows no longer squeeze.\n- **G2 editor.** It pins the version the draft started from and sends it as `baseVersion`. When a newer version comes into force it shows \"v4 came into force while you were editing — your draft was based on v3\" and blocks submit until \"Rebase\". Rebase keeps only the author's own changes on top of the new version.\n- **Restricted-countries panel.** It now renders the player app's own `regulatoryCopy('region')` instead of the API sentence.\n- **Beyond my list.** fx12's shared/API changes broke my typecheck, so I adapted the web:\n  - `Permission 'system.feature_flags.manage'` was removed, so `no-access.tsx` now uses `system.config.manage`.\n  - The RG report now renders masked small cells as \"< 5\", with a suppression note.\n  - The S5 \"Not shown to your role\" wording follows fx12's rule that people lists go to holders of `system.config.manage`; the failed sign-in log panel now says so instead of looking empty.\n  - I updated the e2e specs that asserted old behaviour: the `title` on the export button, \"Escalate\", the slug in an inbox row, the S5 expectations, and a strict-mode \"Try again\" clash with the new shell banner.\n  - The geo propose dialog no longer draws an empty summary box before a country code is typed.\n- **Regression found and fixed.** My new screens spec found that my hidden histogram table caused 193 px of horizontal page overflow at 390. I wrapped it in a clipped `.sr-only` div and added a unit assertion.\n- **Docs.** `docs/WEB_COMPONENTS.md` and `docs/STATES.md` have new sections. Writing them includes the note that the `SearchInput` 44 px change is app-wide (truth#23).",
+   "findings": [
+    {
+     "id": "truth#0",
+     "status": "fixed",
+     "note": "ReasonDialog starts with an empty category (placeholder 'Choose a category'), requires a choice whenever `categories` is passed (zod 'Choose a reason category') and disables confirm until chosen. Every consumer (chain, compliance, system, finance, KYC, pool breaker) gets this. The approver card shows a category only if the requester chose it. Proof: unit tests (empty default, source guard against `categories[0]`) and e2e (placeholder shown, confirm disabled, then enabled; keyboard walk)."
+    },
+    {
+     "id": "truth#1",
+     "status": "fixed",
+     "note": "`adminWriteErrorMessage`/`adminWriteErrorToast` branch on isOutcomeUnknown: 'Nothing was changed' only for a definite 4xx; timeouts, network drops, 5xx/408 and an in-flight 409 get the 'may already have been applied, check the request list or audit log' text, with the request reference. Applied in reason-dialog, proposal-dialog, four-eyes (actionErrorMessage and toast), G2 editor, G3 status dialog and the marketing comment form. The change-request dialogs already send one idempotency key per dialog opening; e2e proves a 500 then a 422 then a retry reuse the same key. I found no idempotency key on approve/decide/withdraw calls in lib/api/admin-*.ts (see handoffs). Kept on purpose: 'Nothing was changed' in pf-page (a read-only check), in item-pages and primitives (a refused page open), and the withdraw-request descriptions (true by construction). A source guard in the unit tests pins this."
+    },
+    {
+     "id": "truth#2",
+     "status": "fixed",
+     "note": "login.tsx and four-eyes.tsx no longer say IT security is alerted or notified. The invalid-login and lockout callouts say attempts are recorded in the audit log and the lock lasts 15 minutes by default (the login screen has no API-served minutes). Verified in e2e with a real unknown-email lockout. I did not promise an earlier unlock because no unlock path exists in the API. The 'Contact IT security' mailto still points at the placeholder it-security@globalpool.example (see decisions)."
+    },
+    {
+     "id": "truth#3",
+     "status": "fixed",
+     "note": "aml-page: button 'Mark as escalated', dialog 'This only changes the alert status and writes the audit log; no MLRO queue exists and nobody is notified'. cases-page: same button and dialog wording; KPI 'Marked escalated' with sub-line 'Marked escalated, no further workflow in this build'. A source guard forbids any MLRO text other than 'no MLRO queue exists'. The API label 'Escalate to MLRO' (admin-compliance.service.ts:573) is fx12's (see handoffs)."
+    },
+    {
+     "id": "truth#4",
+     "status": "fixed",
+     "note": "Web half done. The panel renders the player app's own `regulatoryCopy('region')` text (title, body, 'still available'/'paused' lists) for the first restricted country, with a caption saying so. I left out the player page's travel note (it contains the VPN-deterrent sentence, which the admin-page tests ban) and the panel says that it is not repeated. The API PLAYER_MESSAGE sentence 'and withdraw.' is fx12's; the web no longer renders it."
+    },
+    {
+     "id": "truth#5",
+     "status": "fixed",
+     "note": "`createSubmitGuard` (ref-based) blocks a second run while one is in flight and, for good, after a success until the dialog reopens; `submitFailureSurface` ignores a failure that follows our own success. ProposalDialog uses the same guard. E2E: a double click on a slow success sends exactly one request and there is no error toast next to the success toast. Unit tests cover the guard."
+    },
+    {
+     "id": "truth#6",
+     "status": "fixed",
+     "note": "The reset effect runs only on the closed-to-open transition (`shouldResetOnOpen`), not on a new `categories` array. Proof is a unit test of the pure function plus a source guard; I could not trigger an inline-array parent re-render in a browser."
+    },
+    {
+     "id": "truth#7",
+     "status": "fixed",
+     "note": "Sanctions 'Run a screening' is shown only when the API's controls.canRun is true; otherwise a visible sentence (e2e: read-only auditor). The games and chain export buttons are disabled with a visible sentence ('Needs the “Export reports” permission.', aria-describedby) instead of a title. 'Review change requests' is primary only with games.configure, otherwise a secondary 'View change requests'. Unit tests and e2e."
+    },
+    {
+     "id": "truth#8",
+     "status": "fixed",
+     "note": "A not-live maintenance block is labelled 'Last setting (not announced now)' and its end time reads 'ended …' (or 'would end …' for a future window); 'until …' only while the notice is live (`windowEndLabel`). Unit-tested; not browser-checked because the seed has no past maintenance window."
+    },
+    {
+     "id": "truth#9",
+     "status": "fixed",
+     "note": "The mobile flag card now shows the 'Change pending · ref' pill when a request is pending, like the desktop table. Unit test asserts the pill appears in both the card list and the table."
+    },
+    {
+     "id": "truth#10",
+     "status": "fixed",
+     "note": "For a game with no earlier version the button is disabled and reads 'No earlier version'; otherwise it stays 'Compare versions'. Unit-tested."
+    },
+    {
+     "id": "truth#11",
+     "status": "fixed",
+     "note": "The editor pins the base version, sends `baseVersion: base.version` so the API answers STALE_BASE, shows the banner 'v4 came into force while you were editing — your draft was based on v3' and blocks submit until 'Rebase' (`rebaseSettings` keeps only the author's own changes on top of the new version). Unit tests cover the pure helpers. E2E: another admin gets a newer version in force while the editor is open; after the 30 s poll the banner appears, submit is disabled, typed values survive, and Rebase keeps the author's minimum bet without reverting the other admin's maximum. The browser path where the API itself answers STALE_BASE (refetch plus banner) is wired but not exercised in a browser."
+    },
+    {
+     "id": "truth#12",
+     "status": "fixed",
+     "note": "QueryView unmounts the data on a 401/403 refresh and shows the full panel without retry; a 500 keeps the data with the stale banner. `/admin/approvals` follows the same rules. 'Live feed' and 'Live · refreshed' on the games rounds and list pages become 'Not live: refresh failed' / 'Not live: offline' (`liveState`, `liveCaption`). E2E on the rounds page with route mocks: 500 keeps data and the Live label goes; 403 removes the data."
+    },
+    {
+     "id": "truth#13",
+     "status": "fixed",
+     "note": "QueryView shows 'You are offline' (OfflinePanel) for a paused first load and an offline StaleBanner above kept data; AdminShell mounts AdminConnectionBanner (admin copy, Try again). E2E with context.setOffline: the shell banner and the page banner appear, the label reads 'Not live: offline', and everything recovers when back online."
+    },
+    {
+     "id": "truth#14",
+     "status": "partial",
+     "note": "RevealRegion focus moves are wired on sanctions, cases, games history, games rounds, affiliate payouts, fraud and commissions. E2E proves keyboard Enter on a row moves focus to the named detail region on sanctions and cases. The other five pages are verified only by a source guard. The mobile sheet case in the finding was not changed or separately tested (the Radix sheet already moves focus on open)."
+    },
+    {
+     "id": "truth#15",
+     "status": "fixed",
+     "note": "CopyHash and ExplorerLink stop propagation, and the DataTable row handler ignores clicks on interactive descendants (`isInteractiveRowClick`; the row's own keyboard button still opens the row). E2E on chain transactions: clicking Copy opens no drawer, clicking plain row text still does. Unit tests cover the helper."
+    },
+    {
+     "id": "truth#16",
+     "status": "fixed",
+     "note": "DataTable wrapper, the G2 SettingsTable, the G4 per-title table (new `ScrollX`) are focusable named regions while they overflow (`useScrollRegion('x')`); the Histogram has a hidden table of its 20 bins inside a clipped sr-only wrapper. E2E checks every overflowing table wrapper on 5 pages at 768 and 390. The older admin-a/admin-b wrappers (roles matrix, ledger, no-access) were not converted."
+    },
+    {
+     "id": "truth#17",
+     "status": "fixed",
+     "note": "Rounds 'Seed commit' now uses a neutral Fingerprint icon plus 'commitment shown, not checked' (screen-reader text), nothing for label-only rows; the crash-point line uses Lock. The marketing 'What Compliance checks' list uses a neutral dot. Unit-tested."
+    },
+    {
+     "id": "truth#18",
+     "status": "fixed",
+     "note": "New FOUR_EYES_PERMIT_NOTICE ('…and the approver must hold a DIFFERENT ROLE than you') is shown in the propose dialog when the change is a permit; a restrict keeps the plain notice. Unit-tested."
+    },
+    {
+     "id": "truth#22",
+     "status": "fixed",
+     "note": "Cases footnote gates notes on aml.note and decisions on aml.resolve (three wordings). Sanctions dismiss/confirm follow aml.resolve and Run follows aml.screen (API controls.canRun). `adminDestinations()` now carries `allOf` and the command palette uses `navChildAllowed`. Unit-tested."
+    },
+    {
+     "id": "truth#23",
+     "status": "fixed",
+     "note": "Listed in docs/WEB_COMPONENTS.md as a deliberate app-wide change (44 px SearchInput and clear button below 768 px, every search field). Code unchanged."
+    },
+    {
+     "id": "security#14",
+     "status": "fixed",
+     "note": "Same fix as truth#12: on a 403/401 refresh the data is unmounted and a full panel is shown. Unit tests and e2e (rounds with a mocked 403)."
+    },
+    {
+     "id": "runner#0",
+     "status": "fixed",
+     "note": "Policy rows: the value now sits under the description in the shrinkable text column and only the status pill is pinned right. E2E layout assertion at 1440/1280/768/390: text column over 60 % of the row, over 18 characters per line, no overlap with the title or the pill, no page overflow. I looked at the 390 and 1440 policy-card screenshots. Deviation from the task text: the row-height cap is 260 px (380 at 390) rather than 160, because the longest API-supplied description wraps to 6 lines (171 px at 1440); the shape checks are what catch the original regression."
+    },
+    {
+     "id": "runner#3",
+     "status": "fixed",
+     "note": "`deviationText` shows a dash when the check is 'Not compared' or 'Not enough data'; the deviation cells and the 'All N playable titles' total are nowrap. Unit-tested. The total row's own deviation is printed as the API computes it."
+    },
+    {
+     "id": "runner#4",
+     "status": "fixed",
+     "note": "New `approval-titles.ts` maps a module request's raw target to a title: game name, 'Maintenance mode', country name, the label or reference the request carries, a humanised key, an opaque id left alone. Used in the inbox, the 'Decided today' list, the review dialog and the overview. Unit and e2e (inbox shows 'Orbit Rush', not the slug). I updated fx9's truth#19 spec, which matched the old 'pool-dice' text."
+    },
+    {
+     "id": "runner#5",
+     "status": "fixed",
+     "note": "GamesHeader, AffiliatesHeader and MarketingHeader render no actions and no tab row (and fire no badge queries) for a role without games.read, affiliates.read or marketing.promotions.read; permissions not yet known count as no. E2E at 1440 and 390: Support on /admin/affiliates, Finance and Marketing on /admin/games."
+    },
+    {
+     "id": "runner#6",
+     "status": "fixed",
+     "note": "Web half: the review queue shows 'Showing the oldest N of M items in review…' when the capped list is shorter than the exact Σ counts.inReview, so it does not depend on a field from fx12. The failing API e2e test is fx12's."
+    },
+    {
+     "id": "runner#7",
+     "status": "fixed",
+     "note": "fx9 spec now waits for the 'All screenings' response and for the row count to match the footer total before counting. Passed 3 times in a row, and the whole fx9 file passed."
+    },
+    {
+     "id": "runner#10",
+     "status": "fixed",
+     "note": "`testUsdt()` turns a bare USDT in the API-supplied limits card text into 'test USDT' (already-correct text untouched). Unit-tested. The API half is fx12's."
+    }
+   ],
+   "changedFiles": [
+    "/home/user/Claude/global-pool/apps/web/src/components/admin-b/reason-logic.ts (new)",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin-b/reason-dialog.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin-b/primitives.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin-b/compliance/aml-page.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin-a/approval-titles.ts (new)",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin-a/connection-banner.tsx (new)",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin-a/{approvals,shell,four-eyes,login,nav-config,command-palette,overview,no-access}.tsx|ts",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/compliance/{cases-page,sanctions-page,geo-page,rg-reports-page,shared}.tsx and format.ts",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/system/{security-page,config-page}.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/games/{list-page,config-page,status-page,stats-page,rounds-page,history-page,charts,export-dialog,shared}.tsx and format.ts",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/affiliates/{shared,payouts-page,fraud-page,commissions-page,proposal-dialog}.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/marketing/{shared,promotions-page,workspace}.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/blockchain/{format.ts,networks-page,export-button,primitives}.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/ui/scroll-region.ts (additive: optional axis)",
+    "/home/user/Claude/global-pool/apps/web/src/lib/api/admin-growth.ts (enabled flag on useMarketingSummary)",
+    "/home/user/Claude/global-pool/apps/web/test/fx13-admin-ui.test.tsx (new)",
+    "/home/user/Claude/global-pool/apps/web/test/{admin-compliance,admin-games,admin-growth,admin-chain,fx9-admin-ui}.test.tsx",
+    "/home/user/Claude/global-pool/apps/web/e2e/fx13-admin-ui.spec.ts (new)",
+    "/home/user/Claude/global-pool/apps/web/e2e/fx13-screens.spec.ts (new)",
+    "/home/user/Claude/global-pool/apps/web/e2e/helpers/admin-dialog.ts (new)",
+    "/home/user/Claude/global-pool/apps/web/e2e/{admin-b,admin-chain,admin-compliance,admin-games,admin-growth,fx9-admin-ui}.spec.ts and e2e/integration/j3-withdrawal-four-eyes.spec.ts",
+    "/home/user/Claude/global-pool/docs/WEB_COMPONENTS.md",
+    "/home/user/Claude/global-pool/docs/STATES.md"
+   ],
+   "verified": [
+    "`pnpm --filter @gp/web typecheck`: pass",
+    "`pnpm --filter @gp/web lint`: pass (0 errors, 0 warnings)",
+    "`pnpm --filter @gp/web test`: 57 files / 1958 tests pass; new file test/fx13-admin-ui.test.tsx has 42 tests; new describe blocks in admin-compliance, admin-games, admin-growth test the page-level fixes",
+    "Production build, `NEXT_DIST_DIR=.next-fx13 NEXT_PUBLIC_DATA_SOURCE=api NEXT_PUBLIC_API_URL=http://localhost:4331`, flock'ed; the last build contains all code changes",
+    "Own stack: DB globalpool_fx13, full seed chain with fx12's seed-adm-compliance, API 4331 built from the working tree (fx12's changes included), web 3231, redis db 13",
+    "Playwright `e2e/fx13-admin-ui.spec.ts`: 13 of 13 pass (reason dialog; keyboard-only reason dialog, decision dialog and stale-banner Retry; focus move on sanctions and cases; 500/403/offline; policy rows at 4 widths; scroll regions; forbidden headers; ungated controls; inbox titles; stale G2 draft plus Rebase; CopyHash on a row)",
+    "Playwright `e2e/fx13-screens.spec.ts`: 2 of 2 pass (21 pages at 1440 and 390: no horizontal overflow, no console error; real sign-in lockout copy)",
+    "Playwright old specs on the final build: admin-games 4/4, admin-chain 5/5, admin-compliance 4/4, admin-growth 7/7, admin-a 2/2, admin-b 1/1, fx9-admin-ui 10/10 (truth#19 re-run alone after its fix); the fx9 sanctions keyboard-rows test ran 3 times in a row, all pass",
+    "Screenshots LOOKED at with Read: reason dialog (empty category), restricted countries 1440, games stats 390, security policy card 390 and 1440, security page 768 and 390, rounds offline 1440. The other pages of the 21-page set at 1440 and 390 are covered by the overflow and console-error check and were not each inspected",
+    "Cleaned up: web and API processes, database globalpool_fx13, `.next-fx13`, `apps/api/.dev/dist-fx13*`, redis db 13, /tmp/gp-fx13; tsconfig.json and next-env.d.ts restored (git status clean)"
+   ],
+   "failing": [
+    "Not run: integration specs e2e/integration/j3-withdrawal-four-eyes.spec.ts and j4-admin-restriction.spec.ts. j3 was patched to choose a reason category; j4 already picks one explicitly. Neither was run here.",
+    "Not run: the API e2e suite, API unit tests and shared tests (I changed none of them; fx12 owns that verification).",
+    "Not verified in a browser: the API answering STALE_BASE to a G2 submit (the editor refetches and offers Rebase); the cases mobile bottom sheet focus (truth#14); focus move on rounds, history, payouts, fraud and commissions (source guard only); the S6 'Last setting' maintenance block (unit only).",
+    "Wave-1/2 sideways-scroll wrappers not converted to focusable regions: roles matrix, finance ledger, no-access table."
+   ],
+   "decisions": [
+    "Stricter by default: every ReasonDialog that offers categories now REQUIRES a choice (previously the first category was silently pre-selected). The owner can relax it per dialog by not passing `categories`.",
+    "Stricter: a 401/403 on a refresh now unmounts the data instead of keeping it under a banner.",
+    "Permissions not yet known count as no: header actions and tabs of games, affiliates and marketing are hidden until the permission is known.",
+    "Copy: the lockout says the lock lasts '15 minutes by default' and makes no promise of an earlier unlock, because the API has no unlock path. Owner question: where should 'Contact IT security' point? The mailto is still the placeholder it-security@globalpool.example. Owner question: is there to be a real alert on lockout?",
+    "The restricted-countries preview shows the player's own gate copy but omits the player page's travel note, because it names VPNs and the admin-page tests ban that wording.",
+    "Behaviour change: in an admin DataTable a click on a link, button or input inside a row no longer also opens the row (the keyboard row button still does).",
+    "RG report: for a role without aml.read a masked small cell is printed '< 5'; a total with a masked part prints '—' (fx12's suppression rule, rendered conservatively).",
+    "The G2 row-height assertion cap is 260 px rather than the 160 px in the task text (prose-driven; see runner#0 note).",
+    "SearchInput 44 px below 768 px stays app-wide; documented, not scoped (truth#23)."
+   ],
+   "handoffs": [
+    "fx12 / API: admin-compliance.service.ts:573 still labels the AML action 'Escalate to MLRO'; it should read 'Mark as escalated' (the web already does).",
+    "fx12 / API: geo-rules.service.ts PLAYER_MESSAGE.body still ends 'and withdraw.' — change it to '…and request withdrawals (the normal withdrawal checks still apply)'. The web no longer renders it.",
+    "fx12 / API: the chain 'Limits & safeguards' values still say 'USDT' (the web rewrites them to 'test USDT'; fix at the source).",
+    "fx12 / API tests: apps/api/test/admin-growth-marketing.e2e-spec.ts:1015 depends on a clean database because `reviewQueue` is capped at 50. A summary field with the full count would be cleaner; the web derives it from `counts[*].inReview` and needs no change.",
+    "fx12 / API (optional): approve, decide and withdraw calls carry no idempotency key (only change-request proposals do). An in-flight decision that times out can only be answered by 'check the request list or the audit log'.",
+    "docs/dev-ledger.json (orchestrator): record the docs/WEB_COMPONENTS.md and docs/STATES.md sections 'Admin shared building blocks — … (fx13)' and the new tests and specs."
+   ],
+   "next": [
+    "Run the two integration specs e2e/integration/j3-withdrawal-four-eyes.spec.ts and j4-admin-restriction.spec.ts once on a merged tree (j3 now selects a reason category).",
+    "On the merged tree, rerun e2e/admin-compliance.spec.ts and e2e/fx13-admin-ui.spec.ts against fx12's final API: the S5 expectations follow its rule that system.config.manage holders get the people lists.",
+    "Optionally convert the remaining wave-1/2 sideways-scroll wrappers (roles matrix, ledger, no-access table) to `ScrollX`.",
+    "Owner decisions to confirm: the real contact address and alerting for admin lockouts; whether the read-only auditor may see the people lists (fx12's open question)."
+   ]
+  }
+ ]
+}

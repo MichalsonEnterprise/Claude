@@ -570,7 +570,7 @@ export class AdminComplianceService {
         query,
       ),
       actions: {
-        allowed: ['Resolve (cleared)', 'Dismiss (false positive)', 'Escalate to MLRO'],
+        allowed: ['Resolve (cleared)', 'Dismiss (false positive)', 'Mark as escalated'],
         note: 'Alerts never move funds. A held withdrawal is decided in Finance → Withdrawals (four-eyes).',
       },
       generatedAt: now.toISOString(),
