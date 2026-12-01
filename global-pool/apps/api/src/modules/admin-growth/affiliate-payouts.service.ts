@@ -8,9 +8,12 @@ import {
   type KycLevelKey,
   type PayoutStatus,
 } from '@gp/shared/referrals';
-import type {
-  PayoutProposal,
-  PayoutProposalDecision,
+import {
+  PAYOUT_REJECT_CATEGORIES,
+  PAYOUT_REJECT_FALLBACK,
+  type PayoutProposal,
+  type PayoutProposalDecision,
+  type PayoutRejectCategory,
 } from '@gp/shared/schemas';
 
 import { AppError, notFound } from '../../common/errors';
@@ -19,6 +22,7 @@ import { addHours } from '../../common/time';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { AdminSecurityService } from '../admin/admin-security.service';
 import { approvalRef } from '../admin/four-eyes.service';
+import { expireLapsedApprovals, lockProposal } from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import { credits } from './growth-common';
 
@@ -27,6 +31,8 @@ export const PAYOUT_REJECT_ACTION = 'affiliates.payout.reject';
 const ACTIONS = [PAYOUT_APPROVE_ACTION, PAYOUT_REJECT_ACTION];
 export const PAYOUT_PROPOSAL_TTL_HOURS = 24;
 const PERMISSION = 'affiliates.payouts.approve' as const;
+/** One lock key for both decisions: a request has ONE open proposal, approve or reject. */
+const PROPOSAL_LOCK = 'affiliates.payout.proposal';
 
 type Dtext = { toString(): string } | null;
 const PEOPLE = {
@@ -47,6 +53,8 @@ export interface Precheck {
   label: string;
   ok: boolean;
   detail: string;
+  /** What is wrong when `ok` is false, worded as the FAILURE ("a fraud case is open"), never as the requirement. */
+  blocker: string | null;
 }
 
 interface PayoutRow {
@@ -87,39 +95,34 @@ const PAYOUT_SELECT = Prisma.sql`
 /** The checks an APPROVAL needs (a rejection needs none). Evaluated again inside the confirming transaction. */
 export function prechecks(r: Pick<PayoutRow, 'status' | 'aff_status' | 'kyc_now' | 'open_cases' | 'excluded' | 'suspended'>): Precheck[] {
   const kyc = (r.kyc_now ?? 'none') as KycLevelKey;
+  const kycLevel = REFERRAL_PROGRAM.minKycToPayout.replace('level_', 'level ');
+  const check = (key: string, label: string, ok: boolean, detail: string, blocker: string): Precheck => ({
+    key,
+    label,
+    ok,
+    detail,
+    blocker: ok ? null : blocker,
+  });
   return [
-    { key: 'open', label: 'Request is open', ok: r.status === 'requested', detail: r.status === 'requested' ? 'requested' : r.status },
-    {
-      key: 'affiliate',
-      label: 'Affiliate active',
-      ok: r.aff_status === 'active',
-      detail: r.aff_status === 'active' ? 'active' : r.aff_status.replace('_', ' '),
-    },
-    {
-      key: 'kyc',
-      label: `KYC ${REFERRAL_PROGRAM.minKycToPayout.replace('level_', 'level ')}`,
-      ok: kycAtLeast(kyc, REFERRAL_PROGRAM.minKycToPayout),
-      detail: kyc.replace('_', ' '),
-    },
-    {
-      key: 'cases',
-      label: 'No open fraud case',
-      ok: r.open_cases === 0,
-      detail: r.open_cases === 0 ? 'none' : `${r.open_cases} open`,
-    },
-    {
-      key: 'rg',
-      label: 'Not self-excluded or cooling off',
-      ok: !r.excluded,
-      detail: r.excluded ? 'excluded' : 'clear',
-    },
-    {
-      key: 'account',
-      label: 'Account not suspended',
-      ok: !r.suspended,
-      detail: r.suspended ? 'suspended' : 'clear',
-    },
+    check('open', 'Request is open', r.status === 'requested', r.status === 'requested' ? 'requested' : r.status, `the request is already ${r.status}`),
+    check(
+      'affiliate',
+      'Affiliate active',
+      r.aff_status === 'active',
+      r.aff_status === 'active' ? 'active' : r.aff_status.replace('_', ' '),
+      `the affiliate is ${r.aff_status.replace('_', ' ')}`,
+    ),
+    check('kyc', `KYC ${kycLevel}`, kycAtLeast(kyc, REFERRAL_PROGRAM.minKycToPayout), kyc.replace('_', ' '), `the affiliate's KYC is below ${kycLevel}`),
+    check('cases', 'No open fraud case', r.open_cases === 0, r.open_cases === 0 ? 'none' : `${r.open_cases} open`, 'a fraud case is open'),
+    check('rg', 'Not self-excluded or cooling off', !r.excluded, r.excluded ? 'excluded' : 'clear', 'the affiliate is self-excluded or cooling off'),
+    check('account', 'Account not suspended', !r.suspended, r.suspended ? 'suspended' : 'clear', 'the account is suspended'),
   ];
+}
+
+/** The refusal sentence of a failed approval pre-check: "PO-1006 cannot be approved while a fraud case is open". */
+export function approvalBlockedMessage(reference: string, checks: readonly Precheck[]): string {
+  const blockers = checks.filter((c) => !c.ok).map((c) => c.blocker ?? c.label.toLowerCase());
+  return `${reference} cannot be approved while ${blockers.join(' and ')}`;
 }
 
 /**
@@ -278,24 +281,12 @@ export class AffiliatePayoutsService {
     });
   }
 
-  /** Lazy expiry of this module's proposals (a proposal nobody decides changes nothing). */
+  /**
+   * Lazy expiry of this module's proposals (a proposal nobody decides changes nothing): one UPDATE … RETURNING, audit rows
+   * afterwards (fx8's lock order: approval rows → audit chain, so a concurrent decision cannot deadlock with it).
+   */
   async expireStale(tx: Tx, now = new Date()): Promise<void> {
-    const pending = await tx.adminApproval.findMany({ where: { status: 'pending', action: { in: ACTIONS } } });
-    for (const a of pending) {
-      if (!this.lapsed(a, now)) continue;
-      const res = await tx.adminApproval.updateMany({ where: { id: a.id, status: 'pending' }, data: { status: 'expired' } });
-      if (res.count !== 1) continue;
-      await this.audit.record(
-        {
-          actorType: 'system',
-          action: 'approval.expired',
-          targetType: a.targetType,
-          targetId: a.targetId,
-          metadata: { approvalId: a.id, ref: approvalRef(a.id), requestedAction: a.action, expired: true },
-        },
-        tx,
-      );
-    }
+    await expireLapsedApprovals(tx, this.audit, { actions: ACTIONS, now });
   }
 
   // ── proposals ────────────────────────────────────────────────────────────────────────────────
@@ -307,6 +298,13 @@ export class AffiliatePayoutsService {
       throw new AppError('CONFLICT', `${row.reference} is already ${row.status}`, { status: row.status });
     }
     if (input.decision === 'approve') this.assertApprovable(row);
+    // the player is only ever told a category the proposer CHOSE from the list (the schema refuses the rest; this is the backstop)
+    if (input.decision === 'reject' && !(PAYOUT_REJECT_CATEGORIES as readonly string[]).includes(input.reasonCategory ?? '')) {
+      throw new AppError('VALIDATION_FAILED', 'Choose why the player is told', { field: 'reasonCategory' });
+    }
+    if (input.decision === 'approve' && input.reasonCategory) {
+      throw new AppError('VALIDATION_FAILED', 'An approval has no player-visible reason category', { field: 'reasonCategory' });
+    }
     // an open proposal is refused BEFORE a code is consumed (the same check runs again inside the transaction for races)
     const open = await this.prisma.adminApproval.findFirst({
       where: { status: 'pending', action: { in: ACTIONS }, targetType: 'referral_payout', targetId: payoutId },
@@ -321,6 +319,8 @@ export class AffiliatePayoutsService {
     const now = new Date();
     const expiresAt = addHours(now, PAYOUT_PROPOSAL_TTL_HOURS);
     return this.prisma.tx(async (tx) => {
+      // one open proposal per request, whichever decision it proposes: serialise the proposers FIRST (fx8 four-eyes-support)
+      await lockProposal(tx, PROPOSAL_LOCK, 'referral_payout', payoutId);
       await this.expireStale(tx, now);
       const open = await tx.adminApproval.findFirst({
         where: { status: 'pending', action: { in: ACTIONS }, targetType: 'referral_payout', targetId: payoutId },
@@ -387,9 +387,10 @@ export class AffiliatePayoutsService {
   }
 
   private assertApprovable(row: PayoutRow) {
-    const failed = prechecks(row).filter((c) => !c.ok);
+    const checks = prechecks(row);
+    const failed = checks.filter((c) => !c.ok);
     if (failed.length > 0) {
-      throw new AppError('CONFLICT', `${row.reference} cannot be approved: ${failed.map((f) => f.label.toLowerCase()).join(', ')}`, {
+      throw new AppError('CONFLICT', approvalBlockedMessage(row.reference, checks), {
         reason: 'PRECHECK_FAILED',
         failed: failed.map((f) => f.key),
       });
@@ -432,12 +433,14 @@ export class AffiliatePayoutsService {
           throw new AppError('CONFLICT', `${row.reference} is already ${row.status}`, { status: row.status });
         }
         if (proposed === 'approve') this.assertApprovable(row);
+        // what the player sees: exactly the category the proposer chose from the list (an old proposal with anything else
+        // falls back to a neutral sentence — an admin-typed string never reaches the player)
         const playerReason =
           proposed === 'approve'
             ? 'Approved — execution is disabled in this DEMO build'
-            : typeof p.reasonCategory === 'string' && p.reasonCategory
-              ? p.reasonCategory
-              : 'Declined after review';
+            : (PAYOUT_REJECT_CATEGORIES as readonly string[]).includes(String(p.reasonCategory))
+              ? (p.reasonCategory as PayoutRejectCategory)
+              : PAYOUT_REJECT_FALLBACK;
         await tx.referralPayoutRequest.update({
           where: { id: row.id },
           data: {

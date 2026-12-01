@@ -171,6 +171,8 @@ export interface Precheck {
   label: string;
   ok: boolean;
   detail: string;
+  /** What is wrong when `ok` is false, worded as the failure ("a fraud case is open"). */
+  blocker?: string | null;
 }
 export interface ProposalView {
   approvalId: string;
@@ -265,9 +267,12 @@ export interface AudienceBreakdown {
   marketing: boolean;
   accounts: number;
   notOnboarded: number;
-  selfExcludedOrCoolingOff: number;
-  restrictedRegion: number;
-  suspendedOrBlocked: number;
+  /** null = not shown to your role (self-exclusion data): use `excludedBySafeguards`, the one combined line. */
+  selfExcludedOrCoolingOff: number | null;
+  restrictedRegion: number | null;
+  suspendedOrBlocked: number | null;
+  /** self-excluded + cooling-off + restricted region + suspended / blocked, always present. */
+  excludedBySafeguards: number;
   outsideSegment: number;
   noConsent: number;
   recipients: number;
@@ -279,8 +284,9 @@ export interface ConsentReport {
   optedIn: number;
   optedInPct: string;
   channels: { inApp: number; email: number; push: number };
-  selfExcludedOrCoolingOff: number;
-  selfExcludedButOptedIn: number;
+  /** null = not shown to your role (roles that may not read the self-exclusion register). */
+  selfExcludedOrCoolingOff: number | null;
+  selfExcludedButOptedIn: number | null;
   note: string;
 }
 export interface ProgrammeInfo {
@@ -312,6 +318,10 @@ export interface ExportResult {
   filename: string;
   contentType: string;
   rows: number;
+  /** The real size of the dataset; larger than `rows` only when the file was cut at `rowCap`. */
+  totalRows?: number;
+  truncated?: boolean;
+  rowCap?: number;
   sha256: string;
   auditSeq: string;
   watermark: string;
@@ -453,7 +463,7 @@ function useInvalidating<TVars, TRes>(fn: (v: TVars) => Promise<TRes>) {
 }
 
 export const useAffiliateStatus = (userId: string) =>
-  useInvalidating((v: { action: 'approve' | 'review' | 'suspend'; reason: string }) =>
+  useInvalidating((v: { action: 'approve' | 'review' | 'suspend'; reason: string; mfaCode?: string }) =>
     post<{ status: AffiliateAdminStatus; label: string; note: string; auditSeq: string }>(`/admin/affiliates/${userId}/status`, v),
   );
 export const useProposePayout = (payoutId: string) =>

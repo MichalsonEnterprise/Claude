@@ -5,6 +5,7 @@
  * explicit rules). Adding or removing a country is a four-eyes REQUEST with a written reason and a fresh 2FA code from
  * both admins; it takes effect on approval and is fully audited. Copy never hints at evading a restriction.
  */
+import { isIsoCountryCode } from '@gp/shared/fair';
 import {
   GEO_PERMIT_REASON_CATEGORIES,
   GEO_REASON_CATEGORIES,
@@ -56,6 +57,49 @@ const invalid = (message: string) =>
     field: 'countryCode',
   });
 
+/** English name of a region code (client ICU data); the code itself when the runtime has no name for it. */
+export function regionName(code: string): string {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'region' }).of(code.toUpperCase()) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+/**
+ * What a proposal is about, said before it is sent (truth#16): the country NAME (not only its two letters), the direction, what
+ * the rules say about it today and how many players declared it. The player count comes from the list the API serves, which
+ * covers the countries that are listed (default list, explicit rules, pending requests); for any other country the API serves
+ * no count, and this says so instead of showing 0.
+ */
+export function TargetSummary({ code, change }: { code: string; change: 'restrict' | 'permit' }) {
+  const geo = useGeo({ view: 'all' });
+  const c = code.trim().toUpperCase();
+  if (c.length !== 2) return null;
+  if (!isIsoCountryCode(c))
+    return (
+      <p role="status" className="text-body-s text-text-danger">
+        “{c}” is not an ISO 3166-1 country code.
+      </p>
+    );
+  const row = geo.data?.items.find((r) => r.code === c) ?? null;
+  const name = row?.name ?? regionName(c);
+  return (
+    <div role="status" className="flex flex-col gap-0.5">
+      <p className="text-label-m text-text-primary">
+        {change === 'restrict' ? 'Restrict' : 'Permit'} · {name} ({c})
+      </p>
+      <p className="text-caption text-text-secondary">
+        {row
+          ? `Today: ${row.status === 'restricted' ? 'restricted' : 'permitted'} (${ORIGIN_LABEL[row.origin].toLowerCase()}) · ${count(row.players)} ${row.players === 1 ? 'player has' : 'players have'} declared this country`
+          : geo.isPending
+            ? 'Checking the current rules…'
+            : 'Not on the list today, so it is permitted. No player count is shown for a country that is not listed.'}
+      </p>
+    </div>
+  );
+}
+
 function ProposeDialog({
   open,
   onOpenChange,
@@ -82,18 +126,21 @@ function ProposeDialog({
       onOpenChange={onOpenChange}
       title="Propose a change to the restricted countries"
       description="Creates a request for a second admin. Nothing changes until it is approved; then the server applies it to every gaming and deposit route."
+      summary={<TargetSummary code={code} change={change} />}
       categories={GEO_REASON_CATEGORIES}
       fourEyes={FOUR_EYES_NOTICE}
       confirmLabel="Send for approval"
       onSubmit={async (v: ReasonValues) => {
         const c = code.trim().toUpperCase();
-        if (!/^[A-Z]{2}$/.test(c)) throw invalid('Enter a two-letter ISO country code (for example PT).');
+        if (!isIsoCountryCode(c)) throw invalid('Enter a two-letter ISO country code (for example PT) that is officially assigned (ISO 3166-1).');
         const category = (GEO_REASON_CATEGORIES as readonly string[]).includes(v.reasonCategory ?? '')
           ? (v.reasonCategory as (typeof GEO_REASON_CATEGORIES)[number])
           : undefined;
         // The server refuses to lift a restriction without a documented legal basis (same list); say it before the request.
         if (change === 'permit' && !(GEO_PERMIT_REASON_CATEGORIES as readonly string[]).includes(category ?? ''))
-          throw invalid(`Removing a restriction needs a legal basis: choose ${GEO_PERMIT_REASON_CATEGORIES.join(' or ')} as the reason category.`);
+          throw invalid(
+            `Removing a restriction needs a legal basis: choose ${GEO_PERMIT_REASON_CATEGORIES.join(' or ')} as the reason category. A second admin of a different role must approve it.`,
+          );
         const res = await propose.mutateAsync({
           countryCode: c,
           change,
@@ -133,14 +180,14 @@ function ProposeDialog({
 function CapabilityCell({ status }: { status: CountryRow['status'] }) {
   const open = status === 'permitted';
   return (
-    <span className="flex flex-col gap-0.5 text-caption">
+    <span className="flex max-w-[320px] flex-col gap-0.5 whitespace-normal text-caption">
       <span className={cn('flex items-center gap-1', open ? 'text-text-secondary' : 'text-text-danger')}>
         {open ? <CircleCheck aria-hidden className="size-3 text-text-success" /> : <Ban aria-hidden className="size-3" />}
         Play, entries and new deposits: {open ? 'allowed' : 'blocked'}
       </span>
       <span className="flex items-center gap-1 text-text-tertiary">
         <CircleCheck aria-hidden className="size-3 text-text-success" />
-        Sign-in and withdrawals: always available
+        Can sign in, see balances and request withdrawals (the normal withdrawal checks still apply)
       </span>
     </span>
   );
@@ -179,7 +226,7 @@ export function GeoPageView({ d, onPropose, view, setView, q, setQ }: {
           <Pill tone={c.status === 'restricted' ? 'danger' : 'success'}>{c.status === 'restricted' ? 'Restricted' : 'Permitted'}</Pill>
         ),
     },
-    { key: 'cap', header: 'What a player there can do', hideBelow: 'laptop', cell: (c) => <CapabilityCell status={c.status} /> },
+    { key: 'cap', header: 'What a player there can do', hideBelow: 'laptop', className: 'whitespace-normal', cell: (c) => <CapabilityCell status={c.status} /> },
     { key: 'origin', header: 'Origin', hideBelow: 'desktop', cell: (c) => <span className="text-caption text-text-secondary">{ORIGIN_LABEL[c.origin]}</span> },
     { key: 'players', header: 'Players', align: 'right', cell: (c) => count(c.players) },
     { key: 'since', header: 'Rule changed', hideBelow: 'desktop', cell: (c) => <span className="text-caption text-text-tertiary">{c.since ? dt(c.since) : '—'}</span> },
@@ -200,7 +247,7 @@ export function GeoPageView({ d, onPropose, view, setView, q, setQ }: {
       <KpiGrid>
         <KpiTile label="Restricted countries" icon={Ban} value={count(d.kpis.restricted)} unit="countries" sub="Default list + admin rules" demo />
         <KpiTile label="Explicit permits" icon={CircleCheck} value={count(d.kpis.permittedOverrides)} unit="rules" sub="Permitted on purpose (an explicit rule beats the default list)" demo />
-        <KpiTile label="Players in restricted regions" icon={Users} value={count(d.kpis.playersInRestricted)} unit="players" sub="By declared country · withdraw-only access" demo />
+        <KpiTile label="Players in restricted regions" icon={Users} value={count(d.kpis.playersInRestricted)} unit="players" sub="By declared country (sign-in, balances and withdrawal requests only)" demo />
         <KpiTile label="Pending changes" icon={MapPin} value={count(d.kpis.pending)} unit="requests" sub="Waiting for a second admin" subTone={d.kpis.pending > 0 ? 'warning' : 'neutral'} demo />
       </KpiGrid>
       <Panel flush title="Jurisdictions" demo actions={<span className="text-caption text-text-tertiary">Every country not listed here is permitted</span>}>
@@ -292,7 +339,7 @@ export function GeoPage() {
       <ModuleHeader
         module="Compliance"
         title="Restricted countries"
-        description="Where GLOBAL POOL may be offered. Players in a restricted region can always sign in, see balances and withdraw — they cannot play, enter rounds or make new deposits. Changes need a second admin and take effect on the server when approved."
+        description="Where GLOBAL POOL may be offered. Players in a restricted region can sign in, see balances and request withdrawals (the normal withdrawal checks still apply) — they cannot play, enter rounds or make new deposits. Changes need a second admin and take effect on the server when approved."
         actions={
           <Button size="s" leadingIcon={<Plus aria-hidden />} onClick={() => setDialog('new')} disabled={!geo.data?.controls.canPropose}>
             Propose change

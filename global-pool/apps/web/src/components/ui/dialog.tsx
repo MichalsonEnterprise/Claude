@@ -43,6 +43,7 @@ export function DialogContent({
   busy = false,
   onEscapeKeyDown,
   onInteractOutside,
+  onOpenAutoFocus,
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
@@ -57,10 +58,9 @@ export function DialogContent({
 }) {
   // The element that had focus when the dialog opened. Radix returns focus to its <DialogTrigger> only — a dialog opened
   // from a button's onClick (controlled `open`, no trigger) used to drop focus on <body> when it closed, so a keyboard user
-  // lost their place. Give focus back to the opener when it is still in the page.
-  const opener = React.useRef<Element | null>(
-    typeof document === 'undefined' ? null : document.activeElement,
-  );
+  // lost their place. Give focus back to the opener when it is still in the page. (Captured in `onOpenAutoFocus`, i.e. when
+  // the content mounts and BEFORE focus moves into it: this component's function also runs while the dialog is closed.)
+  const opener = React.useRef<Element | null>(null);
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -79,6 +79,10 @@ export function DialogContent({
         onInteractOutside={(e) => {
           if (busy) e.preventDefault();
           onInteractOutside?.(e);
+        }}
+        onOpenAutoFocus={(e) => {
+          opener.current = document.activeElement;
+          onOpenAutoFocus?.(e);
         }}
         onCloseAutoFocus={(e) => {
           onCloseAutoFocus?.(e);

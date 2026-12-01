@@ -7,7 +7,6 @@ import type {
   ChainAddressEntry,
   ChainChangeRow,
   ChainEventCategory,
-  ChainEventRow,
   ChainFailureRow,
   ChainHealthStatus,
   ChainMode,
@@ -93,8 +92,13 @@ export const MODE_TONE: Record<ChainMode, Tone> = {
   not_configured: 'neutral',
 };
 
+/**
+ * The check only reads the code at the address (`eth_getCode`) at one block: a contract entry passes when code is present, a
+ * signer when there is none. There is no bytecode-hash or ABI comparison, so nothing here says "verified" (truth#15). The state
+ * key `verified` is the API's; its label depends on the entry type — see `verificationLabel`.
+ */
 export const VERIFICATION_LABEL: Record<ChainAddressEntry['verification']['state'], string> = {
-  verified: 'Verified on-chain',
+  verified: 'Contract code present',
   no_code: 'No contract code',
   has_code: 'Unexpected code',
   unreachable: 'RPC unreachable',
@@ -102,6 +106,15 @@ export const VERIFICATION_LABEL: Record<ChainAddressEntry['verification']['state
   not_configured: 'Not configured',
   not_checked: 'Not checked',
 };
+/** Label of a check result for one address book entry ("Wallet (no code)" for a signer, "Contract code present" otherwise). */
+export function verificationLabel(
+  state: ChainAddressEntry['verification']['state'],
+  type: ChainAddressEntry['type'],
+): string {
+  if (state === 'verified' && type === 'signer') return 'Wallet (no code)';
+  return VERIFICATION_LABEL[state];
+}
+
 export const VERIFICATION_TONE: Record<ChainAddressEntry['verification']['state'], Tone> = {
   verified: 'success',
   no_code: 'danger',
@@ -184,45 +197,4 @@ export function confirmationsPercent(c: ChainTxRow['confirmations']): number {
 export function shortHex(v: string | null | undefined, lead = 8, tail = 6): string {
   if (!v) return '—';
   return v.length <= lead + tail + 1 ? v : `${v.slice(0, lead)}…${v.slice(-tail)}`;
-}
-
-/** One CSV cell: quoted when needed, and neutralised when a spreadsheet would read it as a formula (=, +, -, @). */
-export function csvCell(v: string | number | null | undefined): string {
-  let t = v === null || v === undefined ? '' : String(v);
-  if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
-  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
-}
-
-/** The events the screen shows (one page, after the filters) → CSV text. Pure; public data only. */
-export function eventsCsv(
-  rows: Pick<
-    ChainEventRow,
-    | 'at'
-    | 'name'
-    | 'category'
-    | 'summary'
-    | 'roundNumber'
-    | 'txHash'
-    | 'blockNumber'
-    | 'statusLabel'
-    | 'isDemo'
-  >[],
-): string {
-  const header = 'time (UTC),event,category,details,round,tx hash,block,status,demo';
-  const lines = rows.map((r) =>
-    [
-      r.at,
-      r.name,
-      r.category,
-      r.summary,
-      r.roundNumber,
-      r.txHash,
-      r.blockNumber,
-      r.statusLabel,
-      r.isDemo ? 'yes' : 'no',
-    ]
-      .map(csvCell)
-      .join(','),
-  );
-  return [header, ...lines].join('\n');
 }

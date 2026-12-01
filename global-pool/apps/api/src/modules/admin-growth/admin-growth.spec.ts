@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { prechecks } from './affiliate-payouts.service';
+import { approvalBlockedMessage, prechecks } from './affiliate-payouts.service';
 import { caseRef } from './affiliate-fraud.service';
 import { credits, deltaPct, denseDays, maskHandle, monthName, sharePct, utcMonthRange } from './growth-common';
+import { csvCell } from '../admin-ops/csv';
 import { describeContent, itemRef, itemState, parseRef, toRow, type ItemWithVersions } from './marketing-model';
 
 const NOW = new Date('2026-11-27T12:00:00Z');
@@ -51,10 +52,38 @@ describe('growth helpers (amounts are decimal strings, never floats)', () => {
     expect(out.map((r) => r.n)).toEqual([0, 0, 3, 5]);
   });
 
-  it('invitees are masked; short handles keep one character; no handle shows the public id', () => {
-    expect(maskHandle('juno88', 'GP-1')).toBe('ju•••88');
-    expect(maskHandle('ab', 'GP-1')).toBe('a•••');
+  it('a handle is masked to its FIRST character and a fixed run of bullets, whatever its length (security#9)', () => {
+    // 1–5 characters used to show 1, 2, 3, 4 and 4-of-5 characters; now every length shows one
+    for (const [handle, masked] of [
+      ['a', 'a•••'],
+      ['ab', 'a•••'],
+      ['abc', 'a•••'],
+      ['abcd', 'a•••'],
+      ['abcde', 'a•••'],
+      ['juno88', 'j•••'],
+      ['a-very-long-handle-indeed', 'a•••'],
+    ] as const) {
+      expect(maskHandle(handle, 'GP-1'), handle).toBe(masked);
+    }
+    // the masked form never contains the rest of the handle and has the same length for every handle (no length leak)
+    expect(maskHandle('nova.k', 'GP-1')).not.toContain('k');
+    expect(new Set(['a', 'abcde', 'a-very-long-handle'].map((h) => maskHandle(h, 'GP-1').length)).size).toBe(1);
+    // a leading @ is dropped (the masked cell no longer starts with "@", so CSV needs no apostrophe prefix) and the first
+    // character is a whole code point
+    expect(maskHandle('@nova', 'GP-1')).toBe('n•••');
+    expect(maskHandle('😀smile', 'GP-1')).toBe('😀•••');
+    expect(csvCell(maskHandle('@nova', 'GP-1'))).toBe('n•••');
+    // no handle (or only an "@") shows the public id
     expect(maskHandle(null, 'GP-48213')).toBe('GP-48213');
+    expect(maskHandle('', 'GP-48213')).toBe('GP-48213');
+    expect(maskHandle('@', 'GP-48213')).toBe('GP-48213');
+  });
+
+  it('the formula-injection guard of the CSV writer still protects unmasked fields', () => {
+    for (const evil of ['=SUM(A1:A9)', '+1+1', '@cmd', '-2+3', '\tx']) expect(csvCell(evil).startsWith("'")).toBe(true);
+    expect(csvCell('-12.40')).toBe('-12.40');
+    // a masked handle whose first character happens to be an operator is neutralised the same way
+    expect(csvCell(maskHandle('=cmd', 'GP-1'))).toBe("'=•••");
   });
 });
 
@@ -77,6 +106,18 @@ describe('payout pre-checks (an approval needs all of them; a rejection needs no
   ])('%j blocks %s', (over, key) => {
     const failed = prechecks({ ...ok, ...over }).filter((x) => !x.ok);
     expect(failed.map((x) => x.key)).toEqual([key]);
+  });
+  it('the refusal names what is WRONG, not the requirement (runner#14)', () => {
+    const msg = (over: object) => approvalBlockedMessage('PO-1006', prechecks({ ...ok, ...over }));
+    // a request that HAS an open case used to be refused with "…cannot be approved: no open fraud case"
+    expect(msg({ open_cases: 1 })).toBe('PO-1006 cannot be approved while a fraud case is open');
+    expect(msg({ aff_status: 'suspended' })).toBe('PO-1006 cannot be approved while the affiliate is suspended');
+    expect(msg({ aff_status: 'under_review' })).toBe('PO-1006 cannot be approved while the affiliate is under review');
+    expect(msg({ kyc_now: 'level_1' })).toBe("PO-1006 cannot be approved while the affiliate's KYC is below level 2");
+    expect(msg({ excluded: true })).toBe('PO-1006 cannot be approved while the affiliate is self-excluded or cooling off');
+    expect(msg({ suspended: true })).toBe('PO-1006 cannot be approved while the account is suspended');
+    expect(msg({ open_cases: 3, aff_status: 'suspended' })).toBe('PO-1006 cannot be approved while the affiliate is suspended and a fraud case is open');
+    for (const text of [msg({ open_cases: 1 }), msg({ excluded: true })]) expect(text).not.toMatch(/: no |: not /);
   });
   it('names the reason in plain words', () => {
     expect(prechecks({ ...ok, open_cases: 2 }).find((c) => c.key === 'cases')?.detail).toBe('2 open');

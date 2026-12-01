@@ -260,20 +260,4 @@ export function MonoWrap({ value }: { value: string }) {
   return <span className="font-mono text-mono-s break-all text-text-primary">{value}</span>;
 }
 
-/** Hands a text file to the browser (client only). */
-export function downloadText(
-  filename: string,
-  text: string,
-  type = 'text/csv;charset=utf-8',
-): void {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
-
 export { groupDigits };

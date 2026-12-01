@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import type { MarketingSegment } from '@gp/shared/schemas';
+import { isEssentialAnnouncement, type MarketingSegment } from '@gp/shared/schemas';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { utcNow, utcTs } from '../../infra/prisma/utc';
@@ -18,44 +18,69 @@ const BLOCKED_REGION = Prisma.sql`(p.country IS NOT NULL AND p.country::text IN 
 /** COALESCE: a missing stored preference is "no consent" (false), never NULL — NULL would drop the account from the audience arithmetic. */
 export const MARKETING_CONSENT = Prisma.sql`(p.marketing_opt_in = true AND COALESCE((p.preferences #>> '{notifications,categories,offers_promotions,inApp}') = 'true', false))`;
 
-const segmentCondition = (segment: MarketingSegment, now: Date): Prisma.Sql => {
-  switch (segment) {
+/**
+ * The SQL of a segment. There is NO loyalty-tier segment (verify wave 3, security#8): `vip_members` is a RETIRED value that old
+ * stored content may still carry, and — like any unknown value — it reaches NOBODY (fail closed).
+ */
+const segmentCondition = (segment: string, now: Date): Prisma.Sql => {
+  switch (segment as MarketingSegment) {
     case 'new_players':
       return Prisma.sql`u.created_at > ${utcTs(new Date(now.getTime() - 30 * 86_400_000))}`;
     case 'opted_in_members':
       return Prisma.sql`p.marketing_opt_in = true`;
-    case 'vip_members':
-      return Prisma.sql`p.vip_tier::text <> 'bronze'`;
     case 'all_visitors':
     case 'members':
       return Prisma.sql`true`;
+    default:
+      return Prisma.sql`false`;
   }
 };
+
+/** Self-exclusion and cooling-off numbers are RG data: only roles that may read the register (rg.read AND aml.read) see them. */
+export const canSeeSelfExclusion = (permissions: readonly string[]) =>
+  permissions.includes('rg.read') && permissions.includes('aml.read');
 
 /**
  * Who a marketing item can reach. The exclusions are fixed and cannot be switched off by an author or an admin: accounts that
  * did not finish onboarding / confirm 18+, self-excluded and cooling-off players, players in a restricted region, players with
  * a suspended or gaming-blocked account. Marketing (notifications, targeted placements) additionally needs the player's own
- * recorded opt-in. Service notices (announcements) ignore consent and the self-exclusion rule — they are not promotional.
+ * recorded opt-in. Service notices (announcements) split by type (security#1): MAINTENANCE / WARNING / REGULATORY notices are
+ * essential and reach every active account (self-excluded players included); an INFO notice is not essential, so it is
+ * delivered like marketing — only to players with the recorded in-app opt-in who are not self-excluded or cooling off.
  */
 @Injectable()
 export class MarketingAudienceService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** `WHERE` fragment (aliases u = users, p = user_profiles) of the players who may receive MARKETING of a segment. */
-  eligibleWhere(segment: MarketingSegment, opts: { marketing: boolean }, now = new Date()): Prisma.Sql {
+  eligibleWhere(segment: string, opts: { marketing: boolean }, now = new Date()): Prisma.Sql {
     return Prisma.sql`u.status = 'active' AND u.onboarded_at IS NOT NULL AND p.age_confirmed_at IS NOT NULL
       AND NOT ${EXCLUDED_NOW} AND NOT ${BLOCKED_REGION} AND NOT ${RESTRICTED_ACCOUNT}
       AND ${segmentCondition(segment, now)} ${opts.marketing ? Prisma.sql`AND ${MARKETING_CONSENT}` : Prisma.empty}`;
   }
 
-  /** Accounts a SERVICE notice reaches: every active account (self-excluded and cooling-off players included). */
+  /** Accounts an ESSENTIAL service notice reaches: every active account (self-excluded and cooling-off players included). */
   serviceWhere(): Prisma.Sql {
     return Prisma.sql`u.status = 'active'`;
   }
 
+  /**
+   * Accounts an in-app announcement of `type` reaches: essential types (maintenance, warning, regulatory) every active account;
+   * an `info` notice only the opted-in, never-excluded group (the notification preference is respected, self-excluded and
+   * cooling-off players are skipped).
+   */
+  announcementWhere(type: string, now = new Date()): Prisma.Sql {
+    return isEssentialAnnouncement(type) ? this.serviceWhere() : this.eligibleWhere('members', { marketing: true }, now);
+  }
+
   /** The numbers behind "Recipients": every exclusion counted separately, so the total is explainable line by line. */
-  async breakdown(segment: MarketingSegment, marketing: boolean, now = new Date()) {
+  async breakdown(
+    segment: MarketingSegment,
+    marketing: boolean,
+    opts: { seeSelfExclusion?: boolean } = {},
+    now = new Date(),
+  ) {
+    const see = opts.seeSelfExclusion ?? false;
     const [r] = await this.prisma.$queryRaw<
       {
         accounts: number;
@@ -89,9 +114,12 @@ export class MarketingAudienceService {
       marketing,
       accounts: r!.accounts,
       notOnboarded: r!.not_onboarded,
-      selfExcludedOrCoolingOff: r!.excluded,
-      restrictedRegion: r!.region,
-      suspendedOrBlocked: r!.restricted,
+      // Marketing may not see how many players are self-excluded or cooling off (RG data): the three exclusion lines are then
+      // ONE line, so the count cannot be recovered by subtraction either.
+      selfExcludedOrCoolingOff: see ? r!.excluded : null,
+      restrictedRegion: see ? r!.region : null,
+      suspendedOrBlocked: see ? r!.restricted : null,
+      excludedBySafeguards: r!.excluded + r!.region + r!.restricted,
       outsideSegment: r!.outside_segment,
       noConsent: marketing ? r!.no_consent : 0,
       recipients: r!.recipients,
@@ -102,7 +130,8 @@ export class MarketingAudienceService {
   }
 
   /** M4 "Marketing opt-in" tile and the consent report: aggregates only, no individual. */
-  async consentReport(now = new Date()) {
+  async consentReport(opts: { seeSelfExclusion?: boolean } = {}, now = new Date()) {
+    const see = opts.seeSelfExclusion ?? false;
     const [r] = await this.prisma.$queryRaw<
       { accounts: number; opted_in: number; in_app: number; email: number; push: number; excluded: number; opted_in_excluded: number }[]
     >(Prisma.sql`
@@ -125,8 +154,8 @@ export class MarketingAudienceService {
         email: r!.email,
         push: r!.push,
       },
-      selfExcludedOrCoolingOff: r!.excluded,
-      selfExcludedButOptedIn: r!.opted_in_excluded,
+      selfExcludedOrCoolingOff: see ? r!.excluded : null,
+      selfExcludedButOptedIn: see ? r!.opted_in_excluded : null,
       note: 'Aggregates only. A player is counted as opted in only when they switched marketing on themselves (never pre-ticked). Email and push delivery are not connected in this build.',
     };
   }

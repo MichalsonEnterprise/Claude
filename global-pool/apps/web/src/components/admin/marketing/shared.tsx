@@ -210,10 +210,30 @@ export function StepFlow({ state, review, earlierLive = false }: { state: Market
 // ── automated checks ──────────────────────────────────────────────────────────────────────────
 
 const CHECK_ICON = { pass: Check, fail: X, warn: TriangleAlert } as const;
+/**
+ * The automated checks. A POLICY row (consent, audience exclusions, who receives a notice) is something the system applies on
+ * delivery, not a result this report verified: it is drawn with a neutral shield and the words "Policy", never a green check
+ * (verify wave 3, truth#5). The wording scan is advisory — "no match" is not "verified".
+ */
 export function ChecksList({ checks }: { checks: MarketingCheck[] }) {
   return (
     <ul aria-label="Automated checks" className="flex flex-col gap-2">
       {checks.map((c) => {
+        if (c.policy) {
+          return (
+            <li key={c.key} className="flex items-start justify-between gap-3 text-body-s" data-testid={`policy-${c.key}`}>
+              <span className="flex items-start gap-2 text-text-primary">
+                <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
+                <span>
+                  {c.label}
+                  <span className="sr-only"> — policy applied by the system, not a check of this version</span>
+                  {c.detail ? <span className="block text-caption text-text-tertiary">{c.detail}</span> : null}
+                </span>
+              </span>
+              <span className="shrink-0 text-right text-caption text-text-tertiary">{c.result}</span>
+            </li>
+          );
+        }
         const Icon = CHECK_ICON[c.state];
         return (
           <li key={c.key} className="flex items-start justify-between gap-3 text-body-s">
@@ -257,7 +277,7 @@ export function FindingsList({ report }: { report: MarketingCheckReport }) {
 
 /** The static "What Compliance checks" panel (the same rules the automated checks apply). */
 export const COMPLIANCE_CHECKS = [
-  'No “risk-free”, “guaranteed”, “can’t lose” or win-rate claims; no loss-chasing language',
+  'No “risk-free”, “no risk”, “guaranteed”, “can’t lose” or win-rate claims; no loss-chasing or time-pressure language (the wording scan is advisory: the reviewer’s checklist is the control)',
   'Key terms beside the offer: amount, wagering, expiry, eligibility, game contribution — taken from the programme, never typed',
   '18+ badge and a visible “Terms apply” link; bonus funds shown separately from the real balance',
   'Countdowns count to the real end time — never a looping or resetting timer',

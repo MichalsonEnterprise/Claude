@@ -133,12 +133,24 @@ const BLOCKED_TEXT: Record<string, string> = {
   funds_hold: 'A hold on your account pauses payout requests — contact support',
 };
 
+/**
+ * What an open request means for filing another. A REQUESTED one can be cancelled. An APPROVED one can not (it is marked
+ * approved, the amount stays reserved, and payout execution is disabled, so it never leaves the open state in this DEMO build).
+ */
+export function openRequestText(status?: string | null): string {
+  return status === 'approved'
+    ? 'Your approved request stays open: it can no longer be cancelled, and payout execution is disabled in this DEMO build, so another request cannot be filed meanwhile'
+    : 'You already have an open payout request — cancel it to file another';
+}
+
 /** The published requirements of a payout request, with what the player has right now. */
 export function buildRequirements(input: {
   available: string;
   kyc: KycLevelKey;
   twoFactorEnabled: boolean;
   openRequest: boolean;
+  /** Status of the open request: a Requested one can be cancelled, an Approved one can not (verify wave 3, claim d). */
+  openStatus?: string | null;
   eligibility: ReferralEligibility;
 }): PayoutRequirement[] {
   const min = REFERRAL_PROGRAM.minimumPayout;
@@ -185,7 +197,7 @@ export function buildRequirements(input: {
       key: 'open_request',
       met: false,
       label: 'One open request at a time',
-      detail: 'You already have an open payout request — cancel it to file another',
+      detail: openRequestText(input.openStatus),
     });
   }
   return out;

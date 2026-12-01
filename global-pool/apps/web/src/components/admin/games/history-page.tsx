@@ -566,10 +566,10 @@ export function HistoryPageView() {
                 Select a row to see the bet, its proof and the API re-derivation.
               </p>
             ) : null}
-            <OutcomesNote linkLabel="Read the dispute process" href="/support">
-              History is append-only: no admin can edit, delete, re-settle or hide a bet. A player
-              dispute goes to Compliance with the seed proof attached, and the original record
-              always stays exactly as it was settled.
+            <OutcomesNote linkLabel="How bets are verified" href="/provably-fair">
+              History is append-only: no admin can edit, delete, re-settle or hide a bet. The
+              original record always stays exactly as it was settled, and any revealed bet can be
+              re-derived from its seed in Provably fair logs. This console has no dispute workflow.
             </OutcomesNote>
           </>
         )}

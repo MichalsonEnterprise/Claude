@@ -23,16 +23,24 @@ export function RiskPill({ risk }: { risk: 'high' | 'medium' }) {
   return <Pill tone={risk === 'high' ? 'danger' : 'warning'}>{risk === 'high' ? 'High · blocked' : 'Medium · held'}</Pill>;
 }
 
+/**
+ * What each decision really does. "Escalate" is a STATUS only (verify wave 3, truth#6): nothing creates a Compliance case, a queue
+ * item or a notification. Dismiss RELEASES a held referral (commission flows), so it needs the release permission and a fresh code.
+ */
+export const ESCALATE_HELP =
+  'Mark as escalated. The referral stays held. Changes the case status and is written to the audit log; nobody is notified automatically.';
+export const DISMISS_MISSING =
+  'Dismissing a case releases the held referral, so commission can flow again. It needs the release permission (Compliance or Super Admin) and a fresh authenticator code. Your role can add notes, keep the hold, mark a case escalated and confirm fraud.';
 const ACTION_COPY: Record<FraudAction, { title: string; confirm: string; help: string; mfa: boolean }> = {
   note: { title: 'Add a case note', confirm: 'Add note', help: 'Notes are append-only and visible to every reviewer.', mfa: false },
   keep_hold: { title: 'Keep the hold', confirm: 'Keep hold', help: 'The referral stays held and earns nothing; the case is monitored.', mfa: false },
-  escalate: { title: 'Escalate to Compliance', confirm: 'Escalate', help: 'The referral stays held while Compliance looks at the pattern.', mfa: false },
-  dismiss: { title: 'Dismiss with a reason', confirm: 'Dismiss', help: 'Releases the held referral (when no other flag holds it): it earns from the next accrual run.', mfa: false },
+  escalate: { title: 'Mark as escalated', confirm: 'Mark as escalated', help: ESCALATE_HELP, mfa: false },
+  dismiss: { title: 'Dismiss with a reason', confirm: 'Dismiss', help: 'Releases the held referral (when no other flag holds it): it earns from the next accrual run. A release decision: needs your written reason and a fresh authenticator code.', mfa: true },
   confirm: { title: 'Confirm fraud', confirm: 'Confirm', help: 'Voids the referral: it never earns. Needs a fresh authenticator code. Player accounts are not touched here.', mfa: true },
 };
 
 /** The selected case: evidence, timeline and the five decisions (each with a written reason). */
-export function CaseDetail({ id, canManage }: { id: string; canManage: boolean }) {
+export function CaseDetail({ id, canManage, canRelease }: { id: string; canManage: boolean; canRelease: boolean }) {
   const q = useFraudCase(id);
   const [action, setAction] = React.useState<FraudAction | null>(null);
   const act = useFraudAction(id);
@@ -87,11 +95,16 @@ export function CaseDetail({ id, canManage }: { id: string; canManage: boolean }
             <div className="flex flex-col gap-2">
               {!c.closed ? (
                 <>
-                  <Button variant="primary" onClick={() => setAction('escalate')} className="max-tablet:min-h-11">Escalate to Compliance</Button>
                   <div className="grid grid-cols-2 gap-2">
                     <Button variant="secondary" onClick={() => setAction('keep_hold')} disabled={c.status === 'monitoring'} className="max-tablet:min-h-11">Keep hold</Button>
-                    <Button variant="secondary" onClick={() => setAction('dismiss')} disabled={!c.canDismiss} title={!c.canDismiss ? 'A blocking rule cannot be dismissed' : undefined} className="max-tablet:min-h-11">Dismiss with reason</Button>
+                    <Button variant="secondary" onClick={() => setAction('escalate')} disabled={c.status === 'escalated'} className="max-tablet:min-h-11">Mark as escalated</Button>
                   </div>
+                  <p className="text-caption text-text-tertiary" data-testid="escalate-help">{ESCALATE_HELP}</p>
+                  {canRelease ? (
+                    <Button variant="secondary" onClick={() => setAction('dismiss')} disabled={!c.canDismiss} title={!c.canDismiss ? 'A blocking rule cannot be dismissed' : undefined} className="max-tablet:min-h-11">Dismiss with reason · release the hold</Button>
+                  ) : (
+                    <p role="note" className="flex items-start gap-2 rounded-md bg-bg-secondary p-3 text-caption text-text-secondary" data-testid="dismiss-missing"><Lock aria-hidden className="mt-0.5 size-4 shrink-0" />{DISMISS_MISSING}</p>
+                  )}
                   <Button variant="danger" onClick={() => setAction('confirm')} className="max-tablet:min-h-11">Confirm fraud · void the referral</Button>
                 </>
               ) : (
@@ -129,6 +142,7 @@ export function CaseDetail({ id, canManage }: { id: string; canManage: boolean }
 export function FraudPage() {
   const session = useAdminSession();
   const canManage = session.can('affiliates.manage');
+  const canRelease = session.can('affiliates.release');
   const [group, setGroup] = React.useState<Group>('active');
   const [page, setPage] = React.useState(1);
   const [selected, setSelected] = React.useState<string | null>(null);
@@ -157,7 +171,8 @@ export function FraudPage() {
       />
       <QueryView query={query} skeleton={<PageSkeleton tiles={4} rows={6} />}>
         {(d) => {
-          const row = d.items.find((r) => r.id === selected) ?? d.items[0] ?? null;
+          // nothing is selected until a person picks a case: no decision panel is pre-opened for a case nobody chose
+          const row = d.items.find((r) => r.id === selected) ?? null;
           return (
             <>
               <div className="grid grid-cols-2 gap-3 laptop:grid-cols-4">
@@ -202,7 +217,7 @@ export function FraudPage() {
                       {[
                         { l: 'Confirmed', n: d.outcomes.confirmed, s: 'referral voided', tone: 'text-text-danger' },
                         { l: 'Dismissed', n: d.outcomes.dismissed, s: 'released in full', tone: 'text-text-success' },
-                        { l: 'Escalated', n: d.outcomes.escalated, s: 'to Compliance, open', tone: 'text-text-warning' },
+                        { l: 'Escalated', n: d.outcomes.escalated, s: 'marked escalated, still open', tone: 'text-text-warning' },
                       ].map((o) => (
                         <div key={o.l} className="rounded-md border border-border-subtle bg-bg-secondary p-3">
                           <p className="text-overline uppercase text-text-tertiary">{o.l}</p>
@@ -213,7 +228,7 @@ export function FraudPage() {
                     </div>
                   </Panel>
                 </div>
-                <div className="min-w-0">{row ? <CaseDetail key={row.id + row.status} id={row.id} canManage={canManage} /> : <Panel title="Case"><EmptyState type="no-data" title="No case selected" description="Select a case to see its evidence and timeline." /></Panel>}</div>
+                <div className="min-w-0">{row ? <CaseDetail key={row.id + row.status} id={row.id} canManage={canManage} canRelease={canRelease} /> : <Panel title="Case"><EmptyState type="no-data" title="No case selected" description="Select a case to see its evidence and timeline." /></Panel>}</div>
               </div>
 
               <Panel title="Detection rules" icon={ScrollText} description="Rules open cases; none of them penalises a player by itself. Rules are an engineering change, not an admin setting: nobody can switch one off here.">

@@ -65,6 +65,26 @@ async function payoutFixture(request: Parameters<typeof createPlayer>[0], opts: 
   return { reference, userId: player.userId, handle: player.handle };
 }
 
+/**
+ * A DEMO accrual dated NOW for the affiliate, so the Commissions screen (which opens on the current UTC month) never depends on
+ * what the database already holds — it used to pass only when the month had accruals and failed on the 1st of every month
+ * (runner#7). The fee is large on purpose: the row sorts to the top of the first page.
+ */
+async function accrualFixture(request: Parameters<typeof createPlayer>[0], affiliate: { userId: string }) {
+  const kid = await createPlayer(request, 'growthacc');
+  psql(
+    `insert into referrals (id, referrer_user_id, referred_user_id, code, created_at, updated_at, status, is_demo)
+     select gen_random_uuid(), '${affiliate.userId}', '${kid.userId}', c.code, now() at time zone 'utc', now() at time zone 'utc', 'active', true
+       from referral_codes c where c.user_id = '${affiliate.userId}'`,
+  );
+  psql(
+    `insert into referral_commissions (id, referral_id, referrer_user_id, referred_user_id, round_id, round_number, entry_count, fee_amount, rate_bps, amount, status, round_settled_at, is_demo, created_at)
+     select gen_random_uuid(), r.id, r.referrer_user_id, r.referred_user_id, gen_random_uuid(), 900000000 + floor(random() * 90000000)::int,
+            20000, 1000.000000, 2000, 200.000000, 'accrued', now() at time zone 'utc', true, now() at time zone 'utc'
+       from referrals r where r.referred_user_id = '${kid.userId}'`,
+  );
+}
+
 test.describe('ADMIN › Affiliates', () => {
   test('finance walks the five screens and proposes a payout approval; a different admin confirms it — marked approved, never paid', async ({
     browser,
@@ -75,6 +95,7 @@ test.describe('ADMIN › Affiliates', () => {
     const marin = admin('a.marin');
     const iyer = admin('s.iyer');
     const fixture = await payoutFixture(request);
+    await accrualFixture(request, fixture);
     await adminSignIn(page, marin);
 
     // sidebar: Affiliate Management is open (not "Soon") and lists the five screens
@@ -91,7 +112,11 @@ test.describe('ADMIN › Affiliates', () => {
 
     await tabs.getByRole('link', { name: /^Commissions/ }).click();
     await expect(page.getByRole('heading', { name: /^Commissions/, level: 1 })).toBeVisible();
-    await expect(page.getByText(/fees × 20%, rounded down/).first()).toBeVisible();
+    // the fixture affiliate has a DEMO accrual dated now: ITS row (one row, unambiguous) shows the rule and the commission
+    const accrualRow = page.getByRole('row').filter({ hasText: `@${fixture.handle}` });
+    await expect(accrualRow).toHaveCount(1);
+    await expect(accrualRow).toContainText('fees × 20%, rounded down');
+    await expect(accrualRow).toContainText('200.00');
     await expect(page.getByText(/read-only|never edited|cannot be edited/i).first()).toBeVisible();
 
     await tabs.getByRole('link', { name: /^Fraud detection/ }).click();
@@ -206,6 +231,107 @@ test.describe('ADMIN › Affiliates', () => {
     await expect(page3.getByText(/permission|No access/i).first()).toBeVisible();
     await expect(page3.getByRole('table', { name: 'Affiliates' })).toHaveCount(0);
     await ctx2.close();
+  });
+
+  test('separation of duties: Marketing can suspend but not lift; Compliance lifts with a reason AND a fresh code; the suspend dialog says the rows are skipped for good', async ({
+    browser,
+    page,
+    request,
+  }) => {
+    test.setTimeout(300_000);
+    const moreau = admin('l.moreau');
+    const osei = admin('k.osei');
+    const fixture = await payoutFixture(request);
+    await adminSignIn(page, moreau);
+    await page.goto('/admin/affiliates');
+    await page.getByRole('searchbox', { name: /Search affiliates/ }).fill(fixture.handle);
+    const menu = () => page.getByRole('button', { name: `Actions for @${fixture.handle}` });
+    await menu().click();
+    await page.getByRole('menuitem', { name: 'Suspend' }).click();
+    // the dialog says what a suspension does to commission — permanently — and asks for a reason only
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText(/skipped row of 0\.00 for good/).first()).toBeVisible();
+    await expect(dialog.getByTestId('suspend-caption')).toContainText('Lifting the suspension later does not catch them up');
+    await expect(dialog.getByLabel('Authenticator code')).toHaveCount(0);
+    await dialog.getByLabel('Reason (required)').fill('Prohibited marketing claims found on the affiliate page');
+    await dialog.getByRole('button', { name: 'Suspend', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    expect(psql(`select status from affiliate_admin_states where user_id = '${fixture.userId}'`)).toBe('suspended');
+
+    // Marketing has NO control to lift it, and is told why
+    await menu().click();
+    await expect(page.getByRole('menuitem', { name: /Approve \(/ })).toHaveCount(0);
+    await expect(page.getByTestId('release-missing')).toContainText('needs the release permission (Compliance or Super Admin) and a fresh authenticator code');
+    await page.keyboard.press('Escape');
+
+    // Compliance holds the release permission: the item exists and the dialog asks for the reason AND the code
+    const ctx = await browser.newContext();
+    const page2 = await ctx.newPage();
+    await adminSignIn(page2, osei);
+    await page2.goto('/admin/affiliates');
+    await page2.getByRole('searchbox', { name: /Search affiliates/ }).fill(fixture.handle);
+    await page2.getByRole('button', { name: `Actions for @${fixture.handle}` }).click();
+    await expect(page2.getByTestId('release-missing')).toHaveCount(0);
+    await page2.getByRole('menuitem', { name: 'Approve (lift the suspension)' }).click();
+    const lift = page2.getByRole('dialog');
+    await expect(lift.getByText(/stay skipped at 0\.00: they are not caught up/).first()).toBeVisible();
+    await expect(lift.getByLabel('Authenticator code')).toBeVisible();
+    await confirmDialog(page2, osei, 'Appeal reviewed: the claims were removed from the page', 'Approve');
+    expect(psql(`select status from affiliate_admin_states where user_id = '${fixture.userId}'`)).toBe('active');
+    expect(psql(`select count(*) from audit_logs where target_id = '${fixture.userId}' and action in ('affiliates.suspend', 'affiliates.approve')`)).toBe('2');
+    await ctx.close();
+  });
+
+  test('rejecting a payout: the player-visible reason is chosen INSIDE the dialog (no default), echoed as the player reads it, and shown to the second admin', async ({
+    browser,
+    page,
+    request,
+  }) => {
+    test.setTimeout(300_000);
+    const marin = admin('a.marin');
+    const iyer = admin('s.iyer');
+    const fixture = await payoutFixture(request);
+    await adminSignIn(page, marin);
+    await page.goto('/admin/affiliates/payouts');
+    // nothing is selected until somebody chooses a request
+    await expect(page.getByText('Select a request', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: /^Decision for/ })).toHaveCount(0);
+    await page.getByRole('radio', { name: 'To decide' }).click();
+    await page.getByRole('row').filter({ hasText: fixture.reference }).first().click();
+    const panel = page.getByRole('region', { name: `Decision for ${fixture.reference}` });
+    // no category <select> outside the dialog
+    await expect(panel.getByRole('combobox')).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Propose rejection' }).click();
+    const dialog = page.getByRole('dialog');
+    const send = dialog.getByTestId('send-proposal');
+    await expect(dialog.getByText('Choose why the player is told')).toBeVisible(); // the placeholder: nothing is chosen
+    await expect(dialog.getByText(/The player is told: nothing yet/)).toBeVisible();
+    await expect(send).toBeDisabled();
+    await dialog.getByTestId('reject-category').click();
+    await page.getByRole('option', { name: 'Affiliate review open' }).click();
+    await expect(dialog.getByText(/The player is told:/)).toContainText('“Affiliate review open”');
+    await expect(send).toBeEnabled();
+    await dialog.getByLabel('Reason (required)').fill('Internal: the affiliate has an open review, do not quote this to the player');
+    await dialog.getByLabel('Authenticator code').fill(await adminCode(marin));
+    await send.click();
+    await expect(dialog).toBeHidden();
+    expect(psql(`select payload->>'reasonCategory' from admin_approvals where target_type = 'referral_payout' and target_id = (select id::text from referral_payout_requests where reference = '${fixture.reference}') and status = 'pending'`)).toBe('Affiliate review open');
+
+    // the second admin sees exactly what the player will be told, confirms — the player's row carries that text and nothing else
+    const ctx = await browser.newContext();
+    const page2 = await ctx.newPage();
+    await adminSignIn(page2, iyer);
+    await page2.goto('/admin/affiliates/payouts');
+    await page2.getByRole('radio', { name: 'To decide' }).click();
+    await page2.getByRole('row').filter({ hasText: fixture.reference }).first().click();
+    const panel2 = page2.getByRole('region', { name: `Decision for ${fixture.reference}` });
+    await expect(panel2.getByText('The player will be told', { exact: true })).toBeVisible();
+    await expect(panel2.locator('dt', { hasText: 'The player will be told' }).locator('xpath=following-sibling::dd[1]')).toHaveText('“Affiliate review open”');
+    await panel2.getByRole('button', { name: 'Confirm rejection' }).click();
+    await expect(page2.getByRole('dialog').getByText(/The player is told:/)).toContainText('“Affiliate review open”');
+    await confirmDialog(page2, iyer, 'Second check done: reject the request', 'Confirm');
+    expect(psql(`select status || '|' || reason from referral_payout_requests where reference = '${fixture.reference}'`)).toBe('rejected|Affiliate review open');
+    await ctx.close();
   });
 
   test('no screen scrolls sideways at 390 px (affiliates and marketing)', async ({ page }) => {

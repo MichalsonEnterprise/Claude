@@ -25,12 +25,24 @@ export const REFERRAL_PLACEHOLDER_NOTE =
 /** Shown wherever a payout is requested or listed: nothing is ever paid out in this build. */
 export const PAYOUT_EXECUTION_DISABLED = 'Payout execution is disabled in this DEMO build.';
 /**
- * What a filed request really is in this build (verify2 truth#7): a RECORD. The amount is reserved, no review queue runs, no
- * admin approves or rejects anything and nothing is paid. When the owner builds the review (four-eyes, reasons) this
- * wording changes with it — see docs/REFERRALS.md.
+ * What a filed request really is in this build (verify wave 3, claim d — the old copy said no review existed).
+ *
+ * A request RESERVES its amount and is reviewed by TWO admins in the DEMO admin console (one proposes, a different admin
+ * confirms, each with a written reason): they can approve or reject it. An approval only marks the request approved — nothing is
+ * paid, credited or converted, because payout execution is disabled; the amount stays reserved. A rejection releases the amount
+ * and shows the player the neutral reason category the admins chose (never the admins' own words). The player can cancel a
+ * request only while it is still Requested (referral-payouts.service.ts refuses it afterwards). A referral held by a fraud
+ * check earns nothing until an admin releases the hold; if an admin confirms the fraud, the referral is voided and never earns.
+ * This one wording is used by the API notice, the payout page, the affiliate programme page and the invited-players page.
  */
 export const PAYOUT_EXECUTION_DISABLED_DETAIL =
-  'In this DEMO build a payout request is only recorded: the amount is reserved, no review queue is running and nothing is paid to a wallet. Cancel the request any time to release the amount. DEMO credits have no cash value.';
+  'In this DEMO build a payout request reserves its amount and is reviewed by two admins in the DEMO admin console, who can approve or reject it with a written reason. An approval only marks the request approved (the amount stays reserved): nothing is paid, credited or converted, because payout execution is disabled. A rejected request releases the amount and shows you the reason category the admins chose. You can cancel a request only while it is still Requested. DEMO credits have no cash value.';
+/** The fraud-hold sentence of the invited-players page and the affiliate terms. */
+export const FRAUD_HOLD_NOTE =
+  'A player held by a fraud check earns nothing until an admin releases the hold. If an admin confirms the fraud, the referral is voided and never earns.';
+/** Where a request can be cancelled. */
+export const PAYOUT_CANCEL_NOTE =
+  'You can cancel a request yourself only while it is still Requested; once it is Approved or Rejected it can no longer be cancelled.';
 
 export type KycLevelKey = 'none' | 'level_1' | 'level_2' | 'level_3';
 export const KYC_ORDER: readonly KycLevelKey[] = ['none', 'level_1', 'level_2', 'level_3'];

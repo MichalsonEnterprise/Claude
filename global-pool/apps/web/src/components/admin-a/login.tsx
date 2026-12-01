@@ -115,12 +115,12 @@ function PolicyPanel() {
     {
       icon: Timer,
       title: '15-minute idle timeout',
-      body: 'Sessions end after 15 minutes without activity. Sensitive actions ask for a fresh 2FA code.',
+      body: 'Sessions end after 15 minutes without activity. Approvals, restrictions and configuration changes ask for a fresh 2FA code.',
     },
     {
       icon: Users,
       title: 'Four-eyes on sensitive actions',
-      body: 'Withdrawal releases, withdrawal holds, suspensions and role changes need a second admin.',
+      body: 'Withdrawal releases and holds, suspensions, role changes, game configuration and status, blockchain changes, restricted countries, sanctions confirmation, maintenance, API settings, affiliate payouts and marketing review need a second admin.',
     },
     {
       icon: History,
@@ -568,7 +568,8 @@ function AdminLoginForm() {
                     </Button>
                     <Callout tone="info" title="Session rules">
                       Admin sessions end after 15 minutes without activity. Approvals, restrictions
-                      and exports ask for a fresh code even while you are signed in.
+                      and configuration changes ask for a fresh code even while you are signed in;
+                      exports ask for a written reason.
                     </Callout>
                   </>
                 )}

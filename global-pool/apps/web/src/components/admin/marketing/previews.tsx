@@ -1,10 +1,12 @@
 'use client';
 
 import {
+  ANNOUNCEMENT_AUDIENCE_NOTE,
   ANNOUNCEMENT_TYPE_LABEL,
   BANNER_PLACEMENT_LABEL,
   KEY_TERM_FIELDS,
   MARKETING_SEGMENT_LABEL,
+  isEssentialAnnouncement,
   PROGRAMME_LABEL,
   programmeKeyTerms,
   type AnnouncementContent,
@@ -104,6 +106,11 @@ export function AnnouncementPreview({ c }: { c: Partialize<AnnouncementContent> 
       <p className="text-caption text-text-tertiary">
         Shown {c.schedule?.startsAt ? `from ${dt(c.schedule.startsAt)}` : 'from approval'} {c.schedule?.endsAt ? `until ${dt(c.schedule.endsAt)}` : 'until retired'}
         {c.type === 'info' ? ' · players can dismiss info notices' : ' · stays until the window ends'}. Service notices carry no offers or deposit buttons.
+      </p>
+      {/* who actually receives the in-app copy of this type (security#1): an info notice is NOT a service notice for delivery */}
+      <p className="flex items-start gap-2 rounded-md bg-bg-secondary p-3 text-caption text-text-secondary" data-testid="announcement-audience">
+        <strong className="shrink-0 text-text-primary">Who receives it</strong>
+        <span>{isEssentialAnnouncement(c.type) ? ANNOUNCEMENT_AUDIENCE_NOTE.essential : ANNOUNCEMENT_AUDIENCE_NOTE.info}</span>
       </p>
     </div>
   );

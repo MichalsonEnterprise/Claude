@@ -22,6 +22,23 @@ export function signedCredits(v: string | null | undefined): string {
   return `${m.isNegative() ? '−' : '+'}${body}`;
 }
 
+/**
+ * The House edge column of a catalogue row (truth#7). A catalogue-only title has NO engine and no edge on record: the API serves
+ * `display: null` and this prints a dash with the reason — never a marketing label as if it were a published figure.
+ */
+export const NO_EDGE_LABEL = '— (catalogue entry, no engine)';
+export const POOL_EDGE_LABEL = '— (see Global Pool Management)';
+export function edgeText(
+  h: { display: string | null } | null | undefined,
+  state?: TitleState,
+): string {
+  if (h?.display) return h.display;
+  return state === 'managed_elsewhere' ? POOL_EDGE_LABEL : NO_EDGE_LABEL;
+}
+
+/** The Provider column: only the platform itself is on record ('Platform (in-house)'); everything else is a dash. */
+export const providerText = (p: string | null | undefined): string => (p ? p : '—');
+
 /** Percent from a decimal string: "1.48%". */
 export const percent = (v: string | null | undefined): string =>
   v === null || v === undefined ? '—' : `${v}%`;

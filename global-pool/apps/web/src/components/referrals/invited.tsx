@@ -26,6 +26,7 @@ import { toast } from '@/components/ui/sonner';
 import { failedQueries } from '@/lib/api/errors';
 import { useReferralInvited, type InvitedView } from '@/lib/api/referrals';
 import {
+  FRAUD_HOLD_NOTE,
   INVITED_FILTERS,
   REFERRAL_PROGRAM,
   type InvitedFilter,
@@ -261,7 +262,7 @@ function InvitedBody({
       <ComplianceStrip>
         Counts and amounts are DEMO credits. Commission = {REFERRAL_PROGRAM.ratePercent}% of the{' '}
         {REFERRAL_PROGRAM.platformFeePerEntry} platform fee on referred qualifying entries (settled
-        rounds). A player held by a fraud check earns nothing, and in this DEMO build nothing clears the hold.
+        rounds). {FRAUD_HOLD_NOTE}
       </ComplianceStrip>
     </div>
   );

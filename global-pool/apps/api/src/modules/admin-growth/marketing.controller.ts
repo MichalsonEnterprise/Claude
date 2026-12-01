@@ -17,7 +17,7 @@ import { CurrentAdmin, ReqMeta, type AuthAdmin, type AuthUser, type RequestMeta 
 import { createZodDto } from '../../common/zod';
 import { AdminAuth, RequirePermissions } from '../admin/admin.guards';
 import { OptionalViewer, ViewerAwareRead } from '../community/viewer';
-import { MarketingAudienceService } from './marketing-audience.service';
+import { MarketingAudienceService, canSeeSelfExclusion } from './marketing-audience.service';
 import { MarketingInsightsService } from './marketing-insights.service';
 import { MarketingPublicService } from './marketing-public.service';
 import { MarketingService } from './marketing.service';
@@ -134,23 +134,33 @@ export class MarketingAdminController {
   @Post('items/:id/comments')
   @HttpCode(201)
   @RequirePermissions('marketing.promotions.read')
-  @ApiOperation({ summary: 'Add a comment to a version (append-only)' })
-  comment(@CurrentAdmin() admin: AuthAdmin, @Param('id', ParseUUIDPipe) id: string, @Body() body: CommentDto) {
-    return this.marketing.comment(admin, id, body);
+  @ApiOperation({ summary: 'Add a comment to a version (append-only; an audit row `marketing.commented` is written, without the text)' })
+  comment(
+    @CurrentAdmin() admin: AuthAdmin,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: CommentDto,
+    @ReqMeta() meta: RequestMeta,
+  ) {
+    return this.marketing.comment(admin, id, body, meta);
   }
 
   @Get('audience')
   @RequirePermissions('marketing.promotions.read')
-  @ApiOperation({ summary: 'How many players a segment reaches, every exclusion counted (aggregates only)' })
-  audienceBreakdown(@Query() query: AudienceDto) {
-    return this.audience.breakdown(query.segment, query.marketing === 'true');
+  @ApiOperation({
+    summary:
+      'How many players a segment reaches, every exclusion counted (aggregates only). Self-exclusion and cooling-off counts are shown only to roles that may read the register; others get one combined "excluded by safeguards" line',
+  })
+  audienceBreakdown(@CurrentAdmin() admin: AuthAdmin, @Query() query: AudienceDto) {
+    return this.audience.breakdown(query.segment, query.marketing === 'true', {
+      seeSelfExclusion: canSeeSelfExclusion(admin.permissions),
+    });
   }
 
   @Get('consent')
   @RequirePermissions('marketing.promotions.read')
   @ApiOperation({ summary: 'Marketing opt-in report (aggregates only)' })
-  consent() {
-    return this.audience.consentReport();
+  consent(@CurrentAdmin() admin: AuthAdmin) {
+    return this.audience.consentReport({ seeSelfExclusion: canSeeSelfExclusion(admin.permissions) });
   }
 
   @Get('programmes')

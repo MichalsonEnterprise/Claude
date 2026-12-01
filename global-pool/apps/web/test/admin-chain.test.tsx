@@ -24,21 +24,38 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
+const session = vi.hoisted(() => ({
+  permissions: ['system.read', 'deposits.read', 'reports.export'] as string[],
+}));
+
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: () => undefined, replace: () => undefined, prefetch: () => undefined }),
   usePathname: () => '/admin/blockchain/networks',
   useSearchParams: () => new URLSearchParams(),
   redirect: () => undefined,
 }));
+vi.mock('@/components/admin-a/session', () => ({
+  useAdminSession: () => ({
+    can: (p: string) => session.permissions.includes(p),
+    canAny: (ps: readonly string[]) => ps.some((p) => session.permissions.includes(p)),
+    status: 'signed_in',
+  }),
+}));
 
 import { ADMIN_NAV, adminDestinations, resolveAdminNav } from '@/components/admin-a/nav-config';
-import { AddressesPage, addressBookCsv } from '@/components/admin/blockchain/addresses-page';
+import { AddressesPage } from '@/components/admin/blockchain/addresses-page';
 import {
   ChangeRequestCard,
   ChangeRequestSummary,
 } from '@/components/admin/blockchain/change-requests';
 import { ContractsPage } from '@/components/admin/blockchain/contracts-page';
 import { EventsPage } from '@/components/admin/blockchain/events-page';
+import {
+  ChainExportButton,
+  EXPORT_COPY,
+  EVENT_EXPORT_DAYS,
+  downloadChainExport,
+} from '@/components/admin/blockchain/export-button';
 import { FailureDrawer, FailuresPage } from '@/components/admin/blockchain/failures-page';
 import {
   CHANGE_STATUS_LABEL,
@@ -51,15 +68,14 @@ import {
   blockLabel,
   confirmationsLabel,
   confirmationsPercent,
-  csvCell,
   durationLabel,
-  eventsCsv,
   groupDigits,
   plural,
   rolloutLabel,
   secondsLabel,
   shortHex,
   signedAmount,
+  verificationLabel,
 } from '@/components/admin/blockchain/format';
 import { GasPage } from '@/components/admin/blockchain/gas-page';
 import { HealthPage } from '@/components/admin/blockchain/health-page';
@@ -187,7 +203,7 @@ const networks = (over: Partial<ChainNetworksResponse> = {}): ChainNetworksRespo
         status: 'live',
         health: 'operational',
         healthLabel: 'Operational',
-        usdtStandard: 'USDT (Arbitrum One)',
+        usdtStandard: 'Test USDT (Arbitrum Sepolia)',
         tokenLabel: 'Test USDT',
         tokenAddress: ADDR,
         tokenExplorerUrl: null,
@@ -782,78 +798,83 @@ describe('formatting (digit strings, never floats)', () => {
   });
 });
 
-describe('address book CSV (public addresses only)', () => {
-  it('escapes cells and carries no key material', () => {
-    const csv = addressBookCsv([
-      {
-        label: 'Hot wallet, "main"',
-        type: 'signer',
-        network: 'arbitrum',
-        address: ADDR,
-        configKey: 'WITHDRAWAL_SIGNER_PRIVATE_KEY (address derived; key never shown)',
+describe('server-side exports (runner#12): nothing is generated in the browser', () => {
+  const src = (f: string) =>
+    readFileSync(join(import.meta.dirname, '..', 'src/components/admin/blockchain', f), 'utf8');
+  it('the address-book and events screens carry no CSV generator and no local file writer', () => {
+    for (const f of ['addresses-page.tsx', 'events-page.tsx', 'format.ts', 'primitives.tsx']) {
+      const code = src(f);
+      expect(code, f).not.toMatch(/new Blob\(/);
+      expect(code, f).not.toMatch(/\bcsvCell\b|\beventsCsv\b|\baddressBookCsv\b|\bdownloadText\b/);
+    }
+  });
+  it('both screens hand the file to the server export (reason + audit), not to a local generator', () => {
+    expect(src('addresses-page.tsx')).toMatch(/<ChainExportButton\s+dataset="addresses"/);
+    expect(src('events-page.tsx')).toMatch(/<ChainExportButton\s+dataset="events"/);
+    expect(src('export-button.tsx')).toMatch(/useChainExport/);
+  });
+  it('the dialog words what the server really does: a reason, a watermark, a checksum, an audit entry, never a key', () => {
+    expect(EXPORT_COPY.addresses.description).toMatch(/PUBLIC addresses/);
+    expect(EXPORT_COPY.addresses.description).toMatch(/Never a key or a secret/);
+    expect(EXPORT_COPY.addresses.description).toMatch(
+      /watermarked, checksummed and written to the audit log/,
+    );
+    expect(EXPORT_COPY.events.description).toMatch(/up to 10,000 rows/);
+    expect(EXPORT_COPY.events.description).toMatch(/filters on this page are not applied/);
+    expect([...EVENT_EXPORT_DAYS]).toEqual([1, 7, 30, 90]);
+  });
+  it('saves the file the API returned, with the API file name and type', () => {
+    const calls: string[] = [];
+    const a = {
+      href: '',
+      download: '',
+      click: () => calls.push('click'),
+      remove: () => calls.push('remove'),
+    };
+    vi.stubGlobal('document', {
+      createElement: () => a,
+      body: { appendChild: () => calls.push('append') },
+    });
+    vi.stubGlobal('URL', {
+      createObjectURL: (b: Blob) => {
+        calls.push(`blob:${b.type}`);
+        return 'blob:x';
       },
-      {
-        label: 'GlobalPoolRounds',
-        type: 'contract',
-        network: 'arbitrum',
-        address: null,
-        configKey: 'POOL_CONTRACT_ADDRESS',
-      },
-    ]);
-    const lines = csv.split('\n');
-    expect(lines[0]).toBe('label,type,network,address,configuration slot');
-    expect(lines[1]).toContain('"Hot wallet, ""main"""');
-    expect(lines[2]).toContain('arbitrum,,POOL_CONTRACT_ADDRESS');
-    expect(csv).not.toMatch(/0x[0-9a-f]{64}/i);
+      revokeObjectURL: () => calls.push('revoke'),
+    });
+    downloadChainExport({
+      csv: '# GLOBAL POOL · DEMO\r\nkey,label\r\n',
+      fileName: 'blockchain-addresses-2026-12-03.csv',
+      contentType: 'text/csv; charset=utf-8',
+    });
+    expect(a.download).toBe('blockchain-addresses-2026-12-03.csv');
+    expect(calls).toEqual(['blob:text/csv; charset=utf-8', 'append', 'click', 'remove']);
+    vi.unstubAllGlobals();
+  });
+  it('the button is offered with reports.export and disabled (with its reason) without it', () => {
+    const html = render(<ChainExportButton dataset="addresses" label="Export address book" />);
+    expect(text(html)).toMatch(/Export address book/);
+    expect(html).not.toMatch(/ disabled=""/);
+    session.permissions = ['system.read', 'deposits.read'];
+    try {
+      const off = render(<ChainExportButton dataset="events" label="Export events (CSV)" />);
+      expect(off).toMatch(/ disabled=""/);
+      expect(off).toMatch(/Exports need the reports\.export permission/);
+    } finally {
+      session.permissions = ['system.read', 'deposits.read', 'reports.export'];
+    }
   });
 });
 
-describe('events CSV (the page shown, public data only)', () => {
-  it('quotes cells, neutralises spreadsheet formulas and keeps empty cells empty', () => {
-    expect(csvCell('plain')).toBe('plain');
-    expect(csvCell('a,b')).toBe('"a,b"');
-    expect(csvCell('say "hi"')).toBe('"say ""hi"""');
-    expect(csvCell('=SUM(A1)')).toBe("'=SUM(A1)");
-    expect(csvCell('=HYPERLINK("http://x")')).toBe('"\'=HYPERLINK(""http://x"")"');
-    expect(csvCell('+1')).toBe("'+1");
-    expect(csvCell('@cmd')).toBe("'@cmd");
-    expect(csvCell(null)).toBe('');
-    expect(csvCell(1247)).toBe('1247');
-  });
-  it('writes one line per event with the header first', () => {
-    const csv = eventsCsv([
-      {
-        at: '2026-12-01T10:18:00.000Z',
-        name: 'RoundSettled',
-        category: 'settlement',
-        summary: 'Round #1247 · record settlement',
-        roundNumber: 1247,
-        txHash: HASH,
-        blockNumber: '274112000',
-        statusLabel: 'Confirmed',
-        isDemo: false,
-      },
-      {
-        at: '2026-12-01T09:00:00.000Z',
-        name: 'Transfer',
-        category: 'deposits',
-        summary: 'Test-USDT into a deposit address, DP-77415',
-        roundNumber: null,
-        txHash: null,
-        blockNumber: null,
-        statusLabel: 'Confirming 7/20',
-        isDemo: true,
-      },
-    ]);
-    const lines = csv.split('\n');
-    expect(lines).toHaveLength(3);
-    expect(lines[0]).toBe('time (UTC),event,category,details,round,tx hash,block,status,demo');
-    expect(lines[1]).toBe(
-      `2026-12-01T10:18:00.000Z,RoundSettled,settlement,Round #1247 · record settlement,1247,${HASH},274112000,Confirmed,no`,
-    );
-    expect(lines[2]).toBe(
-      '2026-12-01T09:00:00.000Z,Transfer,deposits,"Test-USDT into a deposit address, DP-77415",,,,Confirming 7/20,yes',
-    );
+describe('address checks say what they check (truth#15)', () => {
+  it('"verified" is never claimed: code present / wallet without code, no bytecode comparison', () => {
+    expect(VERIFICATION_LABEL.verified).toBe('Contract code present');
+    expect(verificationLabel('verified', 'contract')).toBe('Contract code present');
+    expect(verificationLabel('verified', 'token')).toBe('Contract code present');
+    expect(verificationLabel('verified', 'signer')).toBe('Wallet (no code)');
+    expect(verificationLabel('no_code', 'contract')).toBe('No contract code');
+    for (const k of Object.keys(VERIFICATION_LABEL) as (keyof typeof VERIFICATION_LABEL)[])
+      expect(verificationLabel(k, 'contract')).not.toMatch(/verified/i);
   });
 });
 
@@ -937,6 +958,10 @@ describe('B1 supported networks', () => {
     expect(t).toMatch(/deployment configuration/);
     expect(t).toMatch(/Propose an address change/);
     expect(t).not.toMatch(/Ethereum is congested|INC-0457/); // the Figma incident is not real data
+    // runner#14: the token of the testnet is TEST USDT on Arbitrum Sepolia, never the mainnet standard name
+    expect(t).toMatch(/Test USDT \(Arbitrum Sepolia\)/);
+    expect(t).not.toMatch(/USDT \(Arbitrum One\)|Arbitrum One/);
+    expect(t).toMatch(/0\.08 test USDT/);
     guard(html);
   });
   it('without an RPC it says so and does not call anything "live"', () => {
@@ -1042,8 +1067,10 @@ describe('B3 contract addresses', () => {
   it('lists the book read-only, verification per row, balances with their block, never a key', () => {
     const html = render(<AddressesPage />, { data: [[K.addresses(), addresses()]] });
     const t = text(html);
-    expect(t).toMatch(/2 of 2 configured addresses verified on-chain/);
-    expect(t).toMatch(/Verified on-chain/);
+    expect(t).toMatch(/2 of 2 configured addresses show the expected on-chain type/);
+    expect(t).toMatch(/This is not a bytecode or ABI comparison/);
+    expect(t).toMatch(/Contract code present/);
+    expect(t).not.toMatch(/verified on-chain/i);
     expect(t).toMatch(/Not configured/);
     expect(t).toMatch(/0\.5 ETH · 1250\.5 test USDT at block #274,121,406/);
     expect(t).toMatch(/Export address book/);
@@ -1108,7 +1135,7 @@ describe('B3 contract addresses', () => {
     expect(t).toMatch(/Not checked/);
     expect(t).toMatch(/No contract code/);
     expect(t).toMatch(/Wrong chain/);
-    expect(t).toMatch(/0 of 3 configured addresses verified/);
+    expect(t).toMatch(/0 of 3 configured addresses show the expected on-chain type/);
   });
   it('shows pending / approved / declined proposals with the right actions', () => {
     const proposals = [
@@ -1283,6 +1310,8 @@ describe('B4 transaction monitoring', () => {
     expect(t).toMatch(/KPIs count on-chain transfers only/);
     expect(html).toMatch(/role="progressbar"/);
     expect(t).toMatch(/Read from the RPC · head block #274,121,406/);
+    expect(t).toMatch(/Amount \(test USDT\)/); // truth#28: test USDT on Arbitrum Sepolia, not a bare USDT
+    expect(t).not.toMatch(/Amount \(USDT\)/);
     guard(html);
   });
   it('empty: says why, never invents a row', () => {
@@ -1315,8 +1344,9 @@ describe('B5 blockchain events', () => {
     const t = text(html);
     expect(t).toMatch(/EntriesCommitted/);
     expect(t).toMatch(/DrawFulfilled/);
-    expect(t).toMatch(/Export this page \(CSV\)/);
-    const at = html.indexOf('Export this page');
+    expect(t).toMatch(/Export events \(CSV\)/);
+    expect(t).not.toMatch(/Export this page/);
+    const at = html.indexOf('Export events');
     const opening = html.slice(
       html.lastIndexOf('<button', at),
       html.indexOf('>', html.lastIndexOf('<button', at)),
@@ -1435,6 +1465,10 @@ describe('B7 failed transactions', () => {
     expect(t).toMatch(/no admin can return, redirect or pay out funds/);
     expect(t).toMatch(/There is no manual return or payout/);
     expect(t).toMatch(/Handled by the system · 30 d/);
+    // truth#28: chain amounts are TEST USDT on Arbitrum Sepolia — never a bare "USDT" column
+    expect(t).toMatch(/Amount \(test USDT\)/);
+    expect(t).not.toMatch(/Amount \(USDT\)/);
+    expect(t).not.toMatch(/nothing is lost/);
     guard(html);
   });
   it('empty: "Nothing needs attention" with the reason', () => {
@@ -1572,7 +1606,7 @@ describe('B8 gas statistics', () => {
     expect(t).toMatch(/UPPER BOUND/);
     expect(t).toMatch(/no price feed/);
     expect(t).toMatch(/0\.96/);
-    expect(t).toMatch(/platform withdrawal fee 0\.00 USDT/);
+    expect(t).toMatch(/platform withdrawal fee 0\.00 test USDT/);
     expect(t).toMatch(/1 transaction in this period has no mined receipt yet/);
     expect(t).toMatch(/never come out of the prize pool/);
     expect(t).toMatch(/Last 14 days/);

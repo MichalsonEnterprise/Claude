@@ -637,6 +637,8 @@ export interface PermissionView {
   label: string;
   group: string;
   policy: PermissionPolicy;
+  /** Where three flags are not the whole truth (fx8): e.g. system.config.manage needs a second admin for some changes only. */
+  policyNote?: string | null;
 }
 
 export const getRoles = () => apiRequest<RolesResponse>('/admin/roles', { auth: 'admin' });

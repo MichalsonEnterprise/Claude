@@ -308,6 +308,72 @@ test.describe('ADMIN › Blockchain management', () => {
     await b.close();
   });
 
+  test('exports are made by the SERVER (reason + watermark + checksum + one audit row); a role without reports.export cannot start one', async ({
+    browser,
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    const audits = () =>
+      Number(psql(`select count(*) from audit_logs where action = 'chain.exported'`));
+    const before = audits();
+    await adminSignIn(page, admin('a.marin'));
+
+    // address book: reason dialog (no authenticator code), then a file whose first line is the server's watermark
+    await page.goto('/admin/blockchain/addresses');
+    await expect(page.getByRole('heading', { name: 'Contract addresses', level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: 'Export address book' }).click();
+    let dialog = page.getByRole('dialog', { name: /Export the address book/ });
+    await expect(dialog.getByText(/Never a key or a secret/)).toBeVisible();
+    await expect(dialog.getByLabel('Authenticator code')).toHaveCount(0);
+    await dialog.getByLabel('Reason (required)').fill('E2E: monthly address review');
+    const [book] = await Promise.all([
+      page.waitForEvent('download'),
+      dialog.getByRole('button', { name: 'Export CSV' }).click(),
+    ]);
+    expect(book.suggestedFilename()).toMatch(/^blockchain-addresses-\d{4}-\d{2}-\d{2}\.csv$/);
+    const bookCsv = await (await import('node:fs/promises')).readFile(await book.path(), 'utf8');
+    expect(bookCsv.split(/\r?\n/)[0]).toMatch(
+      /^# GLOBAL POOL · DEMO · blockchain addresses · exported .+ by /,
+    );
+    expect(bookCsv).toContain('key,label,type,config_slot,address');
+    expect(bookCsv).not.toMatch(/0x[0-9a-fA-F]{64}\b/); // no 32-byte value: a public address has 20 bytes, never a key
+    await expect(page.getByText(/downloaded/).first()).toBeVisible();
+
+    // events: the period is a choice, the page filters are not applied (and the dialog says so)
+    await page.goto('/admin/blockchain/events');
+    await expect(page.getByRole('heading', { name: 'Blockchain events', level: 1 })).toBeVisible();
+    const exportEvents = page.getByRole('button', { name: 'Export events (CSV)' });
+    await expect(exportEvents).toBeVisible();
+    if (await exportEvents.isEnabled()) {
+      await exportEvents.click();
+      dialog = page.getByRole('dialog', { name: /Export recorded chain events/ });
+      await expect(dialog.getByText(/filters on this page are not applied/)).toBeVisible();
+      await dialog.getByLabel('Reason (required)').fill('E2E: reviewing the last week of events');
+      const [events] = await Promise.all([
+        page.waitForEvent('download'),
+        dialog.getByRole('button', { name: 'Export CSV' }).click(),
+      ]);
+      expect(events.suggestedFilename()).toMatch(/^blockchain-events-/);
+    }
+    // one audit row per export, written by the server (the browser used to write none)
+    await expect.poll(audits).toBeGreaterThanOrEqual(before + 1);
+    expect(
+      psql(
+        `select count(*) from audit_logs where action = 'chain.exported' and reason like 'E2E:%'`,
+      ),
+    ).not.toBe('0');
+
+    // Support can read the section but holds no reports.export: the button is disabled and says why
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 1024 } });
+    const support = await ctx.newPage();
+    await adminSignIn(support, admin('r.duarte'));
+    await support.goto('/admin/blockchain/addresses');
+    const disabled = support.getByRole('button', { name: 'Export address book' });
+    await expect(disabled).toBeDisabled();
+    await expect(disabled).toHaveAttribute('title', /reports\.export/);
+    await ctx.close();
+  });
+
   test('connection lost: the screen says so and offers Try again — it never shows an empty list', async ({
     page,
   }) => {

@@ -2,7 +2,12 @@ import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Job, Queue } from 'bullmq';
-import type { AnnouncementContent, NotificationContent } from '@gp/shared/schemas';
+import {
+  isAnnouncementLinkAllowed,
+  isEssentialAnnouncement,
+  type AnnouncementContent,
+  type NotificationContent,
+} from '@gp/shared/schemas';
 
 import { AppConfig } from '../../config/app-config';
 import { PrismaService } from '../../infra/prisma/prisma.service';
@@ -29,10 +34,16 @@ export interface DispatchResult {
  * Delivery of APPROVED marketing content that goes to inboxes:
  *  · notification campaigns (kind `notification`) reach ONLY players with a recorded marketing opt-in who are not self-excluded,
  *    on a cooling-off break, in a restricted region, suspended or gaming-blocked, and who belong to the chosen segment;
- *  · announcements (kind `announcement`, in-app channel) are SERVICE notices: every active account, self-excluded players too.
+ *  · announcements (kind `announcement`, in-app channel) split by TYPE (verify wave 3, security#1): MAINTENANCE, WARNING and
+ *    REGULATORY notices are essential service notices and reach every active account (self-excluded players too); an INFO notice
+ *    is delivered like marketing — only to players with the recorded in-app opt-in, never to self-excluded or cooling-off players.
  * Delivery is idempotent per (version, player, channel): a unique key in the append-only `marketing_dispatches` table, so a
  * second run, a parallel worker or a retry can never deliver twice. A send is ONE-TIME: when it has reached everyone eligible at
  * send time it is marked complete, so a player who opts in (or signs up) later never receives an old campaign. In-app only — email and push are not connected.
+ *
+ * Every BATCH of notification inserts is ONE transaction that also writes its `marketing.dispatched` audit row (and, for the last
+ * batch, the completion marker): a crash cannot leave delivered notifications without an audit row, and a database constraint
+ * refuses a delivery row committed without it (verify wave 3, power#10).
  */
 @Injectable()
 export class MarketingDispatchService {
@@ -60,7 +71,7 @@ export class MarketingDispatchService {
         d.kind === 'notification'
           ? await this.send(d.id, d.version, ref, 'promo.campaign', d.content as NotificationContent, false, now)
           : (d.content as AnnouncementContent).channels?.inApp
-            ? await this.send(d.id, d.version, ref, 'account.announcement', d.content as AnnouncementContent, true, now)
+            ? await this.send(d.id, d.version, ref, 'account.announcement', d.content as AnnouncementContent, isEssentialAnnouncement((d.content as AnnouncementContent).type), now)
             : 0;
       if (delivered === null) {
         result.waiting.push(ref);
@@ -69,13 +80,6 @@ export class MarketingDispatchService {
       if (delivered > 0) {
         result.campaigns++;
         result.delivered += delivered;
-        await this.audit.record({
-          actorType: 'system',
-          action: 'marketing.dispatched',
-          targetType: 'marketing_item',
-          targetId: d.id,
-          metadata: { ref, version: d.version, delivered, channel: 'in_app', service: d.kind === 'announcement' },
-        });
       }
     }
     if (result.delivered) this.logger.log(`Marketing dispatch: ${JSON.stringify(result)}`);
@@ -105,49 +109,76 @@ export class MarketingDispatchService {
       title = fill(title);
       body = fill(body);
     }
-    const where = service
-      ? this.audience.serviceWhere()
-      : this.audience.eligibleWhere((c as NotificationContent).audience, { marketing: true }, now);
+    // `service` = an ESSENTIAL service notice (maintenance / warning / regulatory); an info notice and every campaign need the opt-in
+    const where =
+      'type' in c
+        ? this.audience.announcementWhere(c.type, now)
+        : this.audience.eligibleWhere(c.audience, { marketing: true }, now);
     const data = JSON.stringify({
       ref,
       version,
       ...(('ctaHref' in c && c.ctaHref) ? { href: c.ctaHref } : {}),
-      ...(('statusHref' in c && c.statusHref) ? { href: c.statusHref } : {}),
+      ...(('statusHref' in c && c.statusHref && isAnnouncementLinkAllowed(c.statusHref)) ? { href: c.statusHref } : {}),
       marketing: !service,
+      ...('type' in c ? { notice: c.type } : {}),
     });
     let total = 0;
     for (let i = 0; i < MAX_BATCHES_PER_RUN; i++) {
-      const [row] = await this.prisma.$queryRaw<{ n: number }[]>(Prisma.sql`
-        WITH batch AS (
-          SELECT u.id AS user_id, u.handle FROM users u JOIN user_profiles p ON p.user_id = u.id
-           WHERE ${where}
-             AND NOT EXISTS (SELECT 1 FROM marketing_dispatches d
-                              WHERE d.item_id = ${itemId}::uuid AND d.version = ${version} AND d.user_id = u.id AND d.channel = 'in_app')
-           ORDER BY u.id LIMIT ${BATCH}),
-        ins AS (
-          INSERT INTO marketing_dispatches (id, item_id, version, user_id, channel, notification_id, created_at)
-          SELECT gen_random_uuid(), ${itemId}::uuid, ${version}, b.user_id, 'in_app', gen_random_uuid(), ${utcNow} FROM batch b
-          ON CONFLICT (item_id, version, user_id, channel) DO NOTHING
-          RETURNING user_id, notification_id),
-        notif AS (
-          INSERT INTO notifications (id, user_id, type, title, body, data, is_demo, created_at, updated_at)
-          SELECT i.notification_id, i.user_id, ${type},
-                 replace(${title}, '{handle}', COALESCE(b.handle, 'player')),
-                 replace(${body}, '{handle}', COALESCE(b.handle, 'player')),
-                 ${data}::jsonb, false, ${utcNow}, ${utcNow}
-            FROM ins i JOIN batch b ON b.user_id = i.user_id
-          RETURNING 1)
-        SELECT count(*)::int AS n FROM ins`);
-      const n = row?.n ?? 0;
+      const n = await this.prisma.tx(async (tx) => {
+        const [row] = await tx.$queryRaw<{ n: number }[]>(Prisma.sql`
+          WITH batch AS (
+            SELECT u.id AS user_id, u.handle FROM users u JOIN user_profiles p ON p.user_id = u.id
+             WHERE ${where}
+               AND NOT EXISTS (SELECT 1 FROM marketing_dispatches d
+                                WHERE d.item_id = ${itemId}::uuid AND d.version = ${version} AND d.user_id = u.id AND d.channel = 'in_app')
+             ORDER BY u.id LIMIT ${BATCH}),
+          ins AS (
+            INSERT INTO marketing_dispatches (id, item_id, version, user_id, channel, notification_id, created_at)
+            SELECT gen_random_uuid(), ${itemId}::uuid, ${version}, b.user_id, 'in_app', gen_random_uuid(), ${utcNow} FROM batch b
+            ON CONFLICT (item_id, version, user_id, channel) DO NOTHING
+            RETURNING user_id, notification_id),
+          notif AS (
+            INSERT INTO notifications (id, user_id, type, title, body, data, is_demo, created_at, updated_at)
+            SELECT i.notification_id, i.user_id, ${type},
+                   replace(${title}, '{handle}', COALESCE(b.handle, 'player')),
+                   replace(${body}, '{handle}', COALESCE(b.handle, 'player')),
+                   ${data}::jsonb, false, ${utcNow}, ${utcNow}
+              FROM ins i JOIN batch b ON b.user_id = i.user_id
+            RETURNING 1)
+          SELECT count(*)::int AS n FROM ins`);
+        const delivered = row?.n ?? 0;
+        // the audit row of THIS batch, in the same transaction as its inserts
+        if (delivered > 0) {
+          await this.audit.record(
+            {
+              actorType: 'system',
+              action: 'marketing.dispatched',
+              targetType: 'marketing_item',
+              targetId: itemId,
+              metadata: {
+                ref,
+                version,
+                delivered,
+                batch: i + 1,
+                channel: 'in_app',
+                service,
+                ...('type' in c ? { notice: c.type, audience: service ? 'all_active_accounts' : 'opted_in_not_excluded' } : {}),
+              },
+            },
+            tx,
+          );
+        }
+        if (delivered < BATCH) {
+          // everyone who was eligible at send time has it: the send is complete (idempotent marker, append-only)
+          await tx.$executeRaw(Prisma.sql`
+            INSERT INTO marketing_dispatches (id, item_id, version, user_id, channel, created_at)
+            VALUES (gen_random_uuid(), ${itemId}::uuid, ${version}, ${NOBODY}::uuid, ${RUN_COMPLETE}, ${utcNow})
+            ON CONFLICT (item_id, version, user_id, channel) DO NOTHING`);
+        }
+        return delivered;
+      });
       total += n;
-      if (n < BATCH) {
-        // everyone who was eligible at send time has it: the send is complete (idempotent marker, append-only)
-        await this.prisma.$executeRaw(Prisma.sql`
-          INSERT INTO marketing_dispatches (id, item_id, version, user_id, channel, created_at)
-          VALUES (gen_random_uuid(), ${itemId}::uuid, ${version}, ${NOBODY}::uuid, ${RUN_COMPLETE}, ${utcNow})
-          ON CONFLICT (item_id, version, user_id, channel) DO NOTHING`);
-        break;
-      }
+      if (n < BATCH) break;
     }
     return total;
   }

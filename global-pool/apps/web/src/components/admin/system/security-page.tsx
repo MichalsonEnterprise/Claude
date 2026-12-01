@@ -36,9 +36,16 @@ const KIND_TONE: Record<FailedLoginRow['kind'], 'warning' | 'danger' | 'neutral'
   idle_timeout: 'neutral',
 };
 
+/** When the shown result was COMPUTED (a cached answer keeps the time of the run it comes from). */
+function computedAt(check: AuditChainCheck): string {
+  return check.computedAt ?? check.at;
+}
+
 export function ChainCheckView({ check, fresh }: { check: AuditChainCheck | null; fresh?: boolean }) {
   if (!check)
     return <p className="text-body-s text-text-tertiary">The chain has not been checked from this console yet.</p>;
+  const cached = check.cached === true;
+  const when = fresh && !cached ? 'just now' : dt(computedAt(check));
   return (
     <div className="flex flex-col gap-2">
       <StatusLine
@@ -46,10 +53,16 @@ export function ChainCheckView({ check, fresh }: { check: AuditChainCheck | null
         label={check.ok ? 'Every row matches its hash and the previous row' : 'The chain is broken'}
         detail={
           check.ok
-            ? `${check.checked.toLocaleString('en-US')} rows checked · head ${check.headHash.slice(0, 16)}… · ${fresh ? 'just now' : dt(check.at)} by ${check.by}`
-            : `First broken row #${check.firstBrokenSeq ?? '?'} — ${check.problem ?? 'unknown problem'} · ${dt(check.at)} by ${check.by}`
+            ? `${check.checked.toLocaleString('en-US')} rows checked · head ${check.headHash.slice(0, 16)}… · computed ${when} by ${check.by}`
+            : `First broken row #${check.firstBrokenSeq ?? '?'} — ${check.problem ?? 'unknown problem'} · computed ${when} by ${check.by}`
         }
       />
+      {cached ? (
+        <p role="status" className="text-caption text-text-tertiary">
+          Cached result: this is the last run, returned as it was — nothing was recomputed now.
+          {check.nextRunAt ? ` A new run is allowed after ${dt(check.nextRunAt)}.` : ''}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -142,10 +155,10 @@ export function SecurityBody({ d }: { d: SecurityResponse }) {
                 </Button>
               </div>
             ) : (
-              <p className="text-caption text-text-tertiary">Your role cannot run the check (needs audit.read).</p>
+              <p className="text-caption text-text-tertiary">Your role cannot run the check (needs audit.read and system.read).</p>
             )}
             <p className="text-caption text-text-tertiary">
-              The check only reads. It never repairs, rewrites or deletes a row, and its own result is recorded as an audit entry.
+              The check only reads. It never repairs, rewrites or deletes a row, and each new run is recorded as an audit entry. One run is shared by everybody: a repeat inside the cool-down shows the last result instead of recomputing.
             </p>
           </div>
         </Panel>
@@ -216,7 +229,7 @@ export function SecurityPage() {
     <PageStack>
       <SystemHeader
         title="Security"
-        description="How admins sign in and stay signed in. Every sensitive action asks for a fresh 2FA code and changes need a reason; high-impact changes need a second admin."
+        description="How admins sign in and stay signed in. Approvals, restrictions and configuration changes ask for a fresh authenticator code; exports ask for a written reason and are audited; high-impact changes also need a second admin."
       />
       <QueryView query={q}>{(d) => <SecurityBody d={d} />}</QueryView>
     </PageStack>

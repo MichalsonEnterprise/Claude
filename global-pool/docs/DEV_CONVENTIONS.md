@@ -39,6 +39,11 @@ Repository: `/home/user/Claude` (branch `claude/keen-wozniak-q8eb3p`). The platf
   honours the environment: run each suite with its own `BULLMQ_PREFIX=gp-<key>` (and `REDIS_URL=redis://127.0.0.1:6379/<db>` — the env loader never
   overrides a variable that is already set). Use a separate `DATABASE_URL_TEST` too (the `_test` suffix is mandatory) and RECREATE that database before a
   full run: a reused one accumulates rows that break global-audit assertions.
+- **The Anvil re-org tests (`test/chain.e2e-spec.ts`, deposit watcher) need a freshly created `_test` database** (fx11, truth#27 / runner#16): stale rows left
+  by other e2e files make them fail. The two builder reports of wave 3 contradicted each other (one saw the two re-org tests fail on a stale `_test` database,
+  the other said they fail "the same way when run alone"); the verification could not reproduce a failure on a fresh database — alone (13/13), after other
+  files, on a dirty database with a stray confirming deposit — so the cause is most likely the environment (a reused database, or another suite on the same database / Redis
+  prefix; unproven), not wave-3 code. Recreate the database (`dropdb … && createdb …`) before a full run and give every suite its own `BULLMQ_PREFIX` and Redis db.
 - Anything else that must be proven against a specific state (a low pool, a slow `/auth/account-status`, a withdrawals
   freeze) is stubbed in the browser (`page.route`, `page.clock`) — never by adding a back door to the API.
 - Per-agent scratch database: `createdb globalpool_<key>`, `DATABASE_URL=… pnpm --filter @gp/api db:migrate:deploy`, then the

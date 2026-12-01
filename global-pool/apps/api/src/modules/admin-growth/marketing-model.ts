@@ -6,6 +6,7 @@ import {
   MARKETING_SEGMENT_LABEL,
   approvedPhase,
   contentSchedule,
+  isEssentialAnnouncement,
   marketingRef,
   marketingTitle,
   type AnnouncementType,
@@ -14,7 +15,6 @@ import {
   type MarketingItemRow,
   type MarketingItemState,
   type MarketingKind,
-  type MarketingSegment,
   type VersionStatus,
 } from '@gp/shared/schemas';
 
@@ -69,7 +69,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 /** One-line summary and detail of an item's content for the list rows. */
 export function describeContent(kind: MarketingKind, content: unknown): { summary: string; detail: string | null; audience: string | null } {
   const c = (content ?? {}) as Record<string, unknown>;
-  const audience = (a: unknown) => MARKETING_SEGMENT_LABEL[a as MarketingSegment] ?? null;
+  const audience = (a: unknown) => MARKETING_SEGMENT_LABEL[a as keyof typeof MARKETING_SEGMENT_LABEL] ?? null;
   switch (kind) {
     case 'banner': {
       const slot = typeof c.slot === 'number' ? ` · slot ${c.slot}` : '';
@@ -91,7 +91,8 @@ export function describeContent(kind: MarketingKind, content: unknown): { summar
       return {
         summary: ANNOUNCEMENT_TYPE_LABEL[c.type as AnnouncementType] ?? str(c.type),
         detail: clip(str(c.message), 90),
-        audience: 'All accounts (service notice)',
+        // info notices are not essential: only the opted-in, never-excluded group; the other types reach every active account
+        audience: isEssentialAnnouncement(c.type) ? 'All active accounts (service notice)' : 'Opted-in players only (info notice)',
       };
     case 'notification':
       return {

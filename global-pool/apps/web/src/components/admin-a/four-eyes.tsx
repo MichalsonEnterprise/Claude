@@ -13,6 +13,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   ADMIN_ROLE_LABEL,
+  FOUR_EYES_EXPIRY_HOURS,
   PERMISSION_LABEL,
   RESTRICTION_IMPACT,
   RESTRICTION_LABEL,
@@ -510,7 +511,7 @@ export function ConfirmWithReasonDialog({
               {fourEyes && (
                 <Note tone="info" icon={Users} title="A second admin must approve">
                   {fourEyesText ??
-                    'Submitting creates a four-eyes request. A different admin with the right role reviews it with their own reason and 2FA. The request expires in 4 h if nobody acts.'}
+                    `Submitting creates a four-eyes request. A different admin with the right role reviews it with their own reason and 2FA. The request expires in ${FOUR_EYES_EXPIRY_HOURS} h if nobody acts.`}
                 </Note>
               )}
               <div className="flex items-start gap-2.5 rounded-md border border-border-subtle bg-bg-secondary px-3.5 py-3 text-caption text-text-secondary">
@@ -615,6 +616,21 @@ function whatHappens(a: ApprovalItem): string[] {
     default:
       return ['The requested action runs once, in the same transaction as your decision.'];
   }
+}
+
+/**
+ * Hours a request stays open. The console's own flows (withdrawals, holds, suspensions, role changes) use
+ * `FOUR_EYES_EXPIRY_HOURS`; the wave-3 module flows (games, blockchain, compliance, system, affiliates) keep a request open for
+ * 24 h. Each request carries its own `expiresAt`, which is what the rows and dialogs show — this only words the general policy.
+ */
+export const MODULE_REQUEST_EXPIRY_HOURS = 24;
+export const APPROVAL_EXPIRY_NOTE = `requests expire after ${FOUR_EYES_EXPIRY_HOURS} h (withdrawals, holds, suspensions, role changes) or ${MODULE_REQUEST_EXPIRY_HOURS} h (game, blockchain, compliance, system and affiliate requests) and then nothing changes`;
+
+/** "after 24 h" from a request's own timestamps (null when the API serves no expiry). */
+export function expiredAfter(a: Pick<ApprovalItem, 'createdAt' | 'expiresAt'>): string | null {
+  if (!a.expiresAt) return null;
+  const h = Math.round((new Date(a.expiresAt).getTime() - new Date(a.createdAt).getTime()) / 3_600_000);
+  return h > 0 ? `after ${h} h` : null;
 }
 
 function expiresIn(iso: string) {
@@ -867,7 +883,7 @@ export function ApprovalReviewDialog({
         title: `${a.ref} ${a.status === 'cancelled' ? 'withdrawn' : a.status}`,
         sub:
           a.status === 'expired'
-            ? 'Nobody decided within 4 hours — nothing was changed.'
+            ? `Nobody decided before it expired${expiredAfter(a) ? ` (${expiredAfter(a)})` : ''} — nothing was changed.`
             : `${a.status === 'cancelled' ? 'Withdrawn' : 'Rejected'} by ${a.decidedBy?.name ?? '—'}${a.decidedAt ? ` on ${formatDateTimeUTC(a.decidedAt)}` : ''} — nothing was changed.`,
       };
     if (a.yourRole === 'requester')

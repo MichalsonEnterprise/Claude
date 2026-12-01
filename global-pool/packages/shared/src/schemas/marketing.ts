@@ -12,6 +12,15 @@ import {
   WELCOME_OFFER,
 } from '../promotions/terms';
 import { REFERRAL_CHANNELS } from '../referrals/terms';
+import {
+  ANNOUNCEMENT_LINK_HELP,
+  isAnnouncementLinkAllowed,
+  offerWording,
+  scanCopy,
+  type CopyHit,
+} from './marketing-copy';
+
+export * from './marketing-copy';
 
 /**
  * Admin Marketing (ADM-M1…M6): banners, promotions, announcements, notification campaigns, referral campaigns and CMS pages.
@@ -74,21 +83,27 @@ export const internalPathSchema = z
   .regex(/^\/(?!\/)[A-Za-z0-9\-._~/?=&#%]*$/, { error: 'Use a path on this site, for example /promotions' });
 const isoDate = z.iso.datetime({ offset: true });
 
-/** Who a banner / promotion / campaign is shown to. The exclusions below apply to EVERY segment and cannot be switched off. */
+/**
+ * Who a banner / promotion / campaign is shown to. The exclusions below apply to EVERY segment and cannot be switched off.
+ * There is NO loyalty-tier segment (verify wave 3, security#8): a tier tracks play volume, so promotions aimed at the
+ * highest-volume players are a vulnerable-customer risk. `vip_members` survives only as a RETIRED value of old stored content:
+ * it reaches nobody, the schemas refuse it and the automated check blocks a version that still names it.
+ */
 export const MARKETING_SEGMENTS = [
   'all_visitors',
   'members',
   'new_players',
   'opted_in_members',
-  'vip_members',
 ] as const;
 export type MarketingSegment = (typeof MARKETING_SEGMENTS)[number];
-export const MARKETING_SEGMENT_LABEL: Record<MarketingSegment, string> = {
+/** Segment values an OLD stored version may still carry (never offered, never delivered). */
+export const RETIRED_SEGMENTS = ['vip_members'] as const;
+export const MARKETING_SEGMENT_LABEL: Record<MarketingSegment | (typeof RETIRED_SEGMENTS)[number], string> = {
   all_visitors: 'All visitors',
   members: 'Signed-in players',
   new_players: 'New players (account under 30 days)',
   opted_in_members: 'Players who opted in to marketing',
-  vip_members: 'VIP members (Silver and above)',
+  vip_members: 'VIP members (retired: reaches nobody)',
 };
 export const ALWAYS_EXCLUDED = [
   'Self-excluded and cooling-off players',
@@ -97,7 +112,22 @@ export const ALWAYS_EXCLUDED = [
   'Accounts that did not complete onboarding or confirm 18+',
 ] as const;
 export const MARKETING_CONSENT_NOTE =
-  'Marketing messages need the player’s recorded opt-in, carry a one-click unsubscribe and are never sent to the excluded groups. Service notices are separate.';
+  'Marketing messages reach only players with a recorded opt-in, who can switch Promotions off any time in Account > Notifications; never sent to self-excluded, cooling-off, restricted or non-consenting players. Service notices are separate.';
+
+/**
+ * Who a service notice (announcement) reaches, by type (verify wave 3, security#1). A notice of type INFO is not essential, so it
+ * is treated like marketing for delivery: only players with the recorded in-app opt-in, never self-excluded or cooling-off
+ * players. Only MAINTENANCE, WARNING and REGULATORY notices are service notices that reach every active account (self-excluded
+ * and cooling-off players included). The site banner, when selected, is shown to every visitor either way.
+ */
+export const ANNOUNCEMENT_ESSENTIAL_TYPES = ['maintenance', 'warning', 'regulatory'] as const;
+export const isEssentialAnnouncement = (type: unknown): boolean =>
+  (ANNOUNCEMENT_ESSENTIAL_TYPES as readonly unknown[]).includes(type);
+export const ANNOUNCEMENT_AUDIENCE_NOTE = {
+  essential:
+    'In-app: every active account, self-excluded and cooling-off players included, because a maintenance, warning or regulatory notice is a service notice. Site banner: every visitor.',
+  info: 'In-app: only players with a recorded opt-in (Promotions switched on in Account > Notifications) who are not self-excluded or cooling off. Info notices never reach excluded players. Site banner: every visitor.',
+} as const;
 
 export const scheduleSchema = z.strictObject({
   /** null = from the moment the version is approved. */
@@ -310,7 +340,8 @@ export const announcementContentSchema = z.strictObject({
   type: z.enum(ANNOUNCEMENT_TYPES),
   title: text(90),
   message: text(500),
-  statusHref: internalPathSchema.nullable(),
+  /** Informational pages only (a service notice is not an advertisement): see ANNOUNCEMENT_LINK_PATHS. */
+  statusHref: internalPathSchema.refine(isAnnouncementLinkAllowed, { error: ANNOUNCEMENT_LINK_HELP }).nullable(),
   /** Shown from → until (UTC). */
   schedule: scheduleSchema,
   /** Site banner + in-app notification. Email and push are not connected in this build. */
@@ -438,9 +469,14 @@ export interface MarketingCheck {
   state: CheckState;
   /** A failing blocking check stops approval; a warning never does. */
   blocking: boolean;
-  /** Short result: "2 found", "present", "looping timer". */
+  /** Short result: "2 found", "present", "urgency wording". */
   result: string;
   detail: string | null;
+  /**
+   * true = a POLICY the system applies on send / on delivery (shown as "Policy · enforced at dispatch"), not a check this
+   * report verified. Its `state` stays 'pass' only so older readers keep working: it must never be drawn as a green check.
+   */
+  policy?: boolean;
 }
 export interface MarketingFinding {
   n: number;
@@ -458,51 +494,12 @@ export interface MarketingCheckReport {
   ok: boolean;
 }
 
-interface Rule {
-  re: RegExp;
-  title: string;
-  detail: string;
-}
-/** Copy that may never appear in promotional or service content. Scanned over every text field. */
-export const PROHIBITED_RULES: readonly Rule[] = [
-  {
-    re: /\brisk[- ]?free\b/i,
-    title: 'Misleading claim: “risk-free”',
-    detail: 'Play always carries risk and bonus funds carry wagering requirements.',
-  },
-  {
-    re: /\bguarantee[ds]?\b|\bsure (win|thing|bet)\b|\bcan(?:'|’)?t lose\b|\bcannot lose\b|\bnever lose\b|\bwin every\b|\balways win\b/i,
-    title: 'Prohibited claim: guaranteed wins',
-    detail: 'Outcomes are random and provably fair; no win can be promised.',
-  },
-  {
-    re: /\bbad luck\b|\bwin (it|your (money|losses)) back\b|\brecover (your )?losses\b|\bchase (your )?(losses|the)\b|\bget (it|your money|your losses) back\b|\bturn (it|things|your luck|your bad luck) around\b|\byou(?:'|’)?re due\b|\bnear[- ]?miss\b|\bone more (bet|spin|round)\b/i,
-    title: 'Loss-chasing language',
-    detail: 'Copy must not encourage players to win losses back or to play on after a loss.',
-  },
-  {
-    re: /\brestarts? every\b|\bresets? every\b|\bcountdown (restarts|resets|loops)\b|\bloops?\b|\bhurry\b|\blast chance\b|\bonly \d+ (left|spots?|places?)\b|\bdon(?:'|’)?t miss out\b/i,
-    title: 'Fake urgency',
-    detail: 'Countdowns count to the real end time and never restart; no scarcity or pressure wording.',
-  },
-  {
-    re: /\bvpn\b|\bproxy\b|\bbypass\b|\bwork ?around\b/i,
-    title: 'Geo-restriction bypass wording',
-    detail: 'No wording that hints at avoiding a regional restriction.',
-  },
-  {
-    re: /\b(easy|quick|fast|free) money\b|\bget rich\b|\bbeat the (house|odds)\b|\b(better|higher|improved) (odds|winning chances?)\b|\bwin rate\b|\bimprove your odds\b/i,
-    title: 'Odds or win-rate claim',
-    detail: 'Promotions never change odds, house edge or outcomes, and cannot imply that they do.',
-  },
-];
-
-/** Offer wording that does not belong in a service notice (announcements are not promotional). */
-const OFFER_RE =
-  /\b(bonus(es)?|offer|promo(tion)?s?|deposit now|claim|reward|cashback|rakeback|free spins?|prize pool)\b/i;
 const TOKEN_RE = /\{([a-z_]+)\}/g;
 
-/** Every string in a content object with its field path (translations and nested objects included). */
+const LINK_KEYS = ['ctaHref', 'termsHref', 'statusHref', 'path'] as const;
+const NOT_COPY_KEYS = [...LINK_KEYS, 'keyTerms', 'keyTermsLine', 'programme'];
+
+/** Every string in a content object with its field path (translations and nested objects included). Links are not copy. */
 export function textFields(content: unknown, prefix = ''): { field: string; value: string }[] {
   if (typeof content === 'string') return [{ field: prefix, value: content }];
   if (Array.isArray(content)) {
@@ -511,10 +508,21 @@ export function textFields(content: unknown, prefix = ''): { field: string; valu
   if (content && typeof content === 'object') {
     return Object.entries(content as Record<string, unknown>).flatMap(([k, v]) =>
       // links, enums and the derived key terms are not copy
-      ['ctaHref', 'termsHref', 'statusHref', 'path', 'keyTerms', 'keyTermsLine', 'programme'].includes(k)
-        ? []
-        : textFields(v, prefix ? `${prefix}.${k}` : k),
+      NOT_COPY_KEYS.includes(k) ? [] : textFields(v, prefix ? `${prefix}.${k}` : k),
     );
+  }
+  return [];
+}
+
+/** The link fields of a content object (`ctaHref`, `termsHref`, `statusHref`, a CMS `path`): scanned like copy, wherever they sit. */
+export function linkFields(content: unknown, prefix = ''): { field: string; value: string }[] {
+  if (Array.isArray(content)) return content.flatMap((v, i) => linkFields(v, `${prefix}[${i}]`));
+  if (content && typeof content === 'object') {
+    return Object.entries(content as Record<string, unknown>).flatMap(([k, v]) => {
+      const path = prefix ? `${prefix}.${k}` : k;
+      if ((LINK_KEYS as readonly string[]).includes(k)) return typeof v === 'string' && v.trim() ? [{ field: path, value: v }] : [];
+      return typeof v === 'object' ? linkFields(v, path) : [];
+    });
   }
   return [];
 }
@@ -533,6 +541,10 @@ const FIELD_LABEL: Record<string, string> = {
   message: 'Message',
   name: 'Name',
   ctaLabel: 'Call to action',
+  ctaHref: 'Call-to-action link',
+  statusHref: 'Notice link',
+  termsHref: 'Terms link',
+  path: 'Page path',
   'translations.en.title': 'Page title (English)',
   'translations.en.body': 'Page body (English)',
   'translations.pt.title': 'Page title (Português)',
@@ -575,23 +587,36 @@ export function runMarketingChecks(
   const find = (field: string, title: string, detail: string, blocking = true) =>
     findings.push({ n: findings.length + 1, field, title, detail, blocking });
 
-  // 1. prohibited copy
-  const hits: { field: string; rule: Rule; match: string }[] = [];
-  for (const f of textFields(content)) {
-    for (const rule of PROHIBITED_RULES) {
-      const m = f.value.match(rule.re);
-      if (m) hits.push({ field: f.field, rule, match: m[0] });
-    }
+  // 1. prohibited copy: an ADVISORY word-list scan of the normalised text (links included). The reviewer's checklist is the
+  // control; a scan without a match is shown as "no match", never as "verified".
+  const schedule = contentSchedule(kind, content);
+  const realEnd = !!schedule.endsAt;
+  const hits: { field: string; hit: CopyHit }[] = [];
+  for (const f of [...textFields(content), ...linkFields(content)]) {
+    for (const hit of scanCopy(f.value, { realEnd })) hits.push({ field: f.field, hit });
   }
+  const blockingHits = hits.filter((h) => h.hit.blocking);
+  const warnHits = hits.filter((h) => !h.hit.blocking);
   add({
     key: 'prohibited_terms',
-    label: 'Prohibited terms',
-    state: hits.length ? 'fail' : 'pass',
+    label: 'Prohibited wording scan (advisory)',
+    state: blockingHits.length ? 'fail' : warnHits.length ? 'warn' : 'pass',
     blocking: true,
-    result: hits.length ? `${hits.length} found` : 'none found',
+    result: blockingHits.length
+      ? `${blockingHits.length} found`
+      : warnHits.length
+        ? `${warnHits.length} to check`
+        : 'no match',
+    detail:
+      'A word list cannot catch every phrasing. The scan reads the text after removing look-alike letters, hidden characters and dash or space tricks, but it is advisory: the reviewer’s checklist (“No prohibited claims”) is the control.',
   });
   for (const h of hits) {
-    find(h.field, `${h.rule.title}: “${h.match}”`, `${fieldLabel(h.field)} — ${h.rule.detail}`);
+    find(
+      h.field,
+      `${h.hit.rule.title}: “${h.hit.match}”`,
+      `${fieldLabel(h.field)} — ${h.hit.rule.detail}`,
+      h.hit.blocking,
+    );
   }
 
   // 2. key terms (promotion: derived and compared with the programme; banner: from the linked promotion)
@@ -695,11 +720,12 @@ export function runMarketingChecks(
   }
 
   // 4. countdown + schedule (real times only)
-  const schedule = contentSchedule(kind, content);
   if (kind !== 'cms_page') {
     const countdown = c.countdown as string | undefined;
     const needsEnd = countdown === 'schedule' || countdown === 'promotion_end';
-    const looping = hits.some((h) => h.rule.title === 'Fake urgency');
+    // "looping timer" only when a countdown is actually set and the copy says it restarts; urgency copy alone is "urgency wording"
+    const looping = !!countdown && countdown !== 'none' && blockingHits.some((h) => h.hit.rule.loops);
+    const urgency = blockingHits.some((h) => h.hit.rule.title === 'Fake urgency');
     let state: CheckState = 'pass';
     let result = needsEnd ? 'real end time' : 'no countdown';
     if (needsEnd && kind === 'promotion' && !schedule.endsAt) {
@@ -710,6 +736,9 @@ export function runMarketingChecks(
     if (looping) {
       state = 'fail';
       result = 'looping timer';
+    } else if (urgency) {
+      state = 'fail';
+      result = 'urgency wording';
     }
     if (kind === 'promotion' || kind === 'banner') {
       add({ key: 'countdown', label: 'Countdown source', state, blocking: true, result });
@@ -732,16 +761,32 @@ export function runMarketingChecks(
 
   // 5. kind-specific
   if (kind === 'announcement') {
-    const a = c as { type?: string; title?: string; message?: string; channels?: { siteBanner?: boolean; inApp?: boolean } };
-    const offer = textFields({ title: a.title, message: a.message }).find((f) => OFFER_RE.test(f.value));
+    const a = c as {
+      type?: string;
+      title?: string;
+      message?: string;
+      statusHref?: string | null;
+      channels?: { siteBanner?: boolean; inApp?: boolean };
+    };
+    const offer = textFields({ title: a.title, message: a.message })
+      .map((f) => ({ f, word: offerWording(f.value) }))
+      .find((x) => x.word);
+    const href = typeof a.statusHref === 'string' ? a.statusHref.trim() : '';
+    const linkBad = href !== '' && (!isAnnouncementLinkAllowed(href) || offerWording(href) !== null);
     add({
       key: 'service_notice',
-      label: 'Plain service notice (no offers)',
-      state: offer ? 'fail' : 'pass',
+      label: 'Plain service notice (no offers, informational link only)',
+      state: offer || linkBad ? 'fail' : 'pass',
       blocking: true,
-      result: offer ? 'offer wording' : 'plain language',
+      result: offer ? 'offer wording' : linkBad ? 'link not allowed' : 'plain language',
     });
-    if (offer) find(offer.field, 'Promotional wording in a service notice', 'Service notices cannot include offers, bonus links or deposit buttons — they also reach self-excluded players.');
+    if (offer)
+      find(
+        offer.f.field,
+        'Promotional wording in a service notice',
+        `“${offer.word}”: service notices cannot include offers, calls to play or deposit, or bonus links — they can reach self-excluded players.`,
+      );
+    if (linkBad) find('statusHref', 'Link not allowed in a service notice', ANNOUNCEMENT_LINK_HELP);
     const channels = !!a.channels?.siteBanner || !!a.channels?.inApp;
     add({
       key: 'channels',
@@ -751,6 +796,16 @@ export function runMarketingChecks(
       result: channels ? 'ok' : 'none selected',
     });
     if (!channels) find('channels', 'No channel selected', 'Choose the site banner, the in-app notification, or both.');
+    const essential = isEssentialAnnouncement(a.type);
+    add({
+      key: 'service_audience',
+      label: 'Who receives it',
+      state: 'pass',
+      blocking: false,
+      policy: true,
+      result: essential ? 'every active account' : 'opted-in players only',
+      detail: essential ? ANNOUNCEMENT_AUDIENCE_NOTE.essential : ANNOUNCEMENT_AUDIENCE_NOTE.info,
+    });
   }
   if (kind === 'notification') {
     const bad = new Set<string>();
@@ -771,8 +826,9 @@ export function runMarketingChecks(
       key: 'consent',
       label: 'Marketing opt-in only',
       state: 'pass',
-      blocking: true,
-      result: 'enforced on send',
+      blocking: false,
+      policy: true,
+      result: 'policy · enforced at dispatch',
       detail: MARKETING_CONSENT_NOTE,
     });
   }
@@ -788,14 +844,24 @@ export function runMarketingChecks(
     if (!pt) find('translations.pt', 'Portuguese translation missing', 'The page falls back to English until a translation is added and reviewed.', false);
   }
 
-  // 6. audience exclusions are applied by the system (never an author choice)
+  // 6. audience: a retired segment (a loyalty tier) is refused; the exclusions are a POLICY the system applies on delivery
+  const audience = c.audience;
+  if (typeof audience === 'string' && !(MARKETING_SEGMENTS as readonly string[]).includes(audience)) {
+    add({ key: 'audience_segment', label: 'Audience segment', state: 'fail', blocking: true, result: 'segment not available' });
+    find(
+      'audience',
+      'Audience segment not available',
+      'Loyalty-tier targeting (VIP members) was removed: a tier tracks play volume. Choose another segment.',
+    );
+  }
   if (kind !== 'announcement' && kind !== 'cms_page') {
     add({
       key: 'audience',
       label: 'Audience exclusions',
       state: 'pass',
-      blocking: true,
-      result: 'applied automatically',
+      blocking: false,
+      policy: true,
+      result: 'policy · enforced at dispatch',
       detail: ALWAYS_EXCLUDED.join(' · '),
     });
   }

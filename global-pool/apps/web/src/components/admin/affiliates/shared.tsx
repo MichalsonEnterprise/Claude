@@ -329,17 +329,19 @@ export function ExportButton({
         open={open}
         onOpenChange={setOpen}
         title={`Export ${noun}`}
-        description="CSV file · handles are masked · DEMO credits · the export is watermarked with your name and logged with the time."
+        description="CSV file · handles are masked to their first character · DEMO credits · at most 2,000 rows (a longer result is cut and says so) · watermarked with your name and logged with the time."
         mfa={false}
         confirmLabel="Export CSV"
         reasonPlaceholder="Why do you need this export? (for example: monthly statement check)"
         onSubmit={async (v) => {
           const res = await exp.mutateAsync({ dataset, ...(month ? { month } : {}), reason: v.reason });
           downloadCsv(res);
+          // a file cut at the hard row cap says so (never a partial file that looks complete)
+          const cut = res.truncated ? ` · TRUNCATED: the first ${res.rows.toLocaleString('en-US')} of ${(res.totalRows ?? res.rows).toLocaleString('en-US')} rows — narrow the filter` : '';
           toast({
-            type: 'success',
-            title: `${res.filename} downloaded`,
-            description: `${res.rows.toLocaleString('en-US')} rows · SHA-256 ${res.sha256.slice(0, 12)}… · audit #${res.auditSeq}`,
+            type: res.truncated ? 'warning' : 'success',
+            title: `${res.filename} downloaded${res.truncated ? ' (truncated)' : ''}`,
+            description: `${res.rows.toLocaleString('en-US')} rows${cut} · SHA-256 ${res.sha256.slice(0, 12)}… · audit #${res.auditSeq}`,
           });
         }}
       />

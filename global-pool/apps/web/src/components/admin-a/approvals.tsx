@@ -43,7 +43,12 @@ import { cn } from '@/lib/utils';
 
 import { StaleBanner } from '@/components/admin-b/primitives';
 
-import { approvalStatusBadge, ApprovalReviewDialog, opensInModule } from './four-eyes';
+import {
+  APPROVAL_EXPIRY_NOTE,
+  approvalStatusBadge,
+  ApprovalReviewDialog,
+  opensInModule,
+} from './four-eyes';
 import { useApprovalsInbox } from './hooks';
 import {
   AdminPageHeader,
@@ -170,8 +175,8 @@ export function ApprovalsPage() {
       <p className="flex items-start gap-2.5 rounded-md border border-sky-500/20 bg-status-info-tint px-4 py-3 text-body-s text-text-secondary">
         <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-text-info" />
         Four-eyes policy — the requester can never approve their own request · every decision needs
-        a written reason and a fresh 2FA code · requests expire after 4 h and then nothing changes ·
-        every step is hash-chained in the audit log.
+        a written reason and a fresh 2FA code · {APPROVAL_EXPIRY_NOTE} · every step is hash-chained
+        in the audit log.
       </p>
 
       {inbox.isError && inbox.data !== undefined ? (
@@ -204,7 +209,7 @@ export function ApprovalsPage() {
                 ? 'Nothing is waiting for you'
                 : `No ${VIEW_LABEL[view].toLowerCase()} requests`
             }
-            description="Requests appear here when an admin starts a sensitive action that needs a second approver (withdrawal releases, withdrawal holds, account suspensions, role changes)."
+            description="Requests appear here when an admin starts a sensitive action that needs a second approver (withdrawal releases, withdrawal holds, account suspensions, role changes, game configuration and status, chain address changes and broadcast retries, restricted countries, sanctions confirmations, maintenance and operational switches, API settings, affiliate payouts)."
           />
         </div>
       ) : (

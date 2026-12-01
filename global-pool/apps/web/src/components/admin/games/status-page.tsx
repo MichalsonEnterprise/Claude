@@ -267,7 +267,7 @@ function StatusRequestDialog({
                   maxLength={200}
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  placeholder="For example: Deploying a certified build — back at 17:30 UTC."
+                  placeholder="For example: Deploying a new build — back at 17:30 UTC."
                 />
               </Field>
             ) : null}
@@ -414,8 +414,11 @@ export function StatusPageView() {
       >
         {(d) => {
           const total = Math.max(1, d.health.titles);
+          // `acceptingNewBets` (fx8) replaces the old "operational" count: playable titles that are not paused, in maintenance or
+          // disabled. It says nothing about uptime.
+          const acceptingNewBets = d.health.acceptingNewBets ?? d.health.operational;
           const seg = [
-            { key: 'operational', n: d.health.operational, cls: 'bg-brand' },
+            { key: 'accepting', n: acceptingNewBets, cls: 'bg-brand' },
             { key: 'paused', n: d.health.paused, cls: 'bg-status-info' },
             { key: 'maintenance', n: d.health.maintenance, cls: 'bg-text-tertiary' },
             { key: 'disabled', n: d.health.disabled, cls: 'bg-status-danger' },
@@ -432,7 +435,7 @@ export function StatusPageView() {
               <GamesHeader
                 crumb="Game status"
                 title="Game status"
-                description="Live operational health for every playable title. Admins may pause NEW bets on a title or schedule maintenance — each needs a reason, 2FA and a second approver. Pausing never cancels, alters or re-runs bets that were already placed."
+                description="Engine checks and the status of every playable title. Admins may pause NEW bets on a title or schedule a maintenance window — each needs a reason, 2FA and a second approver, and the server refuses new bets while it is in force. Pausing never cancels, alters or re-runs bets that were already placed."
                 actions={
                   <>
                     <Button asChild variant="secondary">
@@ -456,12 +459,12 @@ export function StatusPageView() {
               <Panel
                 title="Catalogue health"
                 demo
-                description={`${d.health.titles} titles · ${d.health.playable} playable · live feed · refreshed ${clockUtc(d.generatedAt)}`}
+                description={`${d.health.titles} titles · ${d.health.playable} playable · checked ${clockUtc(d.generatedAt)}, refreshed every 15 s while this page is open`}
               >
                 <div className="flex flex-col gap-4">
                   <div
                     role="img"
-                    aria-label={`${d.health.operational} operational, ${d.health.paused} paused, ${d.health.maintenance} in maintenance, ${d.health.disabled} disabled`}
+                    aria-label={`${acceptingNewBets} accepting new bets, ${d.health.paused} paused, ${d.health.maintenance} in maintenance, ${d.health.disabled} disabled`}
                     className="flex h-2.5 overflow-hidden rounded-full bg-surface-raised"
                   >
                     {seg.map((s) =>
@@ -477,7 +480,7 @@ export function StatusPageView() {
                   <ul className="flex flex-wrap gap-x-6 gap-y-2 text-label-l text-text-primary">
                     <li className="inline-flex items-center gap-1.5">
                       <CircleCheck aria-hidden className="size-4 text-text-brand" />
-                      Operational · {d.health.operational}
+                      Accepting new bets · {acceptingNewBets}
                     </li>
                     <li className="inline-flex items-center gap-1.5">
                       <CirclePause aria-hidden className="size-4 text-text-info" />
@@ -734,10 +737,9 @@ export function StatusPageView() {
               </div>
 
               <OutcomesNote linkLabel="Read the public status page" href="/status">
-                Status controls only decide whether a title accepts NEW bets. Bets already accepted
-                always settle with the committed seed (or the VRF for Global Pool) — they are never
-                cancelled, voided or re-run by an admin. If settlement fails, the game rules decide
-                what happens to the stake, never an admin.
+                Status controls only decide whether a title accepts NEW bets. A bet already accepted
+                keeps the terms it was placed under and settles from its committed seed (the VRF for
+                Global Pool); no admin can cancel, void or re-run it, and none can decide a result.
               </OutcomesNote>
 
               {dialog ? (

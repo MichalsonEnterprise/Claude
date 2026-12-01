@@ -423,6 +423,7 @@ export function PfPageView() {
     {
       key: 'game',
       header: 'Game · scope',
+      className: 'whitespace-normal',
       cell: (r) => (
         <span className="flex items-center gap-3">
           <GameThumb slug={r.game.slug} name={r.game.name} size={32} />
@@ -519,7 +520,7 @@ export function PfPageView() {
               value={count(s.integrity.mismatches)}
               unit={`of ${count(s.integrity.sample)}`}
               subTone={s.integrity.mismatches === 0 ? 'neutral' : 'danger'}
-              sub={s.integrity.mismatches === 0 ? 'none in the sample' : 'open a Compliance review'}
+              sub={s.integrity.mismatches === 0 ? 'none in the sample' : 're-check them with the verify tool below'}
             />
           </div>
         )}

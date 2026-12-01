@@ -65,11 +65,18 @@ export function denseDays(
   return out;
 }
 
-/** `ju•••88` — the part of a handle an admin export or card may show for an invited player. */
+/** How many bullets follow the first character of a masked handle: fixed, so the length of the handle is not revealed either. */
+export const MASK_BULLETS = '•••';
+
+/**
+ * `j•••` — the only part of a handle an admin export or card shows for another person: the FIRST character and a fixed run of
+ * bullets, whatever the length (verify wave 3, security#9: the old "first two + last two" showed 4-character handles in full and
+ * 4 of 5 characters of a 5-character one). No leading "@" (a cell starting with "@" is a spreadsheet formula and was prefixed with
+ * an apostrophe); a handle that is not set falls back to the public id, which is already an opaque reference.
+ */
 export function maskHandle(handle: string | null | undefined, publicId: string): string {
-  if (!handle) return publicId;
-  if (handle.length <= 3) return `${handle.slice(0, 1)}•••`;
-  return `${handle.slice(0, 2)}•••${handle.slice(-2)}`;
+  const first = Array.from((handle ?? '').replace(/^@+/u, ''))[0];
+  return first ? `${first}${MASK_BULLETS}` : publicId;
 }
 
 export const REFERRAL_ADMIN_PLAN = {

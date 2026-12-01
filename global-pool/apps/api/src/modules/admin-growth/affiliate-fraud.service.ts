@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { FRAUD_RULES, FRAUD_RULE_INFO, type FraudRule } from '@gp/shared/referrals';
 import {
+  FRAUD_ACTION_PERMISSION,
   FRAUD_CASE_STATUS_LABEL,
   type FraudCaseAction,
   type FraudCaseStatus,
@@ -34,11 +35,14 @@ const SEVERITY = (s: string) => (s === 'block' ? ('high' as const) : ('medium' a
 
 /**
  * ADM-A5 Fraud detection. The rules run at attribution and record immutable flags; a database trigger opens one review CASE
- * per flag. An admin (`affiliates.manage`) reviews a case: notes, keep the hold, escalate to Compliance, dismiss (review-rule
- * flags only: releases the held referral when no other flag holds it) or confirm (voids the referral; needs a fresh
- * authenticator code). Every decision needs a written reason and writes an append-only note and a hash-chained audit row.
- * Holding or voiding a referral stops COMMISSION only — player balances, game results and accounts are never touched here
- * (restrictions on players are decided in User Management).
+ * per flag. An admin (`affiliates.manage`) reviews a case: notes, keep the hold, mark it escalated, or confirm (voids the
+ * referral; needs a fresh authenticator code). DISMISSING a review-rule flag releases the held referral (so commission flows
+ * when no other flag holds it): that is a RELEASE decision, so it needs `affiliates.release` (Compliance + Super Admin only)
+ * AND a fresh authenticator code — Marketing can no longer dismiss, least of all a case that was escalated (verify wave 3,
+ * power#2 / security#2). "Escalated" is a STATUS only: nothing creates a Compliance case, queue item or notification.
+ * Every decision needs a written reason and writes an append-only note and a hash-chained audit row. Holding or voiding a
+ * referral stops COMMISSION only — player balances, game results and accounts are never touched here (restrictions on
+ * players are decided in User Management).
  */
 @Injectable()
 export class AffiliateFraudService {
@@ -196,7 +200,32 @@ export class AffiliateFraudService {
   }
 
   async act(admin: AuthAdmin, caseId: string, input: FraudCaseAction, meta: RequestMeta) {
-    await this.security.assertSensitive(admin, 'affiliates.manage', { reason: input.reason });
+    const permission = FRAUD_ACTION_PERMISSION[input.action];
+    // the permission first, then what cannot work BEFORE a code is consumed (a decided case, a blocking rule)
+    if (!admin.permissions.includes(permission)) {
+      throw new AppError('FORBIDDEN', 'Your role does not allow this action', { missingPermissions: [permission] });
+    }
+    const [pre] = await this.prisma.$queryRaw<{ ref: number; status: string; severity: string }[]>(Prisma.sql`
+      SELECT fc.number AS ref, fc.status, f.severity
+        FROM affiliate_fraud_cases fc JOIN referral_fraud_flags f ON f.id = fc.flag_id WHERE fc.id = ${caseId}::uuid`);
+    if (!pre) throw notFound('Fraud case');
+    if (input.action !== 'note' && !ACTIVE.includes(pre.status as FraudCaseStatus)) {
+      throw new AppError('CONFLICT', `${caseRef(pre.ref)} is already ${FRAUD_CASE_STATUS_LABEL[pre.status as FraudCaseStatus].toLowerCase()}`, {
+        status: pre.status,
+      });
+    }
+    if (input.action === 'dismiss' && pre.severity === 'block') {
+      throw new AppError(
+        'CONFLICT',
+        'A blocking rule (self-referral, shared wallet) cannot be dismissed — the referral stays void',
+        { reason: 'BLOCK_RULE' },
+      );
+    }
+    // dismiss = release: reason + a fresh code under affiliates.release; confirm: reason (manage) + a fresh code
+    await this.security.assertSensitive(admin, permission, {
+      reason: input.reason,
+      ...(input.action === 'dismiss' && input.mfaCode ? { mfaCode: input.mfaCode } : {}),
+    });
     if (input.action === 'confirm') {
       await this.totp.verifyActive({ adminUserId: admin.id }, input.mfaCode!, { allowBackup: false });
     }
@@ -229,7 +258,8 @@ export class AffiliateFraudService {
         } else if (input.action === 'escalate') {
           if (from === 'escalated') throw new AppError('CONFLICT', `${ref} is already escalated`, { status: from });
           to = 'escalated';
-          effect = 'Escalated to Compliance. The referral stays held.';
+          effect =
+            'Marked as escalated. The referral stays held. Nobody was notified: this only changes the case status and is written to the audit log.';
         } else if (input.action === 'dismiss') {
           if (c.severity === 'block') {
             throw new AppError(
@@ -318,7 +348,7 @@ export class AffiliateFraudService {
 }
 
 const decisionLabel = (a: FraudCaseAction['action']) =>
-  a === 'keep_hold' ? 'Keep hold' : a === 'escalate' ? 'Escalate to Compliance' : a === 'dismiss' ? 'Dismissed' : 'Confirmed';
+  a === 'keep_hold' ? 'Keep hold' : a === 'escalate' ? 'Marked escalated' : a === 'dismiss' ? 'Dismissed' : 'Confirmed';
 
 interface CaseRow {
   id: string;

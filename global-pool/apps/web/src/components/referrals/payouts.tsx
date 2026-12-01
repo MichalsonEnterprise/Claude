@@ -55,6 +55,7 @@ import {
 import { MQ, useMediaQuery } from '@/lib/hooks/use-media-query';
 import {
   PAYOUT_EXECUTION_DISABLED,
+  PAYOUT_CANCEL_NOTE,
   PAYOUT_EXECUTION_DISABLED_DETAIL,
   REFERRAL_PROGRAM,
   checkPayoutAmount,
@@ -98,7 +99,7 @@ export function ReferralPayoutsPage() {
     <ReferralsPage
       section="payouts"
       title="Payouts"
-      description="Ask to move settled commission out of your affiliate balance. In this DEMO build a request is only recorded: no review is running, nothing is paid and DEMO credits have no cash value."
+      description="Ask to move settled commission out of your affiliate balance. A request reserves its amount and waits for a review by two admins in the DEMO console; an approval only marks it approved. Nothing is paid and DEMO credits have no cash value."
       actions={
         <Button className="max-tablet:min-h-11" asChild variant="ghost" leadingIcon={<BookOpen aria-hidden />}>
           <Link href={REFERRAL_ROUTES.terms}>Payout rules</Link>
@@ -237,8 +238,8 @@ function PayoutsBody({ d, onRequest }: { d: PayoutsView; onRequest: () => void }
               'One open request at a time.',
               `${PAYOUT_KYC} and 2FA are required, and you confirm the affiliate terms.`,
               `Payout fee ${d.rules.fee}. A request never moves cash: execution is disabled in this DEMO build.`,
-              'No review queue runs in this DEMO build: a request is only recorded and stays open until you cancel it. Nothing is approved, rejected or paid.',
-              'You can cancel an open request yourself: the amount becomes available again.',
+              'Two admins review every request in the DEMO admin console and can approve or reject it. An approval only marks it approved: nothing is paid. A rejection releases the amount and shows you its reason category.',
+              PAYOUT_CANCEL_NOTE,
             ].map((t) => (
               <li key={t} className="flex gap-2 text-caption text-text-secondary">
                 <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
@@ -346,7 +347,12 @@ function StatusCell({ r }: { r: PayoutRow }) {
 
 function Detail({ r }: { r: PayoutRow }) {
   if (r.status === 'rejected')
-    return <span className="text-text-danger">{r.reason ?? 'Rejected.'}</span>;
+    return (
+      <span className="text-text-danger">
+        {r.reason ?? 'Rejected.'}
+        <span className="text-text-secondary"> The reserved amount was released.</span>
+      </span>
+    );
   if (r.status === 'cancelled')
     return (
       <span className="text-text-secondary">Cancelled by you · {fmtDateTime(r.decidedAt)}</span>
@@ -354,14 +360,15 @@ function Detail({ r }: { r: PayoutRow }) {
   if (r.status === 'requested')
     return (
       <span className="text-text-secondary">
-        Requested — recorded only. No review queue runs in this DEMO build and nothing is paid. Cancel to
+        Requested — waiting for a review by two admins. Nothing is paid in this DEMO build. Cancel to
         release the amount.
       </span>
     );
   if (r.status === 'approved')
     return (
       <span className="text-text-secondary">
-        Approved. Execution is disabled in this DEMO build.
+        Approved after a two-admin review. It is only marked approved: execution is disabled in this DEMO
+        build, so nothing was paid. The amount stays reserved.
       </span>
     );
   return <span className="text-text-secondary">{fmtDateTime(r.decidedAt)}</span>;
@@ -533,13 +540,13 @@ function RequestForm({
       <>
         <Header>
           <Title>Request {result.reference} filed</Title>
-          <Description>It is recorded only: nothing is reviewed or paid out in this DEMO build.</Description>
+          <Description>It reserves the amount and waits for a two-admin review. Nothing is paid out in this DEMO build.</Description>
         </Header>
         <Body className="flex flex-col gap-3" data-testid="payout-success">
           <NoteBox tone="success" title={`${fmt(result.amount)} DEMO credits reserved`}>
-            The amount stays out of your available commission while the request is open. No review queue
-            is running in this DEMO build, so nothing will be approved or paid. You can cancel it from the
-            payout history at any time to release the amount.
+            The amount stays out of your available commission while the request is open. Two admins review
+            it in the DEMO admin console and can approve or reject it; an approval only marks it approved and
+            nothing is paid. You can cancel it from the payout history while it is still Requested.
           </NoteBox>
           <p className="text-caption text-text-tertiary">
             {PAYOUT_EXECUTION_DISABLED} DEMO credits have no cash value.
@@ -572,7 +579,7 @@ function RequestForm({
           toast({
             type: 'success',
             title: `Request ${res.payout.reference} filed`,
-            description: 'It is recorded only — nothing is reviewed or paid out in this DEMO build.',
+            description: 'It waits for a two-admin review — nothing is paid out in this DEMO build.',
           });
         },
         onError: (err) => setError(payoutErrorText(err)),
@@ -585,7 +592,7 @@ function RequestForm({
       <Header>
         <Title>Request affiliate payout</Title>
         <Description>
-          Asks to move settled commission out of your affiliate balance. It is a request only.
+          Asks to move settled commission out of your affiliate balance. It is a request: two admins review it and nothing is paid.
         </Description>
       </Header>
       <Body className="flex flex-col gap-4">

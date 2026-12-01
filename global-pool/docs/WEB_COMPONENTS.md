@@ -479,7 +479,7 @@ ADM-X1), `/admin/alerts` (MOB-11), `/admin/users` (U1), `/admin/users/[id]` + `/
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session`: `AdminSessionProvider`, `useAdminSession()`               | `{status, admin, can(p), canAny(ps), login(), logout(), staySignedIn(), idleDeadline, expired}`; registers `setAdminTokenProvider`; access JWT in memory, rotating refresh token in sessionStorage; 15-min idle timeout with a 2-min warning (only "Stay signed in" extends it) |
 | `shell`: `AdminShell`, `AdminSidebar`, `AdminTopbar`, `SessionTimeoutDialog` | sidebar 248 (≥ 1280) / drawer (< 1280) / mobile top bar + Admin Tab Bar (< 768); env badge, ⌘K, approvals + alerts counts                       |
-| `nav-config`: `ADMIN_NAV`, `resolveAdminNav()`, `visibleAdminTabs()` | the 10 groups; access = any of the group's permissions (lock state otherwise); `planned` groups (Games, Blockchain, Affiliates, Marketing) show "Soon" and are not links or palette entries. The Admin Tab Bar shows only the tabs the role can open. Other modules add children additively |
+| `nav-config`: `ADMIN_NAV`, `resolveAdminNav()`, `visibleAdminTabs()` | the 10 groups; access = any of the group's permissions (lock state otherwise). No group is `planned` any more (Games, Blockchain, Affiliates and Marketing are built); the `planned` flag stays for a future module — such a group shows "Soon" and is neither a link nor a palette entry. The Admin Tab Bar shows only the tabs the role can open. Other modules add children additively |
 | `command-palette`: `CommandPalette`                                  | pages (permission-aware) + player search (`/admin/users?q=`)                                                                                             |
 | `four-eyes`: `ConfirmWithReasonDialog`, `ApprovalReviewDialog`, `actionErrorMessage()` | ADM-X1: reason category + reason + fresh 2FA (+ four-eyes notice → AR reference); second-approver review / self-approval blocked / decision trail |
 | `primitives`: `AdminPageHeader`, `Panel`, `KeyValue`, `KpiTile`, `RoleChip`, `KycChip`, `RiskChip`, `Meter`, `NoPermission`, `QueryErrorPanel`, `Pagination` | admin density building blocks                                                       |
@@ -1005,13 +1005,15 @@ Eight read-mostly screens over the `/admin/blockchain/*` API (docs/API.md "Admin
 | Piece | Notes |
 |---|---|
 | `primitives.tsx` | `ChainHeader` (admin page header + the section `SubNav`), `RpcLine`/`RpcPill`/`SourceNote` (every chain-derived value says where it was read — RPC block + age — or that it is MIRRORED from the platform's rows), `ExplorerLink` (external; "no public explorer" on a local devnet), `DetailSheet` (right drawer ≥ 768, bottom sheet on phones), `SrHeader` (screen-reader header cell inside a scrolling table — `.sr-only` alone escapes the scroll container and widens the page), `LiveToggle`, `useNow` |
-| `format.ts` | pure, unit-tested helpers: `groupDigits` (digit strings, never floats), `ageLabel`, `durationLabel`, `plural`, `signedAmount`, `shortHex`, label/tone maps |
+| `format.ts` | pure, unit-tested helpers: `groupDigits` (digit strings, never floats), `ageLabel`, `durationLabel`, `plural`, `signedAmount`, `shortHex`, label/tone maps, `verificationLabel(state, type)` ("Contract code present" / "Wallet (no code)" — the check reads the code at the address at one block; there is no bytecode or ABI comparison, so nothing is called "verified"). There is no CSV helper any more |
+| `export-button.tsx` | `ChainExportButton` + `downloadChainExport`: the address book and the recorded events are exported by the SERVER (`POST /admin/blockchain/exports`, `useChainExport` in `lib/api/admin-chain.ts`): reason dialog (no code), watermark, SHA-256, formula guard and one `chain.exported` audit row; the browser only saves the file the API returned. Needs `reports.export` (the button is disabled with its reason without it). The events export covers the last 1 / 7 / 30 / 90 days (all categories, ≤ 10,000 rows; the page filters are not applied) |
 | `change-requests.tsx` | four-eyes cards for address-change and broadcast-retry requests (`ChangeRequestCard`), `ProposeAddressDialog` / `RetryRequestDialog` (reason + fresh 2FA via admin-b `ReasonDialog`; a second admin of a different role decides — approving an address change only RECORDS the decision, the address changes through the deployment configuration) |
 | `networks-page` · `contracts-page` · `addresses-page` · `transactions-page` · `events-page` · `health-page` · `failures-page` · `gas-page` | B1 … B8 |
 
 Hard rules the screens keep (and `test/admin-chain.test.tsx` guards): no control moves funds, edits a result/winner/odds or shows a signer key; addresses are public-only and read-only
 (a "Propose change" request, never an edit); a retry goes through the existing withdrawal broadcaster only; gas costs are an upper bound (gas used × signed fee cap) and never converted to USDT.
-Unit tests: `test/admin-chain.test.tsx` (helpers, CSV, nav + routes, loading / 500 / 403 / offline / populated / empty / no-RPC / degraded matrix for all eight screens);
+Chain amounts are TEST USDT on Arbitrum Sepolia ("Amount (test USDT)", "Test USDT (Arbitrum Sepolia)"), never a bare "USDT" or the mainnet standard name.
+Unit tests: `test/admin-chain.test.tsx` (helpers, server-export wiring, nav + routes, loading / 500 / 403 / offline / populated / empty / no-RPC / degraded matrix for all eight screens);
 e2e: `e2e/admin-chain.spec.ts`; screenshots (1440 / 390): `test-results/visual/adm-chain/`.
 
 ## Admin Game Management (key adm-games, ADM-G1…G7) — `src/components/admin/games/*`, routes `/admin/games` · `/config` · `/status` · `/stats` · `/rounds` · `/history` · `/pf-logs`
@@ -1020,6 +1022,10 @@ Seven screens over the `/admin/games/*` API (docs/API.md "Admin back-office: Gam
 `lib/api/admin-games.ts` (query keys rooted at `['admin','games',…]` so a sign-out clears them). The `games` group in `ADMIN_NAV` is no longer
 `planned`: it lists the seven screens, access = `games.read`. Every screen has skeleton / error + retry (403 without retry) / empty / populated
 states, DEMO labels ("DEMO credits — no cash value"; Figma's USDT is not used) and the "Outcomes cannot be changed by admins" note.
+**Wording rules (fx11):** nothing is "certified" — no external certificate is on record, so the screens say "published" (the API fields `certifiedEdge` /
+`certifiedApprox` keep their names but carry the published edge); a title without an engine shows "— (catalogue entry, no engine)" and no provider
+(`edgeText()`, `providerText()` in `format.ts`); Pool Dice / Pinfall / Keno show the range and Twenty-One "≈0.50%" from the API's `houseEdge.display`; the
+health row says "Accepting new bets", never "Operational"; G3 pause / maintenance really refuse NEW bets on the server (unlike S6 maintenance, which only informs).
 
 | Piece | Use |
 | ----- | --- |
@@ -1027,7 +1033,7 @@ states, DEMO labels ("DEMO credits — no cash value"; Figma's USDT is not used)
 | `ApprovalSteps`, `RequestStatusPill`, `RequestFacts`, `ReasonQuote`, `DecideDialog`, `WithdrawDialog` | the four-eyes request card: requester → withdraw; another `games.configure` admin → approve / reject with reason + fresh 2FA (`ReasonDialog`) |
 | `ConfigurationPage` (+ `compareRows`, `boundsText`, `parseRegions`) | current vs proposed vs engine bounds, live validation, `Propose change` editor (limits, enabled, regions) — no odds, edge, seed, payout or timing control exists |
 | `StatusPageView` (+ `cardAction`, `utcInputToIso`) | per-title pause / resume / maintenance-window requests |
-| `StatsPageView`, `RoundsPageView`, `HistoryPageView`, `PfPageView`, `charts.tsx` (`Sparkline`, `Histogram`, `MultiplierCurve`) | read-only monitoring; the live crash curve is public data, sealed seeds are labelled "Sealed", only revealed seeds are shown and copyable |
+| `StatsPageView`, `RoundsPageView`, `HistoryPageView`, `PfPageView`, `charts.tsx` (`Sparkline`, `Histogram`, `MultiplierCurve`) | read-only monitoring; the live crash curve is public data, sealed seeds are labelled "Sealed", only revealed seeds are shown and copyable. The G5 "flag" is an **audited note** ("Add an audited note"; offered only with `games.configure`, because it writes to the audit log): there is no Compliance case, queue or notification behind it and the screens say so; G6 has no dispute workflow and no `/support` link |
 | `ExportButton` (`export-dialog.tsx`) | reason + `reports.export`; the file carries a watermark and SHA-256 |
 
 Unit tests: `test/admin-games.test.tsx` (pure helpers, nav vs `ADMIN_NAV`, state matrix per page, guards: no outcome controls, no raw hex, no
@@ -1037,7 +1043,7 @@ USDT label, only the six documented write routes). e2e: `e2e/admin-games.spec.ts
 
 Eight screens over `/admin/compliance/*` and `/admin/system/*` (docs/API.md "Admin back-office: Compliance and System"); hooks and query keys in
 `lib/api/admin-compliance.ts` (keys rooted at `['admin','adm-compliance',…]` so signing out clears them). The Compliance sidebar group lists C3…C7 (access
-adds `rg.read`), the System group lists API settings / Security / System configuration (access adds `system.config.manage`); the System tab row
+adds `rg.read`; the self-exclusion register C6 needs `rg.read` AND `aml.read`, like its API route), the System group lists API settings / Security / System configuration (access adds `system.config.manage`); the System tab row
 (`system/header.tsx`, `visibleSystemNav`) shows only the tabs the signed-in role can open. Every screen has skeleton / error + retry (403 without
 retry, offline, rate-limited) / empty / populated / read-only-role states and DEMO labels. Money is never a JS number (digit strings via `MoneyText`).
 
@@ -1047,12 +1053,12 @@ retry, offline, rate-limited) / empty / populated / read-only-role states and DE
 | `compliance/format.ts` | pure helpers (`requestNeeds`, `capabilities`, `ageLabel`, `plural`, `niceCeil` / `barHeights` / `pctOf` for the chart axis, `localToIso` / `isoToLocal`, `downloadCsv`) — unit-tested |
 | `CasesPage`, `CaseDetailView` (C3) | cases on the AML alerts: rule-based flags, risk meter, case notes (append-only), escalate / close / dismiss via the existing resolve endpoint; the tipping-off alert is always shown; no freeze or release control exists |
 | `SanctionsPage` (C4) | provider status alert ("No live provider connected"), the DEMO list cards, run-a-screening dialog, dismiss and confirm-request (four-eyes); a "no match in DEMO list" result is never worded as cleared |
-| `GeoPage`, `GeoPageView` (C5) | restricted-country table (status, origin, players, pending reference), propose restrict / permit (reason + 2FA, four-eyes), what restricted players can and cannot do, how the region is decided — no evasion hints |
+| `GeoPage`, `GeoPageView`, `TargetSummary` (C5) | restricted-country table (status, origin, players, pending reference), propose restrict / permit (reason + 2FA, four-eyes; `TargetSummary` names the country and shows today's rule and the players who declared it — no count for an unlisted country; a `permit` needs the legal-basis category), what restricted players can and cannot do ("request withdrawals — the normal withdrawal checks still apply", never "always"), how the region is decided — no evasion hints |
 | `ExclusionsPage` (C6) | self-exclusions and cooling-off: view + regulator export only; a "Cool-down ends … cannot be shortened" line; no end / shorten / lift / edit control or hook exists |
 | `RgReportsPage`, `GroupedBars` (C7) | aggregated RG indicators with CSS bar charts (`role="img"` with the numbers in its label), "not measured in this build" list, CSV export without PII |
 | `ApiSettingsPage`, `ApiSettingsBody` (S4) | read-only settings, masked secrets, no webhooks / keys in this build, four-eyes proposals for non-secret values only |
-| `SecurityPage`, `SecurityBody`, `ChainCheckView` (S5) | MFA coverage, sessions, failed-login log, policy ("not configured" where nothing is enforced), admins, the audit-chain check (Verify needs `audit.read`; it only reads) |
-| `ConfigPage`, `ConfigBody` (S6) | `REAL_MONEY_ENABLED` read-only, maintenance mode and flags as four-eyes requests, banner messages and the web state (reason + 2FA), incidents with a public timeline, change history |
+| `SecurityPage`, `SecurityBody`, `ChainCheckView` (S5) | MFA coverage, sessions, failed-login log, policy (the texts come from the API and state what the code enforces; "not configured" where nothing is), admins, the audit-chain check (Verify needs `audit.read` + `system.read`; it only reads; a result inside the cool-down is shown as "Cached result" with `computedAt` / `nextRunAt`) |
+| `ConfigPage`, `ConfigBody` (S6) | `REAL_MONEY_ENABLED` read-only, maintenance mode and flags as four-eyes requests (maintenance is "announced as possibly affected" — it informs players and stops no route; withdrawals cannot be named), banner messages and the web state (reason + 2FA, no second admin, plain text only), the web state says "(operator-reported; never set)" until somebody wrote it, incidents with a public timeline, change history |
 
 Dialog props that are lists (`categories`) are module-level constants — an inline literal would reset the form and wipe the typed reason + 2FA code on
 every parent render. Unit tests: `test/admin-compliance.test.tsx` (pure helpers, nav vs `ADMIN_NAV`, request card, the loading / 500 / 403 / offline / 429
@@ -1106,3 +1112,19 @@ notification send is one-time and in-app only; fraud rules are shown read-only (
 | Time inputs (truth#18) | Admin datetime fields are UTC and say so in the label ("Starts (UTC)"); `utcInputToIso()` / `isoToUtcInput()` (`admin/compliance/format.ts`) convert without ever reading the browser's zone. |
 | Inbox rows (runner#3, truth#19) | The "Decided today" row clamps its title to two lines (`min-w-0`, flex basis) and wraps the status block below on narrow widths — no horizontal page overflow with the longest wave-3 label. A request owned by another module (`decideAt`) shows the viewer's role ("You requested" / "Not your role" / the link "Decide in its module" only for an admin who can decide — `opensInModule()`); it cannot be withdrawn from the inbox, the dialog links to its module. |
 
+
+## Admin wording rules — fixes of the wave-3 verification (fx11)
+
+The admin console only says what the code does. A copy change that adds a claim must be true of the API as it is, and `test/fx11-admin-copy.test.tsx` plus the module suites pin the wording below.
+
+| Where | Rule |
+| --- | --- |
+| "certified" (truth#13) | Never used: no external certificate is on record. "Published" / "engine-defined" / "the engine's published limits". The API fields `certifiedEdge` / `certifiedApprox` / `realisedEdge.certified` are names only. A source scan in `test/admin-games.test.tsx` and `test/fx11-admin-copy.test.tsx` fails on the word in any admin component. |
+| Withdrawals (truth#16) | A restricted country or a self-exclusion does not stop sign-in or a withdrawal REQUEST — but a withdrawal can still be held (AML hold, account / withdrawal freeze, KYC and limits, the circuit breaker). The copy says "request withdrawals (the normal withdrawal checks still apply)", never "always available" (C5 page, `capabilities()`, user restrictions tab). |
+| Escalation (truth#6) | "Add an audited note" (G5) is one audit-log row: no Compliance case, queue or notification exists for it and the copy says so; there is no `/support` pointer and no dispute workflow (G6). "Escalate" on a C3 case marks it "Escalated" in the Compliance console (nothing is frozen or sent). The affiliate fraud "Escalate" is worded by the growth console (fx10). |
+| Four-eyes expiry (runner#3) | `APPROVAL_EXPIRY_NOTE` (`admin-a/four-eyes.tsx`): 4 h for withdrawals, holds, suspensions and role changes, 24 h for game, blockchain, compliance, system and affiliate requests; a row / dialog prints its own `expiresAt`, an expired request says how long it was open (`expiredAfter()`). The sign-in card lists every flow that needs a second admin. |
+| Permission matrix (truth#8) | `PermissionView.policyNote` (from `GET /admin/permissions`) is printed under the permission; a "flagged" four-eyes policy reads "4-eyes (some changes)". |
+| Maintenance (runner#0) | S6 maintenance is "announced as possibly affected" and "does not stop any route by itself"; there is no "paused" wording and no withdrawals option. G3 pause / maintenance windows DO refuse new bets on the server and say so. |
+| Operator-reported state (truth#17) | The S6 web state prints "(operator-reported; never set)" until somebody wrote it (`webComponent.neverSet`), plus the API's `sourceLabel`. |
+| Chain checks and tokens (truth#15, truth#28, runner#14) | "Contract code present" / "Wallet (no code)", never "verified on-chain"; amounts are "test USDT" on Arbitrum Sepolia. |
+| Exports | Blockchain exports are server-side (`ChainExportButton`); no admin page builds a CSV in the browser except through an audited API response. |

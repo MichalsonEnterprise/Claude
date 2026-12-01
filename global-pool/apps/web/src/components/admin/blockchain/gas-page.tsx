@@ -194,8 +194,8 @@ export function GasPage() {
               <KpiTile
                 label="Charged to players"
                 value={<MoneyText value={data.players.networkFeesCharged} unit={false} />}
-                unit="USDT"
-                sub={`${plural(data.players.withdrawals, 'withdrawal')} · platform withdrawal fee ${data.players.platformWithdrawalFees} USDT`}
+                unit="test USDT"
+                sub={`${plural(data.players.withdrawals, 'withdrawal')} · platform withdrawal fee ${data.players.platformWithdrawalFees} test USDT`}
                 demo={data.isDemo}
               />
             </KpiGrid>
@@ -216,7 +216,7 @@ export function GasPage() {
             </Panel>
             <Panel
               title="By operation"
-              description={`${data.network.name} · typical estimate shown to players ${data.network.typicalNetworkFee} USDT per withdrawal`}
+              description={`${data.network.name} · typical estimate shown to players ${data.network.typicalNetworkFee} test USDT per withdrawal`}
               flush
               mobileBare
             >

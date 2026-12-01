@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  AFFILIATE_ACTION_PERMISSION,
   ALWAYS_EXCLUDED,
+  FRAUD_ACTION_PERMISSION,
   MARKETING_CONTENT_SCHEMAS,
   MARKETING_KINDS,
   PROMOTION_PROGRAMMES,
   REVIEW_CHECKLIST,
   affiliateStatusActionSchema,
+  PAYOUT_REJECT_CATEGORIES,
+  affiliateStatusEffect,
   approvedPhase,
   bannerContentSchema,
   contentSchedule,
@@ -130,7 +134,7 @@ describe('automated checks: promotions', () => {
     expect(r.blocking).toBe(0);
     expect(keyOf(r, 'key_terms')?.state).toBe('pass');
     expect(keyOf(r, 'age_terms')?.state).toBe('pass');
-    expect(keyOf(r, 'audience')?.result).toBe('applied automatically');
+    expect(keyOf(r, 'audience')).toMatchObject({ policy: true, result: 'policy · enforced at dispatch' });
   });
 
   it('finds every prohibited claim of the Black Friday draft (risk-free, guaranteed, fake urgency)', () => {
@@ -147,7 +151,8 @@ describe('automated checks: promotions', () => {
     expect(titles.some((t) => /guaranteed/i.test(t))).toBe(true);
     expect(titles.some((t) => /Fake urgency/i.test(t))).toBe(true);
     expect(keyOf(r, 'prohibited_terms')?.state).toBe('fail');
-    expect(keyOf(r, 'countdown')?.result).toBe('looping timer');
+    // the copy talks about a timer, but no countdown field is set: that is urgency wording, not a looping timer (verify truth#25)
+    expect(keyOf(r, 'countdown')?.result).toBe('urgency wording');
     // findings are numbered 1..n in order
     expect(r.findings.map((f) => f.n)).toEqual(r.findings.map((_, i) => i + 1));
   });
@@ -244,7 +249,7 @@ describe('automated checks: announcements, notifications, CMS pages, referral ca
   it('variables are filled from live data: only the known ones are allowed', () => {
     const ok = check('notification', notification());
     expect(ok.ok).toBe(true);
-    expect(keyOf(ok, 'consent')?.result).toBe('enforced on send');
+    expect(keyOf(ok, 'consent')).toMatchObject({ policy: true, result: 'policy · enforced at dispatch' });
     const bad = check('notification', notification({ body: 'You earned {amount} last week.' }));
     expect(bad.ok).toBe(false);
     expect(keyOf(bad, 'variables')?.result).toBe('{amount}');
@@ -330,11 +335,46 @@ describe('request schemas', () => {
     expect(marketingReviewSchema.safeParse({ version: 1, decision: 'request_changes', reason }).success).toBe(true);
     expect(marketingReviewSchema.safeParse({ version: 1, decision: 'request_changes', reason: 'no' }).success).toBe(false);
   });
-  it('confirming a fraud case needs a code; every action needs a reason', () => {
+  it('confirming or dismissing a fraud case needs a fresh code; every action needs a reason', () => {
     expect(fraudCaseActionSchema.safeParse({ action: 'confirm', reason }).success).toBe(false);
     expect(fraudCaseActionSchema.safeParse({ action: 'confirm', reason, mfaCode: '123456' }).success).toBe(true);
+    // dismissing releases a held referral (commission flows): a RELEASE decision, so a code too (affiliates.release)
+    expect(fraudCaseActionSchema.safeParse({ action: 'dismiss', reason }).success).toBe(false);
+    expect(fraudCaseActionSchema.safeParse({ action: 'dismiss', reason, mfaCode: '123456' }).success).toBe(true);
+    // note / hold / escalate stay reason-only
+    for (const action of ['note', 'keep_hold', 'escalate']) {
+      expect(fraudCaseActionSchema.safeParse({ action, reason }).success, action).toBe(true);
+    }
+    expect(FRAUD_ACTION_PERMISSION).toMatchObject({ dismiss: 'affiliates.release', escalate: 'affiliates.manage', keep_hold: 'affiliates.manage', note: 'affiliates.manage' });
     expect(fraudCaseActionSchema.safeParse({ action: 'dismiss', reason: '' }).success).toBe(false);
     expect(fraudCaseActionSchema.safeParse({ action: 'delete', reason }).success).toBe(false);
+  });
+  it('lifting a hold or a suspension is a release decision: a fresh code; holding and suspending are reason-only', () => {
+    expect(affiliateStatusActionSchema.safeParse({ action: 'approve', reason }).success).toBe(false);
+    expect(affiliateStatusActionSchema.safeParse({ action: 'approve', reason, mfaCode: '123456' }).success).toBe(true);
+    for (const action of ['review', 'suspend']) expect(affiliateStatusActionSchema.safeParse({ action, reason }).success, action).toBe(true);
+    expect(AFFILIATE_ACTION_PERMISSION).toEqual({ approve: 'affiliates.release', review: 'affiliates.manage', suspend: 'affiliates.manage' });
+  });
+  it('the status effect text says what a suspension really does to the accrual', () => {
+    expect(affiliateStatusEffect('suspend', 'active')).toMatch(/skipped row of 0\.00 for good/);
+    expect(affiliateStatusEffect('suspend', 'active')).toMatch(/does not catch those rounds up/);
+    expect(affiliateStatusEffect('approve', 'suspended')).toMatch(/stay skipped at 0\.00: they are not caught up/);
+    expect(affiliateStatusEffect('approve', 'under_review')).toMatch(/caught up at the next accrual run/);
+    expect(affiliateStatusEffect('review', 'active')).toMatch(/caught up when the affiliate is released/);
+  });
+  it('a rejection carries a neutral category chosen from the list; an approval carries none', () => {
+    const base = { reason, mfaCode: '123456' };
+    expect(PAYOUT_REJECT_CATEGORIES).toEqual(['Minimum or KYC not met', 'Affiliate review open', 'Other']);
+    // no default: a rejection without a category is refused (the player is never told something nobody chose)
+    expect(payoutProposalSchema.safeParse({ ...base, decision: 'reject' }).success).toBe(false);
+    for (const c of PAYOUT_REJECT_CATEGORIES) expect(payoutProposalSchema.safeParse({ ...base, decision: 'reject', reasonCategory: c }).success, c).toBe(true);
+    // free text, internal remarks and the old default category are refused
+    for (const c of ['Terms and checks verified', 'Fraud suspected: handle ju88', '', 'other']) {
+      expect(payoutProposalSchema.safeParse({ ...base, decision: 'reject', reasonCategory: c }).success, c).toBe(false);
+    }
+    // an approval takes no category
+    expect(payoutProposalSchema.safeParse({ ...base, decision: 'approve', reasonCategory: 'Other' }).success).toBe(false);
+    expect(payoutProposalSchema.safeParse({ ...base, decision: 'approve' }).success).toBe(true);
   });
   it('affiliate status and payout proposals are strict and need their reason / code', () => {
     expect(affiliateStatusActionSchema.safeParse({ action: 'suspend', reason }).success).toBe(true);

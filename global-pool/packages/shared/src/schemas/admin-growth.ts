@@ -50,12 +50,50 @@ export const affiliatesListQuerySchema = paginationQuerySchema.extend({
 });
 export type AffiliatesListQuery = z.infer<typeof affiliatesListQuerySchema>;
 
-/** POST /admin/affiliates/:userId/status — approve (release), put under review (hold) or suspend, with a reason. */
-export const affiliateStatusActionSchema = z.strictObject({
-  action: z.enum(AFFILIATE_ACTIONS),
-  reason: adminReasonSchema,
-});
+/**
+ * POST /admin/affiliates/:userId/status — approve (release a hold / lift a suspension), put under review (hold) or suspend.
+ * Every move needs a written reason. APPROVE is the one that lets commission flow again, so it is a RELEASE decision
+ * (`affiliates.release`: Compliance + Super Admin only) and needs a fresh authenticator code; hold and suspend stay a
+ * reason-only decision of `affiliates.manage` (they only ever STOP commission). The code is accepted only where it is used.
+ */
+export const affiliateStatusActionSchema = z
+  .strictObject({
+    action: z.enum(AFFILIATE_ACTIONS),
+    reason: adminReasonSchema,
+    mfaCode: totpCodeSchema.optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.action === 'approve' && !v.mfaCode) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['mfaCode'],
+        message: 'Approving an affiliate needs a fresh authenticator code',
+      });
+    }
+  });
 export type AffiliateStatusAction = z.infer<typeof affiliateStatusActionSchema>;
+/** Who may do what: hold and suspend need `affiliates.manage`; approve (release) needs `affiliates.release` + a fresh code. */
+export const AFFILIATE_ACTION_PERMISSION: Record<AffiliateAction, 'affiliates.manage' | 'affiliates.release'> = {
+  approve: 'affiliates.release',
+  review: 'affiliates.manage',
+  suspend: 'affiliates.manage',
+};
+/**
+ * What an affiliate status move really does to commission (shown in the dialogs, returned by the API, written in the audit
+ * row). Suspension books a permanent zero `skipped` row for every round that settles while it lasts; lifting it does NOT
+ * catch those up. A hold (`under_review`) books nothing, so the held rounds ARE caught up when the hold is released.
+ */
+export function affiliateStatusEffect(action: AffiliateAction, from: AffiliateAdminStatus): string {
+  if (action === 'suspend') {
+    return 'Commission stops accruing. Every round that settles while the affiliate is suspended is booked as a skipped row of 0.00 for good: lifting the suspension later does not catch those rounds up. Existing accrual rows and balances are never changed.';
+  }
+  if (action === 'review') {
+    return 'New commission waits until the hold is released. Rounds that settle meanwhile are not booked yet and are caught up when the affiliate is released. Nothing already accrued changes.';
+  }
+  return from === 'suspended'
+    ? 'Commission accrues again from the next accrual run. Rounds that settled during the suspension stay skipped at 0.00: they are not caught up. Nothing already accrued changes.'
+    : 'The hold is released: rounds that settled while the affiliate was under review are caught up at the next accrual run. Nothing already accrued changes.';
+}
 
 export const affiliateStatsQuerySchema = z.object({
   range: z.enum(['7d', '30d', '90d']).default('30d'),
@@ -74,19 +112,37 @@ export const affiliatePayoutsQuerySchema = paginationQuerySchema.extend({
   status: z.enum(PAYOUT_QUERY_STATUSES).optional(),
 });
 
-export const PAYOUT_REASON_CATEGORIES = [
-  'Terms and checks verified',
-  'Affiliate review open',
-  'Minimum or KYC not met',
-  'Other',
-] as const;
+/**
+ * What a REJECTED request tells the player. The player sees exactly the category the admin chose (never the admin's written
+ * reason, which is for admins only). There is NO default and no free text: the proposer must pick one. An approval has no
+ * player-visible reason (the player only sees "Approved"), so it takes no category.
+ */
+export const PAYOUT_REJECT_CATEGORIES = ['Minimum or KYC not met', 'Affiliate review open', 'Other'] as const;
+export type PayoutRejectCategory = (typeof PAYOUT_REJECT_CATEGORIES)[number];
+/** What the player is told when an old proposal carries no valid category (never an admin-typed string). */
+export const PAYOUT_REJECT_FALLBACK = 'Declined after review';
 /** The first admin proposes the decision (reason + fresh 2FA); a different admin must confirm it. */
-export const payoutProposalSchema = z.strictObject({
-  decision: z.enum(['approve', 'reject']),
-  reason: adminReasonSchema,
-  reasonCategory: z.string().trim().max(60).optional(),
-  mfaCode: totpCodeSchema,
-});
+export const payoutProposalSchema = z
+  .strictObject({
+    decision: z.enum(['approve', 'reject']),
+    /** Admin-only written reason (audit log, four-eyes inbox). Never shown to the player. */
+    reason: adminReasonSchema,
+    /** Reject only: the player-visible category. Required for a rejection, refused for an approval. */
+    reasonCategory: z.enum(PAYOUT_REJECT_CATEGORIES).optional(),
+    mfaCode: totpCodeSchema,
+  })
+  .superRefine((v, ctx) => {
+    if (v.decision === 'reject' && !v.reasonCategory) {
+      ctx.addIssue({ code: 'custom', path: ['reasonCategory'], message: 'Choose why the player is told' });
+    }
+    if (v.decision === 'approve' && v.reasonCategory) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['reasonCategory'],
+        message: 'An approval has no player-visible reason category',
+      });
+    }
+  });
 export type PayoutProposal = z.infer<typeof payoutProposalSchema>;
 /** The second admin confirms (`approve`) or declines (`reject`) the proposal, with their own reason + fresh 2FA. */
 export const payoutProposalDecisionSchema = z.strictObject({
@@ -102,7 +158,7 @@ export type FraudCaseStatus = (typeof FRAUD_CASE_STATUSES)[number];
 export const FRAUD_CASE_STATUS_LABEL: Record<FraudCaseStatus, string> = {
   open: 'Open',
   monitoring: 'Monitoring',
-  escalated: 'Escalated to Compliance',
+  escalated: 'Escalated',
   dismissed: 'Dismissed',
   confirmed: 'Confirmed',
 };
@@ -113,7 +169,11 @@ export const fraudCasesQuerySchema = paginationQuerySchema.extend({
 });
 export const FRAUD_ACTIONS = ['note', 'keep_hold', 'escalate', 'dismiss', 'confirm'] as const;
 export type FraudAction = (typeof FRAUD_ACTIONS)[number];
-/** Every decision needs a reason; confirming (voiding the referral) also needs a fresh authenticator code. */
+/**
+ * Every decision needs a reason. The two decisions that CLOSE a case need a fresh authenticator code as well: confirming
+ * (voids the referral) and dismissing (releases the held referral, so commission flows). Dismissing is a RELEASE decision
+ * (`affiliates.release`: Compliance + Super Admin); note / keep hold / escalate stay `affiliates.manage` with a reason.
+ */
 export const fraudCaseActionSchema = z
   .strictObject({
     action: z.enum(FRAUD_ACTIONS),
@@ -124,7 +184,18 @@ export const fraudCaseActionSchema = z
     if (v.action === 'confirm' && !v.mfaCode) {
       ctx.addIssue({ code: 'custom', path: ['mfaCode'], message: 'Confirming a case needs a fresh authenticator code' });
     }
+    if (v.action === 'dismiss' && !v.mfaCode) {
+      ctx.addIssue({ code: 'custom', path: ['mfaCode'], message: 'Dismissing a case releases the hold and needs a fresh authenticator code' });
+    }
   });
+/** Which permission each fraud action needs (dismiss = release). */
+export const FRAUD_ACTION_PERMISSION: Record<FraudAction, 'affiliates.manage' | 'affiliates.release'> = {
+  note: 'affiliates.manage',
+  keep_hold: 'affiliates.manage',
+  escalate: 'affiliates.manage',
+  dismiss: 'affiliates.release',
+  confirm: 'affiliates.manage',
+};
 export type FraudCaseAction = z.infer<typeof fraudCaseActionSchema>;
 
 export const GROWTH_EXPORT_DATASETS = ['affiliates', 'commissions', 'payouts', 'fraud', 'consent'] as const;

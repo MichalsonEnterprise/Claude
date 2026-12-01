@@ -126,7 +126,7 @@ function MaintenanceDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Request a maintenance-mode change"
-      description="Four-eyes: nothing changes until a second admin approves. Maintenance mode shows a banner and the status page to players; it switches itself off at its end time."
+      description="Four-eyes: nothing changes until a second admin approves. Maintenance mode announces to players, on a banner and the status page, that the areas you tick may be affected; it does not stop any route by itself and it switches itself off at its end time."
       categories={SYSTEM_REASON_CATEGORIES}
       fourEyes={FOUR_EYES_NOTICE}
       confirmLabel="Send for approval"
@@ -166,8 +166,8 @@ function MaintenanceDialog({
         </Field>
       </div>
       <fieldset className="flex flex-col gap-1">
-        <legend className="mb-1 text-label-m text-text-primary">Announced as paused</legend>
-        <p className="text-caption text-text-tertiary">What the banner says is paused. Everything else is stated as running; servers keep their own switches.</p>
+        <legend className="mb-1 text-label-m text-text-primary">Announced as possibly affected</legend>
+        <p className="text-caption text-text-tertiary">Announced to players; it does not stop any route by itself. The banner says these areas may be affected during the window — the real pauses are game statuses and the operational switches below. Withdrawals are never announced as affected.</p>
         <div className="grid grid-cols-2 gap-x-4">
           {MAINTENANCE_AFFECTS.map((a) => (
             <CheckboxField
@@ -207,7 +207,7 @@ function NoticesDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Edit the status banner messages"
-      description="These messages appear on the public status page and as a banner. Scheduled maintenance is shown only inside its announcement window; countdowns exist only for real start and end times."
+      description="These messages appear on the public status page and as a banner. One admin saves them (reason + fresh code, no second admin), so keep to plain text: links and wallet addresses are refused. Scheduled maintenance is shown only inside its announcement window; countdowns exist only for real start and end times."
       categories={SYSTEM_REASON_CATEGORIES}
       confirmLabel="Save messages"
       onSubmit={async (v: ReasonValues) => {
@@ -298,7 +298,7 @@ function WebStateDialog({ open, onOpenChange, current, version }: { open: boolea
       open={open}
       onOpenChange={onOpenChange}
       title="Set the web app state on the status page"
-      description="The API cannot measure the web app itself, so its state on the public status page is reported by an operator."
+      description="The API cannot measure the web app itself, so its state on the public status page is reported by an operator — it is an announcement, not a measurement. One admin sets it (reason + fresh code, no second admin); the note is plain text (no links or wallet addresses)."
       categories={SYSTEM_REASON_CATEGORIES}
       confirmLabel="Save state"
       onSubmit={async (v) => {
@@ -357,7 +357,7 @@ function IncidentCreateDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       open={open}
       onOpenChange={onOpenChange}
       title="Open an incident"
-      description="Publishes an incident on the public status page. Describe what players see — never internal details."
+      description="Publishes an incident on the public status page. Describe what players see — never internal details. One admin opens it (reason + fresh code, no second admin) and no one reviews the text first: plain text only, links and wallet addresses are refused."
       categories={SYSTEM_REASON_CATEGORIES}
       confirmLabel="Open incident"
       onSubmit={async (v) => {
@@ -533,6 +533,8 @@ export function ConfigBody({ d }: { d: SystemConfigResponse }) {
   const [flag, setFlag] = React.useState<FeatureFlagRow | null>(null);
   const can = d.controls.canManage;
   const m = d.maintenance;
+  // Nobody ever wrote the web component: "operational" is the default, not a report (fx8 serves `neverSet`; version null is the same fact).
+  const webNeverSet = d.webComponent.neverSet || d.webComponent.meta.version === null;
   const flagCols: Column<FeatureFlagRow>[] = [
     { key: 'label', header: 'Switch', cell: (f) => <span className="flex flex-col"><span className="text-body-s-strong">{f.label}</span><span className="font-mono text-mono-s text-text-tertiary">{f.key}</span></span> },
     { key: 'state', header: 'State', cell: (f) => <Pill tone={f.enabled ? 'success' : 'warning'}>{f.enabled ? 'On' : 'Off'}</Pill> },
@@ -603,7 +605,7 @@ export function ConfigBody({ d }: { d: SystemConfigResponse }) {
                 <p className="text-body-s-strong text-text-primary">{m.value.title}</p>
                 <p className="text-body-s text-text-secondary">{m.value.message}</p>
                 {m.value.affects.length ? (
-                  <p className="mt-1 text-caption text-text-tertiary">Announced as paused: {m.value.affects.map((a) => MAINTENANCE_AFFECT_LABEL[a]).join(', ')}</p>
+                  <p className="mt-1 text-caption text-text-tertiary">Announced as possibly affected (nothing is switched off by it): {m.value.affects.map((a) => MAINTENANCE_AFFECT_LABEL[a]).join(', ')}</p>
                 ) : null}
               </div>
             ) : (
@@ -639,7 +641,9 @@ export function ConfigBody({ d }: { d: SystemConfigResponse }) {
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
             <p className="text-body-s text-text-secondary">
               Web app on the status page: <strong className="text-text-primary">{d.webComponent.status}</strong>
+              <span className="text-text-tertiary"> ({webNeverSet ? 'operator-reported; never set' : 'operator-reported'})</span>
               {d.webComponent.note ? ` · ${d.webComponent.note}` : ''}
+              <span className="block text-caption text-text-tertiary">{d.webComponent.sourceLabel}</span>
             </p>
             {can ? (
               <Button size="s" variant="ghost" className="max-tablet:min-h-11" onClick={() => setWebOpen(true)}>
@@ -717,7 +721,7 @@ export function ConfigPage() {
     <PageStack>
       <SystemHeader
         title="System configuration"
-        description="Maintenance mode, status banner messages, incidents and operational switches. Every change needs a written reason and a fresh 2FA code; maintenance mode and switches also need a second admin. Real money can never be changed here."
+        description="Maintenance mode, status banner messages, incidents and operational switches. Every change needs a written reason and a fresh 2FA code; maintenance mode and operational switches also need a second admin, while banner messages, the web app state and incidents are applied by one admin. Real money can never be changed here."
       />
       <QueryView query={q}>{(d) => <ConfigBody d={d} />}</QueryView>
     </PageStack>

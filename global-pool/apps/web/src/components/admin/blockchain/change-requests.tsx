@@ -415,7 +415,7 @@ export function RetryRequestDialog({
       summary={
         <p className="text-body-s text-text-primary">
           {reference}
-          {amount ? ` · ${amount} USDT` : ''}
+          {amount ? ` · ${amount} test USDT` : ''}
         </p>
       }
       onSubmit={async (v: ReasonValues) => {

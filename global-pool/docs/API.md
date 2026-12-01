@@ -1053,6 +1053,9 @@ Audit actions: `chain.address_change.requested|approved|declined`, `chain.broadc
 Tests: `src/modules/admin-chain/*.spec.ts` (pure logic + the ABI-vs-claims check) and `test/admin-chain.e2e-spec.ts`
 (no-RPC states, RBAC, the proposal / decision / expiry flow, recorded activity, "what must not exist", and — with Foundry's
 `anvil` — chain-derived reads plus the retry of a stuck withdrawal through the real broadcaster on a throwaway devnet).
+Test notes: the Anvil re-org tests of `test/chain.e2e-spec.ts` need a **freshly created `_test` database** (stale rows from other files make them fail; they
+pass alone, after other files and on a fresh database), and two e2e suites must not share a Redis queue prefix or a database — run each with its own
+`BULLMQ_PREFIX`, `REDIS_URL` db and `DATABASE_URL_TEST` (docs/DEV_CONVENTIONS.md).
 
 ## Admin back-office: Game Management (`admin-games`, key adm-games)
 
@@ -1065,19 +1068,19 @@ edge / paytable / timing, settles a round by hand or edits a bet (those paths an
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
-| GET | `/admin/games/catalogue?page&pageSize&q&category&status` | G1 — the catalogue with state, certified edge, limits in force, 24 h players, config version and open request refs; KPIs |
+| GET | `/admin/games/catalogue?page&pageSize&q&category&status` | G1 — the 33-title catalogue with state, the PUBLISHED house edge (`houseEdge { kind edge\|approx\|none, display, detail }`: Pool Dice / Pinfall / Keno carry their exact RTP ranges, Twenty-One is `≈0.50%` with basic strategy, a title without an engine has `kind: 'none'`, `display: null` and the web prints a dash — never the demo catalogue's marketing label), `provider` (`Platform (in-house)` for engine titles and the pool, `null` for catalogue-only titles), limits in force, 24 h players, config version and open request refs; KPIs (`playable` = the 11 engine titles) |
 | GET | `/admin/games/config/{slug}` | G2 — settings in force, defaults, engine bounds, fixed (read-only) facts, version history, the open request and who may decide it |
 | POST | `/admin/games/config/{slug}/changes` | propose `{ settings, baseVersion, reason, mfaCode }` → immutable version + `admin_approvals` row; `409 STALE_BASE` / `OPEN_REQUEST`, `400 NO_CHANGE` / `VALIDATION` with per-field issues |
 | GET | `/admin/games/requests?slug&status&take` · `/requests/{id}` | change and status requests (also listed in the four-eyes inbox, module "Games") |
 | POST | `/admin/games/requests/{id}/decision` | `{ decision approve\|reject, reason, mfaCode }` — a DIFFERENT admin with `games.configure` (`403 self_approval` otherwise); approve activates the version / status in the same transaction as the audit entry |
 | POST | `/admin/games/requests/{id}/withdraw` | the requester withdraws their own pending request `{ reason }` |
-| GET | `/admin/games/status` | G3 — catalogue health (real engine checks), per-title cards, maintenance windows, incidents, open requests |
+| GET | `/admin/games/status` | G3 — `health` (`acceptingNewBets` = playable titles that are not paused, in maintenance or disabled — not an uptime figure; `operational` is its alias for older clients), `checks` (what each check queries: round activity in the last 60 s, seed-chain length, unsettled bets / idle rounds, active seed pairs with a stored commitment hash), per-title cards, maintenance windows, incidents, open requests. A pause or window is enforced by the server on NEW bets (`GAME_PAUSED` / `GAME_MAINTENANCE`), unlike the public maintenance mode of S6 |
 | POST | `/admin/games/status/{slug}/requests` | request `{ action pause\|resume\|maintenance, startsAt?, endsAt?, publicMessage?, reason, mfaCode }`; a window is ≤ 24 h |
-| GET | `/admin/games/stats?period=24h\|7d\|30d` | G4 — wagered, GGR, realised vs certified edge with z-test, roll histogram (χ²), crash distribution, per-title table |
+| GET | `/admin/games/stats?period=24h\|7d\|30d` | G4 — wagered, GGR, realised vs PUBLISHED edge with z-test, roll histogram (χ²), crash distribution, per-title table. The fields `certifiedEdge`, `certifiedApprox` and `realisedEdge.certified` keep their old names for compatibility and carry the published (nominal) edge; the screen labels them "Published" and never "certified" — no external certificate is on record (owner decision: when one is, the word may come back) |
 | GET | `/admin/games/rounds` · `/rounds/{slug}/open` | G5 — monitor only: open rounds, the live Orbit Rush curve (never the crash point), seed commitments |
-| POST | `/admin/games/rounds/flags` | an audited note for Compliance `{ game, ref?, reason }` — changes nothing. It appends to the hash-chained audit log, so it is a WRITE: `games.configure` (Super Admin, Compliance), reason only (no fresh code), at most 10 per admin per 10 minutes (`429 RATE_LIMITED`). Support and the Read-only auditor read the flags (`games.read`) but cannot add one (fx8) |
+| POST | `/admin/games/rounds/flags` | an audited note `{ game, ref?, reason }` (the screens call it "Add an audited note"; there is NO Compliance case, queue or notification behind it — nobody is told automatically) — changes nothing. It appends to the hash-chained audit log, so it is a WRITE: `games.configure` (Super Admin, Compliance), reason only (no fresh code), at most 10 per admin per 10 minutes (`429 RATE_LIMITED`). Support and the Read-only auditor read the flags (`games.read`) but cannot add one (fx8) |
 | GET | `/admin/games/history?…` · `/history/{id}` | G6 — append-only bets (instant, stateful, crash): filters `game` `q` `from` `to` `status` (settled\|active) `minStake` `result` (win\|loss); the detail re-derives the result through the engine's own verification |
-| GET | `/admin/games/pf/summary` · `/pf/logs` · `/pf/verify?game&ref` · `/pf/vrf` | G7 — commitments, rotations, reveals; verification by bet reference (revealed seeds only); Global Pool VRF requests (read-only) |
+| GET | `/admin/games/pf/summary` · `/pf/logs` · `/pf/verify?game&ref` · `/pf/vrf` | G7 (web route `/admin/games/pf-logs`; there is no `/fair` route and no redirect to keep) — commitments, rotations, reveals; verification by bet reference (revealed seeds only); Global Pool VRF requests (read-only) |
 | POST | `/admin/games/exports` | `{ dataset catalogue\|history\|statistics\|pf_logs, game?, from?, to?, period?, reason }` — `games.read` + `reports.export`; watermarked CSV (JSON for `pf_logs`) with a SHA-256, handles masked everywhere INCLUDING the `scope` text of `pf_logs` (`@n•••k`, fx8), audited with the filters (`games.exported`), ≤ 50,000 rows. No fresh code (a reason, not a code: owner question). The on-screen G6/G7 views show full handles to `games.read` holders (owner question) |
 
 Enforcement (player-facing, inside the bet transaction): `503 SERVICE_UNAVAILABLE` `details.reason` `GAME_DISABLED | GAME_PAUSED |
@@ -1234,29 +1237,39 @@ odds or a result, and `REAL_MONEY_ENABLED` is never read as true — there is no
 **Affiliates.** The referral programme is the published flat plan of `@gp/shared/referrals` (20 % of the platform fee, 12 months, KYC level 1 to earn);
 an admin cannot change a rate, an amount or an attribution. Admin decisions live in their own tables (`affiliate_admin_states`, append-only
 `affiliate_admin_events`) and the accrual job reads them: a suspended affiliate books `skipped` rows (`affiliate_suspended`), an affiliate under review
-is not an accrual candidate and is caught up on approval. Commissions are a read-only recomputation of the append-only accrual ledger (each row
+is not an accrual candidate and is caught up on approval. **Suspension is permanent for the rounds it covers** (fx10, power#2): every round that settles while an
+affiliate is suspended is booked as a `skipped` row of 0.00 (`ON CONFLICT DO NOTHING`), and lifting the suspension does NOT catch those rounds up — only a
+hold (`under_review`, which books nothing) is caught up on release; the dialogs, the API `note` and `docs/REFERRALS.md` say so, and whether lifting should catch
+up is an owner question. **Separation of duties** (verify wave 3, power#2 / security#2 / runner#1): holding, suspending, noting, keeping a hold and marking a case
+escalated need `affiliates.manage` (Marketing, Compliance, Super Admin) and a reason; every decision that RELEASES commission — approving an affiliate (lifting a
+suspension, releasing a hold) and dismissing a review-severity fraud case (an escalated one included) — needs `affiliates.release` (Compliance + Super Admin only)
+AND a fresh authenticator code AND a reason; confirming fraud keeps its fresh code. Marketing therefore gets 403 `missingPermissions: ['affiliates.release']` and
+the web shows no control it cannot use (with the reason). Impossible moves are refused (409) BEFORE a code is consumed. Commissions are a read-only recomputation of the append-only accrual ledger (each row
 re-derived from its fee row; a mismatch is flagged, never edited). A payout request is decided by TWO admins: the first proposes (reason + fresh TOTP,
 pre-checks: open, affiliate active, KYC level 2, no open fraud case, not self-excluded, account not suspended), a different admin with
 `affiliates.payouts.approve` confirms or declines (own reason + fresh TOTP); the proposal is an `admin_approvals` row (24 h, `payload.decideAt`), and
-approval only sets `referral_payout_requests.status = 'approved'` — **execution is disabled** (no route marks a request `paid`; the player-visible reason
-is the neutral category, never the admin note). Fraud: the database opens one review case per `referral_fraud_flags` row (trigger
+approval only sets `referral_payout_requests.status = 'approved'` — **execution is disabled** (no route marks a request `paid`). The player-visible reason of a
+REJECTION is `reasonCategory`, an enum (`Minimum or KYC not met` · `Affiliate review open` · `Other`: `PAYOUT_REJECT_CATEGORIES`) that the proposer MUST choose (no
+default); an approval takes none (400); the admin's written `reason` is never shown to the player, and an old proposal carrying anything else tells the player
+"Declined after review". A refused approval names what is wrong ("PO-1006 cannot be approved while a fraud case is open"), and proposals are serialised per request
+(`lockProposal`, one open proposal) with fx8's single-`UPDATE … RETURNING` expiry. Fraud: the database opens one review case per `referral_fraud_flags` row (trigger
 `gp_open_fraud_case`); admins note, keep on hold, escalate, dismiss (review-severity only) or confirm (fresh TOTP; voids the referral).
 
 | Method | Path | Permission | Description |
 | ------ | ---- | ---------- | ----------- |
 | GET | `/admin/affiliates/overview?q&status&sort&page&pageSize` | `affiliates.read` | A1 — roster, KPIs, plan, status counts (the legacy `GET /admin/affiliates` roster is untouched) |
 | GET | `/admin/affiliates/{userId}/history` | `affiliates.read` | the affiliate's append-only status history |
-| POST | `/admin/affiliates/{userId}/status` | `affiliates.manage` | `{ action approve\|review\|suspend, reason }` — state row + event + hash-chained audit, nothing already accrued changes |
+| POST | `/admin/affiliates/{userId}/status` | `affiliates.manage` (`review`, `suspend`); `affiliates.release` + fresh `mfaCode` (`approve`) | `{ action approve\|review\|suspend, reason, mfaCode? }` — state row + event + hash-chained audit, nothing already accrued changes; the response `note` says what the move does to commission (suspension: skipped rows for good) |
 | GET | `/admin/affiliates/stats?range=7d\|30d\|90d` | `affiliates.read` | A2 — click → sign-up → KYC → first-entry funnel, channels, daily series, what is excluded from commission |
 | GET | `/admin/affiliates/commissions?month&page&pageSize` | `affiliates.read` | A3 — per-affiliate month accruals (fees × 20 %, rounded down), skipped rows, held / suspended counts |
 | GET | `/admin/affiliates/commissions/{userId}?month` | `affiliates.read` | the accrual rows with a recomputation per row (`matches`) |
 | GET | `/admin/affiliates/payouts?status&page&pageSize` | `affiliates.read` | A4 — requests with pre-checks, proposals and history; `executionDisabled: true` |
-| POST | `/admin/affiliates/payouts/{id}/proposals` | `affiliates.payouts.approve` | `{ decision approve\|reject, reason, reasonCategory?, mfaCode }` (reason + MFA, four-eyes) |
+| POST | `/admin/affiliates/payouts/{id}/proposals` | `affiliates.payouts.approve` | `{ decision approve\|reject, reason, reasonCategory (reject only, required, enum), mfaCode }` (reason + MFA, four-eyes) |
 | POST | `/admin/affiliates/payouts/proposals/{approvalId}/decision` | `affiliates.payouts.approve` | a DIFFERENT admin confirms / declines `{ decision, reason, mfaCode }` |
 | POST | `/admin/affiliates/payouts/proposals/{approvalId}/withdraw` | `affiliates.payouts.approve` | the proposer withdraws `{ reason }` |
 | GET | `/admin/affiliates/fraud?status&group&page&pageSize` · `/fraud/{id}` | `affiliates.read` | A5 — cases, rule catalogue (read-only), outcomes; case file with evidence, timeline, policy |
-| POST | `/admin/affiliates/fraud/{id}/actions` | `affiliates.manage` | `{ action note\|keep_hold\|escalate\|dismiss\|confirm, reason, mfaCode? }` (`confirm` needs a fresh code; a blocking rule cannot be dismissed) |
-| POST | `/admin/affiliates/exports` | `affiliates.read` + `reports.export` | CSV `{ dataset affiliates\|commissions\|payouts\|fraud\|consent, month?, reason }` — masked handles, watermark, SHA-256, audit entry |
+| POST | `/admin/affiliates/fraud/{id}/actions` | `affiliates.manage`; `dismiss` needs `affiliates.release` | `{ action note\|keep_hold\|escalate\|dismiss\|confirm, reason, mfaCode? }` (`confirm` and `dismiss` need a fresh code; a blocking rule cannot be dismissed; `escalate` is a STATUS only — nothing creates a Compliance case, queue item or notification) |
+| POST | `/admin/affiliates/exports` | `affiliates.read` + `reports.export` | CSV `{ dataset affiliates\|commissions\|payouts\|fraud\|consent, month?, reason }` — handles masked to the FIRST character + `•••` (no `@`, no referral code column), at most 2,000 rows (a longer result is cut and says so: `truncated`, `totalRows`, `rowCap`, a `# TRUNCATED` last line, the audit row), watermark, SHA-256, audit entry; the consent dataset omits the self-exclusion rows for roles without `rg.read` + `aml.read` |
 
 **Marketing.** Banners, promotions, announcements, notifications, referral campaigns and CMS pages share one workflow: a versioned, immutable item
 (`marketing_items` + `marketing_versions`): draft → in review → approved (or changes requested) → superseded by the next approved version. The author of a
@@ -1267,27 +1280,44 @@ free-typed terms: amount, wagering, expiry, eligibility and game contribution ar
 into the version and compared field by field; a banner or page must show the key terms of an APPROVED linked promotion, the "Terms apply" link and the
 18+ badge, and copy such as "risk-free", "guaranteed" or "can't lose" is a blocking finding. Players never see anything that is not approved and in force.
 
+The prohibited-wording scan (`scanCopy`, `@gp/shared/schemas` → `marketing-copy.ts`; the web form and the API run the same function) reads a NORMALISED text
+(NFKD, lower case, marks and zero-width / soft-hyphen characters removed, look-alike letters folded, every dash / no-break space / run of spaces one space,
+`risk.free` and `r i s k` re-joined, leetspeak inside words) and also scans the CTA label and every link; it is ADVISORY (a word list cannot prove copy clean):
+a clean text reads "no match", never "verified", and the reviewer's checklist is the control. Time-pressure wording ("limited time", "ends tonight") blocks
+unless the version has a real end time (then a warning); copy urgency reads "urgency wording" and "looping timer" only when a countdown is set. The consent
+and audience rows are POLICIES (`policy: true`, "enforced at dispatch"), not verified checks. There is NO loyalty-tier audience (`vip_members` is retired: the
+schemas refuse it, old content reaches nobody, a version naming it cannot be approved). **Service notices** (announcements): the link (`statusHref`) must be an
+informational page (`/status`, `/maintenance`, `/support`, `/security`, `/legal/…`, `/responsible-gaming…`, `/account/notifications` …) — never a game, the pool,
+deposits, a promotion or an outside address; offer wording is found through look-alike tricks too. By TYPE: `maintenance`, `warning` and `regulatory` notices reach
+every active account in-app (self-excluded and cooling-off players included); an `info` notice is not essential and reaches only players with the recorded in-app
+opt-in who are not self-excluded or cooling off (the site banner is shown to every visitor either way). Roles without `rg.read` + `aml.read` (Marketing) see one
+combined "excluded by safeguards" line in the audience preview and `null` self-exclusion counts in the consent report.
+
 | Method | Path | Permission | Description |
 | ------ | ---- | ---------- | ----------- |
-| GET | `/admin/marketing/summary` · `/items?kind&state` · `/items/{id}` | `marketing.promotions.read` | counts + review queue; list per kind; the item with versions, live automated report, comments, audit trail and what this admin can do (`you.*`) |
+| GET | `/admin/marketing/summary` · `/items?kind&state` · `/items/{id}` | `marketing.promotions.read` | counts (computed in SQL) + review queue (≤ 50, oldest first, retired items excluded); list per kind (the 200 newest, each row built from its newest and live version only — no version history); the item with versions, live automated report, comments, audit trail and what this admin can do (`you.*`) |
 | POST | `/admin/marketing/items` | author permission of the kind (`marketing.promotions.manage` / `marketing.cms.manage`) | `{ kind, content, reason }` → draft v1 (content validated per kind; programme terms filled server-side) |
 | POST | `/admin/marketing/items/{id}/versions` | author permission | `{ content, baseVersion, reason }` — updates a draft in place, otherwise creates the next draft |
 | POST | `/admin/marketing/items/{id}/submit` | author permission | `{ version, reason }` — runs and stores the checks; the version becomes read-only |
 | POST | `/admin/marketing/items/{id}/review` | `marketing.promotions.review` | `{ version, decision approve\|request_changes, reason, checklist, mfaCode? }` (approve: reason + fresh TOTP, a different admin than the author, no blocking finding, linked promotion approved) |
-| POST | `/admin/marketing/items/{id}/retire` · `/comments` | author permission | take down `{ reason }` (never needs a review) / comment `{ version, body }` (append-only) |
+| POST | `/admin/marketing/items/{id}/retire` · `/comments` | author permission | take down `{ reason }` (never needs a review) / comment `{ version, body }` (append-only; audited as `marketing.commented` in the same transaction, without the text) |
 | GET | `/admin/marketing/audience?segment&marketing` · `/consent` | `marketing.promotions.read` | counts only (no player rows): who an audience reaches after the exclusions, and the opt-in report |
 | GET | `/admin/marketing/programmes` · `/templates` · `/referral-campaigns/{id}/stats` | `marketing.promotions.read` | programme key terms, the (read-only) system templates, campaign funnel |
 | GET | `/marketing/announcements` · `/marketing/pages?path&lang` · `/marketing/banners?placement` | public | approved, in-force content only; banners are viewer-aware (`OptionalViewer`: audience, region, self-exclusion / cooling-off) |
 
 Delivery (`MarketingProcessor`, queue `marketing`, only with `JOBS_ENABLED=true`): notification campaigns reach only players with a recorded marketing
-opt-in who are not self-excluded, cooling off, in a restricted region, suspended or gaming-blocked; announcements are service notices (every active
-account). Idempotent per (version, player, channel) in the append-only `marketing_dispatches`; a send is one-time (`run_complete`), so a player who opts
-in later never receives an old campaign. In-app only — e-mail and push are not connected and the screens say so.
+opt-in who are not self-excluded, cooling off, in a restricted region, suspended or gaming-blocked; announcements split by type (see above: essential
+service notices reach every active account, an `info` notice only the opted-in, never-excluded group). Idempotent per (version, player, channel) in the
+append-only `marketing_dispatches`; a send is one-time (`run_complete`), so a player who opts in later never receives an old campaign. EVERY BATCH of
+notification inserts is one transaction that also writes its `marketing.dispatched` audit row (and, for the last batch, the completion marker): a crash cannot
+leave delivered notifications without an audit row, and migration `20261203150000_growth_audit_required` adds deferred constraint triggers that refuse an
+affiliate status event, an admin fraud note, a marketing comment or an in-app delivery row committed without its audit row (same actor, same transaction;
+`marketing_versions` / `marketing_items` are deliberately not covered). In-app only — e-mail and push are not connected and the screens say so.
 
 Tables (additive): `affiliate_admin_states`, `affiliate_admin_events` (append-only), `affiliate_fraud_cases`, `affiliate_fraud_notes` (append-only),
 `marketing_items`, `marketing_versions` (immutable content), `marketing_comments` (append-only), `marketing_dispatches` (append-only); sequences
 `marketing_<kind>_seq` (`BN-0001`, `PR-0001`, `AN-0001`, `MK-0001`, `RC-0001`, `CMS-0001`). Audit actions: `affiliates.approve|review|suspend`, `affiliates.payout.proposed|approved|rejected|proposal_declined|proposal_withdrawn`, `affiliates.fraud.<action>`,
-`growth.export`, `marketing.created|draft_saved|version_created|submitted|approved|changes_requested|retired|dispatched`, `approval.expired`. The compliance role gained `affiliates.read` + `affiliates.manage` (additive).
+`growth.export`, `marketing.created|draft_saved|version_created|submitted|approved|changes_requested|retired|commented|dispatched`, `approval.expired`. The compliance role gained `affiliates.read` + `affiliates.manage` (additive); fx8's `affiliates.release` (Compliance + Super Admin) guards approve / dismiss.
 Tests: `src/modules/admin-growth/admin-growth.spec.ts` (decimal-safe deltas, key terms, checks, audience maths), `packages/shared/test/admin-growth.test.ts`,
 `test/admin-growth.e2e-spec.ts` (RBAC, status effects on accrual, ledger immutability, two-admin payout, fraud cases, exports) and
 `test/admin-growth-marketing.e2e-spec.ts` (author ≠ approver, terms, prohibited copy, schedule-derived state, viewer-aware banners, opt-in-only delivery,

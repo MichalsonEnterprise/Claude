@@ -114,13 +114,14 @@ export function StatsPageView() {
             1,
           );
           const noBets = d.totals.bets === 0;
+          const publishedDiceEdge = d.perTitle.find((p) => p.slug === 'pool-dice')?.certifiedEdge;
           return (
             <>
               <GamesHeader
                 crumb="Statistics"
                 title="Game statistics"
                 badges={undefined}
-                description={`Wagering, gross gaming revenue (GGR) and realised edge per title for ${dt(d.range.from)} – ${dt(d.range.to)}, compared with the certified house edge. Statistics are for monitoring and reporting only — they never feed back into odds, seeds or results. Amounts are DEMO credits.`}
+                description={`Wagering, gross gaming revenue (GGR) and realised edge per title for ${dt(d.range.from)} – ${dt(d.range.to)}, compared with the published house edge. Statistics are for monitoring and reporting only — they never feed back into odds, seeds or results. Amounts are DEMO credits.`}
                 actions={
                   <>
                     <PeriodSwitch value={period} onChange={setPeriod} />
@@ -163,7 +164,7 @@ export function StatsPageView() {
                   }
                   deltaSuffix={
                     d.kpis.realisedEdge.certified
-                      ? `vs ${percent(d.kpis.realisedEdge.certified)} certified`
+                      ? `vs ${percent(d.kpis.realisedEdge.certified)} published`
                       : undefined
                   }
                   foot="GGR ÷ wagered"
@@ -270,16 +271,20 @@ export function StatsPageView() {
                         />
                         <p className="flex items-start gap-2 text-caption text-text-tertiary">
                           <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
-                          Every roll is generated from a committed server seed + your client seed +
-                          nonce — verify any roll in Provably fair. House edge 1.00%. You can lose
-                          your stake.
+                          <span>
+                            Rolls come from the committed server seed, the player’s client seed and
+                            a nonce; any revealed roll can be re-derived in Provably fair logs.
+                            {publishedDiceEdge
+                              ? ` Published house edge ${percent(publishedDiceEdge)} (nominal).`
+                              : ''}
+                          </span>
                         </p>
                       </div>
                     )}
                   </Panel>
                   <Panel
                     title="Automated fairness checks"
-                    description="Computed from stored results on each load · flags go to Compliance, never to the game engine"
+                    description="Computed from stored results on each load · they describe results and never reach the game engine"
                     demo
                   >
                     <ul className="flex flex-col gap-3">
@@ -301,7 +306,7 @@ export function StatsPageView() {
 
               <Panel
                 title={`Per-title performance · ${period}`}
-                description="Sorted by wagered · realised vs certified edge · deviation in percentage points"
+                description="Sorted by wagered · realised vs published edge · deviation in percentage points"
                 demo
                 flush
               >
@@ -320,7 +325,7 @@ export function StatsPageView() {
                           GGR
                         </th>
                         <th scope="col" className="h-10 px-3 text-right">
-                          Certified
+                          Published
                         </th>
                         <th scope="col" className="h-10 px-3 text-right">
                           Realised
@@ -405,14 +410,17 @@ export function StatsPageView() {
               </Panel>
               <p className="text-caption text-text-tertiary">
                 {d.method} Twenty-One is not compared: its realised edge depends on the players'
-                decisions.
+                decisions. Published edges are the nominal figures of the engine rules; the exact
+                edge of Pool Dice, Pinfall and Pool Keno differs slightly (ranges in the Games
+                list).
               </p>
 
               <OutcomesNote linkLabel="Read the monitoring policy" href="/provably-fair">
-                These figures describe results that already happened. A deviation opens a Compliance
-                review (for example an engine audit or a seed verification) — it never adjusts odds,
-                seeds, payouts or future results, and no admin can tune a game to hit a revenue
-                target.
+                These figures describe results that already happened. A deviation is a prompt for
+                the compliance team to follow up outside this console (for example an engine audit
+                or a seed verification); there is no Compliance queue behind this page. It never
+                adjusts odds, seeds, payouts or future results, and no admin can tune a game to hit
+                a revenue target.
               </OutcomesNote>
             </>
           );

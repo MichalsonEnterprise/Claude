@@ -199,3 +199,20 @@ opted in to public boards (masked by default, `@handle` if chosen; suspended / c
 * **History → Rewards** (`/history/rewards`) lists **USDT ledger** rewards and refunds only (test USDT; today the seeded DEMO "Owed opening balance"). Daily, VIP, rakeback, cashback, tournament and welcome-bonus rewards are DEMO credits that never touch the USDT ledger; the page says so with links to *Promotions* and *VIP → Rewards*, and no longer says "cash rewards", "settle to Available automatically" or "bonus funds must be wagered before they can be withdrawn; Global Pool entries contribute 0%" (that line belonged to the DEMO welcome bonus, not to USDT).
 * **Home VIP block:** "Weekly reward up to 0.80% of DEMO credits wagered" (settled DEMO-credit game bets, not Global Pool entries).
 
+## Admin Marketing: how promotion copy gets in front of players (verify wave 3, fx10)
+
+Promotion, banner, announcement and notification copy is authored in Admin › Marketing (`docs/API.md` → "Admin back-office: Affiliates and Marketing"), reviewed by a
+second admin with the compliance review permission (reason, full checklist, fresh authenticator code) and only then shown, on its real UTC schedule. The key terms
+of a promotion are derived from the published programme terms of this document (never typed), so an offer cannot advertise terms that differ from what is enforced.
+
+* **The prohibited-wording scan is advisory.** It reads a normalised text (look-alike letters, hidden characters, dash and space tricks, leetspeak) and finds
+  "risk-free" / "no risk" / "zero risk", guarantees ("can't lose", "no way to lose", "100% win"), loss-chasing ("win back your losses", "lost a round? reload"),
+  fake urgency ("hurry", "only 3 left"; "limited time" / "ends tonight" only with a real end time), geo-bypass wording and income claims — in the copy, the CTA label
+  and the links. A clean text reads "no match", never "verified": the reviewer's checklist is the control.
+* **Audiences.** Promotional banners / promotions / notification campaigns reach only the audiences `all_visitors`, `members`, `new_players`, `opted_in_members`
+  (the loyalty-tier segment "VIP members" was removed: a tier tracks play volume); self-excluded and cooling-off players, restricted regions, suspended accounts and
+  players who did not finish onboarding are always excluded, and a notification campaign needs the player's recorded in-app opt-in (Promotions in Account > Notifications,
+  which the player can switch off at any time).
+* **Service notices** (announcements) may link only to informational pages and contain no offers; maintenance, warning and regulatory notices reach every active
+  account, an `info` notice reaches only the opted-in, never-excluded group. Open owner question: should service notices ever reach self-excluded players (regulatory
+  messages only?).

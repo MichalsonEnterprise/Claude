@@ -53,6 +53,7 @@ import { CaseDetail, FraudPage } from '@/components/admin/affiliates/fraud-page'
 import { DEMO_LABEL, ago, credits, deltaText, deltaTone, windowText } from '@/components/admin/affiliates/format';
 import { AFFILIATE_SIDEBAR_CHILDREN, AFFILIATE_TABS } from '@/components/admin/affiliates/nav';
 import { DecisionPanel, PayoutsPage } from '@/components/admin/affiliates/payouts-page';
+import { PlayerReasonLine, ProposalDialog } from '@/components/admin/affiliates/proposal-dialog';
 import { StatsPage } from '@/components/admin/affiliates/stats-page';
 import { AnnouncementsPage } from '@/components/admin/marketing/announcements-page';
 import { BannersPage } from '@/components/admin/marketing/banners-page';
@@ -62,8 +63,8 @@ import { defaultContent, fieldsFor, getPath, inputToIso, isoToInput, setPath, va
 import { ItemsTable, applyFilter } from '@/components/admin/marketing/lists';
 import { MARKETING_SIDEBAR_CHILDREN, MARKETING_TABS } from '@/components/admin/marketing/nav';
 import { AudienceBreakdownPanel, NotificationsPage } from '@/components/admin/marketing/notifications-page';
-import { StepFlow } from '@/components/admin/marketing/shared';
-import { BannerPreview, KeyTermsTable, NotificationPreview, PromotionPreview } from '@/components/admin/marketing/previews';
+import { ChecksList, StepFlow } from '@/components/admin/marketing/shared';
+import { AnnouncementPreview, BannerPreview, KeyTermsTable, NotificationPreview, PromotionPreview } from '@/components/admin/marketing/previews';
 import { PromotionsPage } from '@/components/admin/marketing/promotions-page';
 import { ReferralCampaignsPage } from '@/components/admin/marketing/referral-page';
 import { ItemWorkspace } from '@/components/admin/marketing/workspace';
@@ -179,7 +180,7 @@ const accruals = (): AccrualsResponse => ({
 
 const checks = (over: { blocking: boolean; state: 'pass' | 'fail' }[] = []) =>
   [
-    { key: 'prohibited_copy', label: 'No prohibited claims', state: 'pass', blocking: true, result: 'none found', detail: null },
+    { key: 'prohibited_terms', label: 'Prohibited wording scan (advisory)', state: 'pass', blocking: true, result: 'no match', detail: null },
     { key: 'terms', label: 'Key terms present', state: 'pass', blocking: true, result: 'present', detail: null },
     ...over.map((o, i) => ({ key: `x${i}`, label: `Extra ${i}`, state: o.state, blocking: o.blocking, result: o.state === 'fail' ? '1 found' : 'ok', detail: null })),
   ] as MarketingCheckReport['checks'];
@@ -190,7 +191,8 @@ const proposal = (over: Partial<ProposalView> = {}): ProposalView => ({
   decision: 'approve',
   status: 'pending',
   reason: 'KYC level 2 verified and the pre-checks pass',
-  reasonCategory: 'Terms and checks verified',
+  // an approval has no player-visible category; a rejection carries the one its proposer chose
+  reasonCategory: null,
   requestedBy: { id: 'adm-1', name: 'S. Iyer', title: 'Finance' },
   requestedAt: '2026-12-01T09:30:00.000Z',
   expiresAt: '2026-12-02T09:30:00.000Z',
@@ -353,6 +355,7 @@ const audience = (over: Partial<AudienceBreakdown> = {}): AudienceBreakdown => (
   selfExcludedOrCoolingOff: 12,
   restrictedRegion: 8,
   suspendedOrBlocked: 5,
+  excludedBySafeguards: 25,
   outsideSegment: 0,
   noConsent: 600,
   recipients: 335,
@@ -582,6 +585,36 @@ describe('ADM-A1 Affiliates', () => {
   });
 });
 
+describe('ADM-A1 releasing commission needs the release permission and a code (power#2 / security#2 / truth#24)', () => {
+  const rows = [
+    affiliate({ userId: 'u2', handle: 'sus_h', publicId: 'GP-2', code: 'SUS1', status: 'suspended' }),
+    affiliate({ userId: 'u3', handle: 'hold_h', publicId: 'GP-3', code: 'HOLD1', status: 'under_review' }),
+  ];
+  it('Marketing (manage, no release) can hold and suspend but gets no Approve item and is told why', () => {
+    session.permissions = ['affiliates.read', 'affiliates.manage'];
+    const html = render(<AffiliatesPage />, { data: [[A_KEY, affiliates(rows)]] });
+    expect(text(html)).not.toMatch(/Approve \(/);
+    expect(text(html)).toMatch(/Releasing a hold or lifting a suspension lets commission flow again, so it needs the release permission \(Compliance or Super Admin\) and a fresh authenticator code/);
+    expect(html).toContain('data-testid="release-missing"');
+    // an affiliate under review can still be suspended by Marketing (a stop)
+    expect(text(html)).toMatch(/Suspend/);
+  });
+  it('Compliance (release) gets Approve — worded by what it does: release the hold / lift the suspension', () => {
+    session.permissions = ['affiliates.read', 'affiliates.manage', 'affiliates.release'];
+    const t = text(render(<AffiliatesPage />, { data: [[A_KEY, affiliates(rows)]] }));
+    expect(t).toMatch(/Approve \(lift the suspension\)/);
+    expect(t).toMatch(/Approve \(release the hold\)/);
+    expect(t).not.toMatch(/needs the release permission/);
+  });
+  it('the effect text depends on the CURRENT status: a lifted suspension does not catch skipped rounds up, a released hold does', async () => {
+    const { affiliateStatusEffect } = await import('@gp/shared/schemas');
+    expect(affiliateStatusEffect('approve', 'suspended')).toMatch(/stay skipped at 0\.00: they are not caught up/);
+    expect(affiliateStatusEffect('approve', 'under_review')).toMatch(/caught up at the next accrual run/);
+    expect(affiliateStatusEffect('suspend', 'active')).toMatch(/skipped row of 0\.00 for good/);
+    expect(affiliateStatusEffect('approve', 'suspended')).not.toBe(affiliateStatusEffect('approve', 'under_review'));
+  });
+});
+
 // ── A2 ─────────────────────────────────────────────────────────────────────────────────────────
 
 describe('ADM-A2 Referral statistics', () => {
@@ -685,6 +718,38 @@ describe('ADM-A4 Payouts (propose → second admin; execution disabled)', () => 
     expect(t).toMatch(/nothing was paid/i);
     expect(t).toMatch(/Approved · not executed/);
   });
+  it('the reject category lives INSIDE the dialog: no default, required, the confirm button disabled until one is chosen, echoed as the player will read it (power#8 / truth#2)', () => {
+    const open = render(<ProposalDialog inline open onOpenChange={() => undefined} decision="reject" title="Propose rejecting PO-1042" summary={<p>PO-1042 · 75.00 DEMO credits</p>} fourEyes="Four-eyes: a different admin must confirm." onSubmit={() => Promise.resolve()} />);
+    const t = text(open);
+    expect(t).toMatch(/Why the player is told \(required\)/);
+    expect(open).toContain('data-testid="reject-category"');
+    expect(t).toMatch(/Choose why the player is told/);
+    expect(t).not.toMatch(/Terms and checks verified/);
+    // nothing is chosen: the player line says so and the button is disabled
+    expect(t).toMatch(/The player is told: nothing yet — choose a reason below/);
+    const btn = /<button\b[^>]*data-testid="send-proposal"[^>]*>/s.exec(open)?.[0] ?? '';
+    expect(btn).toMatch(/\sdisabled(="")?[\s>]/);
+    expect(t).toMatch(/Your written reason below is for admins only/);
+    // the line a chosen category produces (the dialog echoes it as the player reads it)
+    const chosen = text(renderToStaticMarkup(<PlayerReasonLine category="Affiliate review open" />));
+    expect(chosen).toMatch(/The player is told: “Affiliate review open”/);
+  });
+  it('an approval has no category at all (the player only sees "Approved") and its button is not blocked', () => {
+    const open = render(<ProposalDialog inline open onOpenChange={() => undefined} decision="approve" title="Propose approving PO-1042" summary={<p>PO-1042</p>} fourEyes="Four-eyes" onSubmit={() => Promise.resolve()} />);
+    expect(text(open)).not.toMatch(/Why the player is told/);
+    expect(text(open)).toMatch(/An approval has no reason category: the player only sees “Approved”/);
+    expect(/<button\b[^>]*data-testid="send-proposal"[^>]*>/s.exec(open)?.[0] ?? '').not.toMatch(/\sdisabled(="")?[\s>]/);
+  });
+  it('the decision panel has no category select outside the dialog; a rejection shows what the player will be told; nothing is pre-selected', () => {
+    const html = render(<DecisionPanel row={payout()} canDecide />);
+    expect(html).not.toMatch(/<select/);
+    expect(text(html)).toMatch(/A rejection asks you, in the next step, why the player is told — there is no default/);
+    const prop = payout({ proposal: proposal({ decision: 'reject', reasonCategory: 'Minimum or KYC not met', yourRole: 'can_decide' }) });
+    expect(text(render(<DecisionPanel row={prop} canDecide />))).toMatch(/The player will be told “Minimum or KYC not met”/);
+    const page = render(<PayoutsPage />, { data: [[P_KEY, payouts()]] });
+    expect(page).not.toContain('aria-label="Decision for PO-1042"');
+    expect(text(page)).toMatch(/Select a request/);
+  });
   it('an empty queue says no payout requests', () => {
     const t = text(render(<PayoutsPage />, { data: [[P_KEY, payouts([], { total: 0, kpis: { ...payouts().kpis, toDecide: { count: 0, amount: '0.000000' } } })]] }));
     expect(t).toMatch(/No payout requests/);
@@ -706,27 +771,53 @@ describe('ADM-A5 Fraud detection (review only; rules are not edited here)', () =
     guard(html);
   });
   it('a block-severity case can be held, escalated or confirmed but never dismissed', () => {
-    const open = text(render(<CaseDetail id="fc1" canManage />, { data: [[K.fraudCase('fc1'), fraudDetail()]] }));
+    const open = text(render(<CaseDetail id="fc1" canManage canRelease />, { data: [[K.fraudCase('fc1'), fraudDetail()]] }));
     expect(open).toMatch(/Case FC-1007/);
     expect(open).toMatch(/device matches/);
     expect(open).toMatch(/Case opened by the same-device rule/);
-    expect(open).toMatch(/Escalate to Compliance/);
+    expect(open).toMatch(/Mark as escalated/);
     expect(open).toMatch(/Confirm fraud · void the referral/);
     expect(open).toMatch(/can be confirmed, never dismissed/);
-    const dismiss = render(<CaseDetail id="fc1" canManage />, { data: [[K.fraudCase('fc1'), fraudDetail()]] });
+    const dismiss = render(<CaseDetail id="fc1" canManage canRelease />, { data: [[K.fraudCase('fc1'), fraudDetail()]] });
     expect(/<button\b[^>]*>(?:(?!<\/button>).)*Dismiss with reason(?:(?!<\/button>).)*<\/button>/s.exec(dismiss)?.[0]).toMatch(/\sdisabled(="")?[\s>]/);
-    const review = render(<CaseDetail id="fc2" canManage />, { data: [[K.fraudCase('fc2'), fraudDetail({ severity: 'review', canDismiss: true })]] });
+    const review = render(<CaseDetail id="fc2" canManage canRelease />, { data: [[K.fraudCase('fc2'), fraudDetail({ severity: 'review', canDismiss: true })]] });
     expect(/<button\b[^>]*>(?:(?!<\/button>).)*Dismiss with reason(?:(?!<\/button>).)*<\/button>/s.exec(review)?.[0]).not.toMatch(/\sdisabled(="")?[\s>]/);
   });
   it('a closed case takes notes only; a read-only role cannot decide', () => {
-    const closed = text(render(<CaseDetail id="fc1" canManage />, { data: [[K.fraudCase('fc1'), fraudDetail({ closed: true, status: 'confirmed', decidedBy: 'R. Okafor', decidedAt: NOW, decisionReason: 'Same device confirmed' })]] }));
+    const closed = text(render(<CaseDetail id="fc1" canManage canRelease />, { data: [[K.fraudCase('fc1'), fraudDetail({ closed: true, status: 'confirmed', decidedBy: 'R. Okafor', decidedAt: NOW, decisionReason: 'Same device confirmed' })]] }));
     expect(closed).toMatch(/Closed by R\. Okafor/);
     expect(closed).toMatch(/Same device confirmed/);
     expect(closed).toMatch(/takes notes only/);
-    expect(closed).not.toMatch(/Escalate to Compliance/);
-    const ro = text(render(<CaseDetail id="fc1" canManage={false} />, { data: [[K.fraudCase('fc1'), fraudDetail()]] }));
+    expect(closed).not.toMatch(/Mark as escalated/);
+    const ro = text(render(<CaseDetail id="fc1" canManage={false} canRelease={false} />, { data: [[K.fraudCase('fc1'), fraudDetail()]] }));
     expect(ro).toMatch(/can read fraud cases but not decide them/);
-    expect(ro).not.toMatch(/Escalate to Compliance|Confirm fraud/);
+    expect(ro).not.toMatch(/Mark as escalated|Confirm fraud/);
+  });
+  it('escalating is a status only: no "Escalate to Compliance" button, no primary style, and the help says nobody is notified (truth#6)', () => {
+    const html = render(<CaseDetail id="fc2" canManage canRelease />, { data: [[K.fraudCase('fc2'), fraudDetail({ severity: 'review', canDismiss: true })]] });
+    expect(text(html)).not.toMatch(/Escalate to Compliance|Compliance looks at/i);
+    expect(text(html)).toContain('Mark as escalated. The referral stays held. Changes the case status and is written to the audit log; nobody is notified automatically.');
+    const btn = /<button\b[^>]*>(?:(?!<\/button>).)*Mark as escalated(?:(?!<\/button>).)*<\/button>/s.exec(html)?.[0] ?? '';
+    expect(btn).not.toBe('');
+    expect(btn).not.toMatch(/bg-brand|data-variant="primary"/);
+  });
+  it('dismissing a review case releases the hold: only a role with the release permission sees the button; Marketing is told why it is missing (power#2)', () => {
+    const marketing = render(<CaseDetail id="fc2" canManage canRelease={false} />, { data: [[K.fraudCase('fc2'), fraudDetail({ severity: 'review', canDismiss: true })]] });
+    expect(marketing).not.toMatch(/Dismiss with reason/);
+    expect(text(marketing)).toMatch(/Dismissing a case releases the held referral/);
+    expect(text(marketing)).toMatch(/release permission \(Compliance or Super Admin\) and a fresh authenticator code/);
+    // it can still hold, mark escalated and confirm fraud (all reason-only or code-protected stops)
+    expect(text(marketing)).toMatch(/Keep hold/);
+    expect(text(marketing)).toMatch(/Mark as escalated/);
+    expect(text(marketing)).toMatch(/Confirm fraud/);
+    const compliance = render(<CaseDetail id="fc2" canManage canRelease />, { data: [[K.fraudCase('fc2'), fraudDetail({ severity: 'review', canDismiss: true })]] });
+    expect(text(compliance)).toMatch(/Dismiss with reason · release the hold/);
+    expect(text(compliance)).not.toMatch(/Dismissing a case releases the held referral, so commission can flow again\. It needs/);
+  });
+  it('no case is pre-selected: the detail panel waits for a click', () => {
+    const t = text(render(<FraudPage />, { data: [[F_KEY, fraud()]] }));
+    expect(t).toMatch(/No case selected/);
+    expect(t).not.toMatch(/Case FC-1007 /);
   });
   it('an empty queue says no cases', () => {
     const t = text(render(<FraudPage />, { data: [[F_KEY, fraud([], { total: 0 })]] }));
@@ -893,6 +984,57 @@ describe('ADM-M4 Notifications respect marketing opt-in', () => {
   it('the preview never shows a recipient list or lets an admin choose a player', () => {
     const t = text(renderToStaticMarkup(<NotificationPreview c={{ ...defaultContent('notification'), title: 'Hello {handle}', body: 'Round {round}' }} />));
     expect(t).not.toMatch(/Recipients?:|Select players|Choose players|Send to/i);
+  });
+  it('a role that may not read the self-exclusion register sees ONE combined exclusion line and no self-exclusion count (security#8)', () => {
+    const hidden = audience({ selfExcludedOrCoolingOff: null, restrictedRegion: null, suspendedOrBlocked: null, excludedBySafeguards: 25 });
+    const t = text(render(<AudienceBreakdownPanel segment="opted_in_members" />, { data: [[K.audience('opted_in_members', true), hidden]] }));
+    expect(t).toMatch(/Excluded by safeguards \(self-exclusion, cooling-off, restricted region, suspended or blocked\)\s+−25/);
+    expect(t).not.toMatch(/Self-excluded or cooling-off\s+−/);
+    // the arithmetic still adds up on the lines it shows
+    expect(1000 - 40 - 25 - 0 - 600).toBe(335);
+    const full = text(render(<AudienceBreakdownPanel segment="opted_in_members" />, { data: [[K.audience('opted_in_members', true), audience()]] }));
+    expect(full).toMatch(/Self-excluded or cooling-off\s+−12/);
+    // the consent strip: the number is not shown to this role either
+    const rows = [item({ id: 'n1', kind: 'notification', ref: 'NT-0001', title: 'Weekly digest' })];
+    const page = text(render(<NotificationsPage />, {
+      data: [[K.items('notification', ''), rows], [K.consent(), { ...consent(), selfExcludedOrCoolingOff: null, selfExcludedButOptedIn: null }], [K.templates(), templates()]],
+    }));
+    expect(page).toMatch(/self-exclusion data is not shown to your role/);
+  });
+});
+
+describe('automated checks are honest (truth#4 / truth#5 / truth#25)', () => {
+  const policy = { key: 'consent', label: 'Marketing opt-in only', state: 'pass', blocking: false, policy: true, result: 'policy · enforced at dispatch', detail: 'Marketing messages reach only players with a recorded opt-in, who can switch Promotions off any time in Account > Notifications.' } as const;
+  it('a policy row is drawn as a policy, never as a green verified check', () => {
+    const html = renderToStaticMarkup(<ChecksList checks={[...checks(), policy] as never} />);
+    const row = html.split('data-testid="policy-consent"')[1]?.split('</li>')[0] ?? '';
+    expect(row).not.toBe('');
+    expect(row).not.toContain('text-text-success');
+    expect(text(row)).toMatch(/policy applied by the system, not a check of this version/);
+    expect(text(row)).toMatch(/policy · enforced at dispatch/);
+    expect(text(row)).toMatch(/switch Promotions off any time in Account (>|&gt;) Notifications/);
+    expect(text(row)).not.toMatch(/unsubscribe/i);
+    // the wording scan says it is advisory and a clean scan says "no match"
+    expect(text(html)).toMatch(/Prohibited wording scan \(advisory\)/);
+    expect(text(html)).toMatch(/no match/);
+    expect(text(html)).not.toMatch(/none found|verified/i);
+  });
+  it('an announcement preview says who receives it: an info notice is NOT a service notice for delivery (security#1)', () => {
+    const info = text(renderToStaticMarkup(<AnnouncementPreview c={{ type: 'info', title: 'New help page', message: 'Read it.', statusHref: '/support', schedule: { startsAt: null, endsAt: null } }} />));
+    expect(info).toMatch(/Who receives it/);
+    expect(info).toMatch(/only players with a recorded opt-in .* who are not self-excluded or cooling off/);
+    const maint = text(renderToStaticMarkup(<AnnouncementPreview c={{ type: 'maintenance', title: 'Maintenance', message: 'Queued.', statusHref: '/status', schedule: { startsAt: null, endsAt: null } }} />));
+    expect(maint).toMatch(/every active account, self-excluded and cooling-off players included/);
+  });
+  it('the announcement form allows informational links only and says who receives which type; "VIP members" is not an audience', () => {
+    const f = fieldsFor('announcement', defaultContent('announcement'), { promotions: [] });
+    const href = f.find((x) => x.path === 'statusHref');
+    expect(JSON.stringify(href)).toMatch(/informational page: \/status, \/maintenance/);
+    expect(JSON.stringify(f.find((x) => x.path === 'channels.inApp'))).toMatch(/An info notice reaches only opted-in players/);
+    for (const kind of ['promotion', 'banner', 'notification'] as const) {
+      const audienceField = fieldsFor(kind, defaultContent(kind), { promotions: [] }).find((x) => x.path === 'audience');
+      expect(JSON.stringify(audienceField), kind).not.toMatch(/vip|VIP/);
+    }
   });
 });
 

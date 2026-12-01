@@ -182,7 +182,9 @@ export function payoutErrorText(err: unknown): string {
     if (reason === 'ABOVE_AVAILABLE')
       return 'That is more than your available commission. Nothing was requested.';
     if (reason === 'OPEN_REQUEST')
-      return 'You already have an open payout request. Cancel it first to file another.';
+      return err.details?.status === 'approved'
+        ? 'You already have an approved payout request. It stays open and can no longer be cancelled, and payout execution is disabled in this DEMO build, so another request cannot be filed. Nothing was requested.'
+        : 'You already have an open payout request. Cancel it first to file another.';
     if (reason === 'TERMS_CHANGED')
       return 'The affiliate terms changed. Reload this page to read and confirm the current version.';
     if (err.code === 'KYC_REQUIRED')

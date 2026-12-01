@@ -960,10 +960,10 @@ describe('USR-R5 payouts', () => {
     });
     expect(html).toContain('PO-1000');
     expect(html).toContain('Cancel request');
-    expect(html).toContain('Requested — recorded only. No review queue runs in this DEMO build');
-    // the API's requirement line says what is true (open, cancel to file another) — no review queue exists
+    expect(html).toContain('Requested — waiting for a review by two admins. Nothing is paid in this DEMO build');
+    // the API's requirement line says what is true (open, cancel to file another)
     expect(html).toContain('You already have an open payout request — cancel it to file another');
-    const hit = html.match(/.{80}(being reviewed|two admins|within 24 hours).{80}/i);
+    const hit = html.match(/.{80}(being reviewed|within 24 hours).{80}/i);
     expect(hit?.[0] ?? null).toBeNull();
     expect(html).toContain('One open request at a time');
     expect(html).toMatch(
@@ -1015,7 +1015,7 @@ describe('PUB-11 affiliate program (public)', () => {
       'You never earn on',
       'Estimate your monthly commission',
       'Illustration only',
-      'Requested by you, recorded only in this DEMO build',
+      'Requested by you, reviewed by two admins, never paid in this DEMO build',
       'Payout execution is disabled in this DEMO build.',
       'id="partner-terms"',
       'No self-referral',
@@ -1237,8 +1237,9 @@ describe('verify2 · the invite link is one a visitor can open (runner#13)', () 
   });
 });
 
-describe('verify2 · no review process is described that does not exist (truth#7)', () => {
-  const BAD = /two admins|reviewed (within|by)|within \d+ hours|approved or rejected|until the review ends|in review\b|usually reviewed/i;
+describe('verify wave 3 · the player copy describes the payout review that exists, and promises nothing more (claim d)', () => {
+  // still untrue: any response-time promise, an "in review" label for a payout, or anything about being paid
+  const BAD = /reviewed (within)|within \d+ hours|until the review ends|\bin review\b|usually reviewed|no review queue|recorded only|only recorded|nothing is approved|nothing clears|nothing reviews|When a review is built/i;
   const open = payout({
     id: 'p-open',
     reference: 'PO-1000',
@@ -1247,26 +1248,53 @@ describe('verify2 · no review process is described that does not exist (truth#7
     decidedAt: null,
     reason: null,
   });
+  const approved = payout({ id: 'p-ok', reference: 'PO-1001', status: 'approved', amount: '30.00', decidedAt: '2026-11-20T10:00:00.000Z', reason: 'Approved — execution is disabled in this DEMO build' });
+  const rejected = payout({ id: 'p-no', reference: 'PO-1002', status: 'rejected', amount: '20.00', decidedAt: '2026-11-21T10:00:00.000Z', reason: 'Affiliate review open' });
   const pages: Record<string, string> = {
     payouts: render(<ReferralPayoutsPage />, {
-      data: [[...referralKeys.payouts], payouts({ summary: summary({ available: '23.60', inReview: '25.00' }), openRequest: open, items: [open, payout()], total: 2 })],
+      data: [[...referralKeys.payouts], payouts({ summary: summary({ available: '23.60', inReview: '25.00' }), openRequest: open, items: [open, approved, rejected, payout()], total: 4 })],
     }),
     affiliates: render(<AffiliateProgramPage />, { auth: 'guest' }),
     invited: render(<ReferralInvitedPage />, { data: [[...referralKeys.invited({ filter: 'all', q: '', page: 1, pageSize: 10 })], invited()] }),
     overview: render(<ReferralOverviewPage />, { data: [[...referralKeys.overview], overview()] }),
   };
-  for (const [name, html] of Object.entries(pages)) {
-    it(`${name}: no two admins, no 24-hour promise, no "in review"`, () => {
-      expect(html.replace(/<[^>]+>/g, ' ')).not.toMatch(BAD);
+  const text = (name: string) => pages[name]!.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  for (const name of Object.keys(pages)) {
+    it(`${name}: no stale "no review" claim, no response-time promise, no "in review" label`, () => {
+      expect(text(name)).not.toMatch(BAD);
     });
   }
-  it('says what is true instead: recorded only, amount reserved, no review queue, nothing paid, cancel releases it', () => {
-    const text = pages.payouts!.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-    expect(text).toContain('a payout request is only recorded');
-    expect(text).toContain('no review queue is running');
-    expect(text).toContain('Cancel the request any time to release the amount');
-    expect(pages.affiliates).toContain('Recorded only in this DEMO build');
-    expect(pages.affiliates!.replace(/<[^>]+>/g, ' ')).toContain('no review queue is running');
+  it('payouts: a two-admin review, approve or reject, an approval only marks the request, a rejection shows its category, cancel only while Requested', () => {
+    const t = text('payouts');
+    expect(t).toContain('reviewed by two admins in the DEMO admin console, who can approve or reject it with a written reason');
+    expect(t).toContain('An approval only marks the request approved');
+    expect(t).toContain('nothing is paid, credited or converted, because payout execution is disabled');
+    expect(t).toContain('A rejected request releases the amount and shows you the reason category the admins chose');
+    expect(t).toContain('You can cancel a request only while it is still Requested');
+    expect(t).toContain('You can cancel a request yourself only while it is still Requested');
+    // the history rows: Requested waits for a review; Approved is marked only; Rejected shows exactly the chosen category
+    expect(t).toContain('Requested — waiting for a review by two admins');
+    expect(t).toContain('Approved after a two-admin review. It is only marked approved');
+    expect(t).toContain('Affiliate review open The reserved amount was released.');
+    // only the Requested row has a Cancel button
+    const html = pages.payouts!;
+    expect((html.match(/Cancel request/g) ?? []).length).toBeGreaterThanOrEqual(1);
+    for (const status of ['approved', 'rejected', 'cancelled']) {
+      const row = html.split(`data-status="${status}"`)[1]?.split('</tr>')[0] ?? html.split(`data-status="${status}"`)[1]?.split('</li>')[0] ?? '';
+      expect(row, status).not.toContain('Cancel request');
+    }
+  });
+  it('affiliate programme: reviewed by two admins, never paid; the request life lists Approved / Rejected / Paid truthfully', () => {
+    const t = text('affiliates');
+    expect(t).toContain('Reviewed by two admins; never paid in this DEMO build');
+    expect(t).toContain('Requested by you, reviewed by two admins, never paid in this DEMO build');
+    expect(t).toContain('Cancelled — by you, only while it is Requested: the amount is released');
+    expect(t).toContain('Approved or Rejected — decided by two admins in the DEMO console');
+    expect(t).toContain('Paid — not available in this DEMO build (payout execution is disabled)');
+    expect(t).toContain('earns nothing until an admin releases the hold, and if an admin confirms the fraud the referral is voided and never earns');
+  });
+  it('invited players: a held player earns nothing until an admin releases the hold; a confirmed fraud voids the referral', () => {
+    expect(text('invited')).toContain('A player held by a fraud check earns nothing until an admin releases the hold. If an admin confirms the fraud, the referral is voided and never earns.');
   });
   it('the reserved-amount figure is "In an open request", not "In review"', () => {
     expect(compositionLine(summary({ inReview: '25.00' }))).toContain('25.00 in an open request');

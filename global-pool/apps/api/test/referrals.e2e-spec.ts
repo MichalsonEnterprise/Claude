@@ -946,6 +946,11 @@ describe('payout REQUESTS: published rules, 2FA, idempotency, one open request, 
       summary: { available: '23.60', inReview: '25.00' },
     });
     expect(view.notice).toMatch(/Payout execution is disabled in this DEMO build/);
+    // the notice describes the review that exists (verify wave 3, claim d) and nothing that does not
+    expect(view.notice).toMatch(/reviewed by two admins in the DEMO admin console, who can approve or reject it with a written reason/);
+    expect(view.notice).toMatch(/An approval only marks the request approved/);
+    expect(view.notice).toMatch(/cancel a request only while it is still Requested/);
+    expect(view.notice).not.toMatch(/no review queue|only recorded|Cancel the request any time/i);
     expect(view.requirements.find((r: { key: string }) => r.key === 'open_request')).toMatchObject({
       met: false,
     });
@@ -1053,8 +1058,17 @@ describe('payout REQUESTS: published rules, 2FA, idempotency, one open request, 
     await expect(
       t.prisma.$executeRaw`DELETE FROM referral_payout_requests WHERE id = ${id}::uuid`,
     ).rejects.toThrow(/cannot be deleted/);
-    // a rejected / cancelled request is final
-    await post(R, `/referrals/payouts/${id}/cancel`, { idempotencyKey: `c-${uid()}` }).expect(200);
+    // a request an admin approved or rejected can no longer be cancelled by the player (only a Requested one can: the cancel of a
+    // Requested request is covered by 'files an idempotent REQUEST … and can be cancelled')
+    await t.prisma.referralPayoutRequest.update({ where: { id }, data: { status: 'approved', decidedAt: new Date() } });
+    const refused = await post(R, `/referrals/payouts/${id}/cancel`, { idempotencyKey: `c-${uid()}` });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.details).toMatchObject({ reason: 'NOT_CANCELLABLE', status: 'approved' });
+    await t.prisma.referralPayoutRequest.update({ where: { id }, data: { status: 'rejected', reason: 'Other' } });
+    const refusedAgain = await post(R, `/referrals/payouts/${id}/cancel`, { idempotencyKey: `c-${uid()}` });
+    expect(refusedAgain.status).toBe(409);
+    expect(refusedAgain.body.error.details).toMatchObject({ reason: 'NOT_CANCELLABLE', status: 'rejected' });
+    // a rejected request is final: the database allows no way back
     await expect(
       t.prisma
         .$executeRaw`UPDATE referral_payout_requests SET status = 'requested' WHERE id = ${id}::uuid`,

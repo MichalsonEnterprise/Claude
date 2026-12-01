@@ -36,7 +36,7 @@ import {
 const SLUG = 'pool-dice';
 const SECTIONS: { link: RegExp; heading: string | RegExp; hint: string | RegExp }[] = [
   { link: /^Games list/, heading: 'Games', hint: 'Outcomes cannot be changed by admins' },
-  { link: /^Configuration/, heading: /configuration/, hint: 'Certified game maths' },
+  { link: /^Configuration/, heading: /configuration/, hint: 'Published game maths' },
   { link: /^Game status/, heading: 'Game status', hint: 'What admins can do here' },
   { link: /^Statistics/, heading: 'Game statistics', hint: 'Per-title performance' },
   { link: /^Round management/, heading: 'Round management', hint: 'Permitted controls' },
@@ -189,7 +189,7 @@ test.describe.serial('ADMIN › Game management', () => {
     await expect(
       S.getByRole('heading', { name: 'Pool Dice configuration', level: 1 }),
     ).toBeVisible();
-    await expect(S.getByText('Certified game maths · read-only')).toBeVisible();
+    await expect(S.getByText('Published game maths · read-only')).toBeVisible();
     await S.getByRole('button', { name: 'Propose change' }).click();
 
     // blocked state: outside the engine's bounds → explained, Submit stays disabled, nothing is sent

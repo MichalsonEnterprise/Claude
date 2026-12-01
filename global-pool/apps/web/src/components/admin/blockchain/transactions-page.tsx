@@ -168,7 +168,7 @@ function TxTable({
     },
     {
       key: 'amount',
-      header: 'Amount (USDT)',
+      header: 'Amount (test USDT)',
       align: 'right',
       cell: (r) => (
         <span

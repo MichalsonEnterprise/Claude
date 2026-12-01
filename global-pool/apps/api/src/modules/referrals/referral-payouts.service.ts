@@ -29,7 +29,7 @@ import { TotpService } from '../security/totp.service';
 import { ReferralAccrualService } from './referral-accrual.service';
 import { ReferralEligibilityService } from './referral-eligibility.service';
 import { ReferralLedgerService } from './referral-ledger.service';
-import { amountOf, baseView, buildRequirements, iso } from './referrals-common';
+import { amountOf, baseView, buildRequirements, iso, openRequestText } from './referrals-common';
 
 type PayoutRecord = {
   id: string;
@@ -110,6 +110,7 @@ export class ReferralPayoutsService {
       kyc,
       twoFactorEnabled: twoFactor.enabled,
       openRequest: open !== null,
+      openStatus: open?.status ?? null,
       eligibility,
     });
     return {
@@ -208,12 +209,14 @@ export class ReferralPayoutsService {
         throw new AppError('VALIDATION_FAILED', 'Enter an amount like 48.60', {
           reason: 'INVALID_AMOUNT',
         });
-      const open = await this.prisma.referralPayoutRequest.count({
+      const open = await this.prisma.referralPayoutRequest.findFirst({
         where: { userId: user.id, status: { in: ['requested', 'approved'] } },
+        select: { status: true },
       });
-      if (open > 0) {
-        throw new AppError('CONFLICT', 'You already have an open payout request — cancel it to file another', {
+      if (open) {
+        throw new AppError('CONFLICT', openRequestText(open.status), {
           reason: 'OPEN_REQUEST',
+          status: open.status,
         });
       }
       method = (
@@ -260,17 +263,15 @@ export class ReferralPayoutsService {
           throw new AppError('VALIDATION_FAILED', 'Enter an amount like 48.60', {
             reason: 'INVALID_AMOUNT',
           });
-        const open = await tx.referralPayoutRequest.count({
+        const open = await tx.referralPayoutRequest.findFirst({
           where: { userId: user.id, status: { in: ['requested', 'approved'] } },
+          select: { status: true },
         });
-        if (open > 0) {
-          throw new AppError(
-            'CONFLICT',
-            'You already have an open payout request — cancel it to file another',
-            {
-              reason: 'OPEN_REQUEST',
-            },
-          );
+        if (open) {
+          throw new AppError('CONFLICT', openRequestText(open.status), {
+            reason: 'OPEN_REQUEST',
+            status: open.status,
+          });
         }
         const seq = await tx.$queryRaw<
           { n: bigint }[]

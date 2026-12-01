@@ -1,6 +1,5 @@
 'use client';
 
-import { PAYOUT_REASON_CATEGORIES } from '@gp/shared/schemas';
 import { Check, CircleX, Lock, Users, X } from 'lucide-react';
 import * as React from 'react';
 
@@ -22,6 +21,7 @@ import {
 import { cn } from '@/lib/utils';
 
 import { ago, count, credits, dt } from './format';
+import { ProposalDialog, PlayerReasonLine } from './proposal-dialog';
 import { AffiliatesHeader, DemoCreditsNote, ExportButton, GrowthKpi, PersonCell } from './shared';
 
 const PAGE_SIZE = 10;
@@ -63,7 +63,6 @@ const FOUR_EYES = 'Four-eyes: this decision only takes effect after a DIFFERENT 
 /** The decision panel of one request: propose, confirm / decline, withdraw — never an amount, never a transfer. */
 export function DecisionPanel({ row, canDecide }: { row: PayoutRow; canDecide: boolean }) {
   const [dialog, setDialog] = React.useState<'approve' | 'reject' | 'confirm' | 'decline' | 'withdraw' | null>(null);
-  const [category, setCategory] = React.useState<string>(PAYOUT_REASON_CATEGORIES[0]);
   const propose = useProposePayout(row.id);
   const decide = useDecideProposal(row.proposal?.approvalId ?? 'none');
   const withdraw = useWithdrawProposal(row.proposal?.approvalId ?? 'none');
@@ -88,14 +87,6 @@ export function DecisionPanel({ row, canDecide }: { row: PayoutRow; canDecide: b
       {row.status === 'requested' && !p ? (
         canDecide ? (
           <div className="flex flex-col gap-3">
-            <label className="flex flex-col gap-1.5 text-label-m text-text-primary">
-              Reason category
-              <select value={category} onChange={(e) => setCategory(e.target.value)} className="h-10 rounded-md border border-border-default bg-surface-raised px-3 text-body-s text-text-primary">
-                {PAYOUT_REASON_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </label>
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" onClick={() => setDialog('approve')} disabled={!row.canApprove} className="max-tablet:min-h-11 max-tablet:flex-1">
                 Propose approval
@@ -105,6 +96,7 @@ export function DecisionPanel({ row, canDecide }: { row: PayoutRow; canDecide: b
               </Button>
             </div>
             {!row.canApprove ? <p className="text-caption text-text-danger">Approval is blocked until every pre-check passes. A rejection is always possible.</p> : null}
+            <p className="text-caption text-text-tertiary">A rejection asks you, in the next step, why the player is told — there is no default. An approval has no player-visible reason.</p>
             <p className="text-caption text-text-tertiary">{FOUR_EYES}</p>
           </div>
         ) : (
@@ -117,7 +109,8 @@ export function DecisionPanel({ row, canDecide }: { row: PayoutRow; canDecide: b
             items={[
               { k: 'Proposed', v: `${p.decision === 'approve' ? 'Approve' : 'Reject'} — ${p.approvalRef}` },
               { k: 'Proposed by', v: `${p.requestedBy.name} · ${ago(p.requestedAt)}` },
-              { k: 'Reason', v: p.reason },
+              { k: 'Reason (admins only)', v: p.reason },
+              ...(p.decision === 'reject' ? [{ k: 'The player will be told', v: p.reasonCategory ? `“${p.reasonCategory}”` : 'a neutral sentence (“Declined after review”)' }] : []),
               { k: 'Expires', v: p.expiresAt ? dt(p.expiresAt) : '—' },
             ]}
           />
@@ -158,16 +151,20 @@ export function DecisionPanel({ row, canDecide }: { row: PayoutRow; canDecide: b
         </div>
       ) : null}
 
-      <ReasonDialog
+      <ProposalDialog
         open={dialog === 'approve' || dialog === 'reject'}
         onOpenChange={(o) => !o && setDialog(null)}
+        decision={dialog === 'reject' ? 'reject' : 'approve'}
         title={dialog === 'approve' ? `Propose approving ${row.reference}` : `Propose rejecting ${row.reference}`}
-        description={dialog === 'approve' ? 'Approval only marks the request approved. Nothing is paid.' : 'The player sees the reason category, never your note.'}
         summary={summary}
         fourEyes={FOUR_EYES}
-        confirmLabel="Send proposal"
         onSubmit={async (v) => {
-          const res = await propose.mutateAsync({ decision: dialog === 'approve' ? 'approve' : 'reject', reason: v.reason, reasonCategory: category, mfaCode: v.mfaCode! });
+          const res = await propose.mutateAsync({
+            decision: dialog === 'reject' ? 'reject' : 'approve',
+            reason: v.reason,
+            ...(v.reasonCategory ? { reasonCategory: v.reasonCategory } : {}),
+            mfaCode: v.mfaCode,
+          });
           toast({ type: 'success', title: `Proposal ${res.approvalRef} sent`, description: 'Waiting for a second admin.' });
         }}
       />
@@ -176,7 +173,13 @@ export function DecisionPanel({ row, canDecide }: { row: PayoutRow; canDecide: b
         onOpenChange={(o) => !o && setDialog(null)}
         title={dialog === 'confirm' ? `Confirm ${p?.decision === 'approve' ? 'approval' : 'rejection'} of ${row.reference}` : `Decline the proposal for ${row.reference}`}
         description={dialog === 'confirm' && p?.decision === 'approve' ? 'The request becomes approved. Execution is disabled: nothing is paid.' : undefined}
-        summary={summary}
+        summary={
+          <div className="flex flex-col gap-1.5">
+            {summary}
+            {/* the second admin sees exactly what the player will be told before confirming a rejection */}
+            {dialog === 'confirm' && p?.decision === 'reject' ? <PlayerReasonLine category={p.reasonCategory} /> : null}
+          </div>
+        }
         fourEyes="Your own reason and a fresh authenticator code are recorded next to the proposer’s."
         confirmLabel={dialog === 'confirm' ? 'Confirm' : 'Decline'}
         confirmVariant={dialog === 'confirm' && p?.decision === 'reject' ? 'danger' : 'primary'}
@@ -244,7 +247,8 @@ export function PayoutsPage() {
       />
       <QueryView query={query} skeleton={<PageSkeleton tiles={4} rows={6} />}>
         {(d) => {
-          const row = d.items.find((r) => r.id === selected) ?? d.items.find((r) => r.status === 'requested') ?? null;
+          // nothing is pre-selected: a decision panel opens only for a request somebody chose
+          const row = d.items.find((r) => r.id === selected) ?? null;
           return (
             <>
               <div className="grid grid-cols-2 gap-3 laptop:grid-cols-5">
@@ -294,7 +298,7 @@ export function PayoutsPage() {
               </Panel>
 
               <div className="grid gap-4 laptop:grid-cols-[1fr_380px]">
-                {row ? <DecisionPanel key={row.id + (row.proposal?.approvalId ?? '')} row={row} canDecide={canDecide} /> : <Panel title="Decision"><EmptyState type="no-data" title="Nothing to decide" description="Select a request from the table once one is filed." /></Panel>}
+                {row ? <DecisionPanel key={row.id + (row.proposal?.approvalId ?? '')} row={row} canDecide={canDecide} /> : <Panel title="Decision"><EmptyState type="no-data" title="Select a request" description={d.items.length ? 'Choose a request in the table to propose, confirm or withdraw a decision.' : 'Nothing to decide yet: a request appears here once an affiliate files one.'} /></Panel>}
                 <Panel title="Payout rules" icon={Lock}>
                   <ul className="flex flex-col gap-2.5">
                     {d.rules.map((r) => (

@@ -20,7 +20,7 @@ export function AnnouncementsPage() {
       <MarketingHeader
         crumb="Announcements"
         title="Announcements"
-        description="Service and regulatory messages for all players — maintenance windows, network delays, policy changes. They are not promotional, so they also reach self-excluded players. Every announcement still passes compliance review."
+        description="Service and regulatory messages — maintenance windows, network delays, policy changes. Maintenance, warning and regulatory notices reach every active account, self-excluded players included. An info notice is not essential: in-app it reaches only players with a recorded opt-in who are not self-excluded or cooling off. The site banner is shown to every visitor. Every announcement passes compliance review."
         actions={<NewItemButton kind="announcement" label="New announcement" />}
       />
       <QueryView query={query} skeleton={<PageSkeleton tiles={0} rows={6} />}>
@@ -33,7 +33,7 @@ export function AnnouncementsPage() {
                 <ItemsTable rows={applyFilter(rows, filter)} kind="announcement" selectedId={sel?.id} onSelect={(r) => setSelected(r.id)} noun="announcement" caption="Announcements" />
               </Panel>
               {sel ? <ItemWorkspace id={sel.id} embedded /> : null}
-              <DemoNote>Service notices cannot include offers, deposit buttons or bonus links. Channels: site banner and in-app notification — email and push are not connected in this build.</DemoNote>
+              <DemoNote>Service notices cannot include offers, calls to play or deposit, or a link to a game, the pool, deposits or a promotion — only informational pages (status, maintenance, legal, responsible gaming, support, security). Channels: site banner and in-app notification — email and push are not connected in this build.</DemoNote>
             </>
           );
         }}

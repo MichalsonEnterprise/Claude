@@ -14,6 +14,10 @@
  *    sample rows (`is_demo = true`) sized like the frames (20 % of 0.05 per entry). Every row the live accrual books for
  *    real players is derived from fee-ledger rows of settled rounds instead (the personas' fee rows of the still-open
  *    round #1248 already show as REAL pending commission until it settles);
+ *  - a CURRENT-MONTH DEMO accrual (runner#7): three small sample rows dated now (is_demo), so Admin › Affiliates › Commissions
+ *    — which defaults to the current UTC month — is not empty on a hosted DEMO. Added once per month (nothing is added while
+ *    the month already holds an accrued row), attributed to the newest settled round NUMBER with their own synthetic round id,
+ *    and sized like the frames (20 % of 0.05 per entry, rounded down). The fee ledger is not touched;
  *  - one DEMO payout request in the "rejected" state (PO-0351). No payout is ever executed in this build, so the history
  *    never shows a "paid" payout.
  * Everything is labelled DEMO in the UI. A real player's referral rows are only ever created by the product itself.
@@ -241,6 +245,46 @@ export async function seedReferrals(
                 ${p.entriesPerRound}, ${fees}::numeric, ${REFERRAL_PROGRAM.rateBps}, ${commissionFor(fees)}::numeric,
                 'accrued', null, ${settledAt}, true, ${settledAt})
         ON CONFLICT (referral_id, round_id) DO NOTHING`;
+    }
+  }
+
+  // 4b) a current-month DEMO accrual so the Commissions screen (default: the current UTC month) is not empty on a hosted DEMO.
+  //     Idempotent: nothing is added while the month already holds an accrued row, and the synthetic round id is deterministic.
+  const latest = rounds[0];
+  if (latest) {
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const [held] = await prisma.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM referral_commissions
+       WHERE referrer_user_id = ${nova.id}::uuid AND status = 'accrued' AND round_settled_at >= ${monthStart}`;
+    if ((held?.n ?? 0) === 0) {
+      // within the month, one hour ago (never in the future, never before the first of the month)
+      const at = new Date(Math.max(monthStart.getTime(), now.getTime() - 3_600_000));
+      const month = now.toISOString().slice(0, 7);
+      for (const [handle, entries] of [
+        ['juno88', 12],
+        ['pixelfox', 8],
+        ['tidewalker', 5],
+      ] as const) {
+        const user = await prisma.user.findFirst({ where: { handle, isDemo: true }, select: { id: true } });
+        const referral = user
+          ? await prisma.referral.findUnique({
+              where: { referredUserId: user.id },
+              select: { id: true, referrerUserId: true, qualifiedAt: true, status: true },
+            })
+          : null;
+        if (!user || !referral || referral.referrerUserId !== nova.id || !referral.qualifiedAt || referral.status !== 'active') continue;
+        const h = sha(`demo-current-month-accrual:${month}:${handle}`) + sha(`demo-current-month-accrual:${handle}:${month}`);
+        const roundId = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+        const fees = money(feePerEntry).times(entries).toFixed(2);
+        commissions += await prisma.$executeRaw`
+          INSERT INTO referral_commissions
+            (id, referral_id, referrer_user_id, referred_user_id, round_id, round_number, entry_count, fee_amount, rate_bps, amount,
+             status, skip_reason, round_settled_at, is_demo, created_at)
+          VALUES (gen_random_uuid(), ${referral.id}::uuid, ${nova.id}::uuid, ${user.id}::uuid, ${roundId}::uuid, ${latest.number},
+                  ${entries}, ${fees}::numeric, ${REFERRAL_PROGRAM.rateBps}, ${commissionFor(fees)}::numeric,
+                  'accrued', null, ${at}, true, ${at})
+          ON CONFLICT (referral_id, round_id) DO NOTHING`;
+      }
     }
   }
 

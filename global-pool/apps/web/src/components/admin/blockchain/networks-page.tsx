@@ -107,7 +107,7 @@ function NetworksTable({ data }: { data: ChainNetworksResponse }) {
       hideBelow: 'desktop',
       cell: (n) => (
         <span className="flex flex-col items-end">
-          <span className="text-body-s text-text-primary">{n.typicalNetworkFee} USDT</span>
+          <span className="text-body-s text-text-primary">{n.typicalNetworkFee} test USDT</span>
           <span className="text-caption text-text-tertiary">estimate</span>
         </span>
       ),

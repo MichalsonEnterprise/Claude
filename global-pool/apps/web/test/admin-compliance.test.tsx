@@ -59,7 +59,13 @@ import {
   requestNeeds,
   utcInputToIso,
 } from '@/components/admin/compliance/format';
-import { GEO_VIEW_OPTIONS, GeoPage, GeoPageView } from '@/components/admin/compliance/geo-page';
+import {
+  GEO_VIEW_OPTIONS,
+  GeoPage,
+  GeoPageView,
+  TargetSummary,
+  regionName,
+} from '@/components/admin/compliance/geo-page';
 import { RgReportsPage, GroupedBars } from '@/components/admin/compliance/rg-reports-page';
 import { SANCTIONS_VIEW_OPTIONS, SanctionsPage } from '@/components/admin/compliance/sanctions-page';
 import {
@@ -582,12 +588,16 @@ describe('exclusion status tone', () => {
 });
 
 describe('restricted-country capabilities (mirror of the server rule)', () => {
-  it('a restricted country blocks play and new deposits; sign-in and withdrawals stay available', () => {
+  it('a restricted country blocks play and new deposits; sign-in and withdrawal REQUESTS stay allowed — never "always"', () => {
     const c = Object.fromEntries(capabilities('restricted').map((x) => [x.key, x]));
     expect(c.play).toMatchObject({ allowed: false, note: 'Blocked' });
     expect(c.deposits).toMatchObject({ allowed: false, note: 'Blocked' });
-    expect(c.signup).toMatchObject({ allowed: true, note: 'Always' });
-    expect(c.withdrawals).toMatchObject({ allowed: true, note: 'Always' });
+    expect(c.signup).toMatchObject({ allowed: true, note: 'Allowed' });
+    expect(c.withdrawals).toMatchObject({
+      allowed: true,
+      note: 'Allowed · the normal withdrawal checks still apply',
+    });
+    expect(JSON.stringify(capabilities('restricted'))).not.toMatch(/always/i);
   });
   it('a permitted country allows everything', () => {
     expect(capabilities('permitted').every((x) => x.allowed)).toBe(true);
@@ -993,7 +1003,9 @@ describe('C5 restricted countries', () => {
     expect(t).toMatch(/United Kingdom/);
     expect(t).toMatch(/Portugal/);
     expect(t).toMatch(/Play, entries and new deposits: blocked/);
-    expect(t).toMatch(/Sign-in and withdrawals: always available/);
+    // truth#16: withdrawals can still be held (AML hold, freeze, KYC, limits, breaker) — never "always available"
+    expect(t).toMatch(/Can sign in, see balances and request withdrawals \(the normal withdrawal checks still apply\)/);
+    expect(t).not.toMatch(/always available|can always sign in|withdraw — they/i);
     expect(t).toMatch(/Every country not listed here is permitted/);
     for (const o of GEO_VIEW_OPTIONS) expect(t).toContain(o.label);
     expect(buttons(html)).toEqual(expect.arrayContaining(['Propose permit']));
@@ -1001,6 +1013,31 @@ describe('C5 restricted countries', () => {
     expect(t).toMatch(/Withdraw/);
     expect(t).toMatch(/Make new deposits/);
     guard(html);
+  });
+  it('the page header says what a restricted player can do without promising withdrawals', () => {
+    const t = text(render(<GeoPage />, { data: [[K.geo({ view: 'all' }), geo()]] }));
+    expect(t).toMatch(/can sign in, see balances and request withdrawals \(the normal withdrawal checks still apply\)/);
+    expect(t).not.toMatch(/can always sign in|withdraw-only access/);
+  });
+  it('truth#16: the proposal summary names the country and says how many players declared it', () => {
+    const name = regionName('PT');
+    expect(name).toBe('Portugal');
+    const withRow = text(render(<TargetSummary code="PT" change="restrict" />, { data: [[K.geo({ view: 'all' }), geo()]] }));
+    expect(withRow).toMatch(/Restrict · Portugal \(PT\)/);
+    expect(withRow).toMatch(/Today: permitted/);
+    expect(withRow).toMatch(/12 players have declared this country/);
+    const permit = text(render(<TargetSummary code="gb" change="permit" />, { data: [[K.geo({ view: 'all' }), geo()]] }));
+    expect(permit).toMatch(/Permit · United Kingdom \(GB\)/);
+    expect(permit).toMatch(/Today: restricted \(platform default list\)/);
+    expect(permit).toMatch(/3 players have declared this country/);
+  });
+  it('a country that is not listed gets its name and an honest "no count" (never a made-up 0); a non-ISO code is refused in words', () => {
+    const unlisted = text(render(<TargetSummary code="NZ" change="restrict" />, { data: [[K.geo({ view: 'all' }), geo()]] }));
+    expect(unlisted).toMatch(/Restrict · New Zealand \(NZ\)/);
+    expect(unlisted).toMatch(/Not on the list today, so it is permitted\. No player count is shown for a country that is not listed/);
+    expect(unlisted).not.toMatch(/0 players/);
+    expect(text(render(<TargetSummary code="ZZ" change="restrict" />, { data: [[K.geo({ view: 'all' }), geo()]] }))).toMatch(/“ZZ” is not an ISO 3166-1 country code/);
+    expect(text(render(<TargetSummary code="P" change="restrict" />, { data: [[K.geo({ view: 'all' }), geo()]] }))).toBe('');
   });
   it('a country with a change pending shows the reference and no second proposal button', () => {
     const html = view(geo({ items: [country({ code: 'PT', name: 'Portugal', status: 'permitted', origin: 'none', pendingRef: 'AR-1A2B3C' })] }));
@@ -1234,12 +1271,29 @@ describe('S5 security', () => {
     expect(buttons(can)).toContain('Verify audit chain');
     const cannot = render(<SecurityPage />, { data: [[key, security({ controls: { canVerifyChain: false, canSeePeople: true } })]] });
     expect(buttons(cannot)).not.toContain('Verify audit chain');
-    expect(text(cannot)).toMatch(/Your role cannot run the check \(needs audit\.read\)/);
+    expect(text(cannot)).toMatch(/Your role cannot run the check \(needs audit\.read and system\.read\)/);
+  });
+  it('truth#8: the page describes what is enforced — exports ask for a reason, not a code', () => {
+    const t = text(render(<SecurityPage />, { data: [[key, security()]] }));
+    expect(t).toMatch(/Approvals, restrictions and configuration changes ask for a fresh authenticator code; exports ask for a written reason and are audited/);
+    expect(t).not.toMatch(/Every sensitive action asks for a fresh 2FA code/);
+    expect(t).toMatch(/One run is shared by everybody/);
+  });
+  it('fx8: a cached result says so, when it was computed and when a new run is allowed', () => {
+    const cached = { at: NOW, computedAt: '2026-12-01T09:50:00.000Z', cached: true, nextRunAt: '2026-12-01T09:55:00.000Z', by: 'S. Iyer', ok: true, checked: 1280, headHash: 'ab'.repeat(32), firstBrokenSeq: null, problem: null };
+    const t = text(render(<ChainCheckView check={cached} fresh />));
+    expect(t).toMatch(/computed 1 Dec 2026, 09:50 UTC by S\. Iyer/);
+    expect(t).toMatch(/Cached result: this is the last run, returned as it was — nothing was recomputed now\./);
+    expect(t).toMatch(/A new run is allowed after 1 Dec 2026, 09:55 UTC/);
+    expect(t).not.toMatch(/just now/);
+    const fresh = text(render(<ChainCheckView check={{ ...cached, cached: false, nextRunAt: undefined }} fresh />));
+    expect(fresh).toMatch(/computed just now by S\. Iyer/);
+    expect(fresh).not.toMatch(/Cached result/);
   });
   it('ChainCheckView renders each state on its own', () => {
     expect(text(render(<ChainCheckView check={null} />))).toMatch(/has not been checked/);
     const ok = { at: NOW, by: 'S. Iyer', ok: true, checked: 3, headHash: 'cd'.repeat(32), firstBrokenSeq: null, problem: null };
-    expect(text(render(<ChainCheckView check={ok} fresh />))).toMatch(/just now by S\. Iyer/);
+    expect(text(render(<ChainCheckView check={ok} fresh />))).toMatch(/computed just now by S\. Iyer/);
     expect(text(render(<ChainCheckView check={{ ...ok, ok: false, firstBrokenSeq: null, problem: null }} />))).toMatch(/First broken row #\? — unknown problem/);
   });
   it('empty sessions and an empty failed-login log say so', () => {
@@ -1274,7 +1328,9 @@ describe('S6 system configuration', () => {
     const on = text(render(<ConfigPage />, { data: [[key, config({ maintenance: { ...config().maintenance, value: MAINT_VALUE, effectiveActive: true, meta: { version: 4, updatedBy: 'S. Iyer', updatedAt: NOW } } })]] }));
     expect(on).toMatch(/On right now/);
     expect(on).toMatch(/Wallet upgrade/);
-    expect(on).toMatch(/Announced as paused: Deposits/);
+    // runner#0: maintenance only INFORMS — it never says "paused" about an area
+    expect(on).toMatch(/Announced as possibly affected \(nothing is switched off by it\): Deposits/);
+    expect(on).not.toMatch(/Announced as paused/);
     const waiting = text(render(<ConfigPage />, { data: [[key, config({ maintenance: { ...config().maintenance, value: MAINT_VALUE, effectiveActive: false, meta: { version: 4, updatedBy: 'S. Iyer', updatedAt: NOW } } })]] }));
     expect(waiting).toMatch(/Set, not in its window/);
     // the page is honest that maintenance mode only informs
@@ -1308,7 +1364,19 @@ describe('S6 system configuration', () => {
     const t = text(render(<ConfigPage />, { data: [[key, config({ notices: { value: [{ id: 'n1', kind: 'info', title: 'Planned status update', message: 'Nothing is paused.', startsAt: null, endsAt: null, showFrom: null, components: [] }], meta: { version: 2, updatedBy: 'K. Osei', updatedAt: NOW } }, webComponent: { status: 'degraded', note: 'Slow pages', meta: { version: 2, updatedBy: 'K. Osei', updatedAt: NOW }, neverSet: false, sourceLabel: 'Operator-reported by K. Osei' } })]] }));
     expect(t).toMatch(/Planned status update/);
     expect(t).toMatch(/Information/);
-    expect(t).toMatch(/Web app on the status page: degraded · Slow pages/);
+    expect(t).toMatch(/Web app on the status page: degraded \(operator-reported\) · Slow pages/);
+    expect(t).toMatch(/Operator-reported by K\. Osei/);
+    expect(t).not.toMatch(/never set/);
+  });
+  it('truth#17: a web state nobody ever wrote says so — "operational" is the default, not a measurement', () => {
+    const t = text(render(<ConfigPage />, { data: [[key, config()]] }));
+    expect(t).toMatch(/Web app on the status page: operational \(operator-reported; never set\)/);
+    expect(t).toMatch(/Operator-reported · never set/);
+  });
+  it('runner#0 / truth#8: the maintenance, notice and incident texts say what really happens', () => {
+    const t = text(render(<ConfigPage />, { data: [[key, config()]] }));
+    expect(t).toMatch(/banner messages, the web app state and incidents are applied by one admin/);
+    expect(t).not.toMatch(/Every change needs a written reason and a fresh 2FA code; maintenance mode and switches also need a second admin\. Real money/);
   });
   it('incidents: empty state, then active and resolved with their public timeline', () => {
     expect(text(render(<ConfigPage />, { data: [[key, config()]] }))).toMatch(/No incidents/);

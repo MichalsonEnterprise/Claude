@@ -4,7 +4,10 @@ import {
   CALCULATOR,
   FRAUD_RULE_INFO,
   FRAUD_RULES,
+  PAYOUT_CANCEL_NOTE,
   PAYOUT_EXECUTION_DISABLED,
+  PAYOUT_EXECUTION_DISABLED_DETAIL,
+  FRAUD_HOLD_NOTE,
   REFERRAL_CHANNELS,
   REFERRAL_PROGRAM,
   REFERRAL_TERMS_VERSION,
@@ -53,6 +56,32 @@ describe('published terms (DEMO placeholders)', () => {
   it('the programme is DEMO credits with execution disabled', () => {
     expect(PAYOUT_EXECUTION_DISABLED).toMatch(/disabled in this DEMO build/);
     expect(REFERRAL_TERMS_VERSION).toMatch(/^\d{4}-\d{2}-\d{2}\.\d+$/);
+  });
+  it('the payout copy describes the review that exists and nothing that does not (verify wave 3, claim d)', () => {
+    const d = PAYOUT_EXECUTION_DISABLED_DETAIL;
+    // what is true: a reserved request, two admins, approve or reject with a written reason, approval marks only, release on reject
+    for (const t of [
+      'reserves its amount',
+      'reviewed by two admins in the DEMO admin console',
+      'approve or reject it with a written reason',
+      'An approval only marks the request approved',
+      'nothing is paid, credited or converted, because payout execution is disabled',
+      'A rejected request releases the amount',
+      'cancel a request only while it is still Requested',
+      'DEMO credits have no cash value',
+    ]) {
+      expect(d, t).toContain(t);
+    }
+    // what is no longer true (the wave-2 wording) must not come back
+    for (const t of [/no review queue/i, /only recorded/i, /Cancel the request any time/i, /nothing is approved/i, /recorded only/i]) {
+      expect(d).not.toMatch(t);
+    }
+    expect(PAYOUT_CANCEL_NOTE).toMatch(/only while it is still Requested/);
+    expect(PAYOUT_CANCEL_NOTE).not.toMatch(/any time/i);
+    expect(FRAUD_HOLD_NOTE).toBe(
+      'A player held by a fraud check earns nothing until an admin releases the hold. If an admin confirms the fraud, the referral is voided and never earns.',
+    );
+    expect(FRAUD_HOLD_NOTE).not.toMatch(/nothing clears/i);
   });
   it('every fraud rule is published with a severity: block rules void, review rules hold', () => {
     for (const r of FRAUD_RULES) expect(['block', 'review']).toContain(FRAUD_RULE_INFO[r].severity);

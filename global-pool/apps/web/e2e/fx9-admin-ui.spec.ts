@@ -270,14 +270,14 @@ test.describe('ADMIN › fx9 UI fixes', () => {
     test.setTimeout(240_000);
     const { context, page } = await signedIn(browser, admin('k.osei'));
     await page.clock.install();
-    await page.goto('/admin/games/config?game=pool-dice');
+    await page.goto('/admin/games/config?game=orbit-rush');
     await expect(page.getByRole('heading', { name: 'Configuration', level: 1 })).toBeVisible();
     await page.getByRole('button', { name: /Propose change/ }).first().click();
     const reason = page.getByLabel(/Reason/).first();
     await reason.fill('E2E fx9: this draft must survive a failed refresh');
     // every refresh from now on fails (the page polls the configuration every 30 s)
     const isConfigRead = (url: URL) =>
-      url.href.startsWith(API) && url.pathname.endsWith('/admin/games/config/pool-dice');
+      url.href.startsWith(API) && url.pathname.endsWith('/admin/games/config/orbit-rush');
     await page.route(isConfigRead, (route) => route.abort('connectionfailed'));
     await page.clock.fastForward(35_000);
     await page.clock.resume(); // let time flow again (TanStack schedules its notifications with timers)

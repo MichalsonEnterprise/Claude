@@ -6,7 +6,7 @@
  * fulfilled randomness requests, deposit / withdrawal transfers) mirrored from the chain, not a separate indexer.
  */
 import type { ChainEventCategory, ChainEventRow, ChainEventsResponse } from '@gp/shared/schemas';
-import { Download, Eye, Radio } from 'lucide-react';
+import { Eye, Radio } from 'lucide-react';
 import * as React from 'react';
 
 import {
@@ -33,7 +33,8 @@ import { SearchInput } from '@/components/ui/search-input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useChainEvent, useChainEvents } from '@/lib/api/admin-chain';
 
-import { EVENT_CATEGORY_LABEL, TX_STATUS_TONE, ageLabel, eventsCsv, groupDigits } from './format';
+import { ChainExportButton } from './export-button';
+import { EVENT_CATEGORY_LABEL, TX_STATUS_TONE, ageLabel, groupDigits } from './format';
 import {
   ChainHeader,
   DetailSheet,
@@ -42,7 +43,6 @@ import {
   MonoWrap,
   RpcLine,
   SrHeader,
-  downloadText,
   SourceNote,
   useNow,
 } from './primitives';
@@ -229,18 +229,11 @@ export function EventsPage() {
         description="Decoded events of the GLOBAL POOL contract and the token transfers the platform recorded. Read-only — events can’t be edited, hidden or re-ordered here. They are the platform’s own rows mirrored from the chain; verify the raw log on the block explorer."
         actions={
           <>
-            <Button
-              variant="secondary"
-              size="s"
-              className="max-tablet:min-h-11"
-              leadingIcon={<Download aria-hidden />}
+            <ChainExportButton
+              dataset="events"
+              label="Export events (CSV)"
               disabled={!ev.data || ev.data.items.length === 0}
-              onClick={() =>
-                ev.data && downloadText('global-pool-chain-events.csv', eventsCsv(ev.data.items))
-              }
-            >
-              Export this page (CSV)
-            </Button>
+            />
             <LiveToggle on={auto} onChange={setAuto} />
           </>
         }

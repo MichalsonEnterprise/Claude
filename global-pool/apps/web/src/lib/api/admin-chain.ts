@@ -21,6 +21,8 @@ import type {
   ChainContractsResponse,
   ChainEventDetail,
   ChainEventsResponse,
+  ChainExportInput,
+  ChainExportResult,
   ChainFailuresResponse,
   ChainGasResponse,
   ChainHealthResponse,
@@ -147,3 +149,13 @@ export const useWithdrawChange = (id: string) =>
   useInvalidating((v: ChainChangeCancel) =>
     post<Requested>(`/admin/blockchain/changes/${id}/withdraw`, v),
   );
+
+/**
+ * Server-side CSV export of the address book or the recorded events (fx8, runner#12): a written reason, a watermark, a SHA-256
+ * and one hash-chained audit row. Needs chain read access + `reports.export`. The file arrives in the response (`csv`); nothing
+ * is generated in the browser.
+ */
+export const useChainExport = () =>
+  useMutation({
+    mutationFn: (v: ChainExportInput) => post<ChainExportResult>('/admin/blockchain/exports', v),
+  });

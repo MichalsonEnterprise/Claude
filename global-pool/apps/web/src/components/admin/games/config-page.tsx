@@ -479,7 +479,7 @@ function Editor({ data, onClose }: { data: ConfigPage; onClose: () => void }) {
             <ErrorBanner
               title={`${outOfBounds} value${outOfBounds === 1 ? ' is' : 's are'} outside the allowed bounds`}
             >
-              Fix it to send this request — nothing has been changed in production.
+              Fix it to send this request — nothing has been sent.
             </ErrorBanner>
           ) : null}
           {serverError ? (
@@ -746,7 +746,7 @@ export function ConfigurationPage() {
                 description={
                   editing
                     ? `You are drafting a change for ${d.game.name} (in force: ${d.inForce.version === 0 ? 'published rules' : `v${d.inForce.version}`}). Every value is checked against the engine bounds before it can be sent to a second approver; it applies to bets placed after approval.`
-                    : `Limits for ${d.game.name}. Values must stay inside the engine's published bounds, every change is versioned, needs a second approver and applies to bets placed after approval. Certified game maths is read-only.`
+                    : `Limits for ${d.game.name}. Values must stay inside the engine's published bounds, every change is versioned, needs a second approver and applies to bets placed after approval. The engine’s published game maths is read-only.`
                 }
                 actions={
                   editing ? undefined : (
@@ -836,7 +836,7 @@ export function ConfigurationPage() {
                             ? 'Bet limits (DEMO credits, per spot)'
                             : 'Bet limits (DEMO credits)'
                         }
-                        subtitle={`${fromLabel} · ${toLabel} · bounds = the certified engine's published limits`}
+                        subtitle={`${fromLabel} · ${toLabel} · bounds = the engine's published limits`}
                         rows={rows}
                         currentLabel="Current"
                         proposedLabel="Proposed"
@@ -847,8 +847,8 @@ export function ConfigurationPage() {
                             <div>
                               <h2 className="text-h4 text-text-primary">Round timing</h2>
                               <p className="text-caption text-text-tertiary">
-                                Fixed by the certified engine — shown for reference, not
-                                configurable
+                                Fixed by the engine’s published rules — shown for reference,
+                                not configurable
                               </p>
                             </div>
                             <DemoBadge size="s" />
@@ -880,8 +880,8 @@ export function ConfigurationPage() {
                         </section>
                       ) : null}
                       <Panel
-                        title="Certified game maths · read-only"
-                        description="Changing these needs re-certification and a new game build — it cannot be done from the admin panel."
+                        title="Published game maths · read-only"
+                        description="Changing these needs a new game build and a new rules version — it cannot be done from the admin panel."
                         icon={Lock}
                       >
                         <dl>
@@ -939,7 +939,7 @@ export function ConfigurationPage() {
                     <>
                       <Panel
                         title={`Engine bounds · ${d.game.name}`}
-                        description="The certified engine's published limits — a version can only stay inside them"
+                        description="The engine's published limits — a version can only stay inside them"
                         icon={Scale}
                       >
                         <dl>
@@ -957,13 +957,16 @@ export function ConfigurationPage() {
                               </dd>
                             </div>
                           ))}
-                          <div className="flex items-center justify-between gap-3 py-2.5">
-                            <dt className="text-body-s text-text-secondary">
-                              House edge (certified)
+                          <div className="flex items-start justify-between gap-3 py-2.5">
+                            <dt className="shrink-0 text-body-s text-text-secondary">
+                              House edge / RTP (published)
                             </dt>
-                            <dd className="flex items-center gap-2 text-body-s-strong text-text-primary">
-                              {d.fixed[0]?.value.split(' / ')[0]} · read-only
-                              <Lock aria-label="read-only" className="size-3.5 text-icon-muted" />
+                            <dd className="flex min-w-0 items-start justify-end gap-2 text-right text-body-s-strong text-text-primary">
+                              <span className="min-w-0">{d.fixed[0]?.value ?? '—'}</span>
+                              <Lock
+                                aria-label="read-only"
+                                className="mt-0.5 size-3.5 shrink-0 text-icon-muted"
+                              />
                             </dd>
                           </div>
                         </dl>
@@ -1039,7 +1042,7 @@ export function ConfigurationPage() {
 
               <OutcomesNote linkLabel="How four-eyes approval works" href="/admin/approvals">
                 Configuration only covers stake limits, whether a title is offered and the regions
-                it is switched off in. Results come from the certified engine (committed server seed
+                it is switched off in. Results come from the engine (committed server seed
                 + client seed + nonce, or the crash hash chain), committed before betting opens. No
                 setting on this page can change, delay or replay a result, and no admin can approve
                 their own change.

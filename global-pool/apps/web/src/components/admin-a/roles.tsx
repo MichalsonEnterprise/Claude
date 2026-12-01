@@ -67,7 +67,7 @@ function PolicyChips({ p }: { p: PermissionView['policy'] }) {
       {p.fourEyes !== 'never' && (
         <span className="inline-flex items-center gap-1 rounded-full bg-brand-tint px-1.5 py-0.5 text-[10px] font-semibold text-text-brand">
           <Users aria-hidden className="size-3" /> 4-eyes
-          {p.fourEyes === 'flagged' ? ' (flagged)' : ''}
+          {p.fourEyes === 'flagged' ? ' (some changes)' : ''}
         </span>
       )}
       {!p.requiresReason && !p.requiresMfa && p.fourEyes === 'never' && (
@@ -351,6 +351,11 @@ export function PermissionsMatrixPage() {
                             <code className="font-mono text-mono-s text-text-tertiary">
                               {p.key}
                             </code>
+                            {p.policyNote ? (
+                              <span className="mt-0.5 max-w-[420px] text-caption text-text-tertiary">
+                                {p.policyNote}
+                              </span>
+                            ) : null}
                           </span>
                         </th>
                         <td className="px-3 py-2">

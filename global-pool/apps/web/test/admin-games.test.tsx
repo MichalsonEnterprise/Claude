@@ -161,7 +161,7 @@ const item = (over: Partial<CatalogueItem> = {}): CatalogueItem => ({
   name: 'Pool Dice',
   category: 'originals',
   categoryLabel: 'Originals',
-  provider: 'GP Originals',
+  provider: 'Platform (in-house)',
   mechanic: 'Dice roll over / under',
   engine: true,
   state: 'live',
@@ -221,7 +221,7 @@ const configPage = (over: Partial<ConfigPage> = {}): ConfigPage => ({
     slug: 'pool-dice',
     name: 'Pool Dice',
     category: 'Originals',
-    provider: 'GP Originals',
+    provider: 'Platform (in-house)',
     mechanic: 'Dice',
     mode: 'instant',
     rulesVersion: 'pool-dice/1',
@@ -319,6 +319,7 @@ const statusPage = (over: Partial<StatusPage> = {}): StatusPage => ({
     titles: 33,
     playable: 11,
     operational: 9,
+    acceptingNewBets: 9,
     paused: 1,
     maintenance: 1,
     disabled: 0,
@@ -1016,13 +1017,14 @@ describe('ADM-G1 Games list', () => {
               name: 'Neon Koi',
               category: 'slots',
               categoryLabel: 'Slots',
-              provider: 'GP Studios',
+              provider: null,
               engine: false,
               state: 'catalogue_only',
               limits: null,
               config: null,
               players24h: null,
-              houseEdge: { kind: 'label', display: 'RTP 96.0–96.7%' },
+              // fx8 (truth#7): a title without an engine has NO edge on record — the API serves null, never the marketing label
+              houseEdge: { kind: 'none', display: null, detail: null },
             }),
           ]),
         ],
@@ -1039,6 +1041,74 @@ describe('ADM-G1 Games list', () => {
     expect(t).toContain('Review change requests (2)');
     expect(t).toContain('Bet limits (DEMO credits)');
     guard(html);
+  });
+  it('truth#7/#13/#14: a title without an engine shows a dash, not a "certified" edge, and no provider', () => {
+    const html = render(<GamesListPage />, {
+      data: [
+        [
+          key,
+          catalogue({}, [
+            item(),
+            item({
+              slug: 'twenty-one',
+              name: 'Twenty-One',
+              houseEdge: {
+                kind: 'approx',
+                display: '≈0.50%',
+                detail:
+                  'About 0.50 % with basic strategy; the real return depends on the player’s decisions.',
+              },
+            }),
+            item({
+              slug: 'neon-koi',
+              name: 'Neon Koi',
+              provider: null,
+              engine: false,
+              state: 'catalogue_only',
+              limits: null,
+              config: null,
+              players24h: null,
+              houseEdge: { kind: 'none', display: null, detail: null },
+            }),
+          ]),
+        ],
+      ],
+    });
+    const t = text(html);
+    expect(t).toContain('— (catalogue entry, no engine)');
+    expect(t).toContain('≈0.50%');
+    expect(t).toContain('approx. · see Configuration');
+    // the reason is on the cell itself (title) and in full on the Configuration page
+    expect(html).toContain('title="About 0.50 % with basic strategy;');
+    expect(t).toContain('Platform (in-house)');
+    expect(t).not.toMatch(/GP Studios|GP Live|GP Originals|RTP 96/);
+    expect(t).toContain(
+      'Live status, published house edge and bet limits for the 11 engine titles',
+    );
+    expect(t).toContain('other titles are catalogue entries without an engine');
+    expect(t).not.toMatch(/certified/i);
+  });
+  it('the managed-elsewhere pool row points to Global Pool Management instead of claiming a catalogue edge', () => {
+    const html = render(<GamesListPage />, {
+      data: [
+        [
+          key,
+          catalogue({}, [
+            item({
+              slug: 'global-pool',
+              name: 'Global Pool',
+              engine: false,
+              state: 'managed_elsewhere',
+              limits: null,
+              config: null,
+              players24h: null,
+              houseEdge: { kind: 'none', display: null, detail: null },
+            }),
+          ]),
+        ],
+      ],
+    });
+    expect(text(html)).toContain('— (see Global Pool Management)');
   });
   it('empty filter result: a no-results state with a way out', () => {
     const html = render(<GamesListPage />, { data: [[key, catalogue({ total: 0 }, [])]] });
@@ -1068,7 +1138,8 @@ describe('ADM-G2 Configuration', () => {
     expect(t).toContain('Applies to bets placed after approval');
     expect(t).toContain('Version history');
     expect(t).toContain('Append-only');
-    expect(t).toContain('Certified game maths · read-only');
+    expect(t).toContain('Published game maths · read-only');
+    expect(t).not.toMatch(/certified|re-certification/i);
     expect(t).toContain('Availability · inherited from Compliance');
     expect(t).toContain('one open change request per game');
     expect(html).toMatch(disabledButton('Propose change'));
@@ -1131,7 +1202,7 @@ describe('ADM-G2 Configuration', () => {
       }),
     });
     expect(text(html)).toContain('Round timing');
-    expect(text(html)).toContain('Fixed by the certified engine');
+    expect(text(html)).toContain('Fixed by the engine’s published rules');
     expect(html).toContain('aria-label="read-only"');
     const section = html.slice(html.indexOf('aria-label="Round timing"'));
     const timing = section.slice(0, section.indexOf('</section>'));
@@ -1176,7 +1247,8 @@ describe('ADM-G3 Game status', () => {
   it('populated: health bar in words, cards per state with their actions, windows, the allowed / not-available lists', () => {
     const html = render(<StatusPageView />, { data: [[key, statusPage()]] });
     const t = text(html);
-    expect(t).toContain('Operational · 9');
+    expect(t).toContain('Accepting new bets · 9');
+    expect(t).not.toContain('Operational');
     expect(t).toContain('Paused for new bets · 1');
     expect(t).toContain('Maintenance · 1');
     expect(t).toContain('No open incidents');
@@ -1238,6 +1310,20 @@ describe('ADM-G4 Game statistics', () => {
     expect(t).toContain('Not enough rounds yet');
     expect(t).toContain('never feed back into odds, seeds or results');
     expect(t).toContain('Twenty-One is not compared');
+    // truth#13: the figure is the engine's PUBLISHED edge — nothing in the repo records an external certificate
+    expect(t).toContain('compared with the published house edge');
+    expect(t).toContain('vs 1.53% published');
+    expect(t).toMatch(/Published\s+Realised/);
+    expect(t).not.toMatch(/certified/i);
+    // truth#6: a deviation is a prompt for people, there is no Compliance queue behind the page
+    expect(t).toContain('there is no Compliance queue behind this page');
+    expect(t).not.toContain('A deviation opens a Compliance review');
+    // truth#12: no PLAYER copy inside the admin screen (no stake to lose, no "your client seed", no literal 1.00 %)
+    expect(t).toContain('any revealed roll can be re-derived in Provably fair logs');
+    expect(t).toContain('Published house edge 1.00% (nominal)');
+    expect(t).not.toMatch(
+      /You can lose your stake|your client seed|verify any roll in Provably fair\. House edge/,
+    );
     expect(html).toContain('role="radiogroup"');
     guard(html);
   });
@@ -1303,12 +1389,32 @@ describe('ADM-G5 Round management', () => {
     expect(t).toContain('2.47×');
     expect(t).toContain('c4a9…02fd');
     expect(t).toContain('the crash point is already fixed');
-    expect(t).toContain('Flag for review');
+    expect(t).toContain('Add audit note');
     expect(t).toContain('Not available by design');
     expect(t).toContain('Settle a round by hand');
     expect(t).toContain('Admins see the seed hash only');
     expect(html).not.toMatch(/crash ?point[^<]{0,40}\b\d+\.\d\d×/i);
     guard(html);
+  });
+  it('truth#6: the "flag" is an audited note — it does not claim a Compliance review, queue or notification', () => {
+    const html = render(<RoundsPageView />, { data: [[key, rounds()]] });
+    const t = text(html);
+    expect(t).toContain('Add an audited note');
+    expect(t).toContain('no Compliance queue exists yet, so nobody is notified');
+    expect(t).toContain('Audit notes · 30 d');
+    expect(t).not.toMatch(/Flag for (Compliance )?review|for Compliance review|Flagged for/);
+    expect(t).not.toMatch(/Flags · 30 d/);
+  });
+  it('a role without games.configure cannot add a note (a write to the audit log) and is told why', () => {
+    session.permissions = ['games.read'];
+    try {
+      const html = render(<RoundsPageView />, { data: [[key, rounds()]] });
+      const t = text(html);
+      expect(t).not.toContain('Add audit note');
+      expect(t).toContain('Your role can read rounds but not add notes (needs games.configure)');
+    } finally {
+      session.permissions = ['games.read', 'games.configure'];
+    }
   });
   it('nothing open: an honest empty state', () => {
     const html = render(<RoundsPageView />, {
@@ -1398,6 +1504,12 @@ describe('ADM-G6 Game history', () => {
     expect(t).toContain('Seed revealed'.slice(0, 0) + 'History is append-only');
     expect(t).toContain('Export CSV');
     expect(t).not.toMatch(/\b(Delete|Hide|Edit|Void) bet\b/i);
+    // truth#6: no dispute workflow exists, and the product says nobody reads /support in this DEMO — so the note neither
+    // promises one nor points there
+    expect(t).toContain('This console has no dispute workflow');
+    expect(t).not.toMatch(/dispute goes to Compliance|dispute process/i);
+    expect(html).not.toContain('href="/support"');
+    expect(html).toContain('href="/provably-fair"');
     guard(html);
   });
   it('empty: no results with a way out', () => {
@@ -1586,6 +1698,24 @@ describe('guards on the source', () => {
         '/admin/games/exports',
       ]),
     );
+  });
+  it('honest copy (truth#6, #11, #13): nothing is "certified", no production environment, no dispute / Compliance-queue promise', () => {
+    for (const f of files) {
+      // comments may explain why a word is avoided; only code and visible strings are checked
+      const code = readFileSync(path.join(root, f), 'utf8').replace(
+        /\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm,
+        '',
+      );
+      // `certifiedEdge` / `certifiedApprox` / `.certified` are API FIELD names (they carry the published edge) — copy is what counts
+      const copy = code.replace(/\b(?:certifiedEdge|certifiedApprox)\b|\.certified\b/g, '');
+      expect(copy, f).not.toMatch(/certif/i);
+      expect(copy, f).not.toMatch(/in production/i);
+      expect(copy, f).not.toMatch(/href="\/support"|['"`]\/support['"`]/);
+      expect(copy, f).not.toMatch(
+        /opens a Compliance review|goes to Compliance|Flag for (Compliance )?review|for Compliance review/,
+      );
+      expect(copy, f).not.toMatch(/Operational ·|Announced as paused/);
+    }
   });
   it('is never labelled USDT: every amount on these screens is DEMO credits', () => {
     for (const f of files) {

@@ -41,7 +41,15 @@ import {
 import { cn } from '@/lib/utils';
 
 import { ExportButton } from './export-dialog';
-import { STATE_LABEL, clockUtc, count, limitsText, relativeTime } from './format';
+import {
+  STATE_LABEL,
+  clockUtc,
+  count,
+  edgeText,
+  limitsText,
+  providerText,
+  relativeTime,
+} from './format';
 import { GameThumb, GamesHeader, OutcomesNote, StatePill } from './shared';
 
 const PAGE_SIZE = 12;
@@ -152,7 +160,7 @@ export function GamesListPage() {
       key: 'provider',
       header: 'Provider',
       hideBelow: 'desktop',
-      cell: (r) => <span className="text-text-secondary">{r.provider}</span>,
+      cell: (r) => <span className="text-text-secondary">{providerText(r.provider)}</span>,
     },
     {
       key: 'edge',
@@ -160,8 +168,16 @@ export function GamesListPage() {
       align: 'right',
       className: 'whitespace-normal',
       cell: (r) => (
-        <span className={cn(r.houseEdge.kind === 'label' && 'text-caption text-text-secondary')}>
-          {r.houseEdge.display}
+        <span className="flex min-w-[130px] flex-col items-end gap-0.5 text-right">
+          <span
+            title={r.houseEdge.detail ?? undefined}
+            className={cn(r.houseEdge.kind === 'none' && 'text-caption text-text-tertiary')}
+          >
+            {edgeText(r.houseEdge, r.state)}
+          </span>
+          {r.houseEdge.kind === 'approx' ? (
+            <span className="text-caption text-text-tertiary">approx. · see Configuration</span>
+          ) : null}
         </span>
       ),
     },
@@ -237,9 +253,11 @@ export function GamesListPage() {
         title="Games"
         description={
           <>
-            All {query.data?.kpis.titles ?? '—'} catalogue titles with live status, certified house
-            edge and bet limits. Limits are changed in Configuration and need a second approver;
-            house edge, RNG and paytables are certified and read-only.
+            Live status, published house edge and bet limits for the{' '}
+            {query.data?.kpis.playable ?? '—'} engine titles; other titles are catalogue entries
+            without an engine (Global Pool is managed separately). Limits are changed in
+            Configuration and need a second approver; house edge, RNG and paytables are the engine’s
+            published rules and read-only.
           </>
         }
         actions={
@@ -410,7 +428,9 @@ export function GamesListPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <StatePill state={r.state} />
                       <span className="text-caption text-text-secondary">
-                        {r.houseEdge.display}
+                        {r.engine
+                          ? `House edge ${edgeText(r.houseEdge)}`
+                          : edgeText(r.houseEdge, r.state)}
                       </span>
                       {r.limits ? (
                         <span className="text-caption tabular-nums text-text-tertiary">

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import type { MarketingVersion } from '@prisma/client';
+import type { MarketingItem, MarketingVersion } from '@prisma/client';
 import {
   MARKETING_CONTENT_SCHEMAS,
   MARKETING_KINDS,
@@ -29,6 +29,7 @@ import { AppError, notFound } from '../../common/errors';
 import { toJson } from '../../common/money';
 import type { AuthAdmin, RequestMeta } from '../../common/request';
 import { PrismaService, type Db, type Tx } from '../../infra/prisma/prisma.service';
+import { utcTs } from '../../infra/prisma/utc';
 import { AdminSecurityService } from '../admin/admin-security.service';
 import { AuditService } from '../audit/audit.service';
 import { TotpService } from '../security/totp.service';
@@ -43,6 +44,9 @@ import {
 } from './marketing-model';
 
 const REVIEW_PERMISSION = 'marketing.promotions.review' as const;
+/** At most this many rows in the review queue and in one list (the newest by update time). */
+const QUEUE_LIMIT = 50;
+const LIST_LIMIT = 200;
 const VERSIONS = { orderBy: { version: 'desc' as const } };
 
 const view = (v: MarketingVersion): VersionView => ({
@@ -171,36 +175,82 @@ export class MarketingService {
 
   // ── reads ────────────────────────────────────────────────────────────────────────────────────
 
+  /**
+   * Items with ONLY the two versions a row needs (the newest and the one in force) — never every version's JSON. A list row shows
+   * the live version's content (else the newest), and its state is decided by those two, so the rest is not read.
+   */
+  private async withRowVersions(items: MarketingItem[]): Promise<ItemWithVersions[]> {
+    const need = items.flatMap((i) =>
+      [i.latestVersion, i.liveVersion]
+        .filter((v): v is number => v != null)
+        .map((version) => ({ itemId: i.id, version })),
+    );
+    const versions = need.length ? await this.prisma.marketingVersion.findMany({ where: { OR: need } }) : [];
+    const byItem = new Map<string, MarketingVersion[]>();
+    for (const v of versions) byItem.set(v.itemId, [...(byItem.get(v.itemId) ?? []), v]);
+    return items.map((i) => ({
+      ...i,
+      versions: (byItem.get(i.id) ?? []).sort((a, b) => b.version - a.version),
+    }));
+  }
+
+  /**
+   * Tab badges and the compliance queue. Counts and states are computed IN SQL (one grouped query over items joined to their
+   * newest and live version, no JSON read); the queue lists at most QUEUE_LIMIT rows, oldest submission first, loaded with
+   * their two row versions only (verify wave 3, security#10: it used to load 500 items with every version's content).
+   * An item retired while its newest version waited for review is not in the queue: a reviewer cannot decide it.
+   */
   async summary(now = new Date()): Promise<MarketingSummary> {
-    const items = await this.prisma.marketingItem.findMany({ include: { versions: VERSIONS }, orderBy: { updatedAt: 'desc' }, take: 500 });
+    const at = utcTs(now);
+    const [grouped, queued] = await Promise.all([
+      this.prisma.$queryRaw<{ kind: string; total: number; live: number; in_review: number; changes_requested: number }[]>(Prisma.sql`
+        SELECT i.kind,
+               count(*)::int AS total,
+               count(*) FILTER (WHERE i.retired_at IS NULL AND lv.status = 'approved'
+                                  AND (lv.starts_at IS NULL OR lv.starts_at <= ${at})
+                                  AND (lv.ends_at IS NULL OR lv.ends_at > ${at}))::int AS live,
+               count(*) FILTER (WHERE i.retired_at IS NULL AND v.status = 'in_review')::int AS in_review,
+               count(*) FILTER (WHERE i.retired_at IS NULL AND v.status = 'changes_requested')::int AS changes_requested
+          FROM marketing_items i
+          JOIN marketing_versions v ON v.item_id = i.id AND v.version = i.latest_version
+          LEFT JOIN marketing_versions lv ON lv.item_id = i.id AND lv.version = i.live_version
+         GROUP BY i.kind`),
+      this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+        SELECT i.id::text AS id
+          FROM marketing_items i
+          JOIN marketing_versions v ON v.item_id = i.id AND v.version = i.latest_version
+         WHERE i.retired_at IS NULL AND v.status = 'in_review'
+         ORDER BY v.submitted_at ASC NULLS LAST, i.number ASC
+         LIMIT ${QUEUE_LIMIT}`),
+    ]);
     const counts = Object.fromEntries(
       MARKETING_KINDS.map((k) => [k, { total: 0, live: 0, inReview: 0, changesRequested: 0 }]),
     ) as MarketingSummary['counts'];
-    const queue: MarketingItemRow[] = [];
-    for (const item of items) {
-      const row = toRow(item, now);
-      const c = counts[row.kind];
-      c.total++;
-      if (row.state === 'live') c.live++;
-      if (row.review.status === 'in_review') {
-        c.inReview++;
-        queue.push(row);
+    for (const g of grouped) {
+      const c = counts[g.kind as MarketingKind];
+      if (c) {
+        c.total = g.total;
+        c.live = g.live;
+        c.inReview = g.in_review;
+        c.changesRequested = g.changes_requested;
       }
-      // the LATEST version was sent back — also while an older approved version stays live
-      if (row.review.status === 'changes_requested') c.changesRequested++;
     }
-    queue.sort((a, b) => (a.review.submittedAt ?? '').localeCompare(b.review.submittedAt ?? ''));
-    return { counts, reviewQueue: queue };
+    const ids = queued.map((q) => q.id);
+    const items = ids.length ? await this.prisma.marketingItem.findMany({ where: { id: { in: ids } } }) : [];
+    const rows = (await this.withRowVersions(items)).map((i) => toRow(i, now));
+    // a plain sort of at most QUEUE_LIMIT rows: oldest submission first
+    rows.sort((a, b) => (a.review.submittedAt ?? '').localeCompare(b.review.submittedAt ?? ''));
+    return { counts, reviewQueue: rows };
   }
 
+  /** The newest LIST_LIMIT items of a kind (most recently updated first). The list is capped, not paged: see docs/API.md. */
   async list(kind: MarketingKind, state: string | undefined, now = new Date()): Promise<MarketingItemRow[]> {
     const items = await this.prisma.marketingItem.findMany({
       where: { kind },
-      include: { versions: VERSIONS },
       orderBy: { updatedAt: 'desc' },
-      take: 200,
+      take: LIST_LIMIT,
     });
-    const rows = items.map((i) => toRow(i, now));
+    const rows = (await this.withRowVersions(items)).map((i) => toRow(i, now));
     return state ? rows.filter((r) => r.state === state) : rows;
   }
 
@@ -571,22 +621,42 @@ export class MarketingService {
     });
   }
 
-  async comment(admin: AuthAdmin, id: string, input: { version: number; body: string }) {
+  /**
+   * Add a comment (append-only). It is a record of what a reviewer or an author said about a version, so it is audited too: the
+   * row `marketing.commented` is written in the SAME transaction (the author, the item, the version and the comment id — never
+   * the text, which stays in the comment row) and the database refuses a comment without it.
+   */
+  async comment(admin: AuthAdmin, id: string, input: { version: number; body: string }, meta?: RequestMeta) {
     const item = await this.load(id);
     const kind = item.kind as MarketingKind;
     if (!this.canManage(admin, kind) && !admin.permissions.includes(REVIEW_PERMISSION)) {
       throw new AppError('FORBIDDEN', 'Your role does not allow this action', { missingPermissions: [KIND_PERMISSION[kind]] });
     }
     if (!versionOf(item, input.version)) throw notFound('Version');
-    const row = await this.prisma.marketingComment.create({
-      data: { itemId: id, version: input.version, body: input.body, adminId: admin.id, adminName: admin.name },
+    return this.prisma.tx(async (tx) => {
+      const row = await tx.marketingComment.create({
+        data: { itemId: id, version: input.version, body: input.body, adminId: admin.id, adminName: admin.name },
+      });
+      await this.audit.record(
+        {
+          actorType: 'admin',
+          actorId: admin.id,
+          actorLabel: admin.name,
+          action: 'marketing.commented',
+          targetType: 'marketing_item',
+          targetId: id,
+          ...(meta ? { ip: meta.ip, userAgent: meta.userAgent, requestId: meta.requestId } : {}),
+          metadata: { kind, ref: itemRef(item), version: input.version, commentId: row.id, length: input.body.length },
+        },
+        tx,
+      );
+      return {
+        id: row.id,
+        version: row.version,
+        body: row.body,
+        author: { id: admin.id, name: admin.name },
+        createdAt: row.createdAt.toISOString(),
+      };
     });
-    return {
-      id: row.id,
-      version: row.version,
-      body: row.body,
-      author: { id: admin.id, name: admin.name },
-      createdAt: row.createdAt.toISOString(),
-    };
   }
 }

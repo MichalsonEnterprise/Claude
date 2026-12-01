@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
+  AFFILIATE_ACTION_PERMISSION,
   AFFILIATE_ACTION_TARGET,
   AFFILIATE_STATUS_LABEL,
+  affiliateStatusEffect,
   type AffiliateAdminStatus,
   type AffiliateStatusAction,
 } from '@gp/shared/schemas';
@@ -22,9 +24,14 @@ const ALLOWED: Record<AffiliateStatusAction['action'], readonly AffiliateAdminSt
 
 /**
  * ADM-A1 write: approve / put under review / suspend an affiliate (the owner of a referral code), with a written reason.
- * It changes ONLY the affiliate's admin state: a suspended affiliate accrues nothing (a `skipped` row records why), an
- * under-review affiliate's commission waits until an admin approves. It never changes an amount, a balance, a referral or a
- * round. The state row, its append-only event and the hash-chained audit row are written in one transaction.
+ * It changes ONLY the affiliate's admin state: a suspended affiliate accrues nothing (a `skipped` row of 0.00 records why, for
+ * good: lifting the suspension later does NOT catch those rounds up), an under-review affiliate's commission waits until an
+ * admin approves (held rounds ARE caught up then). It never changes an amount, a balance, a referral or a round. The state
+ * row, its append-only event and the hash-chained audit row are written in one transaction.
+ *
+ * Separation of duties (verify wave 3, power#2 / security#2): holding and suspending STOP commission and stay a reason-only
+ * decision of `affiliates.manage` (Marketing, Compliance, Super Admin). APPROVING (releasing a hold, lifting a suspension) lets
+ * commission flow again, so it needs `affiliates.release` (Compliance + Super Admin only) AND a fresh authenticator code.
  */
 @Injectable()
 export class AffiliatesAdminService {
@@ -40,13 +47,23 @@ export class AffiliatesAdminService {
     input: AffiliateStatusAction,
     meta: RequestMeta,
   ) {
-    await this.security.assertSensitive(admin, 'affiliates.manage', { reason: input.reason });
+    const permission = AFFILIATE_ACTION_PERMISSION[input.action];
+    // the permission first (a role that may not do this learns nothing else), then what cannot work BEFORE a code is consumed
+    if (!admin.permissions.includes(permission)) {
+      throw new AppError('FORBIDDEN', 'Your role does not allow this action', { missingPermissions: [permission] });
+    }
     const code = await this.prisma.referralCode.findUnique({
       where: { userId },
       select: { code: true, user: { select: { handle: true, publicId: true } } },
     });
     if (!code) throw notFound('Affiliate');
     const target = AFFILIATE_ACTION_TARGET[input.action];
+    const current = await this.prisma.affiliateAdminState.findUnique({ where: { userId }, select: { status: true } });
+    this.assertMove(input.action, (current?.status ?? 'active') as AffiliateAdminStatus);
+    await this.security.assertSensitive(admin, permission, {
+      reason: input.reason,
+      ...(input.mfaCode ? { mfaCode: input.mfaCode } : {}),
+    });
 
     return this.prisma.tx(async (tx) => {
       // one row per affiliate, locked while the decision is made (two admins cannot both move the same affiliate)
@@ -57,18 +74,7 @@ export class AffiliatesAdminService {
         Prisma.sql`SELECT status FROM affiliate_admin_states WHERE user_id = ${userId}::uuid FOR UPDATE`,
       );
       const from = (locked?.status ?? 'active') as AffiliateAdminStatus;
-      if (from === target) {
-        throw new AppError('CONFLICT', `This affiliate is already ${AFFILIATE_STATUS_LABEL[from].toLowerCase()}`, {
-          status: from,
-        });
-      }
-      if (!ALLOWED[input.action].includes(from)) {
-        throw new AppError(
-          'CONFLICT',
-          `An affiliate who is ${AFFILIATE_STATUS_LABEL[from].toLowerCase()} cannot be moved with “${input.action}”`,
-          { status: from, action: input.action },
-        );
-      }
+      this.assertMove(input.action, from);
       const now = new Date();
       await tx.affiliateAdminState.update({
         where: { userId },
@@ -109,10 +115,14 @@ export class AffiliatesAdminService {
             handle: code.user.handle,
             effect:
               target === 'suspended'
-                ? 'accrual stops (skipped rows)'
+                ? 'accrual stops: every round that settles meanwhile is a permanent skipped row of 0.00'
                 : target === 'under_review'
-                  ? 'accrual waits for a decision'
-                  : 'accrual continues',
+                  ? 'accrual waits for a decision; held rounds are caught up on release'
+                  : from === 'suspended'
+                    ? 'accrual continues; rounds skipped during the suspension are not caught up'
+                    : 'accrual continues; held rounds are caught up',
+            fourEyes: false,
+            releaseDecision: input.action === 'approve',
           },
         },
         tx,
@@ -125,14 +135,26 @@ export class AffiliatesAdminService {
         decidedBy: admin.name,
         decidedAt: now.toISOString(),
         auditSeq: entry.seq,
-        note:
-          target === 'suspended'
-            ? 'Commission stops accruing for this affiliate. Existing accrual rows and balances are never changed.'
-            : target === 'under_review'
-              ? 'New commission waits until an admin approves the affiliate. Nothing already accrued changes.'
-              : 'Commission accrues again from the next accrual run. Nothing already accrued changes.',
+        note: affiliateStatusEffect(input.action, from),
       };
     });
+  }
+
+  /** An impossible move is a 409, whether it is seen before the code is consumed or again under the row lock. */
+  private assertMove(action: AffiliateStatusAction['action'], from: AffiliateAdminStatus) {
+    const target = AFFILIATE_ACTION_TARGET[action];
+    if (from === target) {
+      throw new AppError('CONFLICT', `This affiliate is already ${AFFILIATE_STATUS_LABEL[from].toLowerCase()}`, {
+        status: from,
+      });
+    }
+    if (!ALLOWED[action].includes(from)) {
+      throw new AppError(
+        'CONFLICT',
+        `An affiliate who is ${AFFILIATE_STATUS_LABEL[from].toLowerCase()} cannot be moved with “${action}”`,
+        { status: from, action },
+      );
+    }
   }
 
   /** The history of one affiliate's status (append-only). */

@@ -1,6 +1,6 @@
 'use client';
 
-import { AFFILIATE_STATUS_LABEL, type AffiliateAdminStatus } from '@gp/shared/schemas';
+import { AFFILIATE_STATUS_LABEL, affiliateStatusEffect, type AffiliateAdminStatus } from '@gp/shared/schemas';
 import { History, MoreHorizontal, Scale, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
@@ -58,13 +58,20 @@ const ACTIONS_FOR: Record<AffiliateAdminStatus, { action: Action; label: string 
   ],
   suspended: [{ action: 'approve', label: 'Approve (lift the suspension)' }],
 };
-const EFFECT: Record<Action, string> = {
-  approve: 'Commission accrues again from the next accrual run. Nothing already accrued changes.',
-  review: 'New commission waits until an admin approves the affiliate. Nothing already accrued changes.',
-  suspend: 'Commission stops accruing: each settled round books a “skipped” line with the reason. Balances and accrued rows are never edited.',
-};
+/**
+ * What the move really does to commission, by the CURRENT status (one source with the API: `affiliateStatusEffect`). Lifting a
+ * suspension does NOT catch the skipped rounds up; releasing a hold does catch the held rounds up.
+ */
+const effectOf = (action: Action, from: AffiliateAdminStatus) => affiliateStatusEffect(action, from);
+/** Why a role has no "Approve" control (shown instead of a button it cannot use). */
+export const RELEASE_MISSING =
+  'Releasing a hold or lifting a suspension lets commission flow again, so it needs the release permission (Compliance or Super Admin) and a fresh authenticator code. Your role can hold and suspend.';
 
-/** Approve / hold / suspend with a written reason (no 2FA: it changes accrual, never an amount). */
+/**
+ * Hold / suspend need a written reason only (they only ever STOP commission). APPROVE (release a hold, lift a suspension)
+ * lets commission flow again: it is a RELEASE decision — the release permission, a written reason AND a fresh authenticator
+ * code. It changes accrual, never an amount.
+ */
 export function StatusActionDialog({
   row,
   action,
@@ -81,18 +88,25 @@ export function StatusActionDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`${label}: ${row.handle ? `@${row.handle}` : row.publicId}`}
-      description={EFFECT[action]}
-      mfa={false}
+      description={effectOf(action, row.status)}
+      mfa={action === 'approve'}
       confirmLabel={label.split(' (')[0]!}
       confirmVariant={action === 'suspend' ? 'danger' : 'primary'}
       reasonPlaceholder="What did you check, and why does the affiliate change state?"
       summary={
-        <p className="text-body-s text-text-secondary">
-          {row.code} · currently <strong className="text-text-primary">{AFFILIATE_STATUS_LABEL[row.status]}</strong> · {count(row.players)} invited players · this month {credits(row.commissionMonth)} DEMO credits
-        </p>
+        <div className="flex flex-col gap-1.5">
+          <p className="text-body-s text-text-secondary">
+            {row.code} · currently <strong className="text-text-primary">{AFFILIATE_STATUS_LABEL[row.status]}</strong> · {count(row.players)} invited players · this month {credits(row.commissionMonth)} DEMO credits
+          </p>
+          {action === 'suspend' ? (
+            <p className="text-caption text-text-warning" data-testid="suspend-caption">
+              Permanent: every round that settles during the suspension is booked as a skipped row of 0.00. Lifting the suspension later does not catch them up.
+            </p>
+          ) : null}
+        </div>
       }
       onSubmit={async (v) => {
-        const res = await mutation.mutateAsync({ action, reason: v.reason });
+        const res = await mutation.mutateAsync({ action, reason: v.reason, ...(action === 'approve' ? { mfaCode: v.mfaCode } : {}) });
         toast({ type: 'success', title: `${row.handle ? `@${row.handle}` : row.publicId}: ${res.label}`, description: `Audit #${res.auditSeq}` });
       }}
     />
@@ -134,7 +148,10 @@ function HistoryDialog({ row, onClose }: { row: AffiliateRow; onClose: () => voi
   );
 }
 
-function RowMenu({ row, canManage, onAction, onHistory }: { row: AffiliateRow; canManage: boolean; onAction: (a: Action) => void; onHistory: () => void }) {
+function RowMenu({ row, canManage, canRelease, onAction, onHistory }: { row: AffiliateRow; canManage: boolean; canRelease: boolean; onAction: (a: Action) => void; onHistory: () => void }) {
+  const actions = canManage ? ACTIONS_FOR[row.status] : [];
+  // a role without the release permission gets no "Approve" item, and is told why
+  const missingRelease = canManage && !canRelease && actions.some((a) => a.action === 'approve');
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -143,13 +160,18 @@ function RowMenu({ row, canManage, onAction, onHistory }: { row: AffiliateRow; c
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {canManage
-          ? ACTIONS_FOR[row.status].map((a) => (
-              <DropdownMenuItem key={a.action} onSelect={() => onAction(a.action)}>
-                {a.label}
-              </DropdownMenuItem>
-            ))
-          : null}
+        {actions
+          .filter((a) => a.action !== 'approve' || canRelease)
+          .map((a) => (
+            <DropdownMenuItem key={a.action} onSelect={() => onAction(a.action)}>
+              {a.label}
+            </DropdownMenuItem>
+          ))}
+        {missingRelease ? (
+          <p role="note" className="max-w-[260px] px-2 py-1.5 text-caption text-text-tertiary" data-testid="release-missing">
+            {RELEASE_MISSING}
+          </p>
+        ) : null}
         <DropdownMenuItem onSelect={onHistory}>
           <History aria-hidden className="mr-2 size-4" />
           Status history
@@ -173,6 +195,7 @@ const RULES = [
 export function AffiliatesPage() {
   const session = useAdminSession();
   const canManage = session.can('affiliates.manage');
+  const canRelease = session.can('affiliates.release');
   const [q, setQ] = React.useState('');
   const [debounced, setDebounced] = React.useState('');
   const [status, setStatus] = React.useState<'any' | AffiliateAdminStatus>('any');
@@ -234,7 +257,7 @@ export function AffiliatesPage() {
       header: <span className="sr-only">Actions</span>,
       align: 'right',
       className: 'relative',
-      cell: (r) => <RowMenu row={r} canManage={canManage} onAction={(a) => setPending({ row: r, action: a })} onHistory={() => setHistory(r)} />,
+      cell: (r) => <RowMenu row={r} canManage={canManage} canRelease={canRelease} onAction={(a) => setPending({ row: r, action: a })} onHistory={() => setHistory(r)} />,
     },
   ];
 
@@ -309,7 +332,7 @@ export function AffiliatesPage() {
                   <div className="flex flex-col gap-2">
                     <div className="flex items-start justify-between gap-2">
                       <PersonCell handle={r.handle} publicId={r.publicId} sub={`code ${r.code}`} />
-                      <RowMenu row={r} canManage={canManage} onAction={(a) => setPending({ row: r, action: a })} onHistory={() => setHistory(r)} />
+                      <RowMenu row={r} canManage={canManage} canRelease={canRelease} onAction={(a) => setPending({ row: r, action: a })} onHistory={() => setHistory(r)} />
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <AffiliateStatusPill status={r.status} held={r.heldReferrals} />

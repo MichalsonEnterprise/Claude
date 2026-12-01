@@ -70,7 +70,7 @@ function FailureTable({
     },
     {
       key: 'amount',
-      header: 'Amount (USDT)',
+      header: 'Amount (test USDT)',
       align: 'right',
       cell: (r) =>
         r.amount ? (
@@ -277,8 +277,8 @@ export function FailuresPage() {
                 <KpiTile
                   label="Amount in open items"
                   value={<MoneyText value={data.kpis.valueAtRisk} unit={false} />}
-                  unit="USDT"
-                  sub="Still held in the ledger (Locked) or never credited — nothing is lost"
+                  unit="test USDT"
+                  sub="Still held in the ledger (Locked) or not credited yet — open each item for its state"
                 />
               </KpiGrid>
               {!data.broadcaster.enabled ? (

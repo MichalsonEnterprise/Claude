@@ -62,14 +62,23 @@ export interface Capability {
   note: string;
 }
 
-/** What a country's status means for a player there (mirrors the server rule; withdrawals are always available). */
+/**
+ * What a country's status means for a player there (mirrors the server rule). A restricted region does not stop sign-in or a
+ * withdrawal REQUEST, but "always available" would overclaim: an AML hold, an account or withdrawal freeze, KYC and limits or the
+ * circuit breaker can still hold a withdrawal (truth#16).
+ */
 export function capabilities(status: CountryRow['status']): Capability[] {
   const open = status === 'permitted';
   return [
     { key: 'play', label: 'Play & entries', allowed: open, note: open ? 'Allowed' : 'Blocked' },
-    { key: 'signup', label: 'Sign-in', allowed: true, note: 'Always' },
+    { key: 'signup', label: 'Sign-in', allowed: true, note: 'Allowed' },
     { key: 'deposits', label: 'New deposits', allowed: open, note: open ? 'Allowed' : 'Blocked' },
-    { key: 'withdrawals', label: 'Withdrawals', allowed: true, note: 'Always' },
+    {
+      key: 'withdrawals',
+      label: 'Withdrawal requests',
+      allowed: true,
+      note: 'Allowed · the normal withdrawal checks still apply',
+    },
   ];
 }
 

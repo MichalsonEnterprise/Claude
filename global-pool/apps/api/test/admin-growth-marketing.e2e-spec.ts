@@ -20,14 +20,18 @@ import { programmeKeyTerms, REVIEW_CHECKLIST } from '@gp/shared/schemas';
 import { Test } from '@nestjs/testing';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Prisma } from '@prisma/client';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { AppConfig } from '../src/config/app-config';
 import { parseEnv } from '../src/config/env';
 import { PrismaService } from '../src/infra/prisma/prisma.service';
+import { GrowthExportsService } from '../src/modules/admin-growth/growth-exports.service';
+import { MarketingAudienceService } from '../src/modules/admin-growth/marketing-audience.service';
 import { MarketingDispatchService } from '../src/modules/admin-growth/marketing-dispatch.service';
+import { AuditService } from '../src/modules/audit/audit.service';
 import { PrivyService } from '../src/modules/auth/privy.service';
 import { GeoService } from '../src/modules/compliance/geo.service';
 import {
@@ -313,7 +317,10 @@ describe('promotions: terms come from the programme; draft → review → approv
     expect(d.versions.map((v: { status: string }) => v.status)).toEqual(['approved', 'changes_requested']);
     expect(d.comments).toHaveLength(1);
     expect(d.comments[0]).toMatchObject({ body: 'The terms must come from the programme record.', version: 1 });
-    expect(d.auditTrail.map((a: { action: string }) => a.action)).toEqual(['marketing.created', 'marketing.submitted', 'marketing.changes_requested', 'marketing.version_created', 'marketing.submitted', 'marketing.approved']);
+    // the reviewer's comment is audited too (action `marketing.commented`, never its text)
+    expect(d.auditTrail.map((a: { action: string }) => a.action)).toEqual(['marketing.created', 'marketing.submitted', 'marketing.changes_requested', 'marketing.commented', 'marketing.version_created', 'marketing.submitted', 'marketing.approved']);
+    const commented = d.auditTrail.find((a: { action: string }) => a.action === 'marketing.commented');
+    expect(JSON.stringify(commented)).not.toContain('The terms must come from the programme record');
     await expect(t.prisma.$executeRaw`UPDATE marketing_comments SET body = 'edited' WHERE item_id = ${item.id}::uuid`).rejects.toThrow(/append-only|GP_APPEND_ONLY/i);
   });
 
@@ -541,9 +548,8 @@ describe('notification campaigns reach opted-in players only; service notices re
     await t.prisma.userProfile.update({ where: { userId: flagOnly.userId }, data: { marketingOptIn: true } });
     const marketing = await actor('marketing');
     const b = (await get(marketing, '/admin/marketing/audience?segment=members&marketing=true').expect(200)).body;
-    expect(b.accounts).toBe(
-      b.notOnboarded + b.selfExcludedOrCoolingOff + b.restrictedRegion + b.suspendedOrBlocked + b.outsideSegment + b.noConsent + b.recipients,
-    );
+    // Marketing does not see the self-exclusion number: the exclusion lines are ONE line it can still add up (security#8)
+    expect(b.accounts).toBe(b.notOnboarded + b.excludedBySafeguards + b.outsideSegment + b.noConsent + b.recipients);
     expect(b.noConsent).toBeGreaterThanOrEqual(1);
     const consent = (await get(marketing, '/admin/marketing/consent').expect(200)).body;
     expect(consent.channels.inApp).toBeLessThanOrEqual(consent.optedIn);
@@ -564,12 +570,18 @@ describe('notification campaigns reach opted-in players only; service notices re
     const campaign = await publish(marketing, 'notification', notification());
     expect((await detail(marketing, campaign.id)).state).toBe('live');
 
+    // Marketing: ONE combined exclusion line, no self-exclusion count (and it cannot be recovered by subtraction either)
     const breakdown = (await get(marketing, '/admin/marketing/audience?segment=members&marketing=true').expect(200)).body;
-    expect(breakdown.accounts).toBe(
-      breakdown.notOnboarded + breakdown.selfExcludedOrCoolingOff + breakdown.restrictedRegion + breakdown.suspendedOrBlocked + breakdown.outsideSegment + breakdown.noConsent + breakdown.recipients,
-    );
+    expect(breakdown.accounts).toBe(breakdown.notOnboarded + breakdown.excludedBySafeguards + breakdown.outsideSegment + breakdown.noConsent + breakdown.recipients);
+    expect(breakdown).toMatchObject({ selfExcludedOrCoolingOff: null, restrictedRegion: null, suspendedOrBlocked: null });
     expect(breakdown.recipients).toBeGreaterThanOrEqual(1);
-    expect(breakdown.selfExcludedOrCoolingOff).toBeGreaterThanOrEqual(2);
+    expect(breakdown.excludedBySafeguards).toBeGreaterThanOrEqual(3);
+    // Compliance (which may read the self-exclusion register) sees every exclusion counted separately, and it adds up line by line
+    const compliance = await actor('compliance');
+    const full = (await get(compliance, '/admin/marketing/audience?segment=members&marketing=true').expect(200)).body;
+    expect(full.accounts).toBe(full.notOnboarded + full.selfExcludedOrCoolingOff + full.restrictedRegion + full.suspendedOrBlocked + full.outsideSegment + full.noConsent + full.recipients);
+    expect(full.selfExcludedOrCoolingOff).toBeGreaterThanOrEqual(2);
+    expect(full.excludedBySafeguards).toBe(full.selfExcludedOrCoolingOff + full.restrictedRegion + full.suspendedOrBlocked);
 
     const run = await dispatch.dispatchDue();
     expect(run.delivered).toBeGreaterThanOrEqual(1);
@@ -742,5 +754,273 @@ describe('lists, the review queue and what marketing can never do', () => {
     expect(rows[2]!.metadata).toMatchObject({ fourEyes: true, kind: 'announcement' });
     expect(rows[2]!.actorId).not.toBe(marketing.id);
     expect(rows.every((r) => /^[0-9a-f]{64}$/.test(r.hash))).toBe(true);
+  });
+});
+
+// ── verify wave 3 (fx10) ─────────────────────────────────────────────────────────────────────────────────
+
+describe('M6 prohibited-copy check: the server runs the same normalised scan (truth#4)', () => {
+  const BYPASSES = [
+    'Risk\u00a0free Black Friday', // no-break space
+    'Risk\u2011free spins', // non-breaking hyphen
+    'Risk\u2014free fun', // em dash
+    'Ri\u200bsk-free', // zero-width space
+    'R\u0456sk-free', // Cyrillic і
+    'No risk, all reward',
+    'Zero-risk spins',
+    'You can not lose',
+    'There is no way to lose',
+    'Win back your losses today',
+    'Limited time only - ends tonight',
+    'Use a mirror site to get in',
+  ];
+  it.each(BYPASSES)('a promotion saying %j is flagged and cannot be approved', async (body) => {
+    const marketing = await actor('marketing');
+    const item = await create(marketing, 'promotion', promo({ body }));
+    const view = await detail(marketing, item.id);
+    expect(view.report.ok, body).toBe(false);
+    expect(view.report.checks.find((c: { key: string }) => c.key === 'prohibited_terms')).toMatchObject({ state: 'fail' });
+    await submit(marketing, item.id).expect(200);
+    const blocked = await approve(item.id);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.details.reason).toBe('BLOCKING_FINDINGS');
+  });
+
+  it('ordinary copy stays clean and the scan is labelled advisory ("no match", never "verified")', async () => {
+    const marketing = await actor('marketing');
+    const item = await create(marketing, 'promotion', promo({ body: 'Risk assessment and responsible gaming tools are one tap away.' }));
+    const view = await detail(marketing, item.id);
+    expect(view.report.ok).toBe(true);
+    const check = view.report.checks.find((c: { key: string }) => c.key === 'prohibited_terms');
+    expect(check).toMatchObject({ state: 'pass', result: 'no match' });
+    expect(check.label).toMatch(/advisory/i);
+  });
+
+  it('urgency copy reads "urgency wording" (not "looping timer") unless a countdown is set; the consent row is a policy, not a verified check', async () => {
+    const marketing = await actor('marketing');
+    const hurry = await create(marketing, 'promotion', promo({ body: 'Hurry — last chance for the weekly cashback.' }));
+    const v = await detail(marketing, hurry.id);
+    expect(v.report.checks.find((c: { key: string }) => c.key === 'countdown')).toMatchObject({ state: 'fail', result: 'urgency wording' });
+    const n = await create(marketing, 'notification', {
+      name: `Reminder ${uid()}`, category: 'marketing', title: 'Round {round}', body: 'Closes at {close_time}. 18+ · Terms apply.', ctaLabel: null, ctaHref: null, audience: 'members', sendAt: null, ...base,
+    });
+    const nv = await detail(marketing, n.id);
+    for (const key of ['consent', 'audience']) {
+      expect(nv.report.checks.find((c: { key: string }) => c.key === key), key).toMatchObject({ policy: true, blocking: false });
+    }
+    const consent = nv.report.checks.find((c: { key: string }) => c.key === 'consent');
+    expect(consent.detail).toContain('can switch Promotions off any time in Account > Notifications');
+    expect(JSON.stringify(nv.report)).not.toMatch(/unsubscribe/i);
+  });
+
+  it('a link that sells is scanned like copy', async () => {
+    const marketing = await actor('marketing');
+    const item = await create(marketing, 'promotion', promo({ ctaHref: '/promotions/free-money' }));
+    expect((await detail(marketing, item.id)).report.findings.map((f: { title: string }) => f.title).join('|')).toMatch(/Money-making claim/);
+  });
+});
+
+describe('service notices: informational links only; who receives which type (security#1)', () => {
+  it('a link to a game, the pool, deposits or a promotion — or an outside address — is refused when the notice is saved', async () => {
+    const marketing = await actor('marketing');
+    for (const statusHref of ['/games/orbit-rush', '/pool', '/wallet/deposit', '/deposit', '/promotions', '/promotions/welcome', 'https://evil.example/x']) {
+      const res = await post(marketing, '/admin/marketing/items', { kind: 'announcement', content: announcement({ statusHref }), reason: NOTE });
+      expect(res.status, statusHref).toBe(400);
+    }
+    for (const statusHref of ['/status', '/maintenance', '/legal/terms', '/responsible-gaming', '/support', '/security', '/account/notifications', null]) {
+      const res = await post(marketing, '/admin/marketing/items', { kind: 'announcement', content: announcement({ statusHref }), reason: NOTE });
+      expect(res.status, String(statusHref)).toBe(201);
+    }
+  });
+
+  it('promotional wording (also through look-alike tricks) cannot be approved in a notice, whatever its link', async () => {
+    const marketing = await actor('marketing');
+    for (const [title, message] of [
+      ['A new table is open for you', 'Orbit Rush has a fresh round starting. Jump in and play now.'],
+      ['Balance low?', 'Top up and play.'],
+      ['A gift for you', 'Something new is waiting.'],
+      ['B0nus time', 'See the details.'],
+    ] as const) {
+      const item = await create(marketing, 'announcement', announcement({ type: 'info', title, message }));
+      expect((await detail(marketing, item.id)).report.ok, title).toBe(false);
+      await submit(marketing, item.id).expect(200);
+      expect((await approve(item.id)).status, title).toBe(409);
+    }
+  });
+
+  it('an INFO notice reaches only opted-in players who are not excluded; a MAINTENANCE notice reaches every active account', async () => {
+    const mk = async (optIn: boolean, selfExcluded: boolean) => {
+      const p = await newPlayer(t);
+      if (optIn) await t.http().put('/me/notification-preferences').set(bearer(p.token)).send({ categories: { offers_promotions: { inApp: true } } }).expect(200);
+      if (selfExcluded) await t.prisma.rgSelfExclusion.create({ data: { userId: p.userId, duration: '30d', startsAt: new Date(Date.now() - 3_600_000), endsAt: new Date(Date.now() + 30 * 86_400_000) } });
+      return p;
+    };
+    const optedIn = await mk(true, false);
+    const quiet = await mk(false, false);
+    const excludedOptedIn = await mk(true, true);
+    const excludedQuiet = await mk(false, true);
+    const onBreak = await mk(true, false);
+    await t.prisma.rgSelfExclusion.create({ data: { userId: onBreak.userId, duration: '24h', startsAt: new Date(Date.now() - 600_000), endsAt: new Date(Date.now() + 86_400_000) } });
+    const marketing = await actor('marketing');
+    const info = await publish(marketing, 'announcement', announcement({ type: 'info', title: `A new help page ${uid()}`, message: 'The help centre has a new page about account security.', statusHref: '/support', channels: { siteBanner: false, inApp: true } }));
+    const maintenance = await publish(marketing, 'announcement', announcement({ type: 'maintenance', channels: { siteBanner: false, inApp: true } }));
+    await dispatch.dispatchDue();
+    const got = async (p: TestPlayer, item: Created) =>
+      (await t.prisma.notification.findMany({ where: { userId: p.userId, type: 'account.announcement' } })).filter((x) => (x.data as { ref?: string }).ref === item.ref);
+    // info: the notification preference is respected, excluded and cooling-off players are skipped
+    expect(await got(optedIn, info)).toHaveLength(1);
+    for (const p of [quiet, excludedOptedIn, excludedQuiet, onBreak]) expect(await got(p, info), `info → ${p.handle}`).toHaveLength(0);
+    // maintenance: a service notice for every active account
+    for (const p of [optedIn, quiet, excludedOptedIn, excludedQuiet, onBreak]) expect(await got(p, maintenance), `maintenance → ${p.handle}`).toHaveLength(1);
+    // the audience preview says so
+    const rows = (await get(marketing, '/admin/marketing/items?kind=announcement').expect(200)).body as { id: string; audience: string }[];
+    expect(rows.find((r) => r.id === info.id)?.audience).toMatch(/Opted-in players only/);
+    expect(rows.find((r) => r.id === maintenance.id)?.audience).toMatch(/All active accounts/);
+    const view = await detail(marketing, info.id);
+    expect(view.report.checks.find((c: { key: string }) => c.key === 'service_audience')).toMatchObject({ policy: true, result: 'opted-in players only' });
+    // the delivery is audited per batch
+    const audits = await t.prisma.auditLog.findMany({ where: { action: 'marketing.dispatched', targetId: info.id } });
+    expect(audits.length).toBeGreaterThanOrEqual(1);
+    expect(audits[0]!.metadata).toMatchObject({ ref: info.ref, notice: 'info', audience: 'opted_in_not_excluded', service: false });
+  });
+
+  it('a link outside the allow-list that was approved earlier is never rendered or delivered', async () => {
+    const marketing = await actor('marketing');
+    const item = await publish(marketing, 'announcement', announcement({ statusHref: '/status', channels: { siteBanner: true, inApp: false } }));
+    // simulate old content: the approved version is immutable, so the stored link is changed with the guard off (test-only, one transaction)
+    await t.prisma.$transaction(async (db) => {
+      await db.$executeRawUnsafe('ALTER TABLE marketing_versions DISABLE TRIGGER marketing_versions_guard');
+      await db.$executeRawUnsafe(`UPDATE marketing_versions SET content = jsonb_set(content, '{statusHref}', '"/games/orbit-rush"') WHERE item_id = $1::uuid`, item.id);
+      await db.$executeRawUnsafe('ALTER TABLE marketing_versions ENABLE TRIGGER marketing_versions_guard');
+    });
+    const list = (await t.http().get('/marketing/announcements').expect(200)).body.items as { ref: string; statusHref: string | null }[];
+    expect(list.find((a) => a.ref === item.ref)).toMatchObject({ statusHref: null });
+  });
+});
+
+describe('loyalty-tier targeting is gone (security#8)', () => {
+  it('"VIP members" cannot be chosen, previewed or delivered to; an old draft that names it cannot be approved', async () => {
+    const marketing = await actor('marketing');
+    expect((await post(marketing, '/admin/marketing/items', { kind: 'promotion', content: promo({ audience: 'vip_members' }), reason: NOTE })).status).toBe(400);
+    expect((await post(marketing, '/admin/marketing/items', { kind: 'banner', content: banner('PR-0001', { audience: 'vip_members' }), reason: NOTE })).status).toBe(400);
+    await get(marketing, '/admin/marketing/audience?segment=vip_members&marketing=true').expect(400);
+    const segments = new Set(['all_visitors', 'members', 'new_players', 'opted_in_members']);
+    expect(segments.has('vip_members')).toBe(false);
+    // the SQL of a retired / unknown segment reaches nobody
+    const audience = t.app.get(MarketingAudienceService);
+    for (const seg of ['vip_members', 'platinum', '']) {
+      const [row] = await t.prisma.$queryRaw<{ n: number }[]>(Prisma.sql`SELECT count(*)::int AS n FROM users u JOIN user_profiles p ON p.user_id = u.id WHERE ${audience.eligibleWhere(seg, { marketing: false })}`);
+      expect(row!.n, seg).toBe(0);
+    }
+    // an old DRAFT that still names it (only a draft can be edited) is flagged and cannot be approved
+    const item = await create(marketing, 'promotion', promo());
+    await t.prisma.$executeRaw`UPDATE marketing_versions SET content = jsonb_set(content, '{audience}', '"vip_members"') WHERE item_id = ${item.id}::uuid`;
+    const view = await detail(marketing, item.id);
+    expect(view.report.ok).toBe(false);
+    expect(view.report.findings.map((f: { title: string }) => f.title)).toContain('Audience segment not available');
+    await submit(marketing, item.id).expect(200);
+    expect((await approve(item.id)).status).toBe(409);
+    expect(view.audience).toMatch(/retired/);
+  });
+});
+
+describe('self-exclusion numbers are RG data: Marketing sees one combined exclusion line (security#8)', () => {
+  it('the consent report and its export hide them from roles that may not read the register', async () => {
+    const marketing = await actor('marketing');
+    const compliance = await actor('compliance');
+    const m = (await get(marketing, '/admin/marketing/consent').expect(200)).body;
+    expect(m).toMatchObject({ selfExcludedOrCoolingOff: null, selfExcludedButOptedIn: null });
+    const c = (await get(compliance, '/admin/marketing/consent').expect(200)).body;
+    expect(typeof c.selfExcludedOrCoolingOff).toBe('number');
+    expect(typeof c.selfExcludedButOptedIn).toBe('number');
+    // the export (Super Admin holds both permissions and may read the register; a role with reports.export but without rg.read gets no such rows)
+    const exports = t.app.get(GrowthExportsService);
+    const meta = { ip: '127.0.0.1', userAgent: 'vitest', requestId: uid() } as never;
+    const without = await exports.export({ id: marketing.id, name: 'Test', permissions: ['marketing.promotions.read', 'reports.export'] } as never, { dataset: 'consent', reason: NOTE }, meta);
+    expect(without.content).not.toMatch(/self_excluded/);
+    const withRg = await exports.export({ id: compliance.id, name: 'Test', permissions: ['marketing.promotions.read', 'reports.export', 'rg.read', 'aml.read'] } as never, { dataset: 'consent', reason: NOTE }, meta);
+    expect(withRg.content).toMatch(/self_excluded_or_cooling_off/);
+  });
+});
+
+describe('audit in the same transaction (security#12 / power#10)', () => {
+  const tx = (fn: (db: Parameters<Parameters<typeof t.prisma.$transaction>[0]>[0]) => Promise<unknown>) => t.prisma.$transaction(async (db) => { await fn(db); });
+
+  it('a comment writes a `marketing.commented` audit row — never the text — and cannot be committed without it', async () => {
+    const marketing = await actor('marketing');
+    const reviewer = await actor('compliance');
+    const item = await create(marketing, 'promotion', promo());
+    const body = 'The wagering line needs a second look before approval.';
+    const res = await post(reviewer, `/admin/marketing/items/${item.id}/comments`, { version: 1, body }).expect(201);
+    const row = await t.prisma.auditLog.findFirstOrThrow({ where: { action: 'marketing.commented', targetId: item.id } });
+    expect(row).toMatchObject({ actorId: reviewer.id, targetType: 'marketing_item' });
+    expect(row.metadata).toMatchObject({ commentId: res.body.id, version: 1, length: body.length });
+    expect(JSON.stringify({ ...row, seq: String(row.seq) })).not.toContain('wagering line');
+    // the database refuses a comment without its audit row
+    await expect(
+      tx((db) => db.$executeRawUnsafe(`INSERT INTO marketing_comments (id, item_id, version, body, admin_id, admin_name) VALUES (gen_random_uuid(), $1::uuid, 1, 'forged', $2::uuid, 'Forger')`, item.id, reviewer.id)),
+    ).rejects.toThrow(/without a matching audit row/);
+  });
+
+  it('a delivery batch and its `marketing.dispatched` audit row are ONE transaction: a failing audit row leaves no notification behind', async () => {
+    const optedIn = await newPlayer(t);
+    await t.http().put('/me/notification-preferences').set(bearer(optedIn.token)).send({ categories: { offers_promotions: { inApp: true } } }).expect(200);
+    const marketing = await actor('marketing');
+    const item = await publish(marketing, 'notification', {
+      name: `Atomic ${uid()}`, category: 'marketing', title: 'Atomic hello', body: 'Entries close soon. 18+ · Terms apply.', ctaLabel: null, ctaHref: null, audience: 'members', sendAt: null, ...base,
+    });
+    const audit = t.app.get(AuditService);
+    const spy = vi.spyOn(audit, 'record').mockRejectedValueOnce(new Error('audit chain unavailable'));
+    await expect(dispatch.dispatchDue()).rejects.toThrow(/audit chain unavailable/);
+    spy.mockRestore();
+    // nothing of the batch survived: no delivery row, no notification, no completion marker
+    expect(await t.prisma.marketingDispatch.count({ where: { itemId: item.id } })).toBe(0);
+    expect(await t.prisma.notification.count({ where: { userId: optedIn.userId, type: 'promo.campaign' } })).toBe(0);
+    // the next run delivers, and the audit row exists with the delivery
+    const run = await dispatch.dispatchDue();
+    expect(run.delivered).toBeGreaterThanOrEqual(1);
+    expect(await t.prisma.notification.count({ where: { userId: optedIn.userId, type: 'promo.campaign' } })).toBe(1);
+    const rows = await t.prisma.auditLog.findMany({ where: { action: 'marketing.dispatched', targetId: item.id } });
+    expect(rows.length).toBeGreaterThanOrEqual(1);
+    expect(rows.reduce((n, r) => n + Number((r.metadata as { delivered: number }).delivered), 0)).toBe(await t.prisma.marketingDispatch.count({ where: { itemId: item.id, channel: 'in_app' } }));
+    // …and a delivery row cannot be committed without a batch audit row
+    await expect(
+      tx((db) => db.$executeRawUnsafe(`INSERT INTO marketing_dispatches (id, item_id, version, user_id, channel, notification_id) VALUES (gen_random_uuid(), $1::uuid, 1, $2::uuid, 'in_app', gen_random_uuid())`, item.id, optedIn.userId)),
+    ).rejects.toThrow();
+  });
+});
+
+describe('the summary and the lists are computed in SQL and bounded (security#10)', () => {
+  it('the counts equal what the lists show, an item retired while in review leaves the queue, and rows carry no version content', async () => {
+    const marketing = await actor('marketing');
+    const reviewer = await actor('compliance');
+    const queued = await create(marketing, 'announcement', announcement());
+    await submit(marketing, queued.id).expect(200);
+    const retired = await create(marketing, 'announcement', announcement());
+    await submit(marketing, retired.id).expect(200);
+    await post(marketing, `/admin/marketing/items/${retired.id}/retire`, { reason: 'Replaced by a newer notice' }).expect(200);
+    const live = await publish(marketing, 'announcement', announcement());
+    await post(marketing, `/admin/marketing/items/${live.id}/versions`, { content: announcement({ title: 'Edited notice' }), baseVersion: 1, reason: 'Wording update' }).expect(200);
+
+    const sum = (await get(reviewer, '/admin/marketing/summary').expect(200)).body;
+    const list = (await get(reviewer, '/admin/marketing/items?kind=announcement').expect(200)).body as { id: string; state: string; review: { status: string }; versions?: unknown }[];
+    expect(list.length).toBeLessThanOrEqual(200);
+    const c = sum.counts.announcement;
+    if (list.length < 200) {
+      expect(c.total).toBe(list.length);
+      expect(c.live).toBe(list.filter((r) => r.state === 'live').length);
+      expect(c.inReview).toBe(list.filter((r) => r.review.status === 'in_review' && r.state !== 'retired').length);
+      expect(c.changesRequested).toBe(list.filter((r) => r.review.status === 'changes_requested' && r.state !== 'retired').length);
+    }
+    expect(sum.reviewQueue.some((r: { id: string }) => r.id === queued.id)).toBe(true);
+    expect(sum.reviewQueue.some((r: { id: string }) => r.id === retired.id)).toBe(false);
+    expect(sum.reviewQueue.length).toBeLessThanOrEqual(50);
+    // a row is one line of facts: no versions, no stored content
+    for (const row of [...list, ...sum.reviewQueue]) {
+      expect(Object.keys(row)).not.toContain('versions');
+      expect(Object.keys(row)).not.toContain('content');
+    }
+    // the newest version (a draft over a live one) is shown with the live content
+    expect(list.find((r) => r.id === live.id)).toMatchObject({ state: 'live', latestVersion: 2, liveVersion: 1 });
   });
 });

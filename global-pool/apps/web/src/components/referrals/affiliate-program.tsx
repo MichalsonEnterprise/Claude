@@ -510,8 +510,8 @@ function Payouts() {
     },
     {
       icon: Shield,
-      title: 'Recorded only in this DEMO build',
-      body: `A request reserves its amount and is recorded. No review queue is running, nothing is approved or paid, and you can cancel it any time to release the amount. ${PAYOUT_EXECUTION_DISABLED}`,
+      title: 'Reviewed by two admins; never paid in this DEMO build',
+      body: `A request reserves its amount and two admins review it, each with a written reason. An approval only marks it approved; nothing is paid. You can cancel it only while it is still Requested. ${PAYOUT_EXECUTION_DISABLED}`,
       when: 'Request',
     },
   ];
@@ -519,8 +519,8 @@ function Payouts() {
     <section aria-labelledby="aff-pay" className="flex flex-col gap-6">
       <SectionHead
         overline="Payouts"
-        title="Requested by you, recorded only in this DEMO build"
-        body={`Commission is added round by round after each draw settles. You can request a payout once you have ${REFERRAL_PROGRAM.minimumPayout} DEMO credits or more. In this DEMO build a request is only a record: the amount is reserved, no review queue is running and nothing is paid. DEMO credits have no cash value. When a review is built, this page changes with it.`}
+        title="Requested by you, reviewed by two admins, never paid in this DEMO build"
+        body={`Commission is added round by round after each draw settles. You can request a payout once you have ${REFERRAL_PROGRAM.minimumPayout} DEMO credits or more. A request reserves its amount and waits for a two-admin review in the DEMO admin console; an approved request is only marked approved and nothing is paid. DEMO credits have no cash value.`}
       />
       <h3 id="aff-pay" className="sr-only">
         Payout cycle
@@ -570,10 +570,14 @@ function Payouts() {
           <Card className="gap-2">
             <p className="text-label-l text-text-primary">A request’s life</p>
             <ol className="flex flex-col gap-1.5 text-body-s text-text-secondary">
-              <li>Requested — recorded, and the amount is reserved</li>
-              <li>Cancelled — by you, any time: the amount is released</li>
+              <li>Requested — the amount is reserved and waits for a two-admin review</li>
+              <li>Cancelled — by you, only while it is Requested: the amount is released</li>
+              <li>
+                Approved or Rejected — decided by two admins in the DEMO console. Approved only marks the
+                request (the amount stays reserved); Rejected releases the amount
+              </li>
               <li className="text-text-tertiary">
-                Approved, rejected or paid — not available in this DEMO build (no review runs)
+                Paid — not available in this DEMO build (payout execution is disabled)
               </li>
             </ol>
           </Card>
@@ -610,7 +614,7 @@ function Terms() {
     {
       icon: UserX,
       title: 'No self-referral',
-      body: 'Your own accounts, shared wallets or duplicate devices are caught by rule-based checks, recorded as flags and earn no commission. In this DEMO build nothing reviews or clears a flag.',
+      body: 'Your own accounts and shared wallets void a referral at sign-up. A shared network address or device holds it: it earns nothing until an admin releases the hold, and if an admin confirms the fraud the referral is voided and never earns.',
     },
     {
       icon: Shield,

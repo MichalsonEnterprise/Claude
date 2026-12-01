@@ -9,6 +9,7 @@ import {
   CMS_CATEGORY_LABEL,
   LOBBY_HERO_SLOTS,
   MARKETING_CONTENT_SCHEMAS,
+  ANNOUNCEMENT_LINK_HELP,
   MARKETING_SEGMENTS,
   MARKETING_SEGMENT_LABEL,
   PROGRAMME_LABEL,
@@ -126,12 +127,12 @@ export function fieldsFor(kind: MarketingKind, content: Content, ctx: FormContex
       return [
         { kind: 'select', path: 'type', label: 'Type', options: opts(ANNOUNCEMENT_TYPES, ANNOUNCEMENT_TYPE_LABEL) },
         { kind: 'text', path: 'title', label: 'Title' },
-        { kind: 'textarea', path: 'message', label: 'Message', rows: 5, help: 'Plain language — no promotional content in service notices.' },
-        { kind: 'text', path: 'statusHref', label: 'More-information link (path on this site)', nullable: true, placeholder: '/status' },
+        { kind: 'textarea', path: 'message', label: 'Message', rows: 5, help: 'Plain language — no offers, calls to play or deposit, or bonus wording in a service notice (a look-alike spelling is read as the word it imitates).' },
+        { kind: 'text', path: 'statusHref', label: 'More-information link (informational page)', nullable: true, placeholder: '/status', help: ANNOUNCEMENT_LINK_HELP },
         { kind: 'datetime', path: 'schedule.startsAt', label: 'Show from (UTC)', help: SCHEDULE_HELP },
         { kind: 'datetime', path: 'schedule.endsAt', label: 'Show until (UTC)' },
         { kind: 'switch', path: 'channels.siteBanner', label: 'Site banner', help: 'All pages, below the top bar.' },
-        { kind: 'switch', path: 'channels.inApp', label: 'In-app notification', help: 'Reaches every active account once, self-excluded players included. Email and push are not connected in this build.' },
+        { kind: 'switch', path: 'channels.inApp', label: 'In-app notification', help: 'Maintenance, warning and regulatory notices reach every active account once, self-excluded players included. An info notice reaches only opted-in players who are not self-excluded or cooling off. Email and push are not connected in this build.' },
       ];
     case 'notification':
       return [

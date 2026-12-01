@@ -6,7 +6,7 @@
  * configuration path. Signer entries show the PUBLIC address derived from the deployed key slot — keys are never shown.
  */
 import type { ChainAddressEntry, ChainAddressesResponse } from '@gp/shared/schemas';
-import { Download, KeyRound, Lock, Plus } from 'lucide-react';
+import { KeyRound, Lock, Plus } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import * as React from 'react';
 
@@ -23,25 +23,15 @@ import { Button } from '@/components/ui/button';
 import { useChainAddresses } from '@/lib/api/admin-chain';
 
 import { ChangeRequestCard, ProposeAddressDialog } from './change-requests';
-import { VERIFICATION_LABEL, VERIFICATION_TONE, ageLabel, blockLabel } from './format';
+import { VERIFICATION_TONE, ageLabel, blockLabel, verificationLabel } from './format';
+import { ChainExportButton } from './export-button';
 import { ChainHeader, ExplorerLink, RpcLine, SourceNote, SrHeader, useNow } from './primitives';
-
-/** Public addresses only → CSV text (label, type, network, address, slot). Pure, tested. */
-export function addressBookCsv(
-  entries: Pick<ChainAddressEntry, 'label' | 'type' | 'network' | 'address' | 'configKey'>[],
-): string {
-  const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-  const rows = entries.map((e) =>
-    [e.label, e.type, e.network, e.address ?? '', e.configKey].map(esc).join(','),
-  );
-  return ['label,type,network,address,configuration slot', ...rows].join('\n');
-}
 
 function Verification({ e, now }: { e: ChainAddressEntry; now: number }) {
   const v = e.verification;
   return (
     <span className="flex flex-col items-start gap-1">
-      <Pill tone={VERIFICATION_TONE[v.state]}>{VERIFICATION_LABEL[v.state]}</Pill>
+      <Pill tone={VERIFICATION_TONE[v.state]}>{verificationLabel(v.state, e.type)}</Pill>
       <span className="max-w-[260px] text-caption whitespace-normal text-text-tertiary">
         {v.checkedAt
           ? `${v.detail.replace(/\.$/, '')} · checked ${ageLabel(v.checkedAt, now)}`
@@ -110,7 +100,7 @@ function AddressTable({
           <span className="text-body-s text-text-tertiary">Not configured</span>
         ),
     },
-    { key: 'ver', header: 'On-chain check', cell: (e) => <Verification e={e} now={now} /> },
+    { key: 'ver', header: 'On-chain code check', cell: (e) => <Verification e={e} now={now} /> },
     {
       key: 'act',
       header: <SrHeader>Actions</SrHeader>,
@@ -187,18 +177,6 @@ export function AddressesPage() {
     if (params.get('propose') === '1') setOpen(true);
   }, [params]);
 
-  const download = (data: ChainAddressesResponse) => {
-    const blob = new Blob([addressBookCsv(data.entries)], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'global-pool-address-book.csv';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  };
-
   return (
     <PageStack>
       <ChainHeader
@@ -207,16 +185,7 @@ export function AddressesPage() {
         description="The canonical address book of the contracts, the test token and the signer addresses the platform uses — public addresses only, shown read-only. An address changes only through a signed change request (a second admin of a different role) and then through the normal configuration path; this console never edits it and never shows a key."
         actions={
           <>
-            <Button
-              variant="secondary"
-              size="s"
-              className="max-tablet:min-h-11"
-              leadingIcon={<Download aria-hidden />}
-              disabled={!q.data}
-              onClick={() => q.data && download(q.data)}
-            >
-              Export address book
-            </Button>
+            <ChainExportButton dataset="addresses" label="Export address book" disabled={!q.data} />
             <Button
               size="s"
               className="max-tablet:min-h-11"
@@ -248,7 +217,7 @@ export function AddressesPage() {
               <Panel
                 title="Address book"
                 demo={data.isDemo}
-                description={`${data.verifiedCount} of ${data.checkedCount} configured addresses verified on-chain · checks are cached for 30 s and read at a single block.`}
+                description={`${data.verifiedCount} of ${data.checkedCount} configured addresses show the expected on-chain type (contract code present, or a wallet with no code) · read at one block and cached for 30 s. This is not a bytecode or ABI comparison.`}
                 flush
                 mobileBare
               >

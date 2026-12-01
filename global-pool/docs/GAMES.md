@@ -197,9 +197,12 @@ roulette `{ bets: [{ type, numbers?, amount }] }` (stake = Σ amounts; `stake` m
 - `GET /games/credits` → `session` feeds the RG/Session Bar (session time from the RG session, session net in DEMO
   credits).
 
-## 7. Admin (read-only)
+## 7. Admin
 
-`games.read`: `GET /admin/games/overview` (per game 24 h / 30 d: bets, wagered, returned, **measured vs published RTP**,
+Two parts: the **read-only monitoring** endpoints below (since the engine) and the **Game Management console** of §7.1, which adds
+configuration and status REQUESTS (four-eyes) on top of them. Nothing in either part can choose, edit or settle an outcome.
+
+**Read-only monitoring.** `games.read`: `GET /admin/games/overview` (per game 24 h / 30 d: bets, wagered, returned, **measured vs published RTP**,
 open rounds, limits) · `GET /admin/games/bets?game=&userId=` · `GET /admin/games/orbit-rush/rounds` (the live round
 never shows its crash point). Responses carry `controls: 'none'`. There is no endpoint to set, edit, re-roll or bias an
 outcome, change odds per player, or adjust DEMO balances (e2e asserts such paths are `404`).
@@ -211,20 +214,20 @@ Seven real screens under `/admin/games/*` (web: `src/components/admin/games/*`; 
 
 | Screen | Route | What it does |
 | ------ | ----- | ------------ |
-| G1 Games list | `/admin/games` | the 33-title catalogue (11 engine titles + catalogue-only ones; Global Pool is shown but managed in Global Pool Management) with live status, certified house edge, limits in force, 24 h players, config version and status; filters, search, CSV export of the list |
-| G2 Configuration | `/admin/games/config?game=` | current vs proposed limits checked against the engine bounds, immutable version history, the open four-eyes request with approve / reject / withdraw, certified maths shown read-only |
-| G3 Game status | `/admin/games/status` | catalogue health from real engine checks (Orbit Rush loop and seed chain, settlement, player seed pairs), one card per title, pause / resume / maintenance-window requests (four-eyes) |
-| G4 Statistics | `/admin/games/stats` | wagered, GGR, realised vs certified edge (z-test on exact sums), Pool Dice roll histogram (χ²), Orbit Rush crash distribution, per-title table, CSV export |
-| G5 Round management | `/admin/games/rounds` | monitor only: open rounds, the live Orbit Rush multiplier curve (public data — never the crash point), the seed COMMIT (hash), an audited "flag for Compliance" note |
+| G1 Games list | `/admin/games` | the 33-title catalogue (11 engine titles + catalogue-only ones; Global Pool is shown but managed in Global Pool Management) with live status, the PUBLISHED house edge (Pool Dice / Pinfall / Keno as their exact RTP range, Twenty-One as `≈ 0.50 %` with basic strategy), limits in force, 24 h players, config version and status; filters, search, CSV export of the list. A title without an engine (the 21 catalogue-only entries; Global Pool is managed separately) shows a dash instead of an edge and no provider: nothing is invented for it |
+| G2 Configuration | `/admin/games/config?game=` | current vs proposed limits checked against the engine bounds, immutable version history, the open four-eyes request with approve / reject / withdraw, the engine's published maths shown read-only |
+| G3 Game status | `/admin/games/status` | engine checks that say what they query (Orbit Rush round activity in the last 60 s, seed chain, unsettled bets and idle rounds, player seed pairs with a stored commitment), "accepting new bets" per title (not an uptime figure), one card per title, pause / resume / maintenance-window requests (four-eyes; the server refuses NEW bets while one is in force) |
+| G4 Statistics | `/admin/games/stats` | wagered, GGR, realised vs published edge (z-test on exact sums), Pool Dice roll histogram (χ²), Orbit Rush crash distribution, per-title table, CSV export |
+| G5 Round management | `/admin/games/rounds` | monitor only: open rounds, the live Orbit Rush multiplier curve (public data — never the crash point), the seed COMMIT (hash), an audited note (it writes to the audit log only: there is no Compliance queue and nobody is notified) |
 | G6 Game history | `/admin/games/history` | append-only record of every bet (instant, stateful, crash) with filters, the bet's proof and an API re-derivation; CSV export |
 | G7 Provably fair logs | `/admin/games/pf-logs` | seed commitments, rotations, reveals and round commit / reveal events; a re-derivation sample; a verify-by-reference tool; the Global Pool VRF requests (read-only) |
 
 **What an admin can change — and nothing else.** Per engine title: minimum and maximum bet (per spot for roulette, plus a
 table maximum), offered / not offered, extra blocked regions (on top of Compliance's rules, never fewer), a status
 (pause new bets, resume, a maintenance window ≤ 24 h). The rules text / `rules_version` is NOT an editable setting in this build (it is the
-engine's own certified value; every bet keeps the `rules_version` it was placed under, and the screens show the config version in force at
+engine's own published value; every bet keeps the `rules_version` it was placed under, and the screens show the config version in force at
 bet time). Values are
-bounded by the engine's hard limits (`gameSettingsBounds` = the certified rules), so a version can only narrow. There is
+bounded by the engine's hard limits (`gameSettingsBounds` = the engine's published limits), so a version can only narrow. There is
 **no** admin function that chooses, edits, re-rolls or biases an outcome, seed, crash point, card, winner or payout, that
 changes a house edge, paytable or timing, that settles a round by hand, or that edits a settled bet; those paths answer
 `404` (covered by `test/admin-games.e2e-spec.ts`). Unrevealed server seeds are never selected (`server_seed_enc` is never

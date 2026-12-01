@@ -20,7 +20,7 @@ const GUARDRAILS = [
   'Never sent to self-excluded or cooling-off players, restricted regions, suspended or gaming-blocked accounts',
   'A campaign is one send: players who opt in or sign up later do not receive an old campaign',
   'Variables are filled from live data (round, close time, handle) — never a per-player amount typed by hand',
-  'No “you’re due a win”, near-miss or loss-chasing language; the copy scan holds a campaign that breaks one',
+  'No “you’re due a win”, near-miss or loss-chasing language: the wording scan flags it and blocks approval, but a scan is advisory — a compliance reviewer reads every campaign',
   'Transactional, security and safer-gambling messages are separate: they always go out and are not editable here',
 ];
 
@@ -59,9 +59,14 @@ export function AudienceBreakdownPanel({ segment }: { segment: NotificationConte
               items={[
                 { k: 'Active accounts', v: count(a.accounts) },
                 { k: 'Not onboarded / 18+ not confirmed', v: minus(a.notOnboarded) },
-                { k: 'Self-excluded or cooling-off', v: minus(a.selfExcludedOrCoolingOff) },
-                { k: 'Restricted region', v: minus(a.restrictedRegion) },
-                { k: 'Suspended or gaming-blocked', v: minus(a.suspendedOrBlocked) },
+                // roles that may not read the self-exclusion register see ONE combined line (and the number cannot be recovered by subtraction)
+                ...(a.selfExcludedOrCoolingOff === null
+                  ? [{ k: 'Excluded by safeguards (self-exclusion, cooling-off, restricted region, suspended or blocked)', v: minus(a.excludedBySafeguards) }]
+                  : [
+                      { k: 'Self-excluded or cooling-off', v: minus(a.selfExcludedOrCoolingOff) },
+                      { k: 'Restricted region', v: minus(a.restrictedRegion ?? 0) },
+                      { k: 'Suspended or gaming-blocked', v: minus(a.suspendedOrBlocked ?? 0) },
+                    ]),
                 { k: 'Outside the segment', v: minus(a.outsideSegment) },
                 { k: 'No marketing opt-in', v: minus(a.noConsent) },
                 { k: 'Recipients', v: <strong className="text-text-primary">{count(a.recipients)}</strong> },
@@ -111,7 +116,9 @@ export function NotificationsPage() {
               { label: 'Marketing opt-in', value: `${c.optedInPct}%`, sub: `${count(c.optedIn)} of ${count(c.accounts)} accounts` },
               { label: 'In-app marketing on', value: count(c.channels.inApp), sub: 'the only connected channel' },
               { label: 'Email · push marketing', value: `${count(c.channels.email)} · ${count(c.channels.push)}`, sub: 'chosen by players; delivery not connected in this build' },
-              { label: 'Opted in but excluded', value: count(c.selfExcludedButOptedIn), sub: 'self-excluded or cooling-off: never sent to', tone: c.selfExcludedButOptedIn ? 'warning' : undefined },
+              c.selfExcludedButOptedIn === null
+                ? { label: 'Opted in but excluded', value: '—', sub: 'self-exclusion data is not shown to your role; excluded players are never sent to' }
+                : { label: 'Opted in but excluded', value: count(c.selfExcludedButOptedIn), sub: 'self-excluded or cooling-off: never sent to', tone: c.selfExcludedButOptedIn ? 'warning' : undefined },
               { label: 'Frequency', value: 'One send', sub: 'per campaign and player' },
             ]}
           />
@@ -151,7 +158,7 @@ export function NotificationsPage() {
         </div>
       </div>
 
-      <Panel title="Guardrails for every send" icon={ShieldCheck} description="Enforced by the notification service — a campaign that breaks one is held, not sent">
+      <Panel title="Guardrails for every send" icon={ShieldCheck} description="Policies applied when a campaign is sent (the audience rules) and checked before it is approved (the wording) — a word-list scan cannot catch every phrasing, so a reviewer decides">
         <ComplianceChecksList items={GUARDRAILS} />
       </Panel>
     </div>

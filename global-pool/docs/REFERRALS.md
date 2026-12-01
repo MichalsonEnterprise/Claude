@@ -22,14 +22,18 @@ Code: `packages/shared/src/referrals/**` (`@gp/shared/referrals`: terms, pure ca
 | Accrual | `ReferralAccrualService.accrue()` (job every minute with `JOBS_ENABLED=true`, and lazily on every read of the referrer's pages): per (referral, **settled** round) one append-only `referral_commissions` row = `Σ fee_ledger.amount × 20 %`, rounded down to 6 decimals, for fee rows created after qualification and inside 12 months of sign-up. Cancelled rounds (fees refunded) and open rounds earn nothing yet (open rounds show as **pending**). Unique `(referral_id, round_id)` ⇒ idempotent and race-safe. |
 | Break / self-exclusion | If the referrer was on a break or self-excluded when the round settled, nothing accrues for it: a `skipped` row (amount 0, `referrer_on_break`) records why. |
 | Balances | Computed, never stored: `available = Σ accrued − Σ requested/approved/paid payout requests`; `pending` = commission of open/closed/drawing rounds; `lifetime = paid out + in review + available + pending`. |
-| Payout request | `POST /referrals/payouts`: idempotent (key), 2FA step-up (`referral_payout`), explicit unticked-by-default confirmation naming the terms version, minimum **20.00**, KYC level 2, one open request (partial unique index), `GAMING`-style policy (permitted region, not on a break / self-excluded, no suspension or AML hold). It **reserves** the amount; the player can cancel an open request. |
-| Execution | **Disabled in this DEMO build** ("Payout execution is disabled in this DEMO build"). There is no route that approves, executes or edits a request, and the database only allows `requested → approved \| rejected \| cancelled`, `approved → paid \| rejected` (and never edits amount / owner / reference). The admin four-eyes approval (`affiliates.payouts.approve`, reason + MFA + audit) is built in the admin wave. |
+| Payout request | `POST /referrals/payouts`: idempotent (key), 2FA step-up (`referral_payout`), explicit unticked-by-default confirmation naming the terms version, minimum **20.00**, KYC level 2, one open request (partial unique index: `requested` or `approved`), `GAMING`-style policy (permitted region, not on a break / self-excluded, no suspension or AML hold). It **reserves** the amount. The player can cancel a request **only while it is `requested`** (`referral-payouts.service.ts` refuses it afterwards: `NOT_CANCELLABLE`); a rejected request releases the amount, an approved one keeps it reserved. |
+| Review | **Two admins in the DEMO admin console** (Admin › Affiliate Management › Payouts, `affiliates.payouts.approve`): one proposes approve / reject with a written reason + a fresh authenticator code, a DIFFERENT admin confirms or declines with their own. A rejection carries a neutral reason **category chosen from a fixed list** (`Minimum or KYC not met`, `Affiliate review open`, `Other`: no default, no free text) that the player sees exactly as chosen; the admins' written reasons are never shown to the player. |
+| Execution | **Disabled in this DEMO build** ("Payout execution is disabled in this DEMO build"). An approval **only marks the request `approved`** (the amount stays reserved): nothing is paid, credited or converted. There is no route that executes or edits a request or marks it `paid`, and the database only allows `requested → approved \| rejected \| cancelled`, `approved → paid \| rejected` (and never edits amount / owner / reference). While a request is `approved` it still counts as the one open request, so the player cannot file another (execution never runs): the requirements line says so (owner question below). |
 
 ## 2. Fraud rules (rule-based, recorded as flags, visible to admin review)
 
 Run at attribution; each hit is a `referral_fraud_flags` row (evidence is immutable, never deleted). `block` voids the referral
 (it never earns, and is not listed for the referrer); `review` holds it (`under_review`, shown to the referrer only as "Under
-review"; no accrual until an admin clears it — the clear/confirm action ships with the admin wave).
+review"; no accrual until an admin releases the hold). An admin (Admin › Affiliate Management › Fraud detection) can **dismiss** a review-severity flag (releases
+the hold: commission accrues from the next accrual run — a RELEASE decision, `affiliates.release` + fresh authenticator code, Compliance and Super Admin only) or
+**confirm** the fraud (fresh code; the referral is voided and never earns); a blocking rule can never be dismissed. "Escalate" is a status mark only — nothing
+notifies Compliance.
 
 | Rule | Severity | Fires when |
 | --- | --- | --- |
@@ -85,8 +89,10 @@ checks", salted with the UTC day and the code) and that no retention period is s
 `StepUpPurpose.referral_payout`. DEMO seed `prisma/seed-referrals.ts` (idempotent, appended to the Docker seed chain): NOVAK27, ten
 fictional DEMO invitees, 190 DEMO clicks, DEMO accruals for the settled history rounds (those rounds are aggregate-only in the
 main seed — no fee rows — so these accruals are flagged `is_demo` sample rows; the personas' real fee rows in the still-open
-round #1248 already show as **real** pending commission) and one DEMO rejected request (PO-0351). The seed never writes a "paid"
-payout: none can exist in this build.
+round #1248 already show as **real** pending commission), **three small current-month DEMO accruals** (sample rows dated now for juno88, pixelfox and
+tidewalker, `is_demo`, attributed to the newest settled round number with their own synthetic round id; added once per UTC month, never while the month already holds an
+accrued row — so Admin › Affiliates › Commissions, which opens on the current month, is not empty on a hosted DEMO; the fee ledger is not touched) and one DEMO rejected
+request (PO-0351). The seed never writes a "paid" payout: none can exist in this build.
 
 ## 5. Owner decisions needed (assumed, not decided)
 
@@ -134,14 +140,23 @@ ledger untouched, region / break / hold) · `apps/web/test/referrals.test.tsx` (
 (public page + calculator, invite → masked inviter → remove, sign-up shows the code and attributes once, member pages, payout
 request + cancel, locked / paused states, error with Try again, 390 px).
 
-## 8. Copy that changes when the payout review is built (verify2 truth#7)
+## 8. Player copy that describes the payout review (verify wave 3, claim d — done by fx10)
 
-In this DEMO build a payout request is only **recorded**: the amount is reserved, **no review queue runs, nothing is approved, rejected or paid**, and cancelling releases the amount. The web therefore says
-"Requested — recorded only", "In an open request" (the reserved amount), "no review queue is running" and gives **no response-time figure** (`REFERRAL_PROGRAM.reviewWithinHours` was removed). Players held by a
-fraud check "earn nothing, and in this DEMO build nothing clears the hold". When the owner builds the four-eyes review (`affiliates.payouts.approve`, reason + MFA + audit) and the clear / confirm action for held
-referrals, these places change with it: `PAYOUT_EXECUTION_DISABLED_DETAIL` (shared `terms.ts`, also the API's `notice`), `payouts.tsx` (header, note box, rules list, history detail, success dialog, toast),
-`affiliate-program.tsx` (payout cycle, "A request's life", fraud-rule term), `invited.tsx` (compliance strip) and `format.ts` (`compositionSegments` label). (`requirementDetail` no longer exists — it was deleted in 4a2ecdb.)
-The open-request API string is now *"You already have an open payout request — cancel it to file another"* (`referral-payouts.service.ts`, `referrals-common.ts`, changed in 4a2ecdb, no "being reviewed"): it stays true after a review is built and needs no change then.
+The wave-2 copy said no review existed ("recorded only", "no review queue is running", "nothing is approved, rejected or paid", "cancel any time", "nothing clears the
+hold"). Wave 3 built the two-admin review and the fraud review, so the player pages now say exactly this, from ONE source (`@gp/shared/referrals` → `terms.ts`:
+`PAYOUT_EXECUTION_DISABLED_DETAIL`, `PAYOUT_CANCEL_NOTE`, `FRAUD_HOLD_NOTE`; the API `notice` of `GET /referrals/payouts` uses the same string):
+
+* a request **reserves its amount** and is **reviewed by two admins in the DEMO admin console**, who can approve or reject it with a written reason;
+* an **approval only marks the request approved** — nothing is paid, credited or converted, because payout execution is disabled (the amount stays reserved);
+* a **rejected request releases the amount** and shows the player the reason category the admins chose;
+* a request can be **cancelled only while it is Requested**;
+* a player **held by a fraud check earns nothing until an admin releases the hold**; if an admin **confirms the fraud the referral is voided** and never earns;
+* **DEMO credits have no cash value.**
+
+Where: `payouts.tsx` (header, note box, rules list, history details, success dialog, toast), `affiliate-program.tsx` (payout cycle, "A request's life", the fraud-rule
+term), `invited.tsx` (compliance strip), `referral-payouts.service.ts` (the notice and the open-request line: a `requested` request says "cancel it to file another", an
+`approved` one says it can no longer be cancelled and payout execution is disabled). No response-time figure is given (`REFERRAL_PROGRAM.reviewWithinHours` does not exist).
+The open-request API string for a `requested` request stays *"You already have an open payout request — cancel it to file another"*.
 
 ## 9. Copy rules added by verify3 (fx6)
 
@@ -163,8 +178,16 @@ The admin console now has the review this document anticipated in section 8 (`do
 - **Affiliate status**: an admin can hold an affiliate for review or suspend them (reason, audit). The accrual job then skips the affiliate (`skipped` rows with
   `affiliate_suspended`; an affiliate under review accrues nothing until approved, then catches up). No amount, balance or ledger row is ever edited.
 
-Player-facing copy that is now out of date and is **not changed by adm-growth** (it lives in the referrals module, which adm-growth does not own, and the strings are
-asserted by referral tests): `PAYOUT_EXECUTION_DISABLED_DETAIL` / the "no review queue is running" sentence (`packages/shared/src/referrals/terms.ts`),
-`components/referrals/payouts.tsx` (header: "no review is running"), `affiliate-program.tsx` ("Approved, rejected or paid — not available in this DEMO build (no
-review runs)"; the payout-cycle body) and `invited.tsx` ("in this DEMO build nothing clears the hold"). They should say that an admin review exists in the DEMO
-console, that an approved request is only marked approved, and that a hold can be released or confirmed by an admin — while still saying nothing is paid.
+The player-facing copy that was out of date after wave 3 (`PAYOUT_EXECUTION_DISABLED_DETAIL`, `payouts.tsx`, `affiliate-program.tsx`, `invited.tsx`) is rewritten — see §8.
+
+### Separation of duties and suspension (verify wave 3, fx10)
+
+* **Stopping** commission is a reason-only decision of `affiliates.manage` (Marketing, Compliance, Super Admin): hold, suspend, note, keep hold, mark a case escalated.
+  **Releasing** commission needs `affiliates.release` (Compliance + Super Admin) AND a fresh authenticator code AND a reason: approving an affiliate (lift a suspension,
+  release a hold) and dismissing a review-severity fraud case. The web shows no control a role cannot use and says why. Confirming fraud keeps its fresh code.
+* **A suspension is permanent for the rounds it covers.** The accrual job books a `skipped` row of 0.00 for every round that settles while the affiliate is suspended
+  (`affiliate_suspended`, `ON CONFLICT DO NOTHING`); lifting the suspension does **not** catch those rounds up (the next round accrues again). A hold (`under_review`) books
+  nothing, so the held rounds ARE caught up when it is released. The suspend dialog, the API note and the audit row say so.
+* **Owner questions:** (1) which role approves an affiliate that was put under review (Marketing no longer can); (2) should lifting a suspension catch up the skipped
+  rounds; (3) should suspending also need a fresh code or a second approver (today: reason only, it only stops commission); (4) the "second approver" variant for
+  dismissing a case (today: one Compliance admin with a code); (5) should an approved payout keep blocking a new request while execution is disabled.

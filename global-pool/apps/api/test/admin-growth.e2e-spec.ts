@@ -1,8 +1,10 @@
 /**
  * adm-growth › Affiliates (ADM-A1…A5) against the real app + database. DEMO credits only.
  *
- *  · RBAC: reads need affiliates.read; approve / suspend / fraud review need affiliates.manage; a payout decision needs
- *    affiliates.payouts.approve (Finance + Super Admin); every write needs a reason; players and anonymous callers get 401;
+ *  · RBAC: reads need affiliates.read; hold / suspend / escalate / keep-hold / notes need affiliates.manage; RELEASING commission
+ *    (approve an affiliate, dismiss a fraud case) needs affiliates.release (Compliance + Super Admin) AND a fresh authenticator
+ *    code; a payout decision needs affiliates.payouts.approve (Finance + Super Admin); every write needs a reason; players and
+ *    anonymous callers get 401;
  *  · A1: approve / put under review / suspend with a reason: one state row + an append-only event + a hash-chained audit row;
  *    a suspended affiliate accrues nothing (a `skipped` row says why), an under-review affiliate's commission waits and is
  *    caught up on approval — and no amount, balance or ledger row changes;
@@ -21,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppConfig } from '../src/config/app-config';
 import { PrivyService } from '../src/modules/auth/privy.service';
 import { RoundLifecycleService } from '../src/modules/pool/round-lifecycle.service';
+import { GrowthExportsService } from '../src/modules/admin-growth/growth-exports.service';
 import { ReferralAccrualService } from '../src/modules/referrals/referral-accrual.service';
 import {
   CONSENTS,
@@ -162,6 +165,12 @@ async function payoutRequest(userId: string, amount = '25.00', kyc = 'level_2') 
 
 const REASON = 'Checked against the published affiliate terms';
 
+/** Lifting a hold / a suspension is a RELEASE decision: a fresh Compliance admin with a fresh code (one code per admin and step). */
+async function release(userId: string, reason = 'Appeal accepted after review') {
+  const compliance = await actor('compliance');
+  return post(compliance, `/admin/affiliates/${userId}/status`, { action: 'approve', reason, mfaCode: await compliance.code() });
+}
+
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────────────
 
 describe('access: who may read, review and decide', () => {
@@ -250,15 +259,17 @@ describe('A1 affiliates: approve / hold / suspend with a reason', () => {
     await post(marketing, `/admin/affiliates/${R.userId}/status`, { action: 'suspend' }).expect(400);
     await post(marketing, `/admin/affiliates/${R.userId}/status`, { action: 'suspend', reason: 'no' }).expect(400);
     await post(marketing, `/admin/affiliates/${R.userId}/status`, { action: 'suspend', reason: REASON, amount: '5.00' }).expect(400);
-    // nothing to approve while active, nothing to review twice
-    await post(marketing, `/admin/affiliates/${R.userId}/status`, { action: 'approve', reason: REASON }).expect(409);
+    // nothing to approve while active, nothing to review twice (refused before any code is consumed)
+    const nothing = await actor('compliance');
+    await post(nothing, `/admin/affiliates/${R.userId}/status`, { action: 'approve', reason: REASON, mfaCode: await nothing.code() }).expect(409);
     const ok = await post(marketing, `/admin/affiliates/${R.userId}/status`, { action: 'suspend', reason: REASON }).expect(200);
     expect(ok.body).toMatchObject({ from: 'active', status: 'suspended', decidedBy: marketing.name });
     await post(marketing, `/admin/affiliates/${R.userId}/status`, { action: 'suspend', reason: REASON }).expect(409);
     await post(marketing, `/admin/affiliates/${R.userId}/status`, { action: 'review', reason: REASON }).expect(409);
     const list = await get(marketing, `/admin/affiliates/overview?q=${R.code}`).expect(200);
     expect(list.body.items[0]).toMatchObject({ status: 'suspended', statusReason: REASON, statusBy: marketing.name });
-    const back = await post(marketing, `/admin/affiliates/${R.userId}/status`, { action: 'approve', reason: 'Appeal accepted after review' }).expect(200);
+    const back = await release(R.userId, 'Appeal accepted after review');
+    expect(back.status).toBe(200);
     expect(back.body).toMatchObject({ from: 'suspended', status: 'active' });
     const history = await get(marketing, `/admin/affiliates/${R.userId}/history`).expect(200);
     expect(history.body.events.map((e: { to: string }) => e.to)).toEqual(['active', 'suspended']);
@@ -294,7 +305,9 @@ describe('A1 affiliates: approve / hold / suspend with a reason', () => {
     expect(await commissionRows(R.userId)).toHaveLength(0);
 
     // approval releases the hold: the round is caught up (6 entries × 0.05 × 20 % = 0.06)
-    await post(marketing, `/admin/affiliates/${R.userId}/status`, { action: 'approve', reason: 'Sample checked, traffic is organic' }).expect(200);
+    const released = await release(R.userId, 'Sample checked, traffic is organic');
+    expect(released.status).toBe(200);
+    expect(released.body.note).toMatch(/caught up at the next accrual run/);
     await accrual.accrue(R.userId);
     let rows = await commissionRows(R.userId);
     expect(rows).toHaveLength(1);
@@ -314,7 +327,9 @@ describe('A1 affiliates: approve / hold / suspend with a reason', () => {
     expect(rows[1]).toMatchObject({ status: 'skipped', skipReason: 'affiliate_suspended', roundNumber: r2.number });
     expect(rows[1]!.amount.toFixed(2)).toBe('0.00');
     // lifting the suspension does not resurrect the skipped round; the next round accrues again
-    await post(marketing, `/admin/affiliates/${R.userId}/status`, { action: 'approve', reason: 'Appeal accepted' }).expect(200);
+    const lifted = await release(R.userId, 'Appeal accepted');
+    expect(lifted.status).toBe(200);
+    expect(lifted.body.note).toMatch(/stay skipped at 0\.00: they are not caught up/);
     await accrual.accrue(R.userId);
     expect(await commissionRows(R.userId)).toHaveLength(2);
     const r3 = await openRound(t, { minParticipants: 2, minPool: '100.00' });
@@ -425,10 +440,12 @@ describe('A4 payouts: two admins, reason + 2FA each; approval only marks the req
     await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON }).expect(400);
     await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON, mfaCode: '000000' }).expect(401);
     await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'paid', reason: REASON, mfaCode: await finance.code() }).expect(400);
+    // an approval has no player-visible reason category (the old default 'Terms and checks verified' is refused for good)
+    await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON, reasonCategory: 'Terms and checks verified', mfaCode: await finance.code() }).expect(400);
+    await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON, reasonCategory: 'Other', mfaCode: await finance.code() }).expect(400);
     const proposed = await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, {
       decision: 'approve',
       reason: REASON,
-      reasonCategory: 'Terms and checks verified',
       mfaCode: await finance.code(),
     }).expect(201);
     expect(proposed.body).toMatchObject({ status: 'pending_approval' });
@@ -436,7 +453,7 @@ describe('A4 payouts: two admins, reason + 2FA each; approval only marks the req
     // the request itself has not moved
     expect((await t.prisma.referralPayoutRequest.findUniqueOrThrow({ where: { id: req.id } })).status).toBe('requested');
     // one open proposal per request
-    await post(superAdmin, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'reject', reason: REASON, mfaCode: await superAdmin.code() }).expect(409);
+    await post(superAdmin, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'reject', reason: REASON, reasonCategory: 'Other', mfaCode: await superAdmin.code() }).expect(409);
 
     const approvalId = proposed.body.approvalId as string;
     const view = (await get(finance, '/admin/affiliates/payouts?status=requested').expect(200)).body.items.find((i: { id: string }) => i.id === req.id);
@@ -471,7 +488,7 @@ describe('A4 payouts: two admins, reason + 2FA each; approval only marks the req
     expect(audit.map((a) => a.action)).toEqual(['affiliates.payout.proposed', 'affiliates.payout.approved']);
     expect(audit[1]!.metadata).toMatchObject({ fourEyes: true, executed: false, proposed: 'approve' });
     // a decided request cannot be proposed again; the approved state needs no second round
-    await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'reject', reason: REASON, mfaCode: await finance.code() }).expect(409);
+    await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'reject', reason: REASON, reasonCategory: 'Other', mfaCode: await finance.code() }).expect(409);
     // the shared four-eyes inbox lists these requests by their module
     const inbox = await get(superAdmin, '/admin/approvals/inbox?view=decided_today').expect(200);
     expect(inbox.body.items.map((i: { action: string }) => i.action)).toContain('affiliates.payout.approve');
@@ -591,21 +608,36 @@ describe('A5 fraud detection: a case per flag, decisions need a reason, confirmi
     await act({ action: 'note', reason: 'Asked the affiliate for traffic evidence' }).expect(200);
     expect((await act({ action: 'keep_hold', reason: 'Evidence requested, hold stays' }).expect(200)).body).toMatchObject({ status: 'monitoring' });
     await act({ action: 'keep_hold', reason: 'Still monitoring' }).expect(409);
-    expect((await act({ action: 'escalate', reason: 'Pattern across several affiliates' }).expect(200)).body).toMatchObject({ status: 'escalated' });
+    const escalated = await act({ action: 'escalate', reason: 'Pattern across several affiliates' }).expect(200);
+    expect(escalated.body).toMatchObject({ status: 'escalated' });
+    // what escalating really does: a status and an audit row — nobody is notified and no Compliance case exists (truth#6)
+    expect(escalated.body.effect).toMatch(/Marked as escalated.*Nobody was notified.*only changes the case status/);
     // the held referral still earns nothing while the case is open
     expect((await t.prisma.referral.findFirstOrThrow({ where: { referredUserId: inv.userId } })).status).toBe('under_review');
 
+    // Marketing may not RELEASE a held referral: dismissing needs affiliates.release (Compliance + Super Admin) and a fresh code —
+    // least of all a case that was escalated (verify wave 3, power#2 / security#2)
     const marketing = await actor('marketing');
-    const closed = await act({ action: 'dismiss', reason: 'Campus network, the evidence confirms it is organic' }, marketing).expect(200);
+    const denied = await act({ action: 'dismiss', reason: 'Campus network, the evidence confirms it is organic', mfaCode: await marketing.code() }, marketing);
+    expect(denied.status).toBe(403);
+    expect(denied.body.error.details.missingPermissions).toEqual(['affiliates.release']);
+    expect((await t.prisma.affiliateFraudCase.findUniqueOrThrow({ where: { id: fc.id } })).status).toBe('escalated');
+    expect((await t.prisma.referral.findFirstOrThrow({ where: { referredUserId: inv.userId } })).status).toBe('under_review');
+    // Compliance needs the code too: without it the schema refuses, a wrong code is 401, nothing changes
+    await act({ action: 'dismiss', reason: 'Campus network, the evidence confirms it is organic' }).expect(400);
+    await act({ action: 'dismiss', reason: 'Campus network, the evidence confirms it is organic', mfaCode: '000000' }).expect(401);
+    expect((await t.prisma.affiliateFraudCase.findUniqueOrThrow({ where: { id: fc.id } })).status).toBe('escalated');
+    const closer = await actor('compliance');
+    const closed = await act({ action: 'dismiss', reason: 'Campus network, the evidence confirms it is organic', mfaCode: await closer.code() }, closer).expect(200);
     expect(closed.body).toMatchObject({ status: 'dismissed', referralStatus: 'active' });
     expect(closed.body.effect).toMatch(/released/);
     expect((await t.prisma.referral.findFirstOrThrow({ where: { referredUserId: inv.userId } })).status).toBe('active');
-    expect(await t.prisma.referralFraudFlag.findUniqueOrThrow({ where: { id: flag.id } })).toMatchObject({ status: 'cleared', reviewedBy: marketing.id });
+    expect(await t.prisma.referralFraudFlag.findUniqueOrThrow({ where: { id: flag.id } })).toMatchObject({ status: 'cleared', reviewedBy: closer.id });
     // a closed case takes notes but no further decisions
     await act({ action: 'escalate', reason: 'Too late to escalate' }).expect(409);
     await act({ action: 'note', reason: 'Follow-up: the affiliate replied' }).expect(200);
     const final = await get(compliance, `/admin/affiliates/fraud/${fc.id}`).expect(200);
-    expect(final.body).toMatchObject({ status: 'dismissed', closed: true, decidedBy: marketing.name });
+    expect(final.body).toMatchObject({ status: 'dismissed', closed: true, decidedBy: closer.name });
     expect(final.body.timeline.map((e: { kind: string }) => e.kind)).toEqual(['system', 'note', 'decision', 'decision', 'decision', 'note']);
     const audit = await t.prisma.auditLog.findMany({ where: { targetType: 'affiliate_fraud_case', targetId: fc.id }, orderBy: { seq: 'asc' } });
     expect(audit.map((a) => a.action)).toEqual(['affiliates.fraud.note', 'affiliates.fraud.keep_hold', 'affiliates.fraud.escalate', 'affiliates.fraud.dismiss', 'affiliates.fraud.note']);
@@ -639,7 +671,8 @@ describe('A5 fraud detection: a case per flag, decisions need a reason, confirmi
     const bc = await t.prisma.affiliateFraudCase.findUniqueOrThrow({ where: { flagId: blockFlag.id } });
     const detail = await get(compliance, `/admin/affiliates/fraud/${bc.id}`).expect(200);
     expect(detail.body).toMatchObject({ severity: 'block', risk: 'high', canDismiss: false });
-    const dismiss = await post(compliance, `/admin/affiliates/fraud/${bc.id}/actions`, { action: 'dismiss', reason: 'Looks fine to me' });
+    // (refused before the code is looked at: a blocking rule can never be dismissed)
+    const dismiss = await post(compliance, `/admin/affiliates/fraud/${bc.id}/actions`, { action: 'dismiss', reason: 'Looks fine to me', mfaCode: await compliance.code() });
     expect(dismiss.status).toBe(409);
     expect(dismiss.body.error.details.reason).toBe('BLOCK_RULE');
     expect((await get(compliance, `/admin/affiliates/fraud/${bc.id}`).expect(200)).body.status).toBe('open');
@@ -657,5 +690,290 @@ describe('A5 fraud detection: a case per flag, decisions need a reason, confirmi
     for (const path of ['/admin/affiliates/fraud/restrict', `/admin/affiliates/fraud/${fc.id}/freeze-balance`, `/admin/affiliates/fraud/${fc.id}/void-bets`]) {
       expect([404, 405]).toContain((await t.http().post(path).set(bearer(auditor.token)).send({ reason: REASON })).status);
     }
+  });
+});
+
+// ── verify wave 3 (fx10) ─────────────────────────────────────────────────────────────────────────────────────
+
+describe('separation of duties: RELEASING commission needs affiliates.release and a fresh code (power#2 / security#2 / runner#1)', () => {
+  const status = (userId: string) => `/admin/affiliates/${userId}/status`;
+
+  it('Marketing may hold and suspend with a reason, but can neither lift a suspension nor release a hold — whatever code it sends', async () => {
+    const R = await referrer();
+    const marketing = await actor('marketing');
+    await post(marketing, status(R.userId), { action: 'review', reason: 'Traffic sample needs a look' }).expect(200);
+    const denied = await post(marketing, status(R.userId), { action: 'approve', reason: REASON, mfaCode: await marketing.code() });
+    expect(denied.status).toBe(403);
+    expect(denied.body.error.details.missingPermissions).toEqual(['affiliates.release']);
+    expect((await t.prisma.affiliateAdminState.findUniqueOrThrow({ where: { userId: R.userId } })).status).toBe('under_review');
+    // it can still suspend what is held (it only ever STOPS commission) …
+    await post(marketing, status(R.userId), { action: 'suspend', reason: 'Prohibited marketing claims found' }).expect(200);
+    // … and cannot lift the suspension it placed itself
+    expect((await post(marketing, status(R.userId), { action: 'approve', reason: REASON, mfaCode: await marketing.code() })).status).toBe(403);
+    // Finance / Support / Read-only never reach the route (affiliates.manage)
+    for (const role of ['finance', 'support', 'read_only'] as const) {
+      const who = await actor(role);
+      const res = await post(who, status(R.userId), { action: 'approve', reason: REASON, mfaCode: await who.code() });
+      expect(res.status, role).toBe(403);
+    }
+    expect((await t.prisma.affiliateAdminState.findUniqueOrThrow({ where: { userId: R.userId } })).status).toBe('suspended');
+    // nothing was written for the refused attempts
+    expect(await t.prisma.affiliateAdminEvent.count({ where: { userId: R.userId } })).toBe(2);
+    expect((await t.prisma.auditLog.findMany({ where: { targetType: 'affiliate', targetId: R.userId } })).map((a) => a.action).sort()).toEqual(['affiliates.review', 'affiliates.suspend']);
+  });
+
+  it('Compliance and Super Admin can release, with a reason AND a fresh code; the code is checked after the cheap refusals', async () => {
+    const R = await referrer();
+    const compliance = await actor('compliance');
+    await post(compliance, status(R.userId), { action: 'suspend', reason: 'Prohibited marketing claims found' }).expect(200);
+    // no code: the schema refuses; a wrong code: 401; neither changes anything
+    await post(compliance, status(R.userId), { action: 'approve', reason: REASON }).expect(400);
+    await post(compliance, status(R.userId), { action: 'approve', reason: REASON, mfaCode: '000000' }).expect(401);
+    expect((await t.prisma.affiliateAdminState.findUniqueOrThrow({ where: { userId: R.userId } })).status).toBe('suspended');
+    // an impossible move is refused BEFORE the code is consumed: the same code still works afterwards
+    const code = await compliance.code();
+    const other = await referrer();
+    await post(compliance, status(other.userId), { action: 'approve', reason: REASON, mfaCode: code }).expect(409); // nothing to approve while active
+    const ok = await post(compliance, status(R.userId), { action: 'approve', reason: 'Appeal accepted after review', mfaCode: code }).expect(200);
+    expect(ok.body).toMatchObject({ from: 'suspended', status: 'active', decidedBy: compliance.name });
+    // the code is single-use: replaying it for another release is refused
+    await post(compliance, status(R.userId), { action: 'suspend', reason: 'Second suspension after new evidence' }).expect(200);
+    expect((await post(compliance, status(R.userId), { action: 'approve', reason: REASON, mfaCode: code })).status).toBe(401);
+    const superAdmin = await actor('super_admin');
+    await post(superAdmin, status(R.userId), { action: 'approve', reason: 'Re-checked: lifted again', mfaCode: await superAdmin.code() }).expect(200);
+    // the audit row says it was a release decision
+    const rows = await t.prisma.auditLog.findMany({ where: { targetType: 'affiliate', targetId: R.userId, action: 'affiliates.approve' }, orderBy: { seq: 'asc' } });
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.metadata).toMatchObject({ releaseDecision: true, from: 'suspended', effect: expect.stringMatching(/not caught up/) });
+  });
+
+  it('suspension writes permanent zero skipped rows and says so (documented, owner decision listed)', async () => {
+    const R = await referrer();
+    const marketing = await actor('marketing');
+    const res = await post(marketing, status(R.userId), { action: 'suspend', reason: 'Prohibited marketing claims found' }).expect(200);
+    expect(res.body.note).toMatch(/skipped row of 0\.00 for good/);
+    expect(res.body.note).toMatch(/does not catch those rounds up/);
+    const hold = await actor('marketing');
+    const other = await referrer();
+    expect((await post(hold, status(other.userId), { action: 'review', reason: 'Traffic sample needs a look' }).expect(200)).body.note).toMatch(/caught up when the affiliate is released/);
+  });
+
+  it('dismissing a review case is a release too: Marketing 403, a code is required, escalating stays reason-only for Marketing', async () => {
+    const R = await referrer();
+    const inv = await invited(R.code, { ip: REFERRER_IP });
+    const flag = await t.prisma.referralFraudFlag.findFirstOrThrow({ where: { referredUserId: inv.userId } });
+    const fc = await t.prisma.affiliateFraudCase.findUniqueOrThrow({ where: { flagId: flag.id } });
+    const marketing = await actor('marketing');
+    const act = (who: Actor, body: object) => post(who, `/admin/affiliates/fraud/${fc.id}/actions`, body);
+    await act(marketing, { action: 'note', reason: 'Asked the affiliate for traffic evidence' }).expect(200);
+    await act(marketing, { action: 'keep_hold', reason: 'Evidence requested, hold stays' }).expect(200);
+    await act(marketing, { action: 'escalate', reason: 'Pattern across several affiliates' }).expect(200);
+    const refused = await act(marketing, { action: 'dismiss', reason: 'Looks organic to me', mfaCode: await marketing.code() });
+    expect(refused.status).toBe(403);
+    expect(refused.body.error.details.missingPermissions).toEqual(['affiliates.release']);
+    expect((await t.prisma.referral.findFirstOrThrow({ where: { referredUserId: inv.userId } })).status).toBe('under_review');
+    // a blocking case is refused before a code is consumed
+    const compliance = await actor('compliance');
+    const code = await compliance.code();
+    const other = await invited(R.code); // a clean sign-up, so the blocking flag below does not also hold `inv`
+    const referral = await t.prisma.referral.findFirstOrThrow({ where: { referredUserId: other.userId } });
+    const blockFlag = await t.prisma.referralFraudFlag.create({ data: { referralId: referral.id, referrerUserId: R.userId, referredUserId: other.userId, rule: 'self_referral', severity: 'block', details: {} } });
+    const bc = await t.prisma.affiliateFraudCase.findUniqueOrThrow({ where: { flagId: blockFlag.id } });
+    const block = await post(compliance, `/admin/affiliates/fraud/${bc.id}/actions`, { action: 'dismiss', reason: 'Looks fine to me', mfaCode: code });
+    expect(block.status).toBe(409);
+    expect(block.body.error.details.reason).toBe('BLOCK_RULE');
+    // …so the SAME code still dismisses the review case
+    await post(compliance, `/admin/affiliates/fraud/${fc.id}/actions`, { action: 'dismiss', reason: 'Campus network, evidence confirms it is organic', mfaCode: code }).expect(200);
+    expect((await t.prisma.referral.findFirstOrThrow({ where: { referredUserId: inv.userId } })).status).toBe('active');
+  });
+});
+
+describe('A4: the player is only told a category a reviewer CHOSE (power#8 / truth#2) and the refusal names what is wrong (runner#14)', () => {
+  async function fileAndPropose(decision: 'approve' | 'reject', category?: string, amount = '25.00') {
+    const R = await referrer();
+    const req = await payoutRequest(R.userId, amount);
+    const finance = await actor('finance');
+    const res = await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, {
+      decision,
+      reason: 'Internal note: fraud ring suspected, handle ju88 and friends',
+      ...(category ? { reasonCategory: category } : {}),
+      mfaCode: await finance.code(),
+    });
+    return { R, req, finance, res };
+  }
+
+  it('a rejection needs a category from the list: no default, no free text, no category for an approval', async () => {
+    const R = await referrer();
+    const req = await payoutRequest(R.userId);
+    const finance = await actor('finance');
+    const propose = async (body: object) => post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { reason: REASON, mfaCode: await finance.code(), ...body });
+    expect((await propose({ decision: 'reject' })).status).toBe(400); // nothing chosen
+    for (const bad of ['Terms and checks verified', 'Fraud suspected: handle ju88', 'other', '']) {
+      const res = await propose({ decision: 'reject', reasonCategory: bad });
+      expect(res.status, bad).toBe(400);
+    }
+    expect((await propose({ decision: 'approve', reasonCategory: 'Other' })).status).toBe(400);
+    expect(await t.prisma.adminApproval.count({ where: { targetType: 'referral_payout', targetId: req.id } })).toBe(0);
+  });
+
+  it.each(['Minimum or KYC not met', 'Affiliate review open', 'Other'])('the player sees exactly "%s" and never the admin text', async (category) => {
+    const { R, req, res } = await fileAndPropose('reject', category);
+    expect(res.status).toBe(201);
+    const second = await actor('super_admin');
+    const done = await post(second, `/admin/affiliates/payouts/proposals/${res.body.approvalId}/decision`, { decision: 'approve', reason: 'Confirmed: reject the request', mfaCode: await second.code() }).expect(200);
+    expect(done.body).toMatchObject({ proposed: 'reject', applied: true, requestStatus: 'rejected' });
+    const row = await t.prisma.referralPayoutRequest.findUniqueOrThrow({ where: { id: req.id } });
+    expect(row).toMatchObject({ status: 'rejected', reason: category });
+    expect(JSON.stringify(row)).not.toMatch(/fraud ring|ju88/);
+    const view = (await playerGet(R, '/referrals/payouts').expect(200)).body;
+    const mine = view.items.find((i: { id: string }) => i.id === req.id);
+    expect(mine).toMatchObject({ status: 'rejected', reason: category });
+    // a rejected request releases the reserved amount and can no longer be cancelled
+    expect(view.openRequest).toBeNull();
+    const cancel = await t.http().post(`/referrals/payouts/${req.id}/cancel`).set(bearer(R.token)).set('x-forwarded-for', REFERRER_IP).send({ idempotencyKey: `c-${uid()}` });
+    expect(cancel.status).toBe(409);
+  });
+
+  it('an old proposal that carries anything else than a listed category tells the player a neutral sentence', async () => {
+    const { R, req, res } = await fileAndPropose('reject', 'Other');
+    await t.prisma.$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{reasonCategory}', to_jsonb('internal: fraud ring ju88'::text)) WHERE id = ${res.body.approvalId}::uuid`;
+    const second = await actor('super_admin');
+    await post(second, `/admin/affiliates/payouts/proposals/${res.body.approvalId}/decision`, { decision: 'approve', reason: 'Confirmed: reject the request', mfaCode: await second.code() }).expect(200);
+    const row = await t.prisma.referralPayoutRequest.findUniqueOrThrow({ where: { id: req.id } });
+    expect(row.reason).toBe('Declined after review');
+    void R;
+  });
+
+  it('an approval only marks the request approved; the player can no longer cancel it and is told why another cannot be filed', async () => {
+    const { R, req, res } = await fileAndPropose('approve');
+    expect(res.status).toBe(201);
+    const second = await actor('super_admin');
+    await post(second, `/admin/affiliates/payouts/proposals/${res.body.approvalId}/decision`, { decision: 'approve', reason: 'Second pair of eyes: checks verified', mfaCode: await second.code() }).expect(200);
+    const view = (await playerGet(R, '/referrals/payouts').expect(200)).body;
+    expect(view.openRequest).toMatchObject({ id: req.id, status: 'approved' });
+    expect(view.notice).toMatch(/reviewed by two admins in the DEMO admin console/);
+    expect(view.notice).toMatch(/cancel a request only while it is still Requested/);
+    expect(view.notice).not.toMatch(/no review queue|only recorded/i);
+    const open = view.requirements.find((r: { key: string }) => r.key === 'open_request');
+    expect(open.detail).toMatch(/approved request stays open: it can no longer be cancelled/);
+    expect(open.detail).not.toMatch(/cancel it to file another/);
+    const cancel = await t.http().post(`/referrals/payouts/${req.id}/cancel`).set(bearer(R.token)).set('x-forwarded-for', REFERRER_IP).send({ idempotencyKey: `c-${uid()}` });
+    expect(cancel.status).toBe(409);
+    expect(cancel.body.error.details).toMatchObject({ reason: 'NOT_CANCELLABLE', status: 'approved' });
+  });
+
+  it('a request whose affiliate has an open fraud case is refused with what is WRONG: "cannot be approved while a fraud case is open"', async () => {
+    const R = await referrer();
+    await invited(R.code, { ip: REFERRER_IP }); // shared network address → a review flag → an open case
+    const req = await payoutRequest(R.userId);
+    const finance = await actor('finance');
+    const res = await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON, mfaCode: await finance.code() });
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe(`${req.reference} cannot be approved while a fraud case is open`);
+    expect(res.body.error.details).toMatchObject({ reason: 'PRECHECK_FAILED', failed: ['cases'] });
+    const row = (await get(finance, '/admin/affiliates/payouts').expect(200)).body.items.find((i: { id: string }) => i.id === req.id);
+    expect(row.prechecks.find((c: { key: string }) => c.key === 'cases')).toMatchObject({ ok: false, detail: '1 open', blocker: 'a fraud case is open' });
+    // a rejection is always possible
+    await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'reject', reason: REASON, reasonCategory: 'Affiliate review open', mfaCode: await finance.code() }).expect(201);
+  });
+
+  it('two admins proposing at the same moment: exactly one proposal is created (one open request, serialised)', async () => {
+    const R = await referrer();
+    const req = await payoutRequest(R.userId);
+    const [a, b] = [await actor('finance'), await actor('finance')];
+    const [ca, cb] = [await a.code(), await b.code()];
+    const results = await Promise.all([
+      post(a, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON, mfaCode: ca }),
+      post(b, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'reject', reason: REASON, reasonCategory: 'Other', mfaCode: cb }),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(await t.prisma.adminApproval.count({ where: { targetType: 'referral_payout', targetId: req.id, status: 'pending' } })).toBe(1);
+  });
+});
+
+describe('exports: handles masked to the first character, no referral code, a hard cap that says when it cut (security#9 / security#10)', () => {
+  it('the affiliates / fraud / payouts exports show j••• (never the rest of a handle) and leave the referral code out', async () => {
+    const R = await referrer();
+    const handle = (await t.prisma.user.findUniqueOrThrow({ where: { id: R.userId } })).handle!;
+    const publicId = (await t.prisma.user.findUniqueOrThrow({ where: { id: R.userId } })).publicId;
+    await payoutRequest(R.userId, '25.00');
+    await invited(R.code, { ip: REFERRER_IP }); // an open case for the fraud export
+    const finance = await actor('finance');
+    const compliance = await actor('compliance'); // fraud list needs affiliates.read only; export needs reports.export → Finance
+    void compliance;
+    for (const dataset of ['affiliates', 'payouts', 'fraud', 'commissions'] as const) {
+      const res = await post(finance, '/admin/affiliates/exports', { dataset, reason: REASON }).expect(200);
+      const csv = res.body.content as string;
+      expect(csv, dataset).not.toContain(handle);
+      expect(csv, dataset).not.toContain(R.code);
+      expect(csv, dataset).not.toMatch(/(^|,)'?@/m); // no cell starts with "@" (no apostrophe prefix needed)
+      expect(res.body).toMatchObject({ truncated: false, rowCap: 2000 });
+      if (dataset !== 'commissions') expect(csv, dataset).toContain(`${Array.from(handle)[0]}•••`);
+    }
+    const affiliates = (await post(finance, '/admin/affiliates/exports', { dataset: 'affiliates', reason: REASON }).expect(200)).body.content as string;
+    expect(affiliates.split('\r\n')[0]).toBe('public_id,handle,status,players,qualified_30d,fee_basis_month_demo_credits,commission_month_demo_credits,commission_total_demo_credits,held_referrals,open_cases');
+    expect(affiliates).toContain(`${publicId},${Array.from(handle)[0]}•••,active`);
+  });
+
+  it('a result larger than the cap is cut AT the cap and the file, the response and the audit row say so', async () => {
+    // several affiliates exist by now: ask the service for a cap of 2 rows
+    await referrer();
+    await referrer();
+    await referrer();
+    const exports = t.app.get(GrowthExportsService);
+    const finance = await createAdmin(t, 'finance', `Finance ${uid()}`);
+    const fake = { id: finance.id, name: 'Test Finance', permissions: ['affiliates.read', 'reports.export'] } as never;
+    const out = await exports.export(fake, { dataset: 'affiliates', reason: REASON }, { ip: '127.0.0.1', userAgent: 'vitest', requestId: uid() }, new Date(), 2);
+    expect(out).toMatchObject({ rows: 2, truncated: true, rowCap: 2 });
+    expect(out.totalRows).toBeGreaterThan(2);
+    expect(out.content).toContain(`# TRUNCATED: the first 2 of ${out.totalRows} rows (hard cap 2)`);
+    expect(out.watermark).toMatch(/TRUNCATED to the first 2 of/);
+    const audit = await t.prisma.auditLog.findFirstOrThrow({ where: { action: 'growth.export', actorId: finance.id } });
+    expect(audit.metadata).toMatchObject({ truncated: true, rows: 2, rowCap: 2 });
+    expect(Number((audit.metadata as { totalRows: number }).totalRows)).toBeGreaterThan(2);
+  });
+});
+
+describe('the affiliate record tables cannot be committed without their audit row (runner#13)', () => {
+  const tx = (fn: (tx: Parameters<Parameters<typeof t.prisma.$transaction>[0]>[0]) => Promise<unknown>, immediate = false) =>
+    t.prisma.$transaction(async (db) => {
+      if (immediate) await db.$executeRawUnsafe('SET CONSTRAINTS ALL IMMEDIATE');
+      await fn(db);
+    });
+
+  it('an affiliate status event without its audit row is refused at COMMIT (and at once under IMMEDIATE); a fraud note too', async () => {
+    const R = await referrer();
+    const admin = await createAdmin(t, 'marketing', `Marketing ${uid()}`);
+    const insertEvent = (db: Parameters<Parameters<typeof tx>[0]>[0]) =>
+      db.$executeRawUnsafe(
+        `INSERT INTO affiliate_admin_events (id, user_id, from_status, to_status, reason, admin_id, admin_name) VALUES (gen_random_uuid(), $1::uuid, 'active', 'suspended', 'forged', $2::uuid, 'Forger')`,
+        R.userId,
+        admin.id,
+      );
+    await expect(tx(insertEvent)).rejects.toThrow(/without a matching audit row/);
+    await expect(tx(insertEvent, true)).rejects.toThrow(/without a matching audit row/);
+    expect(await t.prisma.affiliateAdminEvent.count({ where: { userId: R.userId } })).toBe(0);
+
+    const inv = await invited(R.code, { ip: REFERRER_IP });
+    const flag = await t.prisma.referralFraudFlag.findFirstOrThrow({ where: { referredUserId: inv.userId } });
+    const fc = await t.prisma.affiliateFraudCase.findUniqueOrThrow({ where: { flagId: flag.id } });
+    const insertNote = (db: Parameters<Parameters<typeof tx>[0]>[0]) =>
+      db.$executeRawUnsafe(
+        `INSERT INTO affiliate_fraud_notes (id, case_id, admin_id, admin_name, kind, body) VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'Forger', 'note', 'forged note')`,
+        fc.id,
+        admin.id,
+      );
+    await expect(tx(insertNote)).rejects.toThrow(/without a matching audit row/);
+    expect(await t.prisma.affiliateFraudNote.count({ where: { caseId: fc.id } })).toBe(0);
+    // the rule engine's own rows (no admin) are not an admin action and need none
+    await tx((db) => db.$executeRawUnsafe(`INSERT INTO affiliate_fraud_notes (id, case_id, admin_id, admin_name, kind, body) VALUES (gen_random_uuid(), $1::uuid, NULL, 'Rule engine', 'system', 'fired')`, fc.id));
+    expect(await t.prisma.affiliateFraudNote.count({ where: { caseId: fc.id, kind: 'system' } })).toBe(1);
+  });
+
+  it('the services still write both rows together: a real suspend and a real note commit', async () => {
+    const R = await referrer();
+    const marketing = await actor('marketing');
+    await post(marketing, `/admin/affiliates/${R.userId}/status`, { action: 'suspend', reason: REASON }).expect(200);
+    expect(await t.prisma.affiliateAdminEvent.count({ where: { userId: R.userId } })).toBe(1);
   });
 });

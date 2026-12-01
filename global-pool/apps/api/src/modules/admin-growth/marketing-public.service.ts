@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import {
   approvedPhase,
   contentSchedule,
+  isAnnouncementLinkAllowed,
   keyTermsSchema,
   type AnnouncementContent,
   type BannerContent,
@@ -57,7 +58,8 @@ export class MarketingPublicService {
           type: c.type,
           title: c.title,
           message: c.message,
-          statusHref: c.statusHref,
+          // a link outside the informational allow-list (old content approved before the rule) is never rendered
+          statusHref: c.statusHref && isAnnouncementLinkAllowed(c.statusHref) ? c.statusHref : null,
           startsAt: c.schedule?.startsAt ?? null,
           endsAt: c.schedule?.endsAt ?? null,
           /** Info notices can be dismissed; maintenance, warnings and regulatory notices stay until the window ends. */
@@ -103,16 +105,15 @@ export class MarketingPublicService {
 
   /** Segments a signed-in viewer belongs to; null = not eligible for any promotional content at all. */
   private async viewerSegments(userId: string, now: Date): Promise<Set<MarketingSegment> | null> {
-    const [base] = await this.prisma.$queryRaw<{ ok: boolean; new_player: boolean; opted_in: boolean; vip: boolean }[]>(Prisma.sql`
+    const [base] = await this.prisma.$queryRaw<{ ok: boolean; new_player: boolean; opted_in: boolean }[]>(Prisma.sql`
       SELECT (${this.audience.eligibleWhere('members', { marketing: false }, now)}) AS ok,
              u.created_at > ${utcTs(new Date(now.getTime() - 30 * 86_400_000))} AS new_player,
-             p.marketing_opt_in AS opted_in, p.vip_tier::text <> 'bronze' AS vip
+             p.marketing_opt_in AS opted_in
         FROM users u JOIN user_profiles p ON p.user_id = u.id WHERE u.id = ${userId}::uuid`);
     if (!base || !base.ok) return null;
     const set = new Set<MarketingSegment>(['all_visitors', 'members']);
     if (base.new_player) set.add('new_players');
     if (base.opted_in) set.add('opted_in_members');
-    if (base.vip) set.add('vip_members');
     return set;
   }
 

@@ -105,12 +105,17 @@ export interface CatalogueItem {
   name: string;
   category: string;
   categoryLabel: string;
-  provider: string;
+  /** 'Platform (in-house)' for engine titles; `null` for a catalogue-only title (no provider data model exists). */
+  provider: string | null;
   mechanic: string;
   engine: boolean;
   state: TitleState;
   stateLabel: string;
-  houseEdge: { kind: 'edge' | 'approx' | 'label'; display: string };
+  /**
+   * What the engine PUBLISHES (fx8): `edge` = one value, `approx` = a range / approximation (`detail` says why), `none` = a
+   * catalogue-only title with no engine and no edge on record (`display` is null: the screen shows a dash).
+   */
+  houseEdge: { kind: 'edge' | 'approx' | 'none'; display: string | null; detail?: string | null };
   limits: { minBet: string; maxBet: string; tableMax: string | null; perSpot: boolean } | null;
   players24h: number | null;
   config: {
@@ -182,7 +187,7 @@ export interface ConfigPage {
     slug: string;
     name: string;
     category: string;
-    provider: string;
+    provider: string | null;
     mechanic: string;
     mode: 'instant' | 'stateful' | 'round';
     rulesVersion: string;
@@ -231,7 +236,10 @@ export interface StatusPage {
   health: {
     titles: number;
     playable: number;
+    /** Alias of `acceptingNewBets` (older clients). */
     operational: number;
+    /** Playable titles that are not paused, in maintenance or disabled — they accept NEW bets; this is not an uptime figure. */
+    acceptingNewBets?: number;
     paused: number;
     maintenance: number;
     disabled: number;

@@ -1003,7 +1003,10 @@ export function UserRgTab() {
             }
           />
           <KeyValue label="Reality check" value={`Every ${d.realityCheckMinutes} min`} />
-          <KeyValue label="Withdrawals while excluded" value="Always available" />
+          <KeyValue
+            label="Withdrawals while excluded"
+            value="Not blocked by the exclusion · the normal withdrawal checks still apply"
+          />
         </dl>
         <p className="text-overline uppercase text-text-tertiary">Exclusion history</p>
         {d.exclusionHistory.length === 0 ? (

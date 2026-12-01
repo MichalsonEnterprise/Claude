@@ -13,6 +13,7 @@ import {
   QueryView,
   type Column,
 } from '@/components/admin-b/primitives';
+import { useAdminSession } from '@/components/admin-a/session';
 import { ReasonDialog } from '@/components/admin-b/reason-dialog';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -32,6 +33,13 @@ function PhasePill({ row }: { row: Row }) {
   return <Pill tone={tone}>{row.phase.label}</Pill>;
 }
 
+/** What the "flag" control really is (fx8, truth#6): an audited note — there is no Compliance case, queue or notification. */
+const FLAG_CONTROL = {
+  label: 'Add an audited note',
+  detail:
+    'A note with your reason, written to the audit log. Changes nothing; no Compliance queue exists yet, so nobody is notified.',
+} as const;
+
 function FlagDialog({
   game,
   refText,
@@ -48,8 +56,8 @@ function FlagDialog({
     <ReasonDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="Flag for Compliance review"
-      description="An audited note for Compliance. It changes nothing: no round, bet, seed or balance is touched."
+      title="Add an audited note"
+      description="Writes your note to the audit log, where it stays visible. It changes nothing: no round, bet, seed or balance is touched. No Compliance queue exists yet, so nobody is notified automatically."
       mfa={false}
       summary={
         <p className="text-label-m text-text-primary">
@@ -57,8 +65,8 @@ function FlagDialog({
           {refText ? ` · ${refText}` : ''}
         </p>
       }
-      confirmLabel="Flag for review"
-      reasonPlaceholder="What should Compliance look at?"
+      confirmLabel="Add audited note"
+      reasonPlaceholder="What should be followed up? (stored in the audit log)"
       onSubmit={async (v) => {
         const res = await flag.mutateAsync({
           game,
@@ -67,7 +75,7 @@ function FlagDialog({
         });
         toast({
           type: 'success',
-          title: 'Flagged for Compliance review',
+          title: 'Audited note added',
           description: `${res.note} (audit #${res.auditSeq})`,
         });
       }}
@@ -138,6 +146,9 @@ export function RoundsPageView() {
   const query = useRounds();
   const [selected, setSelected] = React.useState<string | null>(null);
   const [flag, setFlag] = React.useState<{ game: string; ref?: string } | null>(null);
+  // Adding a note appends to the hash-chained audit log, so it is a write (fx8: games.configure, never games.read).
+  const { can } = useAdminSession();
+  const canFlag = can('games.configure');
 
   return (
     <div className="flex min-w-0 flex-col gap-5">
@@ -232,7 +243,7 @@ export function RoundsPageView() {
                     Live feed
                   </span>
                 }
-                description="Read-only monitoring of rounds in progress across every title. The only round-level controls are the ones the game rules define: flag a round for Compliance and pause new bets on a title (Game status, dual-approved). Nothing here can set, change, replay or settle a result."
+                description="Read-only monitoring of rounds in progress across every title. The only round-level controls are the ones the game rules define: add an audited note to a round (it only writes to the audit log) and pause new bets on a title (Game status, dual-approved). Nothing here can set, change, replay or settle a result."
                 actions={
                   <>
                     <Button asChild variant="secondary">
@@ -276,9 +287,9 @@ export function RoundsPageView() {
                   sub="no activity for 6 hours"
                 />
                 <KpiTile
-                  label="Flags · 30 d"
+                  label="Audit notes · 30 d"
                   value={count(d.kpis.flags30d)}
-                  sub="for Compliance review"
+                  sub="added to rounds, in the audit log"
                 />
               </div>
 
@@ -401,17 +412,19 @@ export function RoundsPageView() {
                         </div>
                       </dl>
                       <div className="mt-4 flex flex-wrap gap-2">
-                        <Button
-                          variant="secondary"
-                          size="s"
-                          onClick={() =>
-                            setFlag({ game: 'orbit-rush', ref: `CR-${d.liveCrash!.number}` })
-                          }
-                          className="max-tablet:min-h-11"
-                        >
-                          <Flag aria-hidden />
-                          Flag for review
-                        </Button>
+                        {canFlag ? (
+                          <Button
+                            variant="secondary"
+                            size="s"
+                            onClick={() =>
+                              setFlag({ game: 'orbit-rush', ref: `CR-${d.liveCrash!.number}` })
+                            }
+                            className="max-tablet:min-h-11"
+                          >
+                            <Flag aria-hidden />
+                            Add audit note
+                          </Button>
+                        ) : null}
                         <Button asChild variant="ghost" size="s" className="max-tablet:min-h-11">
                           <Link href="/admin/games/pf-logs?game=orbit-rush">Open fairness log</Link>
                         </Button>
@@ -421,17 +434,19 @@ export function RoundsPageView() {
                 ) : sel.game.slug !== 'orbit-rush' ? (
                   <div className="flex flex-col gap-3">
                     <OpenRoundsPanel slug={sel.game.slug} name={sel.game.name} />
-                    <div>
-                      <Button
-                        variant="secondary"
-                        size="s"
-                        onClick={() => setFlag({ game: sel.game.slug })}
-                        className="max-tablet:min-h-11"
-                      >
-                        <Flag aria-hidden />
-                        Flag {sel.game.name} for review
-                      </Button>
-                    </div>
+                    {canFlag ? (
+                      <div>
+                        <Button
+                          variant="secondary"
+                          size="s"
+                          onClick={() => setFlag({ game: sel.game.slug })}
+                          className="max-tablet:min-h-11"
+                        >
+                          <Flag aria-hidden />
+                          Add an audit note for {sel.game.name}
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null
               ) : null}
@@ -444,8 +459,12 @@ export function RoundsPageView() {
                         key={c.key}
                         className="rounded-md border border-border-subtle bg-bg-secondary p-3"
                       >
-                        <p className="text-label-l text-text-primary">{c.label}</p>
-                        <p className="text-caption text-text-tertiary">{c.detail}</p>
+                        <p className="text-label-l text-text-primary">
+                          {c.key === 'flag' ? FLAG_CONTROL.label : c.label}
+                        </p>
+                        <p className="text-caption text-text-tertiary">
+                          {c.key === 'flag' ? FLAG_CONTROL.detail : c.detail}
+                        </p>
                         {c.key === 'pause' ? (
                           <Button
                             asChild
@@ -455,7 +474,7 @@ export function RoundsPageView() {
                           >
                             <Link href="/admin/games/status">Open Game status</Link>
                           </Button>
-                        ) : (
+                        ) : canFlag ? (
                           <Button
                             variant="secondary"
                             size="s"
@@ -463,8 +482,12 @@ export function RoundsPageView() {
                             onClick={() => setFlag({ game: sel?.game.slug ?? 'orbit-rush' })}
                           >
                             <Flag aria-hidden />
-                            Flag…
+                            Add audit note…
                           </Button>
+                        ) : (
+                          <p className="mt-2 text-caption text-text-tertiary">
+                            Your role can read rounds but not add notes (needs games.configure).
+                          </p>
                         )}
                       </li>
                     ))}
@@ -473,7 +496,7 @@ export function RoundsPageView() {
                   {d.flags.length > 0 ? (
                     <div>
                       <h3 className="mb-2 text-overline uppercase text-text-tertiary">
-                        Recent flags
+                        Recent audit notes
                       </h3>
                       <ul className="flex flex-col divide-y divide-border-subtle">
                         {d.flags.map((f) => (
@@ -502,10 +525,9 @@ export function RoundsPageView() {
               </Panel>
 
               <OutcomesNote linkLabel="Read the game rules" href="/provably-fair">
-                Round results are produced by the certified engine from a seed committed before
-                betting opens. Admin controls here never move money differently from what the game
-                rules say, and each one is reason-coded, 2FA-confirmed where it changes anything,
-                and hash-chained in the audit log.
+                Round results are produced by the engine from a seed committed before betting opens.
+                Nothing on this page moves money or touches a result; the controls here are
+                reason-coded and hash-chained in the audit log, and a note is only a note.
               </OutcomesNote>
 
               {flag ? (
