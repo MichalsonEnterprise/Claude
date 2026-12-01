@@ -16,7 +16,7 @@ Code: `packages/shared/src/referrals/**` (`@gp/shared/referrals`: terms, pure ca
 | Step | Rule |
 | --- | --- |
 | Code | One per player, created on first view of `/account/referrals` (`NOVAK27`-style: handle letters + digits), never changed, never re-issued. `/r/<code>` is the invite link; `?src=telegram\|x\|email\|qr` names the share channel. |
-| Click | `POST /referrals/clicks` (public, throttled): one row per device per code per UTC day (unique key). Only a keyed hash is stored: `HMAC(day, code, address, user agent)` — salted with the **UTC day and the code**, so two rows of one visitor cannot be linked across days or codes. |
+| Click | `POST /referrals/clicks` (public, throttled 60 / min / address): ONE counted row per **network address** per code per UTC day (unique key). Only a keyed hash is stored: `HMAC(day, code, address)` — salted with the **UTC day and the code**, so two rows of one visitor cannot be linked across days or codes. The **User-Agent is not part of the key** (a script could otherwise mint one counted row per User-Agent string — verify3 privacy#2), and a request from a location the geo check treats as restricted records nothing (same `{ counted: false }` answer). |
 | Attribution | **Explicit and once.** The invite page shows the (masked) inviter and saves the code in the first-party cookie `gp_ref` (30 days) — removable on that page. The sign-up form shows it in an editable "Referral code (optional)" field; only a code left in the field is sent with `POST /auth/onboarding` and attributed in the onboarding transaction. An unknown code refuses the onboarding with a field error. The database rejects any change of referrer / referred / code (`referrals_guard`), so nothing is ever re-assigned. |
 | Qualification | Commission starts when the invitee reaches KYC level 1 (`referrals.qualified_at`); fee rows from before it earn nothing. |
 | Accrual | `ReferralAccrualService.accrue()` (job every minute with `JOBS_ENABLED=true`, and lazily on every read of the referrer's pages): per (referral, **settled** round) one append-only `referral_commissions` row = `Σ fee_ledger.amount × 20 %`, rounded down to 6 decimals, for fee rows created after qualification and inside 12 months of sign-up. Cancelled rounds (fees refunded) and open rounds earn nothing yet (open rounds show as **pending**). Unique `(referral_id, round_id)` ⇒ idempotent and race-safe. |
@@ -51,13 +51,16 @@ de-anonymising by search); CSV exports are generated client-side from the same m
 
 ### Click and sign-up hashes — what is stored, and retention (privacy#4)
 
-* **Clicks** (`referral_clicks`, append-only): `device_hash = HMAC(server secret; 'click', UTC day, code, address, user agent)` truncated to 128 bits. The address and the user agent
-  themselves are never stored. Because the day and the code are inside the hash, the same visitor produces unrelated values on another day or on another code; "counted once per
-  device per code per day" is still the unique key `(code, device_hash, day_key)`. Nothing else about the visitor is recorded.
+* **Clicks** (`referral_clicks`, append-only): `device_hash = HMAC(server secret; 'click', UTC day, code, address)` truncated to 128 bits (the column keeps its name; since verify3 privacy#2 it hashes
+  the **address only** — no user agent). The address itself is never stored (the user agent is no longer read). Because the day and the code are inside the hash, the same visitor produces unrelated
+  values on another day or on another code; "counted once per address per code per day" is still the unique key `(code, device_hash, day_key)`. Nothing else about the visitor is recorded.
+  Rows written before this change used address + user agent; they stay as they are (append-only).
 * **Sign-up** (`referrals.signup_ip_hash`, `referrals.device_hash`): kept **stable and minimal** on purpose — the fraud rules (§2) must recognise the same address / device at sign-up
   time. One hash of the address and one of the address + user agent, nothing more; never returned by any API except as a reviewed fraud flag for admins.
 * **Retention is an owner decision — none is invented here.** The rows are append-only (the database rejects UPDATE / DELETE / TRUNCATE) and today live forever. Owner: after how many
   days should click rows be aggregated and the sign-up hashes of a settled review be dropped (this needs an additive, audited retention job and a change of the append-only guard)?
+  Also open: the **retention job and the audited purge exception** to the append-only guard are NOT built (verify3 privacy#2 named them; they are an owner decision) — until then a flood from many
+  addresses can still only be stopped by the throttle, and rows can only be removed by a superuser disabling the trigger.
   The privacy policy text (web, `legal-docs.tsx`) should name the click hash, the fraud hashes, the masked invitee data the referrer sees and the retention once decided.
 
 ### What the referrer sees about an invited player, and what the invitee is told (privacy#6)
@@ -69,7 +72,7 @@ and the privacy policy ("Who sees it"). Whether to **reduce** this to aggregates
 ### Invite landing: what is written, and when (runner#7 / privacy#4 / #5)
 
 Opening `/r/<code>` writes the 30-day `gp_ref` cookie and records one de-duplicated click **only when** `captureDecision()` (`components/referrals/capture.ts`) says so: a signed-out visitor, or a signed-in member who
-is still onboarding (the onboarding form reads the cookie), in a location the check calls *permitted*, who has not answered "under 18". Nothing is written, and no click is counted, for a signed-in member with a
+is still onboarding (the onboarding form reads the cookie), in a location the check calls *permitted*, who has not answered "under 18" **and whose browser holds a valid 18+ confirmation** (`readAgeConfirmation()`; verify3 privacy#0 — the compliance gate treats a member who has not onboarded like a guest on this page, so the modal comes first and the invite landing is held until it is answered). Nothing is written, and no click is counted, for a signed-in member with a
 finished account (the page already says the code cannot be added to an existing account), a restricted-region visitor or an under-18 visitor; while the auth / profile / location check is still loading nothing is written
 either, and a failed location check stores nothing (the sign-up field still takes a typed code). The page tells the visitor what the click row holds ("a keyed hash of your network address and browser, kept for fraud
 checks", salted with the UTC day and the code) and that no retention period is set yet.
@@ -104,7 +107,7 @@ payout: none can exist in this build.
 7. **Cookie consent model for `gp_ref`** (runner#7 / privacy#5): as built, the cookie is still written on opening the link for a signed-out visitor (see §3 "Invite landing"). Options for the owner: (a) keep it as an
    essential cookie, (b) write it only after the visitor chose "Preferences" in the cookie banner, (c) carry the code in the URL (`/onboarding?ref=CODE`) or in `sessionStorage` instead of a cookie.
 8. **Invitee view for the referrer** (privacy#6): keep the masked per-person rows, or show aggregates only (counts and totals, no per-person entries / fees / KYC)?
-9. **Referral code design** (privacy#3): a random token instead of a handle-derived code (`NOVAK27` reveals the handle prefix of the owner)?
+9. **Referral code design** (privacy#3): a random token instead of a handle-derived code (`NOVAK27` reveals the handle prefix of the owner)? Until decided the overview says so plainly (verify3 runner#6): *"Your code starts with the first letters of your handle, so sharing it shows them."* (`referral-code-note`).
 10. **Calculator presets** on `/affiliates` (runner#13): the 250-player preset prints large monthly / 12-month figures. They are labelled "Illustration only. Not a forecast or an income promise, DEMO credits only."
     — should legal review the presets (or reduce them) before a live service?
 11. The Figma "Refer-a-friend boost (RC-14)" promo (5.00 USDT bonus funds each after KYC L2 + first deposit) is **not built**: it
@@ -139,3 +142,10 @@ fraud check "earn nothing, and in this DEMO build nothing clears the hold". When
 referrals, these places change with it: `PAYOUT_EXECUTION_DISABLED_DETAIL` (shared `terms.ts`, also the API's `notice`), `payouts.tsx` (header, note box, rules list, history detail, success dialog, toast),
 `affiliate-program.tsx` (payout cycle, "A request's life", fraud-rule term), `invited.tsx` (compliance strip), `format.ts` (`compositionSegments` label, `requirementDetail`), and the API strings
 `'You already have a payout request that is being reviewed'` (`referral-payouts.service.ts`, `referrals-common.ts`) which should then be true again.
+
+## 9. Copy rules added by verify3 (fx6)
+
+- **Corrections.** The affiliate terms and the earnings strip do not describe an operator process that has no mechanism: *"In a live service a mistake would be corrected by a new, visible line; in this DEMO build nothing is corrected by hand."* Accrual rows are append-only (the database
+  rejects UPDATE / DELETE); there is no correction route. The same applies to the VIP terms: no "30 days' notice" — *"Terms are versioned; the version in force is printed with the terms."*
+- **Amounts are never floats in the web either**: sign tests on money strings use `isPositive()` (`money(x).gt(0)`, `components/referrals/format.ts`), never `Number(x) > 0`.
+

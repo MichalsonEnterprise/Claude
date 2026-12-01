@@ -16,12 +16,32 @@ import { DEMO } from './games-common';
  * - a reality check that is due with "pause game" on blocks the next bet until it is answered (409) — reminders
  *   therefore only ever appear BETWEEN bets;
  * - the player's loss limit also applies to DEMO play, counted separately in DEMO credits (never mixed with USDT).
+ *
+ * LOCK ORDER of a DEMO-credit bet (money#0, the invariant of the games engine; proven by test/games-loss-limit.e2e-spec.ts and
+ * test/grant-lock-order.e2e-spec.ts): the player's RG advisory lock (`rg.lockUser`, RG_USER_LOCK_CLASS — the same lock
+ * deposits and pool entries take) is the FIRST lock of every game transaction (`lockPlayer`), then the shared Orbit Rush round
+ * row / the seed pair / the Twenty-One bet row, then the `demo_credit_accounts` row (`CreditsService.lock`), then the audit-chain
+ * lock. Promotions payouts take `promotions:<user>` advisory lock → promo / vip rows → account row → audit and never an RG lock
+ * or a seed pair, so the two orders cannot form a cycle. The loss-limit read below (committed DEMO stake − payout entries)
+ * would otherwise be unserialised across DIFFERENT games: only same-game bets share the seed-pair row lock, so five parallel
+ * bets on five games each passed the check before any of them committed and exceeded the limit.
  */
 @Injectable()
 export class GamesPolicyService {
   constructor(private readonly rg: ResponsibleGamingService) {}
 
+  /**
+   * Serialises every DEMO bet / added stake of this player behind the RG advisory lock (transaction-scoped, re-entrant for
+   * the same transaction). Callers take it FIRST — before the seed-pair / round / bet row locks — so the lock order is the
+   * same on every path; `assertCanPlay` and `assertCanAddStake` call it again themselves, so a caller that forgot it still
+   * reads the loss usage under the lock.
+   */
+  async lockPlayer(tx: Tx, userId: string): Promise<void> {
+    await this.rg.lockUser(userId, tx);
+  }
+
   async assertCanPlay(tx: Tx, userId: string, stake: MoneyInput, now: Date): Promise<void> {
+    await this.lockPlayer(tx, userId);
     await this.rg.assertNotSelfExcluded(userId, tx);
     const limits = await tx.rgLimit.findMany({ where: { userId } });
     await this.rg.assertTimeRules(userId, limits, tx, now);
@@ -37,6 +57,7 @@ export class GamesPolicyService {
    * applied either, so a hand that was legitimately opened can always be finished with hit / stand.
    */
   async assertCanAddStake(tx: Tx, userId: string, stake: MoneyInput, now: Date): Promise<void> {
+    await this.lockPlayer(tx, userId);
     const limits = await tx.rgLimit.findMany({ where: { userId } });
     await this.assertLossLimits(tx, userId, stake, now, limits);
   }

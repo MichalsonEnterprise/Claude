@@ -12,6 +12,7 @@ import {
 } from '@gp/shared/vip';
 
 import { PrismaService, type Db, type Tx } from '../../infra/prisma/prisma.service';
+import { utcTs } from '../../infra/prisma/utc';
 import { GameClock } from '../games/engine/games-common';
 import { vipLockKey } from './vip-common';
 import { VipEligibilityService } from './vip-eligibility.service';
@@ -19,7 +20,7 @@ import { materializePeriodRewards } from './vip-materialize';
 
 const HOUR_MS = 3_600_000;
 /** Most settled bets turned into points by one sync (the next sync continues where this one stopped). */
-const SYNC_BATCH = 5000;
+export const VIP_SYNC_BATCH = 5000;
 
 export interface VipSyncResult {
   /** False while a break / self-exclusion / suspension / gaming hold is active: nothing accrues. */
@@ -52,6 +53,12 @@ interface BetRow {
  */
 @Injectable()
 export class VipPointsService {
+  /**
+   * Most settled bets one sync turns into points (default `VIP_SYNC_BATCH`). A seam for tests only: nothing in the product
+   * changes it. Weekly / monthly rewards are materialised ONLY by a sync that drained the backlog (money#1, below).
+   */
+  batchSize = VIP_SYNC_BATCH;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly clock: GameClock,
@@ -86,9 +93,13 @@ export class VipPointsService {
   }
 
   /** Settled DEMO bets that have no point entry yet (oldest first). */
-  private async unsyncedBets(tx: Tx, userId: string, since: Date, now: Date): Promise<BetRow[]> {
-    const sinceTs = since.toISOString();
-    const nowTs = now.toISOString();
+  private async unsyncedBets(
+    tx: Tx,
+    userId: string,
+    since: Date,
+    now: Date,
+    limit: number,
+  ): Promise<BetRow[]> {
     const rows = await tx.$queryRaw<
       { kind: 'game_bet' | 'crash_bet'; id: string; slug: string; stake: string; at: Date }[]
     >(Prisma.sql`
@@ -99,8 +110,8 @@ export class VipPointsService {
         JOIN game_sessions gs ON gs.id = r.session_id
         JOIN games g ON g.id = gs.game_id
         WHERE r.user_id = ${userId}::uuid AND r.status = 'settled' AND r.currency = 'DEMO'
-          AND COALESCE(r.settled_at, r.created_at) >= ${sinceTs}::timestamp
-          AND COALESCE(r.settled_at, r.created_at) <= ${nowTs}::timestamp
+          AND COALESCE(r.settled_at, r.created_at) >= ${utcTs(since)}
+          AND COALESCE(r.settled_at, r.created_at) <= ${utcTs(now)}
           AND NOT EXISTS (SELECT 1 FROM vip_point_entries e
                            WHERE e.source_kind = 'game_bet' AND e.source_id = r.id::text)
         UNION ALL
@@ -109,13 +120,13 @@ export class VipPointsService {
         FROM crash_bets b
         JOIN crash_rounds cr ON cr.id = b.round_id
         WHERE b.user_id = ${userId}::uuid AND b.status IN ('cashed_out', 'lost') AND b.currency = 'DEMO'
-          AND COALESCE(b.cashed_out_at, cr.crashed_at) >= ${sinceTs}::timestamp
-          AND COALESCE(b.cashed_out_at, cr.crashed_at) <= ${nowTs}::timestamp
+          AND COALESCE(b.cashed_out_at, cr.crashed_at) >= ${utcTs(since)}
+          AND COALESCE(b.cashed_out_at, cr.crashed_at) <= ${utcTs(now)}
           AND NOT EXISTS (SELECT 1 FROM vip_point_entries e
                            WHERE e.source_kind = 'crash_bet' AND e.source_id = b.id::text)
       ) x
       ORDER BY at ASC, id ASC
-      LIMIT ${SYNC_BATCH}`);
+      LIMIT ${limit}`);
     return rows;
   }
 
@@ -141,7 +152,7 @@ export class VipPointsService {
       });
       // A bet's `settled_at` can commit slightly after a newer one: look back an hour (the anti-join makes it exact).
       const since = last ? new Date(last.earnedAt.getTime() - HOUR_MS) : new Date(0);
-      const bets = await this.unsyncedBets(tx, userId, since, now);
+      const bets = await this.unsyncedBets(tx, userId, since, now, this.batchSize);
       let written = 0;
       let added = 0;
       let levelUps = 0;
@@ -208,7 +219,11 @@ export class VipPointsService {
           levelUps += 1;
         }
       }
-      await materializePeriodRewards(tx, userId, now);
+      // money#1: a weekly / monthly reward is a pure function of the point ledger and is NEVER recalculated (the row is unique
+      // per user, kind and period). A FULL batch means more settled bets are still waiting, so the period this batch ends in
+      // would be rewarded from partial points — permanently under-paid. Materialise only when the batch was NOT full (every
+      // unsynced bet is in the ledger); a backlog drains over the next syncs (page reads, the minute job), page by page.
+      if (bets.length < this.batchSize) await materializePeriodRewards(tx, userId, now);
       await this.refreshProjection(tx, userId, now);
       return { accruing: true, entries: written, points: added, levelUps };
     });
@@ -235,17 +250,17 @@ export class VipPointsService {
    */
   async syncRecentPlayers(windowMinutes = 30, limit = 200): Promise<number> {
     const now = this.clock.now();
-    const sinceTs = new Date(now.getTime() - windowMinutes * 60_000).toISOString();
+    const since = new Date(now.getTime() - windowMinutes * 60_000);
     const rows = await this.prisma.$queryRaw<{ user_id: string }[]>(Prisma.sql`
       SELECT user_id::text AS user_id FROM (
         SELECT r.user_id, max(COALESCE(r.settled_at, r.created_at)) AS at FROM game_results r
-        WHERE r.status = 'settled' AND r.currency = 'DEMO' AND COALESCE(r.settled_at, r.created_at) >= ${sinceTs}::timestamp
+        WHERE r.status = 'settled' AND r.currency = 'DEMO' AND COALESCE(r.settled_at, r.created_at) >= ${utcTs(since)}
         GROUP BY r.user_id
         UNION ALL
         SELECT b.user_id, max(COALESCE(b.cashed_out_at, cr.crashed_at)) AS at FROM crash_bets b
         JOIN crash_rounds cr ON cr.id = b.round_id
         WHERE b.status IN ('cashed_out', 'lost') AND b.currency = 'DEMO'
-          AND COALESCE(b.cashed_out_at, cr.crashed_at) >= ${sinceTs}::timestamp
+          AND COALESCE(b.cashed_out_at, cr.crashed_at) >= ${utcTs(since)}
         GROUP BY b.user_id
       ) x GROUP BY user_id ORDER BY max(at) DESC LIMIT ${limit}`);
     let synced = 0;

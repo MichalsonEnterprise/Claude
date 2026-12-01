@@ -737,7 +737,13 @@ describe('PROMO-04 weekly tournament — states', () => {
       tview({ status: 'settled' }),
       tme({ final: { rank: 3, points: 7405, prize: '250.00', paid: true } }),
     );
-    expect(ended).toContain('Final standings are locked and prizes were credited');
+    // verify3 truth#5: `settled` means the RANKING is frozen, not that every prize is credited — only the player's own line says that
+    expect(ended).toContain('Final · standings locked');
+    expect(ended).toContain('Final standings were locked');
+    expect(ended).toContain(
+      'Prizes are credited to every player who can receive them; a prize held for a break, exclusion, hold or restricted region is claimed afterwards.',
+    );
+    expect(ended).not.toMatch(/prizes were credited|Final · prizes credited/);
     expect(ended).toContain('250.00 DEMO credits were added to your play balance');
     expect(ended).not.toContain('data-testid="tour-countdown"');
   });
@@ -922,5 +928,39 @@ describe('PROMO-01 promotions hub — states', () => {
     expect(html).not.toContain('#14');
     noLeaks(html);
     expect(page(undefined)).toContain('aria-busy="true"');
+  });
+});
+
+// ── verify3 fx6: the RG strip, rakeback and hub controls reach 44 px; the chase warning no longer stretches ──────────────
+
+const smallTouchTargets = (html: string): string[] =>
+  [...html.matchAll(/<(?:a|button)\b[^>]*data-slot="(?:button|icon-button)"[^>]*>/g)]
+    .map((m) => m[0])
+    .filter((tag) => {
+      const cls = /class="([^"]*)"/.exec(tag)?.[1] ?? '';
+      return /\b(?:h-8|h-9|h-10|size-8|size-9|size-10)\b/.test(cls) && !/(?:max-tablet:|^|\s)min-h-11\b/.test(cls);
+    })
+    .map((tag) => tag.slice(0, 140));
+
+describe('verify3 truth#7 / runner#3 / runner#4 — promotions RG tools and the chase warning', () => {
+  const rb = render(<RakebackPage />, { data: [[promoKeys.rakeback, rakeback()]] });
+  it('"Set limits" / "Take a break" (the RG strip and the chase warning) are 44 px on a phone', () => {
+    expect(smallTouchTargets(rb)).toEqual([]);
+    for (const label of ['Set limits', 'Take a break']) {
+      const tags = [...rb.matchAll(new RegExp(`<a[^>]*data-slot="button"[^>]*>(?:(?!</a>).)*${label}`, 'g'))].map((m) => m[0]);
+      expect(tags.length, label).toBeGreaterThanOrEqual(2); // the chase warning AND the RG strip
+      for (const t of tags) expect(t, label).toMatch(/max-tablet:min-h-11/);
+    }
+  });
+  it('the other promotion pages have no sub-44 px button either', () => {
+    for (const html of [
+      render(<PromotionsHubPage />, { data: [[promoKeys.summary, hub()]] }),
+      render(<DailyRewardsPage />, { data: [[promoKeys.daily, daily()]] }),
+      render(<TournamentPage />, { data: [[promoKeys.tournament(undefined), tview()], [promoKeys.tournamentMe(undefined), tme()]] }),
+    ])
+      expect(smallTouchTargets(html)).toEqual([]);
+  });
+  it('runner#4: the row of the chase warning does not stretch its card to the height of its neighbour (laptop:items-start)', () => {
+    expect(rb).toMatch(/class="grid [^"]*laptop:items-start[^"]*"[^>]*>(?:(?!<\/section>).)*?data-testid="chase-warning"/s);
   });
 });

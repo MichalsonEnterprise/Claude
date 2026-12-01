@@ -18,11 +18,20 @@ import type {
   WinnersSummaryView,
   WinnersView,
 } from '@gp/shared/community';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 
+import { poolKeys } from '@/components/pool/use-pool';
 import { usePlayerDataReady } from '@/lib/api/player-ready';
 
 import { apiRequest } from './client';
+import { orbitRushKeys } from './orbit-rush';
+import { promoKeys, promotionsApi } from './promotions';
 
 export type {
   BoardMetric,
@@ -130,14 +139,44 @@ export const useCommunityPreferences = () => {
   });
 };
 
-/** Saves the opt-in; every board and "my standing" refetches at once so the change is visible on screen. */
+/**
+ * Everything that can NAME the player changes with the one "Show me on public boards" setting: the community boards and
+ * "my standing", the tournament table (promotions), the Global Pool round / draw / feed pages and the Orbit Rush views. Those
+ * pages refetch every 30-60 s, so without this the player's own open pool / round page would keep showing the old name (or
+ * the old "Hidden player") for up to 30 s after the switch (verify3 privacy#6). Active queries refetch at once.
+ */
+export async function invalidatePublicIdentity(qc: QueryClient): Promise<void> {
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: communityKeys.all }),
+    qc.invalidateQueries({ queryKey: promoKeys.all }),
+    qc.invalidateQueries({ queryKey: poolKeys.all }),
+    qc.invalidateQueries({ queryKey: orbitRushKeys.all }),
+  ]);
+}
+
+/** Saves the opt-in; every board, "my standing" and every page that names the player refetches at once. */
 export function useSetCommunityPreferences() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: communityApi.setPreferences,
     onSuccess: (data) => {
       qc.setQueryData(communityKeys.preferences, data);
-      void qc.invalidateQueries({ queryKey: communityKeys.all });
+      void invalidatePublicIdentity(qc);
+    },
+  });
+}
+
+/**
+ * The same setting, flipped from the promotion pages (`PUT /promotions/preferences`, an alias of the community setting).
+ * `data` is the server's answer — `leaderboardPublic` and the name style it now holds (the API resets the style to masked
+ * when the setting goes from off to on without an explicit style) — so a preview built from it is never a remembered choice.
+ */
+export function useSetPublicBoardsFromPromotions() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (leaderboardPublic: boolean) => promotionsApi.setPreferences(leaderboardPublic),
+    onSuccess: async () => {
+      await invalidatePublicIdentity(qc);
     },
   });
 }

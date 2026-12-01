@@ -4,7 +4,6 @@ import {
   Get,
   HttpCode,
   Param,
-  ParseIntPipe,
   ParseUUIDPipe,
   Post,
   Query,
@@ -21,6 +20,7 @@ import { GAMING_POLICY, PlayerAuth } from '../auth/guards';
 import { OptionalViewer, ViewerAwareRead } from '../community/viewer';
 import { EntriesService } from './entries.service';
 import { EntryHistoryService } from './entry-history.service';
+import { MAX_ROUND_NUMBER, RoundNumberPipe } from './round-number.pipe';
 import { RoundsService } from './rounds.service';
 
 class EnterRoundDto extends createZodDto(enterRoundSchema.omit({ roundId: true })) {}
@@ -41,7 +41,7 @@ class RoundHistoryDto extends createZodDto(
           : [],
       )
       .pipe(z.array(z.enum(HISTORY_STATUSES))),
-    number: z.coerce.number().int().min(1).optional(),
+    number: z.coerce.number().int().min(1).max(MAX_ROUND_NUMBER).optional(),
   }),
 ) {}
 class QuoteDto extends createZodDto(
@@ -81,7 +81,7 @@ export class PoolController {
       'Round history (closed, drawing, settled, cancelled); winners named only when they opted in (`hidden`, `mine`)',
   })
   history(@Query() query: RoundHistoryDto, @OptionalViewer() viewer: AuthUser | null) {
-    return this.rounds.history(
+    return this.rounds.publicHistory(
       { page: query.page, pageSize: query.pageSize },
       { statuses: query.status, number: query.number },
       viewer,
@@ -122,7 +122,7 @@ export class PoolController {
     summary: 'Round by public number (e.g. 1248); winners named only when they opted in',
   })
   async byNumber(
-    @Param('number', ParseIntPipe) number: number,
+    @Param('number', RoundNumberPipe) number: number,
     @OptionalViewer() viewer: AuthUser | null,
   ) {
     return this.rounds.publicView(await this.rounds.byNumber(number), viewer);
@@ -135,7 +135,7 @@ export class PoolController {
       'Verification bundle: VRF word, algorithm, recomputed winners vs stored winners (by entry code; named only when they opted in)',
   })
   verify(
-    @Param('number', ParseIntPipe) number: number,
+    @Param('number', RoundNumberPipe) number: number,
     @OptionalViewer() viewer: AuthUser | null,
   ) {
     return this.rounds.verification(number, viewer);
@@ -148,7 +148,7 @@ export class PoolController {
       'Latest entry purchases in a round; a buyer is named only when they opted in (amounts and times stay public)',
   })
   async feed(
-    @Param('number', ParseIntPipe) number: number,
+    @Param('number', RoundNumberPipe) number: number,
     @Query() query: LimitDto,
     @OptionalViewer() viewer: AuthUser | null,
   ) {

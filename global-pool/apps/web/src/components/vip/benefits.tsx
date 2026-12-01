@@ -82,7 +82,7 @@ export function NeverChangesCard() {
           </li>
         ))}
       </ul>
-      <Button asChild variant="ghost" size="s" className="mt-auto self-start" trailingIcon={<ArrowRight aria-hidden />}>
+      <Button asChild variant="ghost" size="s" className="mt-auto self-start max-tablet:min-h-11" trailingIcon={<ArrowRight aria-hidden />}>
         <Link href={VIP_ROUTES.limits}>Responsible gaming tools</Link>
       </Button>
     </Card>
@@ -102,7 +102,7 @@ export function VipBenefitsPage() {
       mobileSub={`${VIP_TIERS.length} tiers · ${LEVEL_COUNT} levels · same odds for all`}
       rewardsCount={d?.rewards.claimableCount}
       actions={
-        <Button asChild variant="secondary" size="m" leadingIcon={<History aria-hidden />}>
+        <Button className="max-tablet:min-h-11" asChild variant="secondary" size="m" leadingIcon={<History aria-hidden />}>
           <Link href={VIP_ROUTES.points}>Points history</Link>
         </Button>
       }
@@ -130,8 +130,8 @@ export function VipBenefitsPage() {
             <NeverChangesCard />
           </div>
           <p className="text-caption text-text-tertiary">
-            Thresholds and reward rates are DEMO placeholder values (terms version {d.termsVersion}). VIP benefits can change with
-            30 days’ notice. Your own tier is {tierName(d.progress.tier)}.
+            Thresholds and reward rates are DEMO placeholder values. Terms are versioned: the version in force is {d.termsVersion}.
+            Your own tier is {tierName(d.progress.tier)}.
           </p>
         </>
       )}

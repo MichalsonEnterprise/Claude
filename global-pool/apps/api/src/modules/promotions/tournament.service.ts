@@ -24,6 +24,7 @@ import type { BoardPlayer } from '@gp/shared/community';
 import { AppError } from '../../common/errors';
 import type { AuthUser, GpRequest, RequestMeta } from '../../common/request';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
+import { utcNow, utcTs } from '../../infra/prisma/utc';
 import { AuditService } from '../audit/audit.service';
 import { PreferencesService } from '../community/preferences.service';
 import { ResponsibleGamingService } from '../compliance/responsible-gaming.service';
@@ -108,9 +109,9 @@ export class TournamentService {
     const { startsAt, endsAt } = tournamentWindow(at);
     await db.$executeRaw(Prisma.sql`
       INSERT INTO promo_tournaments (id, slug, game_slug, title, starts_at, ends_at, prize_pool, tiers, top_paid, terms_version, status, created_at)
-      VALUES (gen_random_uuid(), ${TOURNAMENT.slug}, ${TOURNAMENT.gameSlug}, ${TOURNAMENT.title}, ${startsAt}, ${endsAt},
+      VALUES (gen_random_uuid(), ${TOURNAMENT.slug}, ${TOURNAMENT.gameSlug}, ${TOURNAMENT.title}, ${utcTs(startsAt)}, ${utcTs(endsAt)},
               ${TOURNAMENT.prizePool}::numeric, ${JSON.stringify(TOURNAMENT.prizeTiers)}::jsonb, ${TOURNAMENT.topPaid},
-              ${PROMO_TERMS_VERSION}, 'scheduled', now())
+              ${PROMO_TERMS_VERSION}, 'scheduled', ${utcNow})
       ON CONFLICT (slug, starts_at) DO NOTHING`);
     return db.promoTournament.findUniqueOrThrow({
       where: { slug_startsAt: { slug: TOURNAMENT.slug, startsAt } },
@@ -370,7 +371,8 @@ export class TournamentService {
   /**
    * PUT /promotions/preferences — kept as an ALIAS of the one setting: it writes the community opt-in 'Show me on public
    * boards' (audited as `user.community.boards_display_changed`, never blocked by a break), so there is no second
-   * switch that could silently disagree with the Winners Hall / leaderboard one. The name style is left as it is.
+   * switch that could silently disagree with the Winners Hall / leaderboard one. It names no style: ON -> ON keeps the stored
+   * one, but switching OFF -> ON starts MASKED (`PreferencesService.set`), never a handle chosen before the player hid.
    */
   async setPreferences(
     user: AuthUser,
@@ -415,11 +417,25 @@ export class TournamentService {
   /**
    * Settles every ended window (creating every missed week first) and finishes every distribution that was left
    * incomplete. Run by the promotions job; safe to call any number of times, from any number of workers.
+   *
+   * Failures are ISOLATED per tournament (money#7): a window whose freeze or distribution throws is logged, listed in
+   * `failed` and retried by the next run, and the other due windows are still settled — one bad week never blocks the
+   * rest, and never stops the job from reaching the welcome-bonus sweep after it.
    */
   async settleDue(
     now: Date = this.clock.now(),
-  ): Promise<{ settled: string[]; distributed: string[] }> {
-    await this.ensureMissedWindows(now);
+  ): Promise<{ settled: string[]; distributed: string[]; failed: string[] }> {
+    const failed: string[] = [];
+    const fail = (id: string, step: string, err: unknown) => {
+      if (!failed.includes(id)) failed.push(id);
+      this.logger.error(`Tournament ${id}: ${step} failed (retried by the next job run): ${String(err)}`);
+    };
+    try {
+      await this.ensureMissedWindows(now);
+    } catch (err) {
+      // creating the missed weeks is not a precondition of settling the weeks that already exist
+      this.logger.error(`Tournament catch-up of missed weeks failed (retried next run): ${String(err)}`);
+    }
     const cutoff = new Date(now.getTime() - TOURNAMENT.settlementDelayMinutes * 60_000);
     const due = await this.prisma.promoTournament.findMany({
       where: { status: 'scheduled', endsAt: { lte: cutoff } },
@@ -428,7 +444,20 @@ export class TournamentService {
     });
     const settled: string[] = [];
     for (const t of due) {
-      if (await this.settle(t.id, now)) settled.push(t.id);
+      let frozen = false;
+      try {
+        frozen = await this.freeze(t.id, now);
+      } catch (err) {
+        fail(t.id, 'freeze', err);
+        continue;
+      }
+      if (!frozen) continue;
+      settled.push(t.id);
+      try {
+        await this.distribute(t.id, now);
+      } catch (err) {
+        fail(t.id, 'distribution', err); // the ranking IS frozen: the retry loop below finishes it
+      }
     }
     // a distribution that stopped half-way (crash, transient error) is finished here; held prizes stay held
     const distributed: string[] = [];
@@ -439,10 +468,14 @@ export class TournamentService {
       take: RETRY_DISTRIBUTIONS,
     });
     for (const t of pending) {
-      const r = await this.distribute(t.id, now);
-      if (r.complete) distributed.push(t.id);
+      try {
+        const r = await this.distribute(t.id, now);
+        if (r.complete) distributed.push(t.id);
+      } catch (err) {
+        fail(t.id, 'distribution', err);
+      }
     }
-    return { settled, distributed };
+    return { settled, distributed, failed };
   }
 
   /**
@@ -461,8 +494,8 @@ export class TournamentService {
     return this.prisma.tx(
       async (tx) => {
         const claimed = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-          UPDATE promo_tournaments SET status = 'settled', settled_at = ${now}
-          WHERE id = ${tournamentId}::uuid AND status = 'scheduled' AND ends_at <= ${now}
+          UPDATE promo_tournaments SET status = 'settled', settled_at = ${utcTs(now)}
+          WHERE id = ${tournamentId}::uuid AND status = 'scheduled' AND ends_at <= ${utcTs(now)}
           RETURNING id::text AS id`);
         if (claimed.length === 0) return false;
         const t = await tx.promoTournament.findUniqueOrThrow({ where: { id: tournamentId } });
@@ -574,7 +607,7 @@ export class TournamentService {
   private async markDistributed(tournamentId: string, now: Date): Promise<void> {
     await this.prisma.tx(async (tx) => {
       const done = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-        UPDATE promo_tournaments SET payouts_completed_at = ${now}
+        UPDATE promo_tournaments SET payouts_completed_at = ${utcTs(now)}
         WHERE id = ${tournamentId}::uuid AND status = 'settled' AND payouts_completed_at IS NULL
         RETURNING id::text AS id`);
       if (done.length === 0) return;

@@ -87,13 +87,14 @@ export function ReferralStatsPage() {
           <Tabs value={range} onValueChange={(v) => setRange(v as StatsRange)}>
             <TabsList variant="segmented" aria-label="Period">
               {STATS_RANGES.map((r) => (
-                <TabsTrigger key={r} value={r} className="min-h-9 min-w-[72px]">
+                <TabsTrigger key={r} value={r} className="min-h-9 min-w-[72px] max-tablet:min-h-11">
                   {STATS_RANGE_LABEL[r]}
                 </TabsTrigger>
               ))}
             </TabsList>
           </Tabs>
           <Button
+            className="max-tablet:min-h-11"
             variant="secondary"
             leadingIcon={<Download aria-hidden />}
             disabled={!d}

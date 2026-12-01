@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { OnboardingPrompt, useOnboardingPending } from '@/components/states/onboarding-pending';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import type { VipEligibility, VipTierKey } from '@gp/shared/vip';
@@ -131,7 +132,7 @@ export function TermsLink({ className }: { className?: string }) {
     <Link
       href={VIP_ROUTES.terms}
       className={cn(
-        'inline-flex min-h-6 items-center rounded-xs text-label-s text-text-secondary underline underline-offset-2 hover:text-text-primary',
+        'inline-flex min-h-11 items-center rounded-xs text-label-s text-text-secondary underline underline-offset-2 hover:text-text-primary tablet:min-h-6',
         className,
       )}
     >
@@ -160,15 +161,15 @@ export function BlockedNotice({
       data-testid="vip-blocked"
       actions={
         copy.rgLinks ? (
-          <Button asChild variant="secondary" size="s">
+          <Button className="max-tablet:min-h-11" asChild variant="secondary" size="s">
             <Link href={VIP_ROUTES.limits}>Responsible gaming</Link>
           </Button>
         ) : eligibility.blocked.reason === 'onboarding' ? (
-          <Button asChild variant="secondary" size="s">
+          <Button className="max-tablet:min-h-11" asChild variant="secondary" size="s">
             <Link href="/onboarding">Finish setup</Link>
           </Button>
         ) : (
-          <Button asChild variant="secondary" size="s">
+          <Button className="max-tablet:min-h-11" asChild variant="secondary" size="s">
             <Link href="/restricted">View account status</Link>
           </Button>
         )
@@ -287,8 +288,8 @@ export function SignInGate({ what }: { what: string }) {
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button onClick={() => auth.signIn()}>Sign in</Button>
-        <Button variant="secondary" asChild>
+        <Button className="max-tablet:min-h-11" onClick={() => auth.signIn()}>Sign in</Button>
+        <Button className="max-tablet:min-h-11" variant="secondary" asChild>
           <Link href={VIP_ROUTES.programme}>See the programme</Link>
         </Button>
       </div>
@@ -318,6 +319,9 @@ export function VipFrame({
   const auth = useAuth();
   const crumb = TABS.find((t) => t.id === tab)!;
   const member = auth.status === 'member';
+  // A member who has not finished onboarding has no VIP data to show (the queries behind these pages stay off): say so
+  // instead of an endless skeleton (verify3 runner#0). /account/vip* normally redirects such a member to /onboarding first.
+  const onboardingPending = useOnboardingPending();
   return (
     <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-5 pb-8 tablet:gap-6">
       <header className="flex flex-col gap-4">
@@ -375,6 +379,12 @@ export function VipFrame({
         <VipSkeleton />
       ) : !member ? (
         <SignInGate what={tab === 'benefits' ? 'your place in the tiers' : 'your VIP level'} />
+      ) : onboardingPending ? (
+        <OnboardingPrompt
+          what={tab === 'benefits' ? 'place in the tiers' : 'VIP level, points and rewards'}
+          open="the published tiers, levels and terms on the VIP Club page are open to everyone"
+          data-testid="vip-onboarding"
+        />
       ) : (
         children
       )}
@@ -400,10 +410,10 @@ export function ComplianceFooter({ children }: { children?: React.ReactNode }) {
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button asChild variant="ghost" size="s" leadingIcon={<ShieldCheck aria-hidden />}>
+          <Button className="max-tablet:min-h-11" asChild variant="ghost" size="s" leadingIcon={<ShieldCheck aria-hidden />}>
             <Link href={VIP_ROUTES.limits}>Responsible gaming</Link>
           </Button>
-          <Button asChild variant="ghost" size="s">
+          <Button className="max-tablet:min-h-11" asChild variant="ghost" size="s">
             <Link href={VIP_ROUTES.terms}>Terms apply</Link>
           </Button>
         </div>
@@ -444,10 +454,10 @@ export function PlayWithinLimitsCard({
         </p>
       )}
       <div className="mt-auto flex flex-wrap items-center gap-2">
-        <Button asChild variant="secondary" size="s" leadingIcon={<SlidersHorizontal aria-hidden />}>
+        <Button className="max-tablet:min-h-11" asChild variant="secondary" size="s" leadingIcon={<SlidersHorizontal aria-hidden />}>
           <Link href={VIP_ROUTES.limits}>Set limits</Link>
         </Button>
-        <Button asChild variant="ghost" size="s" leadingIcon={<PauseCircle aria-hidden />}>
+        <Button className="max-tablet:min-h-11" asChild variant="ghost" size="s" leadingIcon={<PauseCircle aria-hidden />}>
           <Link href={VIP_ROUTES.breaks}>Take a break</Link>
         </Button>
       </div>

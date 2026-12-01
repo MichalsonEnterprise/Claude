@@ -32,6 +32,7 @@ import * as React from 'react';
 
 import { ChipArt, CrownArt } from '@/components/home/art';
 import { VIP_TERMS_HREF } from '@/components/promotions/terms-anchors';
+import { OnboardingPrompt, useOnboardingPending } from '@/components/states/onboarding-pending';
 import { AgeBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -77,7 +78,13 @@ function Hero() {
   const auth = useAuth();
   const member = auth.status === 'member';
   const summary = useVipSummary();
+  // A member who has not finished onboarding keeps this page (information is open) but their level query is disabled:
+  // the info line says so instead of "Loading your level…" (verify3 runner#0 / truth#0).
+  const onboardingPending = useOnboardingPending();
   const mine = summary.data?.progress;
+  // "Loading" only while something really is loading: the profile (it decides whether the query may run) or the query
+  // itself — never for a disabled query, which is `isPending` forever.
+  const loadingLevel = member && !mine && !summary.isError && (auth.syncing || summary.fetchStatus !== 'idle');
   const previewTier = mine?.tier ?? 'gold';
   const next = mine?.nextTier;
   return (
@@ -109,7 +116,11 @@ function Hero() {
             VIP status never changes odds, payouts or results.
           </p>
           <div className="flex flex-wrap items-center gap-3">
-            {member ? (
+            {onboardingPending ? (
+              <Button asChild size="l" data-testid="vip-cta-onboarding">
+                <Link href="/onboarding">Finish setup</Link>
+              </Button>
+            ) : member ? (
               <Button asChild size="l" data-testid="vip-cta-member">
                 <Link href={VIP_ROUTES.level}>Open my VIP dashboard</Link>
               </Button>
@@ -128,7 +139,10 @@ function Hero() {
             </Button>
           </div>
           <p className="flex flex-wrap items-center gap-2 text-caption text-text-tertiary">
-            <Link href={VIP_TERMS_HREF} className="text-text-brand underline-offset-2 hover:underline">
+            <Link
+              href={VIP_TERMS_HREF}
+              className="text-text-brand underline-offset-2 hover:underline max-tablet:inline-flex max-tablet:min-h-11 max-tablet:items-center"
+            >
               Terms apply
             </Link>{' '}
             · VIP rewards are DEMO credits — no wagering, they {EXPIRY.many}
@@ -160,14 +174,32 @@ function Hero() {
                 <ProgressBar percent={mine.tierPercent} tier={mine.tier} label="Status points to the next tier" />
               </div>
             ) : (
-              <p
-                className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-raised p-3 text-caption text-text-secondary"
+              <div
+                className="flex min-w-0 flex-1 flex-col items-start gap-2 rounded-lg border border-border-subtle bg-surface-raised p-3 text-caption text-text-secondary"
                 data-testid="vip-hero-info"
+                aria-busy={loadingLevel || undefined}
               >
-                {member
-                  ? 'Loading your level…'
-                  : 'Example only — sign in to see your own tier and progress, computed from your settled DEMO bets.'}
-              </p>
+                <p>
+                  {onboardingPending
+                    ? 'Example only — finish setting up your account to see your own tier and progress.'
+                    : loadingLevel
+                      ? 'Loading your level…'
+                      : member && summary.isError
+                        ? 'We could not load your level. Nothing about your account changed.'
+                        : 'Example only — sign in to see your own tier and progress, computed from your settled DEMO bets.'}
+                </p>
+                {member && summary.isError && !mine && !onboardingPending && (
+                  <Button
+                    variant="secondary"
+                    size="s"
+                    className="max-tablet:min-h-11"
+                    loading={summary.isFetching}
+                    onClick={() => void summary.refetch()}
+                  >
+                    Try again
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -425,13 +457,16 @@ function PromoAndRg() {
         </div>
         <div className="relative flex flex-wrap items-center gap-3">
           {member ? (
-            <Button asChild>
+            <Button className="max-tablet:min-h-11" asChild>
               <Link href={VIP_ROUTES.rewards}>See my rewards</Link>
             </Button>
           ) : (
-            <Button onClick={() => auth.signUp()}>Create free account</Button>
+            <Button className="max-tablet:min-h-11" onClick={() => auth.signUp()}>Create free account</Button>
           )}
-          <Link href="#levels" className="text-label-m text-text-secondary underline underline-offset-2 hover:text-text-primary">
+          <Link
+            href="#levels"
+            className="inline-flex min-h-11 items-center text-label-m text-text-secondary underline underline-offset-2 hover:text-text-primary tablet:min-h-0"
+          >
             All levels
           </Link>
         </div>
@@ -448,10 +483,10 @@ function PromoAndRg() {
           a limit, break or self-exclusion is active — and nothing accrues or can be claimed during a break.
         </p>
         <div className="mt-auto flex flex-wrap items-center gap-2">
-          <Button asChild variant="secondary" size="m">
+          <Button className="max-tablet:min-h-11" asChild variant="secondary" size="m">
             <Link href={VIP_ROUTES.limits}>Set limits</Link>
           </Button>
-          <Button asChild variant="ghost" size="m" trailingIcon={<ArrowRight aria-hidden />}>
+          <Button className="max-tablet:min-h-11" asChild variant="ghost" size="m" trailingIcon={<ArrowRight aria-hidden />}>
             <Link href="/responsible-gaming">Responsible gaming</Link>
           </Button>
           <AgeBadge />
@@ -492,7 +527,7 @@ function Faq() {
           The rules are in the FAQ and the published terms on this page. In this DEMO build nobody answers support messages. We
           never ask for passwords, 2FA codes or seed phrases — and never pressure you to deposit or play.
         </p>
-        <Button asChild variant="secondary" size="m">
+        <Button className="max-tablet:min-h-11" asChild variant="secondary" size="m">
           <Link href={VIP_ROUTES.terms}>Read the terms</Link>
         </Button>
       </Card>
@@ -526,7 +561,7 @@ function Terms() {
         ))}
       </ol>
       <p className="text-caption text-text-tertiary">
-        {VIP_PLACEHOLDER_NOTE} {VIP_CREDITS_LABEL}. Benefits can change with 30 days’ notice. 18+ only, in permitted jurisdictions.
+        {VIP_PLACEHOLDER_NOTE} {VIP_CREDITS_LABEL}. Terms are versioned: the version in force is printed above, next to the title. 18+ only, in permitted jurisdictions.
       </p>
     </Card>
   );
@@ -535,6 +570,7 @@ function Terms() {
 /** PUB-10 — the VIP programme (public: guests and members). Everything on it is the published, identical-for-all tier table. */
 export function VipProgrammePage() {
   const summary = useVipSummary();
+  const onboardingPending = useOnboardingPending();
   const currentTier = summary.data?.progress.tier;
   const currentLevel = summary.data?.progress.level;
   return (
@@ -554,6 +590,13 @@ export function VipProgrammePage() {
           </ol>
         </nav>
         <Hero />
+        {onboardingPending && (
+          <OnboardingPrompt
+            what="level, points and rewards"
+            open="the published tiers, levels and terms below are open to everyone"
+            data-testid="vip-onboarding"
+          />
+        )}
       </div>
       <Facts />
 

@@ -22,8 +22,11 @@ type RoundWith = Round & {
   randomnessRequests?: RandomnessRequest[];
 };
 
-/** Who asks: the signed-in player (their own rows carry `mine`) or nobody. */
-export type RoundViewer = { id: string } | null | undefined;
+/**
+ * Who asks: the signed-in player (their own rows carry `mine`) or `null` for nobody. There is deliberately NO `undefined`:
+ * an omitted viewer is a compile error on every public method, never a silent fall-back to another view (verify3 privacy#4).
+ */
+export type RoundViewer = { id: string } | null;
 
 /** How one winner row is named on a public surface (see community/public-identity.ts). */
 type WinnerNames = Map<string, PoolIdentity & { mine: boolean }>;
@@ -119,15 +122,9 @@ export class RoundsService {
     return round;
   }
 
-  /**
-   * Past rounds. Optional filters (additive): `statuses` ⊆ closed/drawing/settled/cancelled, exact round `number`.
-   * `publicFor` (even `null` = anonymous) makes it the PUBLIC view: winners are named only when they opted in; without it
-   * this is the staff view (admin consoles) with the account handle.
-   */
-  async history(
+  private historyPage(
     query: PaginationQuery,
-    filters: { statuses?: RoundStatus[]; number?: number } = {},
-    publicFor?: RoundViewer,
+    filters: { statuses?: RoundStatus[]; number?: number },
   ) {
     const past: RoundStatus[] = ['settled', 'cancelled', 'closed', 'drawing'];
     const statuses = filters.statuses?.length
@@ -137,7 +134,7 @@ export class RoundsService {
       status: { in: statuses },
       ...(filters.number !== undefined ? { number: filters.number } : {}),
     };
-    const [rows, total] = await Promise.all([
+    return Promise.all([
       this.prisma.round.findMany({
         where,
         orderBy: { number: 'desc' },
@@ -147,23 +144,51 @@ export class RoundsService {
       }),
       this.prisma.round.count({ where }),
     ]);
-    const names =
-      publicFor === undefined
-        ? undefined
-        : await this.winnerNames(
-            rows.flatMap((r) => r.winners ?? []),
-            publicFor,
-          );
+  }
+
+  /**
+   * PUBLIC past rounds (closed, drawing, settled, cancelled). Optional filters (additive): `statuses`, exact round `number`.
+   * The viewer is REQUIRED (`null` = anonymous): winners are named only when they opted in, the viewer's own rows carry `mine`.
+   */
+  async publicHistory(
+    query: PaginationQuery,
+    filters: { statuses?: RoundStatus[]; number?: number },
+    viewer: RoundViewer,
+  ) {
+    const [rows, total] = await this.historyPage(query, filters);
+    const names = await this.winnerNames(
+      rows.flatMap((r) => r.winners ?? []),
+      viewer,
+    );
     return paginate(
-      rows.map((r) => this.view(r, names)),
+      rows.map((r) => this.renderRound(r, this.publicWinners(r, names))),
       total,
       query,
     );
   }
 
+  /** STAFF past rounds (admin consoles only): winners carry the account handle. Never reachable from a public route. */
+  async staffHistory(
+    query: PaginationQuery,
+    filters: { statuses?: RoundStatus[]; number?: number } = {},
+  ) {
+    const [rows, total] = await this.historyPage(query, filters);
+    return paginate(
+      rows.map((r) => this.renderRound(r, this.staffWinners(r))),
+      total,
+      query,
+    );
+  }
+
+  /** @deprecated The admin consoles (another owner) still call this name: use `staffHistory`, then delete this alias. */
+  history(query: PaginationQuery, filters: { statuses?: RoundStatus[]; number?: number } = {}) {
+    return this.staffHistory(query, filters);
+  }
+
   /** The PUBLIC round view: winners are named only when they opted in; the viewer's own rows carry `mine`. */
   async publicView(round: RoundWith, viewer: RoundViewer) {
-    return this.view(round, await this.winnerNames(round.winners ?? [], viewer));
+    const names = await this.winnerNames(round.winners ?? [], viewer);
+    return this.renderRound(round, this.publicWinners(round, names));
   }
 
   async myEntries(userId: string, roundId: string) {
@@ -249,7 +274,7 @@ export class RoundsService {
    * PUBLIC recent winners (any player's prize of a settled round). Named only when the player opted in; `id` is the
    * public row key `pool-<round>-<place>` (never the internal row id).
    */
-  async recentWinners(limit = 10, viewer?: RoundViewer) {
+  async recentWinners(limit: number, viewer: RoundViewer) {
     const rows = await this.prisma.winner.findMany({
       orderBy: [{ createdAt: 'desc' }, { rank: 'asc' }],
       take: limit,
@@ -272,7 +297,7 @@ export class RoundsService {
    * Public verification bundle: anyone can recompute the winners from the VRF word + entry list. The proof uses entry
    * codes and sequence numbers, never a name: winners are named only when they opted in to the public boards.
    */
-  async verification(number: number, viewer?: RoundViewer) {
+  async verification(number: number, viewer: RoundViewer) {
     const round = await this.byNumber(number);
     const names = await this.winnerNames(round.winners ?? [], viewer);
     const request = round.randomnessRequests?.find((r) => r.status === 'fulfilled') ?? null;
@@ -305,7 +330,7 @@ export class RoundsService {
         : null,
     };
     if (!request?.randomWord || round.status !== 'settled' || round.entriesCount === 0) {
-      return { ...base, winners: this.winnerViews(round, names), recomputed: null };
+      return { ...base, winners: this.publicWinners(round, names), recomputed: null };
     }
     const entries = await this.prisma.entry.findMany({
       where: { roundId: round.id },
@@ -332,16 +357,45 @@ export class RoundsService {
     }
     return {
       ...base,
-      winners: this.winnerViews(round, names),
+      winners: this.publicWinners(round, names),
       recomputed: { matchesStoredWinners: matches },
     };
   }
 
   /**
-   * The round as a view. WITHOUT `names` this is the STAFF view (admin consoles, internal callers): winners carry the
-   * account handle. Public routes always pass the resolved names (`publicView` / `history(..., publicFor)`).
+   * The STAFF view of a round (admin consoles, internal callers): winners carry the account handle. It has its own name on
+   * purpose and takes NO resolution argument — a public route must use `publicView` / `publicHistory` / `poolSummary`, so a
+   * missing or `undefined` name resolution can never print a handle (verify3 privacy#4).
    */
-  view(round: RoundWith, names?: WinnerNames) {
+  staffView(round: RoundWith) {
+    return this.renderRound(round, this.staffWinners(round));
+  }
+
+  /** @deprecated The admin consoles (another owner) still call this name: use `staffView`, then delete this alias. */
+  view(round: RoundWith) {
+    return this.staffView(round);
+  }
+
+  /**
+   * The winner-free numbers of a round (what the live `/pool` socket snapshot carries): no winner, no name — so a realtime
+   * channel never touches the staff view.
+   */
+  poolSummary(round: RoundWith) {
+    const v = this.renderRound(round, []);
+    return {
+      id: v.id,
+      number: v.number,
+      status: v.status,
+      closesAt: v.closesAt,
+      entries: v.entries,
+      participants: v.participants,
+      poolBalance: v.poolBalance,
+      platformFees: v.platformFees,
+      isDemo: v.isDemo,
+    };
+  }
+
+  private renderRound<W>(round: RoundWith, winners: W[]) {
     const pool = usdt(round.poolAmount);
     const req = round.randomnessRequests?.at(-1) ?? null;
     const met =
@@ -384,7 +438,7 @@ export class RoundsService {
             settledAt: round.settledAt?.toISOString() ?? null,
           }
         : null,
-      winners: this.winnerViews(round, names),
+      winners,
       cancellation:
         round.status === 'cancelled'
           ? {
@@ -398,15 +452,28 @@ export class RoundsService {
     };
   }
 
-  private winnerViews(round: RoundWith, names?: WinnerNames) {
+  /** Winners as the PUBLIC surfaces show them: resolved names only (opt-in, style, active account) — never the raw handle. */
+  private publicWinners(round: RoundWith, names: WinnerNames) {
     return [...(round.winners ?? [])]
       .sort((a, b) => a.rank - b.rank)
       .map((w) => ({
         place: w.rank,
         tier: w.tier,
-        ...(names
-          ? this.nameOf(names, w.id)
-          : { handle: w.user?.handle ?? w.handleSnapshot }),
+        ...this.nameOf(names, w.id),
+        entryId: w.entry?.code ?? null,
+        entrySeq: w.entrySeq,
+        amount: usdt(w.amount),
+      }));
+  }
+
+  /** Winners with the ACCOUNT handle (staff views). Reachable only through `staffView` / `staffHistory`. */
+  private staffWinners(round: RoundWith) {
+    return [...(round.winners ?? [])]
+      .sort((a, b) => a.rank - b.rank)
+      .map((w) => ({
+        place: w.rank,
+        tier: w.tier,
+        handle: w.user?.handle ?? w.handleSnapshot,
         entryId: w.entry?.code ?? null,
         entrySeq: w.entrySeq,
         amount: usdt(w.amount),

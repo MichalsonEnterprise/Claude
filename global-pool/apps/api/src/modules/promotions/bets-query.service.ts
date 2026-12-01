@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
+import { utcTs } from '../../infra/prisma/utc';
 
 type Db = PrismaService | Tx;
 
@@ -50,10 +51,10 @@ export class BetsQueryService {
   /** Per game: settled bets, staked and returned DEMO credits of one player. */
   async settledBySlug(db: Db, userId: string, range: SettledRange): Promise<SettledRow[]> {
     const placedGr = range.placedFrom
-      ? Prisma.sql`AND r.created_at >= ${range.placedFrom}`
+      ? Prisma.sql`AND r.created_at >= ${utcTs(range.placedFrom)}`
       : Prisma.empty;
     const placedCb = range.placedFrom
-      ? Prisma.sql`AND b.created_at >= ${range.placedFrom}`
+      ? Prisma.sql`AND b.created_at >= ${utcTs(range.placedFrom)}`
       : Prisma.empty;
     const rows = await db.$queryRaw<
       { slug: string; rounds: number; staked: string; returned: string; last_at: Date | null }[]
@@ -65,8 +66,8 @@ export class BetsQueryService {
       JOIN game_sessions gs ON gs.id = r.session_id
       JOIN games g ON g.id = gs.game_id
       WHERE r.user_id = ${userId}::uuid AND r.status = 'settled' AND r.currency = 'DEMO'
-        AND COALESCE(r.settled_at, r.created_at) >= ${range.from}
-        AND COALESCE(r.settled_at, r.created_at) < ${range.to}
+        AND COALESCE(r.settled_at, r.created_at) >= ${utcTs(range.from)}
+        AND COALESCE(r.settled_at, r.created_at) < ${utcTs(range.to)}
         ${placedGr}
       GROUP BY g.slug
       UNION ALL
@@ -76,8 +77,8 @@ export class BetsQueryService {
       FROM crash_bets b
       JOIN crash_rounds cr ON cr.id = b.round_id
       WHERE b.user_id = ${userId}::uuid AND b.status IN ('cashed_out', 'lost') AND b.currency = 'DEMO'
-        AND COALESCE(b.cashed_out_at, cr.crashed_at) >= ${range.from}
-        AND COALESCE(b.cashed_out_at, cr.crashed_at) < ${range.to}
+        AND COALESCE(b.cashed_out_at, cr.crashed_at) >= ${utcTs(range.from)}
+        AND COALESCE(b.cashed_out_at, cr.crashed_at) < ${utcTs(range.to)}
         ${placedCb}
       HAVING count(*) > 0`);
     return rows.map((r) => ({
@@ -114,8 +115,8 @@ export class BetsQueryService {
       JOIN crash_rounds cr ON cr.id = b.round_id
       JOIN users u ON u.id = b.user_id
       WHERE b.status IN ('cashed_out', 'lost') AND b.currency = 'DEMO'
-        AND COALESCE(b.cashed_out_at, cr.crashed_at) >= ${range.from}
-        AND COALESCE(b.cashed_out_at, cr.crashed_at) < ${range.to}
+        AND COALESCE(b.cashed_out_at, cr.crashed_at) >= ${utcTs(range.from)}
+        AND COALESCE(b.cashed_out_at, cr.crashed_at) < ${utcTs(range.to)}
       GROUP BY b.user_id`);
     return rows.map((r) => ({
       userId: r.user_id,
@@ -140,7 +141,7 @@ export class BetsQueryService {
         FROM crash_bets b JOIN crash_rounds cr ON cr.id = b.round_id
         WHERE b.status IN ('cashed_out', 'lost') AND b.currency = 'DEMO'
       ) x
-      WHERE x.at >= ${from.toISOString()}::timestamp AND x.at < ${to.toISOString()}::timestamp
+      WHERE x.at >= ${utcTs(from)} AND x.at < ${utcTs(to)}
       ORDER BY 1`);
     return rows.map((r) => new Date(`${r.week}T00:00:00.000Z`));
   }
@@ -151,7 +152,6 @@ export class BetsQueryService {
    * Weeks without a settled bet are absent. Newest first.
    */
   async netByWeek(db: Db, userId: string, before: Date): Promise<WeekNetRow[]> {
-    const beforeTs = before.toISOString();
     const rows = await db.$queryRaw<
       { week: string; staked: string; returned: string }[]
     >(Prisma.sql`
@@ -161,13 +161,13 @@ export class BetsQueryService {
         SELECT COALESCE(r.settled_at, r.created_at) AS at, r.stake AS stake, r.payout AS payout
         FROM game_results r
         WHERE r.user_id = ${userId}::uuid AND r.status = 'settled' AND r.currency = 'DEMO'
-          AND COALESCE(r.settled_at, r.created_at) < ${beforeTs}::timestamp
+          AND COALESCE(r.settled_at, r.created_at) < ${utcTs(before)}
         UNION ALL
         SELECT COALESCE(b.cashed_out_at, cr.crashed_at) AS at, b.stake AS stake, b.payout AS payout
         FROM crash_bets b
         JOIN crash_rounds cr ON cr.id = b.round_id
         WHERE b.user_id = ${userId}::uuid AND b.status IN ('cashed_out', 'lost') AND b.currency = 'DEMO'
-          AND COALESCE(b.cashed_out_at, cr.crashed_at) < ${beforeTs}::timestamp
+          AND COALESCE(b.cashed_out_at, cr.crashed_at) < ${utcTs(before)}
       ) x
       WHERE x.at IS NOT NULL
       GROUP BY 1
@@ -190,12 +190,12 @@ export class BetsQueryService {
         JOIN game_sessions gs ON gs.id = r.session_id
         JOIN games g ON g.id = gs.game_id
         WHERE r.user_id = ${userId}::uuid AND r.status = 'settled' AND r.currency = 'DEMO'
-          AND r.created_at >= ${placedFrom} AND COALESCE(r.settled_at, r.created_at) < ${to}
+          AND r.created_at >= ${utcTs(placedFrom)} AND COALESCE(r.settled_at, r.created_at) < ${utcTs(to)}
         UNION ALL
         SELECT 'orbit-rush'::text AS slug, b.stake::text AS stake, COALESCE(b.cashed_out_at, cr.crashed_at) AS at
         FROM crash_bets b JOIN crash_rounds cr ON cr.id = b.round_id
         WHERE b.user_id = ${userId}::uuid AND b.status IN ('cashed_out', 'lost') AND b.currency = 'DEMO'
-          AND b.created_at >= ${placedFrom} AND COALESCE(b.cashed_out_at, cr.crashed_at) < ${to}
+          AND b.created_at >= ${utcTs(placedFrom)} AND COALESCE(b.cashed_out_at, cr.crashed_at) < ${utcTs(to)}
       ) x ORDER BY at DESC LIMIT ${limit}`);
     return rows;
   }

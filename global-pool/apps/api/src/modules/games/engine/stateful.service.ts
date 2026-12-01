@@ -85,6 +85,7 @@ export class StatefulGamesService {
       { scope: `games.round:${slug}`, ownerId: user.id, key: input.idempotencyKey, request: input },
       async (tx) => {
         const now = this.clock.now();
+        await this.policy.lockPlayer(tx, user.id); // lock order: RG lock first (see GamesPolicyService)
         const pair = await this.seeds.lockActive(tx, user.id, game.id);
         const open = await tx.gameResult.findFirst({
           where: { userId: user.id, gameId: game.id, status: 'active' },
@@ -138,6 +139,7 @@ export class StatefulGamesService {
       { scope: `games.step:${betId}`, ownerId: user.id, key: input.idempotencyKey, request: input },
       async (tx) => {
         const now = this.clock.now();
+        await this.policy.lockPlayer(tx, user.id); // lock order: RG lock first (see GamesPolicyService)
         const locked = await tx.$queryRaw<{ id: string }[]>`
           SELECT id::text AS id FROM game_results WHERE id = ${betId}::uuid FOR UPDATE`;
         const bet = locked[0]

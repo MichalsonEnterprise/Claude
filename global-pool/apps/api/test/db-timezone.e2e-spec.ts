@@ -22,6 +22,7 @@ import type { AuditService } from '../src/modules/audit/audit.service';
 import { LeaderboardService } from '../src/modules/community/leaderboard.service';
 import { PreferencesService } from '../src/modules/community/preferences.service';
 import { WinnersService } from '../src/modules/community/winners.service';
+import { BetsQueryService } from '../src/modules/promotions/bets-query.service';
 
 import { bearer, createTestApp, newPlayer, uid, type TestApp } from './helpers';
 
@@ -231,5 +232,96 @@ describe('the hazard and the explicit remedy', () => {
     await t.prisma.gameSession.deleteMany({ where: { userId: p.userId } });
     utcWins.invalidate();
     utcBoard.invalidate();
+  });
+});
+
+describe('wave-2 windowed statements spell the UTC conversion out (verify3 money#6)', () => {
+  it('the promotions bet queries return the same rows under a Los Angeles session that does NOT pin UTC as under UTC', async () => {
+    const p = await newPlayer(t);
+    const dice = DEMO.games.find((x) => x.slug === 'pool-dice')!;
+    const game = await t.prisma.game.upsert({
+      where: { slug: dice.slug },
+      create: {
+        slug: dice.slug,
+        name: dice.name,
+        category: dice.category,
+        mechanic: dice.mechanic,
+        houseEdgePercent: dice.houseEdgePercent,
+        edgeLabel: dice.edgeLabel,
+        icon: dice.icon,
+        details: dice.details,
+        mode: 'simulation',
+        isDemo: true,
+      },
+      update: { enabled: true, mode: 'simulation' },
+    });
+    const bet = async (at: Date, stake: string, payout: string) => {
+      const session = await t.prisma.gameSession.create({
+        data: {
+          userId: p.userId,
+          gameId: game.id,
+          serverSeedHash: 'c'.repeat(64),
+          clientSeed: 'tz-wave2',
+          status: 'finished',
+          startedAt: at,
+          endedAt: at,
+        },
+      });
+      await t.prisma.gameResult.create({
+        data: {
+          sessionId: session.id,
+          nonce: 0,
+          userId: p.userId,
+          gameId: game.id,
+          status: 'settled',
+          stake,
+          payout,
+          currency: 'DEMO',
+          outcome: { win: false },
+          settledAt: at,
+          createdAt: at,
+        },
+      });
+    };
+    // the window is the UTC day 2090-03-02; the first bet is INSIDE it (20:00 UTC = 12:00 in Los Angeles), the second is the
+    // evening BEFORE it (20:00 UTC on the 1st) — a window shifted 8 h earlier would swap them
+    const from = new Date('2090-03-02T00:00:00.000Z');
+    const to = new Date('2090-03-03T00:00:00.000Z');
+    await bet(new Date('2090-03-02T20:00:00.000Z'), '10.00', '4.00');
+    await bet(new Date('2090-03-01T20:00:00.000Z'), '7.00', '0.00');
+
+    const la = client(undefined, LA);
+    expect((await la.$queryRawUnsafe<{ TimeZone: string }[]>('SHOW timezone'))[0]!.TimeZone).toBe(LA);
+    const q = new BetsQueryService();
+    for (const [label, db] of [
+      ['UTC', t.prisma],
+      ['LA', la],
+    ] as const) {
+      const settled = await q.settledBySlug(db as unknown as PrismaService, p.userId, { from, to });
+      expect(settled.map((r) => [r.slug, r.staked, r.returned]), `${label}: settledBySlug`).toEqual([
+        ['pool-dice', '10.000000', '4.000000'],
+      ]);
+      const placed = await q.settledBySlug(db as unknown as PrismaService, p.userId, {
+        from: new Date('2090-03-01T00:00:00.000Z'),
+        to,
+        placedFrom: new Date('2090-03-02T00:00:00.000Z'),
+      });
+      expect(placed.map((r) => r.staked), `${label}: placedFrom`).toEqual(['10.000000']);
+      const latest = await q.latestSettled(
+        db as unknown as PrismaService,
+        p.userId,
+        new Date('2090-03-02T00:00:00.000Z'),
+        to,
+        5,
+      );
+      expect(latest.map((r) => r.stake), `${label}: latestSettled`).toEqual(['10.000000']);
+      const weeks = await q.netByWeek(db as unknown as PrismaService, p.userId, to);
+      // the two bets fall in ONE week (Mon 2090-02-27 … Sun 2090-03-05); all 17.00 staked, 4.00 returned
+      expect(weeks.map((w) => [w.staked, w.returned]), `${label}: netByWeek`).toEqual([
+        ['17.000000', '4.000000'],
+      ]);
+    }
+    await t.prisma.gameResult.deleteMany({ where: { userId: p.userId } });
+    await t.prisma.gameSession.deleteMany({ where: { userId: p.userId } });
   });
 });

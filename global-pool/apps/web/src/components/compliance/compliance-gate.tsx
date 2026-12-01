@@ -5,7 +5,7 @@ import * as React from 'react';
 
 import { Skeleton } from '@/components/ui/skeleton';
 import type { GeoDecision } from '@/lib/api/compliance';
-import { useAuth, useAuthUi } from '@/lib/auth';
+import { onboardingExempt, useAuth, useAuthUi } from '@/lib/auth';
 
 import { AgeGateDialog } from './age-gate';
 import { GeoBlockInterstitial } from './geo-block';
@@ -26,8 +26,11 @@ import { useGeoDecision } from './use-geo';
  *   `/wallet/deposit` until its query string is read (the `?ref=DP-…` tracker is not gated); an unreachable API
  *   shows the page — the server refuses every gaming / deposit request anyway.
  * - `age`  — PUB-22 modal over the page: a gambling surface, a guest (a member's onboarding `ageConfirmed` consent
- *   is authoritative), no valid browser confirmation and a permitted (or unknown) location. Members still needing
- *   onboarding are sent to /onboarding by the session layer, which asks for 18+ itself.
+ *   is authoritative), no valid browser confirmation and a permitted (or unknown) location. A member who has finished
+ *   onboarding never sees it. A member who is still onboarding is sent to /onboarding by the session layer — EXCEPT on the
+ *   public programme pages that stay open before onboarding (`onboardingExempt`: VIP, Winners Hall, Leaderboard,
+ *   affiliates, promotions, `/r/<code>`): there no 18+ consent has been recorded yet, so such a member is treated like a
+ *   guest (`onboarding: true`) — modal, held invite landing, no click, no `gp_ref` cookie (verify3 privacy#0).
  * - `exit` — "I am under 18" was answered in this browser session: gambling surfaces go to the exit page.
  */
 export type GateView = 'page' | 'hold' | 'geo' | 'age' | 'exit';
@@ -38,6 +41,12 @@ export function gateView(input: {
   search?: string | null;
   geo: { status: 'pending' | 'error' | 'success'; permitted: boolean | null };
   auth: 'loading' | 'guest' | 'member';
+  /**
+   * A signed-in member who has NOT finished onboarding and is not redirected from this page (they stay on an
+   * onboarding-exempt programme page). No 18+ consent exists for them yet, so the browser age gate applies exactly as for a
+   * guest. `false` / absent for a member whose onboarding is done (their consent is authoritative).
+   */
+  onboarding?: boolean;
   ageConfirmed: boolean | null;
   underAge: boolean;
   /** The GLOBAL POOL sign-in dialog is open (the age question waits behind it). */
@@ -52,7 +61,8 @@ export function gateView(input: {
       return geoGateWaitsForQuery(input.pathname, input.search) ? 'hold' : 'geo';
     }
   }
-  if (!ageGated || input.auth !== 'guest') return 'page';
+  const asGuest = input.auth === 'guest' || (input.auth === 'member' && input.onboarding === true);
+  if (!ageGated || !asGuest) return 'page';
   if (input.underAge) return 'exit';
   // Storage not read yet (first client pass) or the location is still being decided: no flash of the modal.
   if (input.ageConfirmed === null || input.geo.status === 'pending') return 'page';
@@ -109,6 +119,12 @@ export function ComplianceGate({ children }: { children: React.ReactNode }) {
       permitted: decision ? decision.permitted : null,
     },
     auth: auth.status,
+    // Still onboarding AND allowed to stay on this page (an onboarding-exempt programme page): no 18+ consent yet.
+    onboarding:
+      auth.status === 'member' &&
+      !auth.syncing &&
+      auth.profile?.onboardingRequired === true &&
+      onboardingExempt(pathname),
     ageConfirmed: memory.confirmed,
     underAge: memory.underAge,
     authDialogOpen: ui.dialog !== null,
@@ -152,8 +168,12 @@ export function ComplianceGate({ children }: { children: React.ReactNode }) {
           markUnderAge();
           setMemory({ confirmed: false, underAge: true });
         }}
-        onSignIn={() =>
-          auth.openAuth ? auth.openAuth('sign-in', { next: pathname }) : auth.signIn()
+        // "Already a member? Sign in" is for visitors who are signed out; a signed-in member who is still onboarding has
+        // nothing to sign in to.
+        onSignIn={
+          auth.status === 'member'
+            ? undefined
+            : () => (auth.openAuth ? auth.openAuth('sign-in', { next: pathname }) : auth.signIn())
         }
       />
     </GateContext.Provider>

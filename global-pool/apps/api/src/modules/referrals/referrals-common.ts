@@ -77,20 +77,18 @@ export class Hasher {
     return n ? this.h(['dev', n, (userAgent ?? '').slice(0, 512)]) : null;
   }
   /**
-   * The CLICK hash: the device hash salted with the UTC day AND the invite code. It can only be compared within one
-   * day and one code — the same device on another day, or on another code the same day, gives an unrelated value — so
-   * the click table cannot be used to follow a visitor across days or codes, while "counted once per device per code
-   * per day" (the unique key) still holds. (The sign-up hashes of the fraud rules stay stable on purpose: they must
-   * recognise the same device at sign-up time.)
+   * The CLICK key (verify3 privacy#2): a keyed hash of the network address, the UTC day AND the invite code — and nothing
+   * else. It can only be compared within one day and one code, so the click table cannot be used to follow a visitor across
+   * days or codes, while "counted once per address per code per day" (the unique key) holds.
+   *
+   * The User-Agent is deliberately NOT part of it: it is a value the caller chooses, so a script could insert one counted
+   * row per User-Agent string without limit (and inflate the referrer's click / conversion figures). The only thing a visitor
+   * cannot cheaply vary is the address the request comes from, which the 60 / min / address throttle also bounds. (The
+   * sign-up hashes of the fraud rules stay stable on purpose: they must recognise the same device at sign-up time.)
    */
-  clickDevice(
-    ip: string | null | undefined,
-    userAgent: string | null | undefined,
-    code: string,
-    day: string,
-  ): string | null {
+  clickVisitor(ip: string | null | undefined, code: string, day: string): string | null {
     const n = normalizeIp(ip);
-    return n ? this.h(['click', day, code, n, (userAgent ?? '').slice(0, 512)]) : null;
+    return n ? this.h(['click', day, code, n]) : null;
   }
 }
 

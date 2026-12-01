@@ -14,6 +14,7 @@ import { CheckboxField } from '@/components/ui/checkbox';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState } from '@/components/ui/error-state';
+import { CHECKBOX_FIELD_TOUCH } from '@/components/states/touch';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/sonner';
 import {
@@ -25,9 +26,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { useCommunityPreferences, useSetPublicBoardsFromPromotions } from '@/lib/api/community';
 import { failedQueries } from '@/lib/api/errors';
 import {
-  promoKeys,
   promotionsApi,
   useClaimMutation,
   useTournamentMe,
@@ -37,13 +38,13 @@ import {
 } from '@/lib/api/promotions';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { ClaimErrorNote, fmtRank } from './tournament-parts';
 import {
   PUBLIC_BOARDS_HELP,
   fmt,
   isPositive,
+  publicBoardsPreview,
   remaining,
   showPlayCta,
   weekLabel,
@@ -96,6 +97,11 @@ export function TournamentPage() {
           t={t}
           me={member ? me.data : undefined}
           meLoading={member && !pending && me.isLoading}
+          meFailure={
+            member && !pending && me.isError && !me.data
+              ? { error: me.error, retry: () => void me.refetch(), retrying: me.isFetching }
+              : null
+          }
           member={member}
           onboardingPending={pending}
           onWeek={setWeek}
@@ -144,10 +150,18 @@ function Podium({ className }: { className?: string }) {
   );
 }
 
+/** The failed own-rank read, as the YouCard needs it. */
+export interface MeFailure {
+  error: unknown;
+  retry: () => void;
+  retrying: boolean;
+}
+
 function TournamentBody({
   t,
   me,
   meLoading,
+  meFailure = null,
   member,
   onboardingPending = false,
   onWeek,
@@ -156,6 +170,7 @@ function TournamentBody({
   t: TournamentView;
   me: TournamentMeView | undefined;
   meLoading: boolean;
+  meFailure?: MeFailure | null;
   member: boolean;
   /** A signed-in member who has not finished onboarding: the board is public, their own data is not requested. */
   onboardingPending?: boolean;
@@ -204,7 +219,7 @@ function TournamentBody({
               {live
                 ? 'Live'
                 : tour.status === 'settled'
-                  ? 'Final · prizes credited'
+                  ? 'Final · standings locked'
                   : 'Ended · settling'}
             </span>
           </p>
@@ -259,8 +274,8 @@ function TournamentBody({
             <p className="text-body-m text-text-secondary" data-testid="tour-ended">
               This tournament ended {windowEndLabel(tour.endsAt)}.{' '}
               {tour.status === 'settled'
-                ? `Final standings are locked and prizes were credited${tour.settledAt ? ` on ${formatDateTimeUTC(tour.settledAt)}` : ''}.`
-                : 'Final standings are being locked; prizes are credited once, automatically.'}
+                ? `Final standings were locked${tour.settledAt ? ` on ${formatDateTimeUTC(tour.settledAt)}` : ''}. ${PRIZES_DISTRIBUTION_NOTE}`
+                : 'Final standings are being locked; prizes are credited once the standings are locked.'}
             </p>
           )}
           <div className="flex flex-wrap items-center gap-3">
@@ -315,6 +330,7 @@ function TournamentBody({
             t={t}
             me={me}
             meLoading={meLoading}
+            meFailure={meFailure}
             member={member}
             onboardingPending={onboardingPending}
             isPast={isPast}
@@ -355,6 +371,14 @@ function TournamentBody({
 }
 
 const utcWeek = (iso: string) => iso.slice(0, 10);
+
+/**
+ * `settled` means the RANKING is frozen, not that every prize is credited: distribution is a second step (docs/PROMOTIONS.md
+ * §4) and a prize for a player on a break, self-excluded, suspended, on a hold or in a restricted region is held until it is
+ * claimed. Only the player's own YouCard line is exact about their prize (`me.final.paid`) (verify3 truth#5).
+ */
+const PRIZES_DISTRIBUTION_NOTE =
+  'Prizes are credited to every player who can receive them; a prize held for a break, exclusion, hold or restricted region is claimed afterwards.';
 
 function Leaderboard({
   t,
@@ -511,6 +535,7 @@ function YouCard({
   t,
   me,
   meLoading,
+  meFailure = null,
   member,
   onboardingPending = false,
   isPast,
@@ -518,22 +543,34 @@ function YouCard({
   t: TournamentView;
   me: TournamentMeView | undefined;
   meLoading: boolean;
+  /** `GET /promotions/tournament/me` failed and there is no earlier answer to show: the card says so, with a retry. */
+  meFailure?: MeFailure | null;
   member: boolean;
   onboardingPending?: boolean;
   isPast: boolean;
 }) {
   const auth = useAuth();
-  const qc = useQueryClient();
-  const setPref = useMutation({
-    mutationFn: (v: boolean) => promotionsApi.setPreferences(v),
-    onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: promoKeys.all });
-    },
-  });
+  const setPref = useSetPublicBoardsFromPromotions();
+  // The name style comes from the server (the community preferences), never from what the card remembers.
+  const boards = useCommunityPreferences();
   const claim = useClaimMutation((_: void, key) => promotionsApi.claimTournament(key));
   if (!member) return <SignInPrompt what="see your rank" />;
   // The board is public information; a member's own rank needs an onboarded account (nothing is requested before it).
   if (onboardingPending) return null;
+  // A failed read is an error with a retry, never a skeleton that never resolves (verify3 truth#4).
+  if (meFailure && !me) {
+    return (
+      <Card padding="m" data-testid="you-error">
+        <ErrorState
+          variant="inline"
+          error={meFailure.error}
+          onRetry={meFailure.retry}
+          retrying={meFailure.retrying}
+          what="your rank"
+        />
+      </Card>
+    );
+  }
   if (meLoading || !me) return <Skeleton className="h-64 rounded-lg" />;
   const ranked = me.rank !== null;
   const settled = t.tournament.status === 'settled';
@@ -655,6 +692,7 @@ function YouCard({
       )}
       <div className="flex flex-col gap-1 border-t border-border-subtle pt-3">
         <CheckboxField
+          className={CHECKBOX_FIELD_TOUCH}
           label="Show me on public boards"
           description={PUBLIC_BOARDS_HELP}
           checked={me.publicDisplay}
@@ -662,6 +700,18 @@ function YouCard({
           onCheckedChange={(v) => setPref.mutate(v === true)}
           data-testid="public-display"
         />
+        <p
+          role="status"
+          className="text-caption text-text-secondary"
+          data-testid="public-display-preview"
+        >
+          {publicBoardsPreview(
+            boards.data
+              ? { leaderboardPublic: me.publicDisplay, nameStyle: boards.data.nameStyle }
+              : undefined,
+            auth.profile?.handle ?? null,
+          )}
+        </p>
         {setPref.isError && <ClaimErrorNote error={setPref.error} />}
         <Link
           href="/account/notifications#public-boards"
@@ -673,7 +723,7 @@ function YouCard({
       </div>
       <p className="text-caption text-text-tertiary">
         {me.heldPrizes.count === 0 &&
-          'Prizes are credited to your play balance right after the tournament ends. '}
+          'Prizes are credited to your play balance once the standings are locked. '}
         <TermsLink section="tournament" />
       </p>
     </Card>
@@ -729,7 +779,7 @@ function HowPoints({ tieBreak }: { tieBreak: readonly string[] }) {
         {[
           '1 point per 1.00 DEMO credit wagered on Orbit Rush — settled rounds only, rounded down.',
           'The leaderboard refreshes every 60 seconds; final standings lock at the end time.',
-          'Prizes are DEMO credits, credited once to your play balance right after the end — no wagering.',
+          'Prizes are DEMO credits, credited once to your play balance after the standings lock — no wagering. A prize that cannot be credited yet (a break, exclusion, hold or restricted region) is held and claimed afterwards.',
           'Leaving the tournament never affects your balance. A break or self-exclusion pauses claims; a prize earned before it is held and can be claimed afterwards.',
         ].map((x) => (
           <li key={x} className="flex gap-2.5">

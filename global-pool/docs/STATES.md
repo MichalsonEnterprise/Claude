@@ -357,3 +357,17 @@ The same wrapper is for crawler runs: a mock build's wave-2 routes are expected 
   ("Next page") to the page that holds it. It needs `E2E_DATABASE_URL` (scratch database) because it seeds one settled DEMO win.
 - **`e2e/referrals.spec.ts`:** the invite-link tests run signed-out; the "signed-in member writes no cookie and records no click" test uses a DEV MOCK player. **`e2e/pool.spec.ts` / `e2e/games-crash.spec.ts`:** read
   public names from the API, so they only see names for players who opted in (the seeded personas do; a fresh player does not).
+
+## Onboarding-exempt pages: "finish setting up", never an endless skeleton (verify3 runner#0 / truth#0)
+
+A signed-in member who has not onboarded may stay on the public programme pages (`INFO_PAGES`), but their member queries are disabled and a disabled query is `isPending` forever. Those pages render the shared
+`OnboardingPrompt` ("Finish setting up your account to see your own … — … open to everyone" + Finish setup → `/onboarding`) instead; skeletons are only for a query that really fetches (`fetchStatus !== 'idle'`) or a profile that is still loading.
+
+| Route | Before | Now |
+| --- | --- | --- |
+| `/vip` | hero line "Loading your level…" forever; a failed level read looked the same | prompt under the hero + "Finish setup" CTA; "We could not load your level" + Try again on an error |
+| `/leaderboard` | "Your standing" = empty grey skeleton (qa-crawler `new-player` @1440 / 768 / 390) | prompt card; "Finish setting up your account to play" in the optional card |
+| `/account/vip*`, `/account/referrals/*` | skeleton while the redirect to `/onboarding` is pending | prompt body (the redirect still happens) |
+| `/promotions/tournament` | own-rank card skeleton forever when `GET …/tournament/me` fails | `ErrorState` "your rank" + Try again (`you-error`) |
+| `/promotions/rakeback` "Show older weeks" | a failed list read said "It may have been applied — check your balance" | "Could not load older weeks. Nothing was claimed." + the cause + Try again (`read-error`) |
+| `/winners`, `/affiliates`, `/r/<code>` | audited: no member query behind a skeleton | unchanged (the invite landing is also held behind the 18+ question, see WEB_COMPONENTS.md) |

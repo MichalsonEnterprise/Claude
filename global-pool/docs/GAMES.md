@@ -180,7 +180,18 @@ roulette `{ bets: [{ type, numbers?, amount }] }` (stake = Σ amounts; `stake` m
   a round in progress is never interrupted.
 - The player's **loss limit also applies to DEMO play, counted separately in DEMO credits** (stakes − returns in the
   period, never mixed with USDT usage): `422 RG_LIMIT_EXCEEDED { type: 'loss', currency: 'DEMO', … }`. The
-  participation (spend) limit stays USDT-only (decision, see §9).
+  participation (spend) limit stays USDT-only (decision, see §9). The check also holds for a stake **added** to an open round
+  (a Twenty-One double or split).
+- **The loss limit holds across different games (verify3 money#0).** Same-game bets were already serialised by the seed-pair row
+  lock, but parallel bets on *different* games each read the committed loss before any of them committed. Every game
+  transaction (instant bet, Twenty-One / Vault Sweeper / High Card open and each step, Orbit Rush bet) now takes the player's
+  **RG advisory lock** (`ResponsibleGamingService.lockUser`, the lock deposits and pool entries use) first — `GamesPolicyService.lockPlayer`,
+  and `assertCanPlay` / `assertCanAddStake` take it themselves. **Lock order of a DEMO bet:** RG advisory lock → shared Orbit Rush
+  round row / seed pair / Twenty-One bet row → `demo_credit_accounts` row → audit-chain lock. Promotions payouts take
+  `promotions:<user>` advisory lock → promo / vip rows → account row → audit and never an RG lock or a seed pair, so the two orders
+  cannot form a cycle. Proven by `test/games-loss-limit.e2e-spec.ts` (limit 15.00, five parallel 10.00 bets on five games accept
+  exactly one, three runs; a Twenty-One double racing another game's bet is held to the limit; the policy blocks on the RG lock;
+  a parallel stress of bets + daily / rakeback / VIP claims + credit reset has no 5xx) and `test/grant-lock-order.e2e-spec.ts`.
 - Auto-play is a client feature: it needs an unticked confirmation + a stop-loss, never raises the bet after a loss, and
   every round it places is an ordinary bet that passes all of the checks above (a due reality check stops it).
 - `GET /games/credits` → `session` feeds the RG/Session Bar (session time from the RG session, session net in DEMO

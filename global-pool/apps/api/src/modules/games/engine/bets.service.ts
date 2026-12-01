@@ -62,6 +62,7 @@ export class BetsService {
       { scope: `games.bet:${slug}`, ownerId: user.id, key: body.idempotencyKey, request: body },
       async (tx) => {
         const now = this.clock.now();
+        await this.policy.lockPlayer(tx, user.id); // lock order: RG lock first (see GamesPolicyService)
         const pair = await this.seeds.lockActive(tx, user.id, game.id);
         const seed = await this.seeds.takeNonce(tx, pair);
         const result = rules(() => playInstant(info.slug, seed, body.params, body.stake));

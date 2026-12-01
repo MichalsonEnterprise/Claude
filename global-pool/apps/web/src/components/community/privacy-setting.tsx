@@ -15,6 +15,12 @@ import { writeErrorText } from '@/lib/api/errors';
 import { useCommunityPreferences, useSetCommunityPreferences } from '@/lib/api/community';
 import { cn } from '@/lib/utils';
 
+import {
+  PUBLIC_BOARDS_OFF_EFFECT,
+  PUBLIC_BOARDS_OFF_NOTE,
+  PUBLIC_BOARDS_SURFACES,
+} from './format';
+
 /**
  * "Show me on public boards" (Account → Notification preferences). OFF by default, never pre-checked: nothing is public
  * until the player switches it on, and the choice is saved the moment they make it (no hidden "Save" step). The name style
@@ -62,11 +68,9 @@ export function PublicBoardsSetting({ handle }: { handle?: string | null }) {
         </span>
         <div className="flex flex-col gap-1">
           <h2 className="text-h5">Public boards</h2>
-          <p className="text-body-s text-text-secondary">
-            The Winners Hall, the leaderboards, the tournament table, Global Pool round, draw and feed pages and
-            the Orbit Rush live bets name a player only if they switch this on — it is off by default. Without it,
-            your wins and bets show as “Hidden player” (the amount, the time and the proof stay public, without a
-            name) and you are not ranked.
+          <p className="text-body-s text-text-secondary" data-testid="public-boards-intro">
+            {PUBLIC_BOARDS_SURFACES.charAt(0).toUpperCase() + PUBLIC_BOARDS_SURFACES.slice(1)} name a player only if
+            they switch this on — it is off by default. Without it, {PUBLIC_BOARDS_OFF_EFFECT}.
           </p>
         </div>
       </div>
@@ -97,7 +101,7 @@ export function PublicBoardsSetting({ handle }: { handle?: string | null }) {
               <span id="show-on-boards-help" className="text-caption text-text-tertiary">
                 {enabled
                   ? 'On — you can be named on the Winners Hall, the leaderboards, round pages and live feeds, and ranked.'
-                  : 'Off — no public board, round page, live feed or tournament table names you. Nothing names you until you switch this on.'}
+                  : PUBLIC_BOARDS_OFF_NOTE}
               </span>
             </label>
           </div>

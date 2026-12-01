@@ -264,6 +264,7 @@ function Pager({
       </p>
       <div className="flex items-center gap-2">
         <Button
+          className="max-tablet:min-h-11"
           variant="secondary"
           size="m"
           disabled={page <= 1 || busy}
@@ -277,6 +278,7 @@ function Pager({
           {page} / {fmtPts(pages)}
         </span>
         <Button
+          className="max-tablet:min-h-11"
           variant="secondary"
           size="m"
           disabled={page >= pages || busy}
@@ -365,7 +367,7 @@ function HistoryCard({
             title="No points yet"
             description="Points are added when a DEMO bet settles — 1 point per 1.00 DEMO credit staked. Open rounds earn nothing until they finish."
             actions={
-              <Button asChild size="m">
+              <Button className="max-tablet:min-h-11" asChild size="m">
                 <Link href="/games">Browse games</Link>
               </Button>
             }
@@ -376,7 +378,7 @@ function HistoryCard({
             title="Nothing in this view yet"
             description="No entries match this filter. Try All to see every entry."
             actions={
-              <Button variant="secondary" size="m" onClick={() => onFilter('all')}>
+              <Button className="max-tablet:min-h-11" variant="secondary" size="m" onClick={() => onFilter('all')}>
                 Show all
               </Button>
             }
@@ -540,6 +542,7 @@ export function VipPointsPage() {
       mobileSub={d ? `${fmtPts(d.statusPoints)} pts · rolling 365 days` : undefined}
       actions={
         <Button
+          className="max-tablet:min-h-11"
           variant="secondary"
           size="m"
           leadingIcon={<Download aria-hidden />}

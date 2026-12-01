@@ -22,6 +22,7 @@ import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { CheckboxField } from '@/components/ui/checkbox';
+import { CHECKBOX_FIELD_TOUCH } from '@/components/states/touch';
 import {
   Dialog,
   DialogBody,
@@ -75,6 +76,7 @@ import {
   PAYOUT_KYC,
   fmt,
   fmtDateTime,
+  isPositive,
   payoutErrorText,
 } from './format';
 
@@ -98,7 +100,7 @@ export function ReferralPayoutsPage() {
       title="Payouts"
       description="Ask to move settled commission out of your affiliate balance. In this DEMO build a request is only recorded: no review is running, nothing is paid and DEMO credits have no cash value."
       actions={
-        <Button asChild variant="ghost" leadingIcon={<BookOpen aria-hidden />}>
+        <Button className="max-tablet:min-h-11" asChild variant="ghost" leadingIcon={<BookOpen aria-hidden />}>
           <Link href={REFERRAL_ROUTES.terms}>Payout rules</Link>
         </Button>
       }
@@ -176,10 +178,10 @@ function PayoutsBody({ d, onRequest }: { d: PayoutsView; onRequest: () => void }
                 <span className="text-body-m text-text-tertiary">DEMO credits</span>
               </p>
               <p className="text-body-s text-text-secondary">
-                {Number(d.summary.pending) > 0
+                {isPositive(d.summary.pending)
                   ? `Pending ${fmt(d.summary.pending)} joins after round #${d.summary.pendingRounds[0]?.number ?? ''} settles.`
                   : 'Nothing pending: every round with commission has settled.'}
-                {Number(d.summary.inReview) > 0
+                {isPositive(d.summary.inReview)
                   ? ` ${fmt(d.summary.inReview)} is in an open request.`
                   : ''}
               </p>
@@ -203,7 +205,7 @@ function PayoutsBody({ d, onRequest }: { d: PayoutsView; onRequest: () => void }
               data-testid="payout-locked"
               actions={
                 kycUnmet ? (
-                  <Button asChild size="s" leadingIcon={<IdCard aria-hidden />}>
+                  <Button className="max-tablet:min-h-11" asChild size="s" leadingIcon={<IdCard aria-hidden />}>
                     <Link href="/account/kyc">Verify identity</Link>
                   </Button>
                 ) : undefined
@@ -391,7 +393,7 @@ function PayoutTableRow({
       </td>
       <td className="px-4 text-right">
         {r.status === 'requested' && (
-          <Button variant="ghost" size="s" onClick={onCancel} loading={cancelling}>
+          <Button className="max-tablet:min-h-11" variant="ghost" size="s" onClick={onCancel} loading={cancelling}>
             Cancel request
           </Button>
         )}
@@ -435,7 +437,7 @@ function PayoutCard({
           size="m"
           onClick={onCancel}
           loading={cancelling}
-          className="self-start"
+          className="self-start max-tablet:min-h-11"
         >
           Cancel request
         </Button>
@@ -611,7 +613,7 @@ function RequestForm({
             <button
               type="button"
               onClick={() => setAmount(maxAmountFill(d.summary.available, undefined, 2))}
-              className="mr-1 inline-flex min-h-8 items-center rounded-sm bg-brand-tint px-2.5 text-label-s text-text-brand hover:bg-brand-tint-strong"
+              className="mr-1 inline-flex min-h-11 items-center rounded-sm bg-brand-tint px-2.5 text-label-s text-text-brand hover:bg-brand-tint-strong tablet:min-h-8"
             >
               MAX
             </button>
@@ -661,6 +663,7 @@ function RequestForm({
         </dl>
 
         <CheckboxField
+          className={CHECKBOX_FIELD_TOUCH}
           checked={confirmed}
           onCheckedChange={(v) => setConfirmed(v === true)}
           label="I confirm my referrals follow the affiliate terms — no self-referrals, duplicate accounts or sign-ups from restricted countries."
@@ -676,16 +679,16 @@ function RequestForm({
           </Alert>
         )}
       </Body>
-      <Footer>
+      {/* In the bottom sheet the footer is a COLUMN: `flex-1` on its buttons collapsed them to one text line (20 px) — they keep their own height (48 px) and the primary action leads. */}
+      <Footer className="max-tablet:flex-col-reverse">
         <p className="mr-auto hidden text-caption text-text-tertiary tablet:block">
           {confirmed ? '' : 'Tick the confirmation to continue'}
         </p>
-        <Button variant="secondary" size="l" className="max-tablet:flex-1" onClick={onClose}>
+        <Button variant="secondary" size="l" onClick={onClose}>
           Cancel
         </Button>
         <Button
           size="l"
-          className="max-tablet:flex-1"
           disabled={!valid || !confirmed}
           loading={mutation.isPending}
           onClick={submit}

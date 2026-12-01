@@ -24,7 +24,9 @@ Code: `packages/shared/src/vip/**` (`@gp/shared/vip`: published terms, pure calc
 | Weekly reward | Silver and up. The Mon 00:00 – Sun 23:59:59 UTC week is calculated **Monday 10:00 UTC after it**: `week points × rate ÷ 1,000`, rounded down to 0.01, with the **tier at the end of the week** (rolling total). Rates per 1,000 points: Silver 2.00 · Gold 4.00 · Platinum 6.00 · Diamond 8.00. |
 | Monthly reward | Platinum and Diamond. The UTC month is calculated on the **1st at 10:00 UTC**: 2.00 / 4.00 per 1,000 points of the month. |
 | Claiming | Optional, idempotent, no wagering. By the published terms a calculated reward **never expires** (`VIP_REWARDS.claimWindowDays = null`; the claim states and the server support a real expiry — `expiresAt` — if the owner sets one). |
-| Break / self-exclusion / suspension / gaming hold / restricted region | **Nothing accrues and nothing can be claimed.** Bets that settle in a break or self-exclusion window are recorded with 0 points (`note = 'excluded'`) once the player is back. **Unclaimed rewards are kept. The tier and level are NOT frozen:** status points are a rolling 365-day total, so older points still roll off during a break or a long self-exclusion and the tier can drop once they do (the roll-off schedule on the points page shows when). The web copy (`blockedCopy`, VIP_FAQ #5) says exactly this — verify2 truth#4. |
+| Break / self-exclusion | **Nothing accrues and nothing can be claimed** while it lasts. Bets that settled inside a recorded break / self-exclusion window are written with 0 points (`note = 'excluded'`) once the player is back (§8). **Unclaimed rewards are kept. The tier and level are NOT frozen:** status points are a rolling 365-day total, so older points still roll off during a break or a long self-exclusion and the tier can drop once they do (the roll-off schedule on the points page shows when). The web copy (`blockedCopy`, VIP_FAQ #5) says exactly this — verify2 truth#4. |
+| Suspension / gaming hold | **The point sync is paused and nothing can be claimed** while it lasts. Bets that *settled* during it are **not zeroed**: only `rg_self_exclusions` windows zero a bet (§8), so such a bet earns its **full points at the first sync after the restriction is lifted**. In practice that is a round opened before the restriction (new bets cannot be placed in these states). Unclaimed rewards are kept. **Owner question (VIP-1, open):** should bets settled during a suspension / gaming hold be zeroed like self-exclusion windows? (Two ways: use the `user_restrictions` applied / lifted times as windows, or keep the current behaviour.) Until you decide, this page and §8 describe what the code does. |
+| Restricted region | Claims are refused (`451 GEO_RESTRICTED`). The sync does not check the region (a player in a restricted region cannot place new bets, so nothing new settles). |
 
 Claim states (derived by `rewardState()`): `locked` (not yet available — the "Coming up" list) · `available` · `claimed` ·
 `expired` (only with a real `expiresAt` that has passed).
@@ -35,8 +37,14 @@ Claim states (derived by `rewardState()`): `locked` (not yet available — the "
   source_id)`. `VipPointsService.sync(userId)` turns settled DEMO bets that have no entry yet into entries under a per-player
   advisory lock, records first-time levels (`vip_level_ups`, unique `(user, level)`) with their level-up reward
   (`vip_rewards`), creates the weekly / monthly rewards that are due, and refreshes the `user_profiles.vip_*` projection so
-  `/me` and the dashboard strip show the same level. It runs on every VIP page read and claim, and every minute for players
-  with fresh bets (BullMQ `vip` queue, `JOBS_ENABLED=true`); it is idempotent and skipped while the player cannot accrue.
+  `/me` and the dashboard strip show the same level. It runs on the VIP page reads (`/vip/me`, `/vip/points`, `/vip/rewards`) and
+  every minute for players with fresh bets (BullMQ `vip` queue, `JOBS_ENABLED=true`) — **not** on a claim, which only pays a
+  reward row that already exists; it is idempotent and skipped while the player cannot accrue.
+- **A backlog is drained in batches** (`VipPointsService.batchSize` = `VIP_SYNC_BATCH` = 5,000 bets per sync, oldest first). The
+  weekly / monthly rewards are created **only by a sync that drained the backlog** (batch not full): a reward row is unique per
+  period and never recalculated, so creating it from a partial batch would under-pay the period it ends in for good (verify3
+  money#1). With more than 5,000 unsynced settled bets the next reads / job runs continue where the last one stopped and the
+  reward appears after the last batch (an exact multiple of 5,000 needs one more, empty, read).
 - **`vip_rewards`** — insert-only, unique `(user, kind, period_key)` (`level:14` · `2026-11-16` · `2026-11`). Weekly / monthly
   rows come from `materializePeriodRewards()`, a pure function of the point ledger and the published rates.
 - **`vip_reward_claims`** — insert-only, unique per reward and per `(user, idempotency_key)`. A claim books one
@@ -115,6 +123,8 @@ guest, error state, 390 px).
    published rates and "same limits at every tier".
 10. Homepage section H9 (`components/home/programs.tsx`, not part of this slice) still says "Weekly reward up to 0.5 % of
     entries… paid weekly in USDT" and shows mock tier data — it should be aligned with this programme.
+11. **Open (VIP-1)** — bets that settle during a *suspension* or *gaming hold* keep their full points once the restriction is lifted
+    (§1, §8); only self-exclusion windows zero a bet. Owner: zero them too, or keep it as is?
 
 ## 8. Exactly which states stop points, zero points or block claims (additive; documents the code, invents nothing)
 
@@ -147,3 +157,6 @@ seeded history rows that were marked claimed without a grant stay `credited: fal
   programme FAQ box points at the FAQ and the published terms.
 - **Accessibility.** The tier carousel is a labelled, focusable `role="region"` (keyboard scrolling); its arrows jump instead of gliding when the visitor asked for reduced motion (`prefersReducedMotion()`); the
   rewards-ready count is visually hidden text, not an `aria-label` on a role-less span.
+- **No operator process without a mechanism (verify3 truth#12).** The public terms and the benefits page do not promise "30 days' notice" for benefit changes (there is no notice mechanism in the build): they say *"Terms are versioned; the version in force is printed with the terms"* (`VIP_TERMS_VERSION`, shown on `/vip` and on the benefits page).
+- **Member pages before onboarding (verify3 runner#0).** `/vip` is open to a member who has not finished onboarding; their level query stays off, so the hero says *"Finish setting up your account to see your own level, points and rewards — …"* with a "Finish setup" CTA instead of "Loading your level…". `/account/vip/*` show the same prompt (they normally redirect to `/onboarding`).
+

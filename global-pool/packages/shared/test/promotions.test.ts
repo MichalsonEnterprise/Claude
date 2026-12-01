@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CASHBACK,
+  CASHBACK_FIRST_WEEK,
+  CASHBACK_LAST_WEEK,
   DAILY_REWARD,
   MISSIONS,
   PROMO_CURRENCY,
@@ -410,5 +412,18 @@ describe('schemas — consent is never pre-checked', () => {
       true,
     );
     expect(cashbackOlderQuerySchema.safeParse({ before: 'yesterday' }).success).toBe(false);
+  });
+  it('the cashback week is inside a sane window: the year-9999 overflow of verify3 money#4 is a validation error', () => {
+    const claim = (week: string) =>
+      cashbackClaimSchema.safeParse({ week, idempotencyKey: 'k-12345678' }).success;
+    expect(claim(CASHBACK_FIRST_WEEK)).toBe(true);
+    expect(claim(CASHBACK_LAST_WEEK)).toBe(true);
+    for (const week of ['9999-12-27', '9999-12-20', '2100-01-04', '0001-01-07', '0000-01-03', '2024-12-30']) {
+      expect(claim(week), week).toBe(false);
+    }
+    // the same window for the older-weeks cursor
+    expect(cashbackOlderQuerySchema.safeParse({ before: CASHBACK_FIRST_WEEK }).success).toBe(true);
+    expect(cashbackOlderQuerySchema.safeParse({ before: '9999-12-27' }).success).toBe(false);
+    expect(cashbackOlderQuerySchema.safeParse({ before: '2024-12-30' }).success).toBe(false);
   });
 });

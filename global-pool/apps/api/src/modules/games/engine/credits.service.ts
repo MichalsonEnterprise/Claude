@@ -57,7 +57,7 @@ export class CreditsService {
     }
   }
 
-  /** Row-locks the account (FOR UPDATE) and returns it. Always lock the seed pair / round BEFORE the account. */
+  /** Row-locks the account (FOR UPDATE) and returns it. Lock order: the player's RG lock (GamesPolicyService.lockPlayer), then the seed pair / round, and the account LAST. */
   async lock(tx: Tx, userId: string): Promise<AccountRow> {
     await this.ensureAccount(tx, userId);
     const rows = await tx.$queryRaw<AccountRow[]>`

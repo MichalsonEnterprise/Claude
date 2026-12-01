@@ -22,6 +22,7 @@ import {
 
 import type { AuthUser, GpRequest } from '../../common/request';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { utcTs } from '../../infra/prisma/utc';
 import { TotpService } from '../security/totp.service';
 import { ReferralAccrualService } from './referral-accrual.service';
 import { ReferralAttributionService } from './referral-attribution.service';
@@ -127,7 +128,7 @@ export class ReferralOverviewService {
     const rows = await this.prisma.$queryRaw<{ active: number; verified: number }[]>(Prisma.sql`
       SELECT count(*) FILTER (WHERE EXISTS (
                SELECT 1 FROM fee_ledger f JOIN rounds rd ON rd.id = f.round_id
-                WHERE f.user_id = r.referred_user_id AND f.kind = 'platform_entry_fee' AND f.created_at >= ${since}
+                WHERE f.user_id = r.referred_user_id AND f.kind = 'platform_entry_fee' AND f.created_at >= ${utcTs(since)}
                   AND f.created_at >= r.qualified_at AND f.created_at < r.created_at + interval '12 months'
                   AND rd.status::text <> 'cancelled'))::int AS active,
              count(*)::int AS verified
@@ -151,7 +152,7 @@ export class ReferralOverviewService {
                   AND rd.status::text <> 'cancelled'))::int AS first_entry
         FROM referrals r
        WHERE r.referrer_user_id = ${referrerUserId}::uuid AND r.status <> 'void'
-         AND r.created_at >= ${from} AND r.created_at < ${to}`);
+         AND r.created_at >= ${utcTs(from)} AND r.created_at < ${utcTs(to)}`);
     const r = rows[0];
     return {
       signUps: r?.sign_ups ?? 0,

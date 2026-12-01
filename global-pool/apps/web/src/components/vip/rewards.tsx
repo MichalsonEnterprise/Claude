@@ -103,6 +103,7 @@ function ReadyItem({
       <div className="flex items-center justify-between gap-3 tablet:justify-end">
         <Credits value={r.amount} className="text-number-m text-text-primary" />
         <Button
+          className="max-tablet:min-h-11"
           size="m"
           loading={busy}
           disabled={!canClaim || claim.isPending}
@@ -170,7 +171,7 @@ function ReadyCard({ d, claim }: { d: VipRewardsView; claim: ClaimMutation }) {
           title="Nothing to claim right now"
           description="Level-up rewards appear when you reach a new level; weekly and monthly rewards appear once they are calculated. Rewards you claimed are in the history below."
           actions={
-            <Button asChild variant="secondary" size="m">
+            <Button className="max-tablet:min-h-11" asChild variant="secondary" size="m">
               <Link href={VIP_ROUTES.level}>See your level</Link>
             </Button>
           }
@@ -360,7 +361,7 @@ function HistoryCard({
               <p className="text-caption text-text-tertiary">
                 Showing {items.length} of {d.history.total}
               </p>
-              <Button variant="secondary" size="m" loading={loadingMore} onClick={onMore}>
+              <Button className="max-tablet:min-h-11" variant="secondary" size="m" loading={loadingMore} onClick={onMore}>
                 Load more
               </Button>
             </div>
@@ -389,7 +390,7 @@ function TermsStrip() {
           </li>
         ))}
       </ul>
-      <Button asChild variant="ghost" size="s">
+      <Button className="max-tablet:min-h-11" asChild variant="ghost" size="s">
         <Link href={VIP_ROUTES.terms}>Terms apply</Link>
       </Button>
     </Card>
@@ -411,7 +412,7 @@ export function VipRewardsPage() {
       mobileSub="DEMO credits to play balance · no wagering"
       rewardsCount={d?.claimable.length}
       actions={
-        <Button asChild variant="ghost" size="m" leadingIcon={<ShieldCheck aria-hidden />}>
+        <Button className="max-tablet:min-h-11" asChild variant="ghost" size="m" leadingIcon={<ShieldCheck aria-hidden />}>
           <Link href={VIP_ROUTES.terms}>Reward rules</Link>
         </Button>
       }

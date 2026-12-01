@@ -4,7 +4,6 @@ import {
   Get,
   HttpCode,
   Param,
-  ParseIntPipe,
   ParseUUIDPipe,
   Post,
   Query,
@@ -31,6 +30,7 @@ import { CurrentUser, ReqMeta, type AuthUser, type RequestMeta } from '../../com
 import { createZodDto } from '../../common/zod';
 import { GAMING_POLICY, PlayerAuth, type PlayerPolicyOptions } from '../auth/guards';
 import { OptionalViewer, ViewerAwareRead } from '../community/viewer';
+import { RoundNumberPipe } from '../pool/round-number.pipe';
 import { BetsService } from './engine/bets.service';
 import { CreditsService } from './engine/credits.service';
 import { CrashEngineService } from './engine/crash.service';
@@ -260,7 +260,7 @@ export class CrashController {
   }
 
   @Get('rounds/:number')
-  async round(@Param('number', ParseIntPipe) number: number) {
+  async round(@Param('number', RoundNumberPipe) number: number) {
     return this.crash.publicRound(await this.crash.roundByNumber(number), null);
   }
 
@@ -269,7 +269,7 @@ export class CrashController {
     summary:
       'Public verification: seed → round commitment → chain commitment, recomputed crash point',
   })
-  verify(@Param('number', ParseIntPipe) number: number) {
+  verify(@Param('number', RoundNumberPipe) number: number) {
     return this.crash.verify(number);
   }
 

@@ -201,7 +201,7 @@ describe('codes, public check and clicks', () => {
     await t.http().get('/referrals/code/%21%21').expect(400);
   });
 
-  it('a click counts once per device per UTC day, the rest are ignored; stats come from the rows', async () => {
+  it('a click counts once per network address per code per UTC day (a different User-Agent is the same visitor), the rest are ignored; stats come from the rows', async () => {
     const a = await referrer();
     const click = (ip: string, ua = 'Mozilla/5.0 test', channel = 'link') =>
       t
@@ -213,7 +213,8 @@ describe('codes, public check and clicks', () => {
         .expect(200);
     expect((await click('192.0.2.10')).body).toEqual({ counted: true });
     expect((await click('192.0.2.10')).body).toEqual({ counted: false });
-    expect((await click('192.0.2.10', 'Other UA', 'telegram')).body).toEqual({ counted: true });
+    // privacy#2: the User-Agent is chosen by the caller, so it is NOT part of the de-duplication key — same address, same visitor
+    expect((await click('192.0.2.10', 'Other UA', 'telegram')).body).toEqual({ counted: false });
     expect((await click('192.0.2.11', 'Mozilla/5.0 test', 'telegram')).body).toEqual({
       counted: true,
     });
@@ -226,12 +227,12 @@ describe('codes, public check and clicks', () => {
       .expect(400);
 
     const me = await get(a, '/referrals/me').expect(200);
-    expect(me.body.kpis.clicks).toEqual({ total: 3, last30: 3 });
+    expect(me.body.kpis.clicks).toEqual({ total: 2, last30: 2 });
     const stats = await get(a, '/referrals/stats?range=30d').expect(200);
-    expect(stats.body.kpis.clicks.value).toBe('3');
+    expect(stats.body.kpis.clicks.value).toBe('2');
     expect(stats.body.channels).toEqual([
       expect.objectContaining({ channel: 'link', clicks: 1 }),
-      expect.objectContaining({ channel: 'telegram', clicks: 2 }),
+      expect.objectContaining({ channel: 'telegram', clicks: 1 }),
     ]);
     // clicks are append-only
     await expect(
@@ -274,19 +275,67 @@ describe('click hashes cannot be linked across days or codes (privacy#4)', () =>
     }
     // the salt is deterministic inside one day and one code (that is what makes the de-duplication work)
     const h = new Hasher(t.app.get(AppConfig).env.JWT_ACCESS_SECRET);
-    expect(h.clickDevice(meta.ip, meta.userAgent, a.code, '2026-12-01')).toBe(rows[0]!.device_hash);
-    expect(h.clickDevice(meta.ip, meta.userAgent, a.code, '2026-12-01')).toBe(
-      h.clickDevice(meta.ip, meta.userAgent, a.code, '2026-12-01'),
+    expect(h.clickVisitor(meta.ip, a.code, '2026-12-01')).toBe(rows[0]!.device_hash);
+    expect(h.clickVisitor(meta.ip, a.code, '2026-12-01')).toBe(
+      h.clickVisitor(meta.ip, a.code, '2026-12-01'),
     );
-    expect(h.clickDevice(meta.ip, meta.userAgent, a.code, '2026-12-02')).not.toBe(
-      h.clickDevice(meta.ip, meta.userAgent, a.code, '2026-12-01'),
+    expect(h.clickVisitor(meta.ip, a.code, '2026-12-02')).not.toBe(
+      h.clickVisitor(meta.ip, a.code, '2026-12-01'),
     );
-    expect(h.clickDevice(meta.ip, meta.userAgent, b.code, '2026-12-01')).not.toBe(
-      h.clickDevice(meta.ip, meta.userAgent, a.code, '2026-12-01'),
+    expect(h.clickVisitor(meta.ip, b.code, '2026-12-01')).not.toBe(
+      h.clickVisitor(meta.ip, a.code, '2026-12-01'),
     );
+    // the User-Agent is not an input of the key at all (privacy#2: a script must not mint a counted row per User-Agent)
+    expect(h.clickVisitor.length).toBe(3);
     // sign-up hashes stay minimal and stable for the documented fraud rules (unchanged): one hash of the address, one of the device
     expect(h.ip(meta.ip)).toBe(h.ip(meta.ip));
     expect(h.device(meta.ip, meta.userAgent)).toBe(h.device(meta.ip, meta.userAgent));
+  });
+});
+
+describe('click inflation and restricted locations (verify3 privacy#2)', () => {
+  const clickFrom = (code: string, ip: string, ua: string, extra: Record<string, string> = {}) => {
+    let r = t.http().post('/referrals/clicks').set('x-forwarded-for', ip).set('user-agent', ua);
+    for (const [k, v] of Object.entries(extra)) r = r.set(k, v);
+    return r.send({ code, channel: 'link' });
+  };
+  const rowsOf = async (code: string) =>
+    Number(
+      (
+        await t.prisma.$queryRaw<{ n: bigint }[]>`SELECT count(*)::bigint AS n FROM referral_clicks WHERE code = ${code}`
+      )[0]!.n,
+    );
+
+  it('one address with 30 different User-Agent values makes ONE counted row, not 30; another address counts', async () => {
+    const a = await referrer();
+    const first = await clickFrom(a.code, '192.0.2.201', 'UA-0').expect(200);
+    expect(first.body).toEqual({ counted: true });
+    for (let i = 1; i < 30; i++) {
+      const res = await clickFrom(a.code, '192.0.2.201', `Mozilla/5.0 (script ${i}; ${uid()})`).expect(200);
+      expect(res.body, `user agent ${i}`).toEqual({ counted: false });
+    }
+    expect(await rowsOf(a.code)).toBe(1);
+    expect((await clickFrom(a.code, '192.0.2.202', 'UA-0').expect(200)).body).toEqual({ counted: true });
+    expect(await rowsOf(a.code)).toBe(2);
+    // a request without any address (or user agent) shares ONE key per code and day
+    const none1 = await t.http().post('/referrals/clicks').set('x-forwarded-for', '').send({ code: a.code, channel: 'link' });
+    const none2 = await t.http().post('/referrals/clicks').set('x-forwarded-for', '').send({ code: a.code, channel: 'link' });
+    expect(none1.status).toBe(200);
+    expect(none2.body).toEqual({ counted: false });
+  });
+
+  it('nothing is recorded for a request GeoService treats as restricted (the answer is the same { counted: false })', async () => {
+    const a = await referrer();
+    const header = { [t.app.get(AppConfig).env.GEO_COUNTRY_HEADER]: 'US' }; // US is in RESTRICTED_COUNTRIES
+    const blocked = await clickFrom(a.code, '192.0.2.211', 'UA-geo', header).expect(200);
+    expect(blocked.body).toEqual({ counted: false });
+    expect(await rowsOf(a.code)).toBe(0);
+    // the same visitor from a permitted location IS counted — the blocked request did not use up the daily key
+    const ok = await clickFrom(a.code, '192.0.2.211', 'UA-geo', {
+      [t.app.get(AppConfig).env.GEO_COUNTRY_HEADER]: 'PT',
+    }).expect(200);
+    expect(ok.body).toEqual({ counted: true });
+    expect(await rowsOf(a.code)).toBe(1);
   });
 });
 

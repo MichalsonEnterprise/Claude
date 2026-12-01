@@ -10,6 +10,8 @@ import {
   weeklyRewardAmount,
 } from '@gp/shared/vip';
 
+import { utcTs } from '../../infra/prisma/utc';
+
 /** The slice of a Prisma client / transaction this file needs (so the DEMO seed can use it without Nest). */
 type Db = Prisma.TransactionClient;
 
@@ -32,8 +34,6 @@ export async function materializePeriodRewards(
   now: Date,
   source: 'earned' | 'demo_seed' = 'earned',
 ): Promise<{ weekly: number; monthly: number }> {
-  const nowTs = now.toISOString();
-
   const weeks = await db.$queryRaw<PeriodRow[]>(Prisma.sql`
     WITH weeks AS (
       SELECT date_trunc('week', e.earned_at) AS wk, sum(e.points)::int AS pts
@@ -47,7 +47,7 @@ export async function materializePeriodRewards(
                AND x.earned_at > (w.wk + interval '7 days') - interval '365 days'
                AND x.earned_at < (w.wk + interval '7 days')) AS status
     FROM weeks w
-    WHERE (w.wk + interval '7 days' + make_interval(hours => ${VIP_REWARDS.weeklyCalcHourUtc}::int)) <= ${nowTs}::timestamp
+    WHERE (w.wk + interval '7 days' + make_interval(hours => ${VIP_REWARDS.weeklyCalcHourUtc}::int)) <= ${utcTs(now)}
       AND NOT EXISTS (SELECT 1 FROM vip_rewards r
                        WHERE r.user_id = ${userId}::uuid AND r.kind = 'weekly'
                          AND r.period_key = to_char(w.wk, 'YYYY-MM-DD'))
@@ -66,7 +66,7 @@ export async function materializePeriodRewards(
                AND x.earned_at > (m.mo + interval '1 month') - interval '365 days'
                AND x.earned_at < (m.mo + interval '1 month')) AS status
     FROM months m
-    WHERE (m.mo + interval '1 month' + make_interval(hours => ${VIP_REWARDS.monthlyCalcHourUtc}::int)) <= ${nowTs}::timestamp
+    WHERE (m.mo + interval '1 month' + make_interval(hours => ${VIP_REWARDS.monthlyCalcHourUtc}::int)) <= ${utcTs(now)}
       AND NOT EXISTS (SELECT 1 FROM vip_rewards r
                        WHERE r.user_id = ${userId}::uuid AND r.kind = 'monthly'
                          AND r.period_key = to_char(m.mo, 'YYYY-MM'))

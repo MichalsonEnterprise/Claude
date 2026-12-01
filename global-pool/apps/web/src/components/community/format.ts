@@ -353,4 +353,28 @@ export const PLAY_BLOCKED_COPY: Record<'break' | 'region' | 'hold' | 'onboarding
   onboarding: 'Finish setting up your account to play. Boards stay readable.',
 };
 
+// ── the ONE public-boards setting: what it names, and what "off" really covers (verify3 privacy#1 / truth#11) ─────────────────
+
+/**
+ * Every surface that names a player only while "Show me on public boards" is on. ONE list, used by the setting card in the
+ * account (`privacy-setting.tsx`) and by the switch on the promotion pages (`promotions/format.ts` `PUBLIC_BOARDS_HELP`),
+ * so a player who opts in from a promotion page consents to exactly what the account page says — and to what the privacy
+ * policy lists (`legal-docs.tsx`): the Winners Hall, the leaderboards, the tournament table, Global Pool round, draw and feed
+ * pages, and the Orbit Rush live bets.
+ */
+export const PUBLIC_BOARDS_SURFACES =
+  'the Winners Hall, the leaderboards, the tournament table, Global Pool round, draw and feed pages and the Orbit Rush live bets';
+
+/** What a player who stays off looks like (shared by the account card and the promotion switch). */
+export const PUBLIC_BOARDS_OFF_EFFECT =
+  'your wins and bets show as “Hidden player” (the amount, the time and the proof stay public, without a name) and you are not ranked';
+
+/**
+ * What the OFF state truthfully covers (docs/COMMUNITY.md "Copy that names who is hidden"): no public surface names the
+ * player. It is NOT absolute — the player who invited them sees them masked (REFERRALS.md §3) and staff consoles name
+ * players behind role-based access — so the sentence says exactly what is true.
+ */
+export const PUBLIC_BOARDS_OFF_NOTE =
+  'Off — no public board, round page, live feed or tournament table names you. The player who invited you sees you masked.';
+
 export type { MinPrize, WinPeriod, WinScope, WinSort };

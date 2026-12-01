@@ -5,8 +5,10 @@
  */
 import { formatDateUTC, formatDateTimeUTC, formatTimeUTC } from '@gp/shared/format';
 import { formatAmount, money } from '@gp/shared/money';
+import { publicName, type NameStyle } from '@gp/shared/community';
 import { CASHBACK, type PromoBlockedReason, type PromoEligibility } from '@gp/shared/promotions';
 
+import { PUBLIC_BOARDS_SURFACES } from '@/components/community/format';
 import { ApiRequestError } from '@/lib/api/client';
 import { describeError } from '@/lib/api/errors';
 
@@ -64,11 +66,27 @@ export function windowEndLabel(endsAtIso: string): string {
 }
 
 /**
- * The ONE public-boards setting (verify2 truth#9): the same switch as Account → Notifications → Public boards, which also
- * rules the Winners Hall and the leaderboards. The tournament board used to have its own flag and printed the raw handle.
+ * The ONE public-boards setting (verify2 truth#9): the same switch as Account → Notifications → Public boards. It names a
+ * player on EVERY public surface — not only the three the promotion pages used to list (verify3 privacy#1): the list is the
+ * shared one of the account card (`community/format.ts` `PUBLIC_BOARDS_SURFACES`) and of the privacy policy. Off by default;
+ * the name style defaults to masked and is read back from the server (`publicBoardsPreview`), never assumed.
  */
-export const PUBLIC_BOARDS_HELP =
-  'One setting for the Winners Hall, the leaderboards and the weekly tournament board. Off by default: others then see “Hidden player”, and your own rank, points and prize always show to you. When on, you appear masked (n****k) unless you choose your @handle.';
+export const PUBLIC_BOARDS_HELP = `One setting for ${PUBLIC_BOARDS_SURFACES}. Off by default: others then see “Hidden player”, and your own rank, points and prize always show to you. When on, you appear masked (n****k) unless you choose your @handle.`;
+
+/**
+ * How the player is named right now, from the SERVER's answer (`PromoPreferencesView`: `leaderboardPublic` + `nameStyle`) and
+ * the handle on the profile — the same `publicName()` the API uses. The API resets the style to masked when the setting goes
+ * from off to on without an explicit style, so the preview follows the response and never a remembered "handle" choice.
+ */
+export function publicBoardsPreview(
+  prefs: { leaderboardPublic: boolean; nameStyle: NameStyle } | undefined,
+  handle: string | null | undefined,
+): string {
+  if (!prefs) return '';
+  if (!prefs.leaderboardPublic) return 'You are not named on any public board, round page or live feed.';
+  const name = handle ? publicName(handle, prefs.nameStyle) : prefs.nameStyle === 'handle' ? '@your-handle' : 'y****e';
+  return `You appear as ${name} (${prefs.nameStyle === 'handle' ? 'your handle' : 'masked name'}).`;
+}
 
 /** '10:00 UTC' — when a finished week's cashback becomes claimable (the published `CASHBACK.claimableHourUtc`). */
 export const CASHBACK_CLAIM_TIME = `${String(CASHBACK.claimableHourUtc).padStart(2, '0')}:00 UTC`;

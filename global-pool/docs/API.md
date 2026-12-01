@@ -261,9 +261,9 @@ feature flags above.
 | Method | Path                                | Auth   | Description                                                                                           |
 | ------ | ----------------------------------- | ------ | ----------------------------------------------------------------------------------------------------- |
 | GET    | `/pool/quote`                       | public | Entry quote: n × 10.00 + platform fee n × 0.05 (separate line) + network fee 0.00                     |
-| GET    | `/pool/rounds`                      | public | Round history (closed, drawing, settled, cancelled); `?status=settled,cancelled&number=1245`                                   |
+| GET    | `/pool/rounds`                      | public | Round history (closed, drawing, settled, cancelled); `?status=settled,cancelled&number=1245` (`number` ≤ 2,147,483,647, else `400`) |
 | GET    | `/pool/rounds/current`              | public | Current round (open → next scheduled → latest) with pool, thresholds and prize table                  |
-| GET    | `/pool/rounds/{number}`             | public | Round by public number (e.g. 1248)                                                                    |
+| GET    | `/pool/rounds/{number}`             | public | Round by public number (e.g. 1248). `{number}` is validated by `RoundNumberPipe` on every public round route (Global Pool and Orbit Rush `/rounds/{number}`, `/verify`, `/feed`): not a whole number → `400`; outside `1 … 2,147,483,647` → `404 NOT_FOUND` (never a 500) |
 | GET    | `/pool/rounds/{number}/feed`        | public | Latest entry purchases in a round — a buyer is named only when opted in ([Public identity](#public-identity)) |
 | GET    | `/pool/rounds/{number}/verify`      | public | Verification bundle: VRF word, algorithm, recomputed winners vs stored winners (by entry code; named only when opted in) |
 | GET    | `/pool/rounds/{number}/chain`       | public | On-chain mirror status: contract, steps (open / commit / draw / settle) + tx links, rules hash, roots |
@@ -292,6 +292,16 @@ Amounts, entry counts, times, places and entry codes stay public (anonymous rows
 suspension applies to the very next request or event (names are resolved at request / emit time, nothing is cached). Routes whose rows
 depend on who asks answer `Cache-Control: private, no-cache` + `Vary: Authorization, Cookie`. Staff views (`/admin/**`) still show the
 account handle behind RBAC. The Winners Hall / Leaderboard shape (`player { name, hidden }`) is unchanged.
+
+**The soft-auth viewer is read-only (verify3 runner#1).** The routes above attach `req.user` through `OptionalPlayerGuard`, which verifies the token and
+SELECTs the user and the session — it never creates a user, syncs linked accounts or writes / refreshes a session row (a public GET, or every poll of it,
+used to create an account for a never-seen DID). An unknown DID, a closed or suspended account, a signed-out session, a bad or expired token and no token are all
+**anonymous** (`mine: false`, `200`). Signing in stays with the authenticated routes (`POST /auth/session`, onboarding).
+
+**Code-level contract (verify3 privacy#4).** `RoundsService` has separate methods: `publicView(round, viewer)` · `publicHistory(query, filters, viewer)` · `recentWinners(limit, viewer)` ·
+`verification(number, viewer)` — the viewer is REQUIRED (`null` = anonymous, no `undefined` in the type) and every winner name comes from `PreferencesService.playersOf`; the staff view is
+`staffView(round)` / `staffHistory(query)` (account handle; admin consoles only; the old names `view` / `history` are deprecated aliases of them until the admin modules switch);
+the `/pool` socket snapshot is `poolSummary(round)` (winner-free numbers). `rounds-public-contract.spec.ts` fails if a public module calls the staff view.
 
 Row shapes: `winners[] { place, tier, handle, hidden, mine, entryId, entrySeq, amount }` (round views / verify) · `/pool/winners` rows
 `{ id: "pool-<round>-<place>", handle, hidden, mine, roundNumber, tier, rank, amount, settledAt, isDemo }` · feed rows
@@ -340,8 +350,8 @@ Full rules, terms and decisions: **[PROMOTIONS.md](./PROMOTIONS.md)**. Every amo
 | POST | `/promotions/missions/claim` | player · gaming | `{ missionKey }` — completed mission of the week (progress from settled bets) |
 | GET · POST | `/promotions/rakeback` · `/rakeback/claim` | player | PROMO-03: 5 % of the published house edge on settled wagers (per-game table) + weekly cashback (10 % of net losses): the 4-week table **and every older claimable week** (`cashback.older`, `cashback.claimableTotal`) |
 | GET | `/promotions/cashback/older` | player | `?before=YYYY-MM-DD&limit=1..26` — the next bounded page (default 12) of claimable cashback weeks older than the 4-week table, newest first (`before` must be a Monday, UTC) |
-| POST | `/promotions/cashback/claim` | player · gaming | `{ week }` — any finished week with a net loss, from Monday 10:00 UTC after it; **never expires** |
-| GET | `/promotions/tournament` | public | PROMO-04 weekly tournament, prize tiers, published tie-break, leaderboard — a player is named **only through the community opt-in** (`player: { name, hidden }`; masked `n****k` by default, `Hidden player` otherwise), `isDemo` marks seeded personas |
+| POST | `/promotions/cashback/claim` | player · gaming | `{ week }` — any finished week with a net loss, from Monday 10:00 UTC after it; **never expires**. `week` outside `2025-01-06 … 2099-12-28`, not a Monday, or later than the current week → `400` |
+| GET | `/promotions/tournament` | public | PROMO-04 weekly tournament, prize tiers, published tie-break, leaderboard — a player is named **only through the community opt-in** (`player: { name, hidden }`; masked `n****k` by default, `Hidden player` otherwise), `isDemo` marks seeded personas. `Cache-Control: public, no-cache` + ETag |
 | GET · POST | `/promotions/tournament/me` · `/tournament/claim` | player | own standing · prizes that were **held** (break, self-exclusion, suspension, gaming hold, restricted region) and can be credited now |
 | GET · PUT | `/promotions/preferences` | player | **mirror / alias** of the one community setting "Show me on public boards" (`PUT` writes `community_preferences`, audited as `user.community.boards_display_changed`); default off |
 | GET | `/promotions/welcome` | player | PROMO-05 terms, bonus balance (apart from the play balance), wagering progress — **side-effect free** (never releases or expires anything) |
@@ -515,7 +525,7 @@ of sign-up; a payout is only a REQUEST (execution disabled, `REAL_MONEY_ENABLED=
 | Method | Path                         | Auth                  | Description                                                                                                       |
 | ------ | ---------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | GET    | `/referrals/code/{code}`     | public (throttled)    | Is the code valid? Returns only a MASKED inviter handle                                                           |
-| POST   | `/referrals/clicks`          | public (throttled)    | `{ code, channel }` — one click per device per code per UTC day; the stored hash is salted with the UTC day and the code (unlinkable across days / codes) |
+| POST   | `/referrals/clicks`          | public (throttled)    | `{ code, channel }` — one counted click per **network address** per code per UTC day (the User-Agent is not part of the key, so a script cannot mint a row per User-Agent); the stored hash is salted with the UTC day and the code (unlinkable across days / codes); nothing is recorded for a request the geo check treats as restricted — the answer is the same `{ counted: false }` |
 | GET    | `/referrals/me`              | player                | USR-R1: code + link, KPIs, earnings (lifetime = paid + in review + available + pending), payout requirements     |
 | GET    | `/referrals/stats?range=`    | player                | USR-R2: `7d` \| `30d` \| `90d` — funnel, daily earnings, channels, active players                                |
 | GET    | `/referrals/invited`         | player                | USR-R3: `?filter=all\|active\|inactive\|unverified&q=&page=&pageSize=` — MASKED handles, totals only            |

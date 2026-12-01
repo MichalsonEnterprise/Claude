@@ -16,6 +16,8 @@ import type {
 } from '@gp/shared/referrals';
 import { REFERRAL_TERMS_VERSION } from '@gp/shared/referrals';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -1132,15 +1134,47 @@ describe('invite landing, sign-up field', () => {
 
 describe('verify2 · opening an invite link writes nothing before the page knows who is looking (runner#7 / privacy#5)', () => {
   const decide = (over: Partial<Parameters<typeof captureDecision>[0]> = {}) =>
-    captureDecision({ auth: 'guest', onboardingRequired: false, geo: 'permitted', underAge: false, ...over });
+    captureDecision({
+      auth: 'guest',
+      onboardingRequired: false,
+      geo: 'permitted',
+      underAge: false,
+      ageConfirmed: true,
+      ...over,
+    });
   it('a signed-out visitor in a permitted region: capture (the cookie behaviour is unchanged)', () => {
     expect(decide()).toEqual({ action: 'capture' });
   });
   it('a signed-in member with a finished account: neither the cookie nor the click', () => {
     expect(decide({ auth: 'member', onboardingRequired: false })).toEqual({ action: 'skip', reason: 'member' });
   });
-  it('a member who is still setting up keeps the capture: the onboarding form reads it', () => {
+  it('a member who is still setting up keeps the capture ONCE this browser holds an 18+ confirmation: the onboarding form reads it', () => {
     expect(decide({ auth: 'member', onboardingRequired: true })).toEqual({ action: 'capture' });
+  });
+  // verify3 privacy#0: the invite page is open to a member who has not onboarded, and their 18+ consent is only recorded at the end of
+  // onboarding — until the browser itself has the answer nothing is written and no click is counted (a guest is held the same way).
+  it('verify3 privacy#0: a member who is still onboarding without a browser 18+ confirmation: no cookie, no click', () => {
+    expect(decide({ auth: 'member', onboardingRequired: true, ageConfirmed: false })).toEqual({
+      action: 'skip',
+      reason: 'age_unconfirmed',
+    });
+    // the same rule for a signed-out visitor (the compliance gate holds the page; this check does not depend on it)
+    expect(decide({ ageConfirmed: false })).toEqual({ action: 'skip', reason: 'age_unconfirmed' });
+    // a member with a finished account is never captured, whatever the browser says
+    expect(decide({ auth: 'member', onboardingRequired: false, ageConfirmed: false })).toEqual({
+      action: 'skip',
+      reason: 'member',
+    });
+    // an "under 18" answer still wins, and unknown inputs still wait / skip first
+    expect(decide({ auth: 'member', onboardingRequired: true, ageConfirmed: false, underAge: true })).toEqual({
+      action: 'skip',
+      reason: 'under_age',
+    });
+    expect(decide({ auth: 'member', onboardingRequired: true, ageConfirmed: false, geo: null })).toEqual({ action: 'wait' });
+    expect(decide({ auth: 'member', onboardingRequired: true, ageConfirmed: false, geo: 'restricted' })).toEqual({
+      action: 'skip',
+      reason: 'restricted',
+    });
   });
   it('a restricted region or an under-18 answer: nothing is stored and nothing counted', () => {
     expect(decide({ geo: 'restricted' })).toEqual({ action: 'skip', reason: 'restricted' });
@@ -1301,5 +1335,92 @@ describe('verify2 · calculator presets are an illustration, not an income promi
     const text = render(<AffiliateProgramPage />, { auth: 'guest' }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
     expect(text).toContain('What you see about the people you invite');
     expect(text).toContain('Never a name, e-mail, wallet address or balance');
+  });
+});
+
+// ── verify3 fx6: the code design is disclosed, sign tests are exact, touch targets reach 44 px ───────────────────
+
+/**
+ * Every button-styled control (data-slot=button / icon-button) the page renders must reach 44 px on a phone: the
+ * button sizes are 32 / 40 px, so the ones that are not size L carry `max-tablet:min-h-11` (the pattern fx3 used for the
+ * promotions claim controls) — verify3 runner#3 / truth#7.
+ */
+const smallTouchTargets = (html: string): string[] =>
+  [...html.matchAll(/<(?:a|button)\b[^>]*data-slot="(?:button|icon-button)"[^>]*>/g)]
+    .map((m) => m[0])
+    .filter((tag) => {
+      const cls = /class="([^"]*)"/.exec(tag)?.[1] ?? '';
+      const size = /\b(?:h-8|h-9|h-10|size-8|size-9|size-10)\b/.test(cls);
+      return size && !/(?:max-tablet:|^|\s)min-h-11\b/.test(cls);
+    })
+    .map((tag) => tag.slice(0, 140));
+
+describe('verify3 runner#6 — the overview says the code starts with the first letters of the handle', () => {
+  it('one line next to the code; the code itself (NOVAK27) is unchanged', () => {
+    const html = render(<ReferralOverviewPage />, { data: [[...referralKeys.overview], overview()] });
+    expect(html).toContain('data-testid="referral-code-note"');
+    expect(html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).toContain(
+      'Your code starts with the first letters of your handle, so sharing it shows them.',
+    );
+    expect(html).toContain('NOVAK27');
+  });
+});
+
+describe('verify3 truth#15 — referral money signs use decimals', () => {
+  it('pending / in-review lines and commission colours follow exact sign tests', () => {
+    const html = render(<ReferralPayoutsPage />, {
+      data: [
+        [...referralKeys.payouts],
+        payouts({ summary: summary({ pending: '0.000001', inReview: '0.00' }) }),
+      ],
+    });
+    const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(text).toContain('Pending 0.00 joins after round');
+    expect(text).not.toContain('is in an open request');
+    const none = render(<ReferralPayoutsPage />, {
+      data: [[...referralKeys.payouts], payouts({ summary: summary({ pending: '0', inReview: '0' }) })],
+    });
+    expect(none.replace(/<[^>]+>/g, ' ')).toContain('Nothing pending');
+  });
+  it('the source has no Number() sign test on an amount string', () => {
+    for (const f of ['payouts.tsx', 'earnings.tsx', 'invited.tsx']) {
+      const src = readFileSync(path.join(process.cwd(), 'src/components/referrals', f), 'utf8');
+      expect(src, f).not.toMatch(/Number\([^)]*\)\s*>\s*0/);
+    }
+  });
+});
+
+describe('verify3 truth#7 / runner#3 — referral controls reach 44 px on a phone', () => {
+  it('negative control: the guard flags a 32 / 40 px button and accepts the fixed ones', () => {
+    expect(smallTouchTargets('<a data-slot="button" class="inline-flex h-8 px-3">x</a>')).toHaveLength(1);
+    expect(smallTouchTargets('<button data-slot="button" class="h-10 px-4">x</button>')).toHaveLength(1);
+    expect(smallTouchTargets('<a data-slot="button" class="h-8 px-3 max-tablet:min-h-11">x</a>')).toEqual([]);
+    expect(smallTouchTargets('<a data-slot="button" class="h-12 px-5">x</a>')).toEqual([]);
+  });
+  const pages: Record<string, string> = {
+    overview: render(<ReferralOverviewPage />, { data: [[...referralKeys.overview], overview()] }),
+    stats: render(<ReferralStatsPage />, { data: [[...referralKeys.stats('30d')], stats()] }),
+    invited: render(<ReferralInvitedPage />, {
+      data: [[...referralKeys.invited({ filter: 'all', q: '', page: 1, pageSize: 10 })], invited()],
+    }),
+    earnings: render(<ReferralEarningsPage />, { data: [[...referralKeys.earnings(1)], earnings()] }),
+    payouts: render(<ReferralPayoutsPage />, { data: [[...referralKeys.payouts], payouts()] }),
+    affiliates: render(<AffiliateProgramPage />, { auth: 'guest' }),
+    blocked: render(
+      <BlockedBanner eligibility={{ canRequest: false, blocked: { reason: 'cooling_off', endsAt: '2026-12-02T10:00:00.000Z' } }} />,
+    ),
+  };
+  for (const [name, html] of Object.entries(pages)) {
+    it(`${name}: no button under 44 px (max-tablet:min-h-11)`, () => {
+      expect(smallTouchTargets(html)).toEqual([]);
+    });
+  }
+  it('the invited filter chips, the period tabs and MAX are 44 px tall on a phone', () => {
+    expect(pages.invited).toMatch(/data-slot="tabs-trigger"[^>]*class="[^"]*max-tablet:min-h-11/);
+    expect(pages.stats).toMatch(/data-slot="tabs-trigger"[^>]*class="[^"]*max-tablet:min-h-11/);
+    const open = render(<ReferralPayoutsPage />, {
+      data: [[...referralKeys.payouts], payouts()],
+    });
+    expect(open).not.toMatch(/min-h-8 items-center rounded-sm bg-brand-tint/);
   });
 });

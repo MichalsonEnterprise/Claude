@@ -61,19 +61,7 @@ export class PoolGateway implements OnGatewayInit, OnGatewayConnection, OnModule
   private async snapshot() {
     const round = await this.rounds.current();
     if (!round) return { round: null };
-    const v = this.rounds.view(round);
-    return {
-      round: {
-        id: v.id,
-        number: v.number,
-        status: v.status,
-        closesAt: v.closesAt,
-        entries: v.entries,
-        participants: v.participants,
-        poolBalance: v.poolBalance,
-        platformFees: v.platformFees,
-        isDemo: v.isDemo,
-      },
-    };
+    // winner-free numbers only: a realtime channel never reads the staff view (verify3 privacy#4)
+    return { round: this.rounds.poolSummary(round) };
   }
 }

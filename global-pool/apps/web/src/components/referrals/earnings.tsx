@@ -47,7 +47,7 @@ import {
   ReferralsPage,
   downloadText,
 } from './parts';
-import { ROUND_STATE_LABEL, compositionLine, earningsCsv, fmt, fmtInt } from './format';
+import { ROUND_STATE_LABEL, compositionLine, earningsCsv, fmt, fmtInt, isPositive } from './format';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const monthShort = (key: string): string => MONTHS[Number(key.slice(5, 7)) - 1] ?? key;
@@ -78,6 +78,7 @@ export function ReferralEarningsPage() {
       actions={
         <>
           <Button
+            className="max-tablet:min-h-11"
             variant="secondary"
             leadingIcon={<Download aria-hidden />}
             disabled={!d || d.rounds.items.length === 0}
@@ -93,7 +94,7 @@ export function ReferralEarningsPage() {
           >
             Export CSV
           </Button>
-          <Button asChild leadingIcon={<ArrowUpRight aria-hidden />}>
+          <Button className="max-tablet:min-h-11" asChild leadingIcon={<ArrowUpRight aria-hidden />}>
             <Link href={REFERRAL_ROUTES.payouts}>Request payout</Link>
           </Button>
         </>
@@ -263,7 +264,7 @@ function EarningsBody({
             title="No rounds with commission yet"
             description="Commission is booked when a round settles and an invited player who finished KYC took part. Share your link to get started."
             actions={
-              <Button asChild variant="secondary">
+              <Button className="max-tablet:min-h-11" asChild variant="secondary">
                 <Link href={REFERRAL_ROUTES.overview}>Get your link</Link>
               </Button>
             }
@@ -307,7 +308,7 @@ function EarningsBody({
                       <TableCell
                         align="right"
                         className={
-                          Number(r.commission) > 0 ? 'text-text-primary' : 'text-text-tertiary'
+                          isPositive(r.commission) ? 'text-text-primary' : 'text-text-tertiary'
                         }
                       >
                         {fmt(r.commission)}
@@ -336,7 +337,7 @@ function EarningsBody({
                   </div>
                   <div className="flex flex-col items-end gap-1">
                     <span
-                      className={`text-number-s tabular-nums ${Number(r.commission) > 0 ? 'text-text-primary' : 'text-text-tertiary'}`}
+                      className={`text-number-s tabular-nums ${isPositive(r.commission) ? 'text-text-primary' : 'text-text-tertiary'}`}
                     >
                       {fmt(r.commission)}
                     </span>
@@ -357,6 +358,7 @@ function EarningsBody({
               </p>
               <div className="flex items-center gap-2">
                 <Button
+                  className="max-tablet:min-h-11"
                   variant="secondary"
                   disabled={page <= 1}
                   onClick={() => onPage(page - 1)}
@@ -365,6 +367,7 @@ function EarningsBody({
                   Previous
                 </Button>
                 <Button
+                  className="max-tablet:min-h-11"
                   variant="secondary"
                   disabled={page >= pages}
                   onClick={() => onPage(page + 1)}
@@ -380,7 +383,7 @@ function EarningsBody({
       <ComplianceStrip>
         Earnings are DEMO credits. Commission applies to Global Pool platform fees only (
         {REFERRAL_PROGRAM.platformFeePerEntry} per qualifying entry); games carry no platform fee.
-        Accruals are append-only — a correction is a new, visible line, never an edit.
+        Accruals are append-only: a row is never edited. In this DEMO build nothing is corrected by hand.
       </ComplianceStrip>
     </div>
   );

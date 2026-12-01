@@ -113,7 +113,8 @@ export interface AgeGateFormProps {
   detected: GeoDecision | undefined;
   onEnter: (country: string | null) => void;
   onUnderAge: () => void;
-  onSignIn: () => void;
+  /** "Already a member? Sign in" — omitted for a signed-in member who is still onboarding (nothing to sign in to). */
+  onSignIn?: () => void;
   /** Where the footer buttons go: inline (page / preview) or a sticky sheet footer (rendered by the caller). */
   renderFooter: (footer: React.ReactNode) => React.ReactNode;
   /** Scroll container for the questions (sheet body / modal body); default: rendered as is. */
@@ -305,14 +306,16 @@ export function AgeGateForm({
             </p>
           </section>
 
-          <button
-            type="button"
-            onClick={onSignIn}
-            className="inline-flex items-center gap-2 self-start rounded-sm text-label-m text-text-brand hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
-          >
-            <LogIn aria-hidden className="size-4" /> Already a member? Sign in — your sign-up
-            confirmation applies
-          </button>
+          {onSignIn && (
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="inline-flex min-h-11 items-center gap-2 self-start rounded-sm text-label-m text-text-brand hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
+            >
+              <LogIn aria-hidden className="size-4" /> Already a member? Sign in — your sign-up
+              confirmation applies
+            </button>
+          )}
         </div>,
       )}
       {renderFooter(footer)}

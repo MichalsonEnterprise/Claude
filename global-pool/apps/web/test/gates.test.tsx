@@ -402,10 +402,51 @@ describe('gateView — what one render shows', () => {
     expect(gateView({ ...base, ageConfirmed: true })).toBe('page');
   });
 
-  it('members never see the browser age gate (their onboarding 18+ consent is authoritative)', () => {
+  it('members who finished onboarding never see the browser age gate (their onboarding 18+ consent is authoritative)', () => {
     expect(gateView({ ...base, auth: 'member' })).toBe('page');
+    expect(gateView({ ...base, auth: 'member', onboarding: false })).toBe('page');
     expect(gateView({ ...base, auth: 'member', underAge: true })).toBe('page');
     expect(gateView({ ...base, auth: 'loading' })).toBe('page');
+  });
+
+  // verify3 privacy#0: the programme pages that stay OPEN before onboarding (onboardingExempt) are age-gated surfaces too, and a
+  // member who has not onboarded has no recorded 18+ consent there — the browser gate treats them like a guest.
+  it('verify3 privacy#0: a member who is still onboarding on an onboarding-exempt page gets the age gate like a guest', () => {
+    for (const pathname of ['/vip', '/winners', '/leaderboard', '/affiliates', '/promotions', '/promotions/daily', '/r/NOVAK27']) {
+      expect(onboardingExempt(pathname), `${pathname} stays open before onboarding`).toBe(true);
+      expect(isAgeGated(pathname), `${pathname} is an age-gated surface`).toBe(true);
+      expect(gateView({ ...base, pathname, auth: 'member', onboarding: true }), pathname).toBe('age');
+      // …exactly what the same browser shows a guest
+      expect(gateView({ ...base, pathname, auth: 'guest' }), `${pathname} guest`).toBe('age');
+      // a valid browser confirmation lets them in; "under 18" sends them to the exit page; an open sign-in dialog waits
+      expect(gateView({ ...base, pathname, auth: 'member', onboarding: true, ageConfirmed: true })).toBe('page');
+      expect(gateView({ ...base, pathname, auth: 'member', onboarding: true, underAge: true })).toBe('exit');
+      expect(gateView({ ...base, pathname, auth: 'member', onboarding: true, authDialogOpen: true })).toBe('page');
+    }
+    // the invite landing is HELD behind the modal for them too (no click, no gp_ref cookie before an answer)
+    expect(holdsForAgeGate('/r/NOVAK27')).toBe(true);
+    // a not-onboarded member on a page that redirects them (`onboarding` stays false there) never sees a flash of the modal
+    expect(onboardingExempt('/games/orbit-rush')).toBe(false);
+    expect(gateView({ ...base, pathname: '/games/orbit-rush', auth: 'member', onboarding: false })).toBe('page');
+    // the location rules are unchanged for them: a restricted country is the interstitial, not an age question
+    expect(
+      gateView({ ...base, pathname: '/vip', auth: 'member', onboarding: true, geo: { status: 'success', permitted: false } }),
+    ).toBe('geo');
+  });
+
+  it('verify3 privacy#0: the age form offers "Already a member? Sign in" only when someone can sign in', () => {
+    const open = (onSignIn?: () => void) =>
+      render(
+        <AgeGateForm
+          detected={mockGeoDecision('PT')}
+          onEnter={() => undefined}
+          onUnderAge={() => undefined}
+          onSignIn={onSignIn}
+          renderFooter={(f) => f}
+        />,
+      );
+    expect(text(open(() => undefined))).toContain('Already a member? Sign in');
+    expect(text(open())).not.toContain('Already a member? Sign in');
   });
 
   it('no flash: storage not read yet or the location still loading → no modal', () => {

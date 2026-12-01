@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { REFERRAL_PROGRAM, commissionFor } from '@gp/shared/referrals';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { utcNow, utcTs } from '../../infra/prisma/utc';
 import { wasExcludedAt, type ExclusionWindow } from './referrals-common';
 
 export interface AccrualResult {
@@ -45,8 +46,8 @@ export class ReferralAccrualService {
       UPDATE referrals r
          SET qualified_at = COALESCE(
                (SELECT max(k.reviewed_at) FROM kyc_records k WHERE k.user_id = r.referred_user_id AND k.status = 'verified'),
-               now()),
-             updated_at = now()
+               ${utcNow}),
+             updated_at = ${utcNow}
         FROM user_profiles p
        WHERE p.user_id = r.referred_user_id AND p.kyc_level::text <> 'none'
          AND r.qualified_at IS NULL AND r.status = 'active' ${filter}`);
@@ -60,7 +61,7 @@ export class ReferralAccrualService {
     const candidates = await this.prisma.$queryRaw<Candidate[]>(Prisma.sql`
       SELECT r.id::text AS referral_id, r.referrer_user_id::text AS referrer_user_id, r.referred_user_id::text AS referred_user_id,
              f.round_id::text AS round_id, rd.number AS round_number,
-             COALESCE(rd.settled_at, rd.closed_at, now()) AS settled_at,
+             COALESCE(rd.settled_at, rd.closed_at, ${utcNow}) AS settled_at,
              SUM(f.entry_count)::int AS entries, SUM(f.amount)::text AS fees, r.is_demo
         FROM referrals r
         JOIN fee_ledger f ON f.user_id = r.referred_user_id AND f.round_id IS NOT NULL AND f.kind = 'platform_entry_fee'
@@ -92,7 +93,7 @@ export class ReferralAccrualService {
         VALUES (gen_random_uuid(), ${c.referral_id}::uuid, ${c.referrer_user_id}::uuid, ${c.referred_user_id}::uuid,
                 ${c.round_id}::uuid, ${c.round_number}, ${c.entries}, ${c.fees}::numeric, ${REFERRAL_PROGRAM.rateBps},
                 ${amount}::numeric, ${excluded ? 'skipped' : 'accrued'}, ${excluded ? 'referrer_on_break' : null},
-                ${c.settled_at}, ${c.is_demo}, now())
+                ${utcTs(c.settled_at)}, ${c.is_demo}, ${utcNow})
         ON CONFLICT (referral_id, round_id) DO NOTHING
         RETURNING id::text AS id`);
       if (inserted.length > 0) {

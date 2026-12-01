@@ -3,6 +3,8 @@ import { FAIR_GAMES } from '@gp/shared/fair';
 import { money } from '@gp/shared/money';
 import {
   CASHBACK,
+  CASHBACK_FIRST_WEEK,
+  CASHBACK_LAST_WEEK,
   CASHBACK_OLDER_PAGE_SIZE,
   RAKEBACK,
   cashbackClaimableAt,
@@ -59,6 +61,36 @@ export class RakebackService {
     private readonly idempotency: IdempotencyService,
     private readonly rg: ResponsibleGamingService,
   ) {}
+
+  /**
+   * A cashback week parameter (`week` of a claim, `before` of the older list) as the Monday 00:00 UTC it names. Anything that
+   * is not a real Monday, lies outside the supported window or is later than the CURRENT week is a 400 — never a 500: the
+   * week arithmetic of '9999-12-27' overflows the year (money#4). The shared zod schema applies the same window first.
+   */
+  private cashbackWeekStart(week: string, now: Date, field: 'week' | 'before'): Date {
+    const start = new Date(`${week}T00:00:00.000Z`);
+    if (Number.isNaN(start.getTime()) || utcDay(weekStartUtc(start)) !== week) {
+      throw new AppError(
+        'BAD_REQUEST',
+        field === 'week'
+          ? 'The week must be a Monday (UTC), YYYY-MM-DD'
+          : 'before must be a Monday (UTC), YYYY-MM-DD',
+      );
+    }
+    if (week < CASHBACK_FIRST_WEEK || week > CASHBACK_LAST_WEEK) {
+      throw new AppError('BAD_REQUEST', `The ${field} is outside the supported range`, {
+        field,
+        from: CASHBACK_FIRST_WEEK,
+        to: CASHBACK_LAST_WEEK,
+      });
+    }
+    if (start.getTime() > weekStartUtc(now).getTime()) {
+      throw new AppError('BAD_REQUEST', `The ${field} is a week that has not started yet`, {
+        field,
+      });
+    }
+    return start;
+  }
 
   /** Start of the unclaimed rakeback window = the `through` of the last claim (null = since the first bet). */
   private async lastRakeback(db: Db, userId: string) {
@@ -180,13 +212,8 @@ export class RakebackService {
     before: string | undefined,
     limit: number,
   ): Promise<CashbackOlderView & { serverTime: string }> {
-    if (before) {
-      const b = new Date(`${before}T00:00:00.000Z`);
-      if (Number.isNaN(b.getTime()) || utcDay(weekStartUtc(b)) !== before) {
-        throw new AppError('BAD_REQUEST', 'before must be a Monday (UTC), YYYY-MM-DD');
-      }
-    }
     const now = this.clock.now();
+    if (before) this.cashbackWeekStart(before, now, 'before');
     const thisStart = weekStartUtc(now);
     const [weeks, claims] = await Promise.all([
       this.bets.netByWeek(this.prisma, userId, thisStart),
@@ -310,10 +337,7 @@ export class RakebackService {
     idempotencyKey: string,
     meta: RequestMeta,
   ): Promise<PromoClaimResult> {
-    const start = new Date(`${week}T00:00:00.000Z`);
-    if (Number.isNaN(start.getTime()) || utcDay(weekStartUtc(start)) !== week) {
-      throw new AppError('BAD_REQUEST', 'The week must be a Monday (UTC), YYYY-MM-DD');
-    }
+    const start = this.cashbackWeekStart(week, this.clock.now(), 'week');
     const { value, replayed } = await this.idempotency.run(
       { scope: 'promotions.cashback', ownerId: user.id, key: idempotencyKey, request: { week } },
       async (tx) => {

@@ -376,10 +376,10 @@ export function TierCarousel({ current }: { current?: VipTierKey }) {
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-h4">All five tiers</h2>
         <div className="hidden items-center gap-2 tablet:flex">
-          <IconButton label="Previous tiers" variant="secondary" size="m" onClick={() => scroll(-1)}>
+          <IconButton className="max-tablet:min-h-11 max-tablet:min-w-11" label="Previous tiers" variant="secondary" size="m" onClick={() => scroll(-1)}>
             <ChevronLeft aria-hidden />
           </IconButton>
-          <IconButton label="Next tiers" variant="secondary" size="m" onClick={() => scroll(1)}>
+          <IconButton className="max-tablet:min-h-11 max-tablet:min-w-11" label="Next tiers" variant="secondary" size="m" onClick={() => scroll(1)}>
             <ChevronRight aria-hidden />
           </IconButton>
         </div>

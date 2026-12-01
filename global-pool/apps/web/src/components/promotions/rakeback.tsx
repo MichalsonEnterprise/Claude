@@ -53,6 +53,7 @@ import {
   RgStrip,
   SignInPrompt,
   TermsLink,
+  ReadErrorNote,
   TermsTextLink,
   useOnboardingPending,
   useServerNow,
@@ -373,7 +374,7 @@ function RakebackBody({ data }: { data: RakebackView }) {
         </div>
       </section>
 
-      <div className="grid gap-4 laptop:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] laptop:gap-6">
+      <div className="grid gap-4 laptop:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] laptop:items-start laptop:gap-6">
         <HowItWorks />
         <Alert
           type="warning"
@@ -381,10 +382,10 @@ function RakebackBody({ data }: { data: RakebackView }) {
           data-testid="chase-warning"
           actions={
             <div className="flex flex-wrap gap-2">
-              <Button asChild variant="secondary" size="s">
+              <Button className="max-tablet:min-h-11" asChild variant="secondary" size="s">
                 <Link href="/responsible-gaming">Set limits</Link>
               </Button>
-              <Button asChild variant="ghost" size="s">
+              <Button className="max-tablet:min-h-11" asChild variant="ghost" size="s">
                 <Link href="/responsible-gaming/cooling-off">Take a break</Link>
               </Button>
             </div>
@@ -594,7 +595,7 @@ function OlderWeeks({
       </TableContainer>
       {(nextBefore || failed !== null) && (
         <div className="flex flex-col items-start gap-2 px-5 pt-1 pb-1">
-          {failed !== null && <ClaimErrorNote error={failed} />}
+          {failed !== null && <ReadErrorNote error={failed} what="older weeks" />}
           {nextBefore && (
             <Button
               variant="secondary"
@@ -604,7 +605,7 @@ function OlderWeeks({
               onClick={() => void more()}
               data-testid="cashback-older-more"
             >
-              Show older weeks
+              {failed !== null ? 'Try again' : 'Show older weeks'}
             </Button>
           )}
         </div>

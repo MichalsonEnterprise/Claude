@@ -44,6 +44,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { readUnderAge } from '@/components/compliance/storage';
 import { useGeoDecision } from '@/components/compliance/use-geo';
+import { OnboardingPrompt, useOnboardingPending } from '@/components/states/onboarding-pending';
 import { useLeaderboard, useMyStanding } from '@/lib/api/community';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
@@ -496,6 +497,9 @@ function Standings({
 function YourStanding({ period, metric }: { period: BoardPeriod; metric: BoardMetric }) {
   const auth = useAuth();
   const q = useMyStanding(period, metric);
+  // A member who has not finished onboarding keeps this page (the boards are public) but "my standing" is onboarding-gated
+  // on the API, so its query is DISABLED — and a disabled query with no data is `isPending` forever (verify3 runner#0).
+  const onboardingPending = useOnboardingPending();
   const base = 'gap-3 border-border-brand bg-surface-selected';
   if (auth.status === 'loading') return <Skeleton className="h-52 rounded-xl" />;
   if (auth.status !== 'member') {
@@ -512,7 +516,19 @@ function YourStanding({ period, metric }: { period: BoardPeriod; metric: BoardMe
       </Card>
     );
   }
-  if (q.isPending) return <Skeleton className="h-52 rounded-xl" aria-busy="true" />;
+  if (onboardingPending) {
+    return (
+      <Card padding="l" className="gap-3" data-testid="standing-onboarding">
+        <h2 className="text-h5">Your standing</h2>
+        <OnboardingPrompt
+          what="standing"
+          open="the boards below are open to everyone"
+          data-testid="onboarding-pending"
+          className="border-0 bg-transparent p-0"
+        />
+      </Card>
+    );
+  }
   if (q.isError && !q.data) {
     return (
       <Card padding="m" data-testid="standing-error">
@@ -527,6 +543,13 @@ function YourStanding({ period, metric }: { period: BoardPeriod; metric: BoardMe
     );
   }
   const s = q.data;
+  if (!s) {
+    // A skeleton only while something really loads (the profile that decides whether the query may run, or the query
+    // itself) — never for a query that is disabled (`fetchStatus` 'idle' with no data), which is `isPending` forever.
+    return auth.syncing || q.fetchStatus !== 'idle' ? (
+      <Skeleton className="h-52 rounded-xl" aria-busy="true" />
+    ) : null;
+  }
   const enabled = s.publicDisplay.enabled;
   return (
     <Card padding="l" className={enabled ? base : 'gap-3'} data-testid="standing">
@@ -660,6 +683,9 @@ export function LeaderboardPage() {
   const auth = useAuth();
   const geo = useGeoDecision();
   const gate = playBlocked(account.data);
+  // The account status is not requested before onboarding, so the "Finish setting up" line of the optional card comes from
+  // the profile instead (the play link stays hidden for such a member).
+  const onboardingPending = useOnboardingPending();
   // A play link is shown only when something POSITIVE says play is open here (verify2 truth#5): a member's account status
   // has answered "ok", or a guest's location check says permitted — never because a check has not answered / failed, and never
   // for a visitor who answered "under 18". (The compliance gate also covers this page; this does not depend on it.)
@@ -773,7 +799,7 @@ export function LeaderboardPage() {
         <aside aria-label="Your standing and rules" className="flex flex-col gap-5">
           <YourStanding period={period} metric={metric} />
           <RulesCard period={period} />
-          <OptionalCard blockedReason={gate.reason} />
+          <OptionalCard blockedReason={gate.reason ?? (onboardingPending ? 'onboarding' : null)} />
         </aside>
       </div>
 

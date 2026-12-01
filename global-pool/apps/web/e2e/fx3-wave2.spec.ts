@@ -319,10 +319,20 @@ test.describe('public programme pages stay readable before onboarding (verify2 r
     ]) {
       await page.goto(path);
       await page.waitForLoadState('networkidle');
-      // age confirmed by the onboarding consent: never the browser gate for a member
+      // verify3 privacy#0: no 18+ consent is recorded for this member yet, so the browser gate asks (like a guest) — the page
+      // is still not redirected away (information is open) and nothing waits behind the modal for the answer
       await expect(page, path).not.toHaveURL(/\/onboarding/);
       await expect(page.locator('main#main'), path).toBeVisible();
     }
+    // verify3 runner#0: VIP and the leaderboard say "finish setting up" instead of an endless skeleton
+    await page.goto('/vip');
+    await expect(page.getByTestId('vip-onboarding')).toContainText('Finish setting up your account');
+    await expect(page.getByTestId('vip-hero-info')).not.toContainText('Loading your level');
+    await page.goto('/leaderboard');
+    await expect(page.getByTestId('standing-onboarding')).toContainText('Finish setting up your account');
+    await expect(page.locator('aside [aria-busy="true"]')).toHaveCount(0);
+    // verify3 privacy#0: …and no 18+ consent is recorded for them yet, so the browser gate asks like it asks a guest
+    await expect(ageDialog(page)).toBeVisible();
     // …and the member data was NOT requested before onboarding (no 403 ONBOARDING_REQUIRED panel on /promotions)
     await page.goto('/promotions');
     await expect(page.getByTestId('promo-onboarding')).toContainText(

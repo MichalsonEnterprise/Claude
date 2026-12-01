@@ -913,3 +913,53 @@ describe('verify2 · no dead end in the pause notices (truth#24)', () => {
     expect(html).not.toMatch(/Our support team answers/);
   });
 });
+
+// ── verify3 fx6: touch targets, the finish-setup state and the process claim ──────────────────────────────────────
+
+/** Every button-styled control must reach 44 px on a phone (sizes S / M are 32 / 40 px): `max-tablet:min-h-11` (verify3 runner#3 / truth#7). */
+const smallTouchTargets = (html: string): string[] =>
+  [...html.matchAll(/<(?:a|button)\b[^>]*data-slot="(?:button|icon-button)"[^>]*>/g)]
+    .map((m) => m[0])
+    .filter((tag) => {
+      const cls = /class="([^"]*)"/.exec(tag)?.[1] ?? '';
+      return /\b(?:h-8|h-9|h-10|size-8|size-9|size-10)\b/.test(cls) && !/(?:max-tablet:|^|\s)min-h-11\b/.test(cls);
+    })
+    .map((tag) => tag.slice(0, 140));
+
+describe('verify3 truth#7 / runner#3 — VIP controls reach 44 px on a phone', () => {
+  const pages: Record<string, string> = {
+    programme: render(<VipProgrammePage />, { auth: 'guest' }),
+    'programme (member)': render(<VipProgrammePage />, { data: [[ME, summary(12840)]] }),
+    level: render(<VipLevelPage />, { data: [[ME, summary(12840)]] }),
+    'level (break)': render(<VipLevelPage />, { data: [[ME, { ...summary(12840), eligibility: BREAK }]] }),
+    points: render(<VipPointsPage />, { data: [[POINTS, pointsView()]] }),
+    rewards: render(<VipRewardsPage />, { data: [[REWARDS, rewardsView()]] }),
+    benefits: render(<VipBenefitsPage />, { data: [[ME, summary(12840)]] }),
+    blocked: render(<BlockedNotice eligibility={REGION} />),
+  };
+  for (const [name, html] of Object.entries(pages)) {
+    it(`${name}: no button under 44 px`, () => {
+      expect(smallTouchTargets(html)).toEqual([]);
+    });
+  }
+  it('the carousel arrows are 44 × 44 on a phone', () => {
+    const html = renderToStaticMarkup(<TierCarousel current="gold" />);
+    for (const label of ['Previous tiers', 'Next tiers']) {
+      const tag = html.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0] ?? '';
+      expect(tag, label).toMatch(/max-tablet:min-h-11/);
+      expect(tag, label).toMatch(/max-tablet:min-w-11/);
+    }
+    expect(smallTouchTargets(html)).toEqual([]);
+  });
+});
+
+describe('verify3 truth#12 — the terms promise no notice period the build has no mechanism for', () => {
+  it('no "30 days’ notice" on the public terms or the member benefits page; the version in force is printed instead', () => {
+    const t = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    const terms = t(render(<VipProgrammePage />, { auth: 'guest' }));
+    const benefits = t(render(<VipBenefitsPage />, { data: [[ME, summary(12840)]] }));
+    for (const x of [terms, benefits]) expect(x).not.toMatch(/30 days.{0,3} notice/);
+    expect(terms).toContain(`Version ${VIP_TERMS_VERSION}`);
+    expect(benefits).toContain(`the version in force is ${VIP_TERMS_VERSION}`);
+  });
+});

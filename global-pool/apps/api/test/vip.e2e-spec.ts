@@ -9,10 +9,11 @@
  */
 import { DEMO } from '@gp/shared/demo';
 import { FAIR_GAME_SLUGS } from '@gp/shared/fair';
-import { VIP_LEVELS, VIP_TIERS, weeklyRewardAmount } from '@gp/shared/vip';
+import { VIP_LEVELS, VIP_TIERS, tierForPoints, weeklyRewardAmount } from '@gp/shared/vip';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { GameClock } from '../src/modules/games/engine/games-common';
+import { VipPointsService } from '../src/modules/vip/vip-points.service';
 import {
   bearer,
   createAdmin,
@@ -613,6 +614,65 @@ describe('weekly and monthly rewards — published rates, calculated at the publ
     }).expect(200);
     expect(claim.body.claimed[0]).toMatchObject({ kind: 'weekly', amount: '6.00' });
     expect(claim.body.playBalance).toBe('1006.00');
+  });
+
+  it('money#1: a backlog larger than one sync batch is rewarded from the FULL ledger, never from the partial batch its period ended in', async () => {
+    const p = await newPlayer(t);
+    // 12 settled bets of 600.00 in one past week (Mon 9 Mar – Sun 15 Mar 2026) = 7,200 points; the sync batch is 5 bets
+    for (let i = 0; i < 12; i++) {
+      await insertBet(p, 'pool-dice', '600.00', day(`2026-03-1${i % 3}T1${i % 10}:00:00`));
+    }
+    const points = t.app.get(VipPointsService);
+    const original = points.batchSize;
+    points.batchSize = 5;
+    try {
+      at('2026-03-16T10:05:00'); // the week is calculated (Monday 10:00 UTC) and the player reads the page for the first time
+      await me(p);
+      expect(await t.prisma.vipPointEntry.count({ where: { userId: p.userId } })).toBe(5);
+      // a FULL batch means more bets are waiting: no reward is made from the 3,000 points of the first batch
+      expect(await t.prisma.vipReward.count({ where: { userId: p.userId, kind: 'weekly' } })).toBe(0);
+      await me(p);
+      expect(await t.prisma.vipPointEntry.count({ where: { userId: p.userId } })).toBe(10);
+      expect(await t.prisma.vipReward.count({ where: { userId: p.userId, kind: 'weekly' } })).toBe(0);
+      await me(p); // the last page (2 bets < batch): the backlog is drained, the reward is made from every point
+      expect(await t.prisma.vipPointEntry.count({ where: { userId: p.userId } })).toBe(12);
+      const weekly = await t.prisma.vipReward.findMany({ where: { userId: p.userId, kind: 'weekly' } });
+      expect(weekly).toHaveLength(1);
+      expect(weekly[0]).toMatchObject({
+        periodKey: '2026-03-09',
+        basisPoints: 7200,
+        tier: tierForPoints(7200),
+      });
+      expect(weekly[0]!.amount.toFixed(2)).toBe(weeklyRewardAmount(7200, tierForPoints(7200)));
+      // more reads never change it (unique per period, never recalculated) and the ledger equals the reward basis
+      await me(p);
+      const again = await t.prisma.vipReward.findMany({ where: { userId: p.userId, kind: 'weekly' } });
+      expect(again).toHaveLength(1);
+      expect(again[0]!.basisPoints).toBe(7200);
+    } finally {
+      points.batchSize = original;
+    }
+  });
+
+  it('money#1: a backlog of exactly one batch is rewarded by the next read (no entry, no partial reward in between)', async () => {
+    const p = await newPlayer(t);
+    for (let i = 0; i < 4; i++) {
+      await insertBet(p, 'pool-dice', '800.00', day(`2026-03-1${i}T12:00:00`));
+    }
+    const points = t.app.get(VipPointsService);
+    const original = points.batchSize;
+    points.batchSize = 4;
+    try {
+      at('2026-03-16T10:05:00');
+      await me(p);
+      expect(await t.prisma.vipReward.count({ where: { userId: p.userId, kind: 'weekly' } })).toBe(0);
+      await me(p); // nothing left to turn into points: the batch is not full, the period is materialised
+      const weekly = await t.prisma.vipReward.findMany({ where: { userId: p.userId, kind: 'weekly' } });
+      expect(weekly).toHaveLength(1);
+      expect(weekly[0]!.basisPoints).toBe(3200);
+    } finally {
+      points.batchSize = original;
+    }
   });
 
   it('the tier that counts is the tier at the END of the week (rolling 365-day total)', async () => {

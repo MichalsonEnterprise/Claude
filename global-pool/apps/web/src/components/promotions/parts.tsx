@@ -10,6 +10,8 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { OnboardingPrompt, useOnboardingPending } from '@/components/states/onboarding-pending';
+import { describeError } from '@/lib/api/errors';
 import { usePromoSummary } from '@/lib/api/promotions';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
@@ -390,12 +392,12 @@ export function RgStrip({ children }: { children?: React.ReactNode }) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="secondary" size="m">
+          <Button className="max-tablet:min-h-11" asChild variant="secondary" size="m">
             <Link href="/responsible-gaming">
               <SlidersHorizontal aria-hidden /> Set limits
             </Link>
           </Button>
-          <Button asChild variant="ghost" size="m">
+          <Button className="max-tablet:min-h-11" asChild variant="ghost" size="m">
             <Link href="/responsible-gaming/cooling-off">
               <PauseCircle aria-hidden /> Take a break
             </Link>
@@ -447,29 +449,19 @@ export function BlockedNotice({
 /**
  * A signed-in member who has not finished onboarding. The public promotion pages stay visible to them
  * (`onboardingExempt`), but their own data needs an onboarded account: no request is sent, nothing is claimable, and
- * this says why instead of an endless skeleton or a 403 panel.
+ * this says why instead of an endless skeleton or a 403 panel. The hook and the prompt are the shared ones
+ * (`components/states/onboarding-pending.tsx`) — the VIP, community and referral pages use the same state.
  */
-export function useOnboardingPending(): boolean {
-  const auth = useAuth();
-  return auth.status === 'member' && !auth.syncing && auth.profile?.onboardingRequired === true;
-}
+export { useOnboardingPending };
 
 export function OnboardingPending({ className }: { className?: string }) {
-  const copy = blockedCopy({ reason: 'onboarding', endsAt: null });
   return (
-    <Alert
-      type={copy.type}
-      title={copy.title}
+    <OnboardingPrompt
+      what="rewards, missions and claims"
+      open="every offer and its full terms stay open to read; nothing can be claimed until then"
       className={className}
       data-testid="promo-onboarding"
-      actions={
-        <Button asChild variant="secondary" size="s" className="max-tablet:min-h-11">
-          <Link href="/onboarding">Finish setup</Link>
-        </Button>
-      }
-    >
-      {copy.body} Until then you can read every offer and its terms; nothing can be claimed.
-    </Alert>
+    />
   );
 }
 
@@ -491,8 +483,35 @@ export function SignInPrompt({ what, className }: { what: string; className?: st
           and never pre-selected.
         </p>
       </div>
-      <Button onClick={() => auth.signIn()}>Sign in</Button>
+      <Button className="max-tablet:min-h-11" onClick={() => auth.signIn()}>Sign in</Button>
     </Card>
+  );
+}
+
+/**
+ * A failed READ (a list that could not be loaded). Nothing was claimed or booked by a read, so — unlike `ClaimErrorNote` —
+ * it never says "it may have been applied" (verify3 truth#6). The text comes from `describeError()`.
+ */
+export function ReadErrorNote({
+  error,
+  what,
+  className,
+}: {
+  error: unknown;
+  /** What was being loaded ("older weeks"). */
+  what: string;
+  className?: string;
+}) {
+  if (!error) return null;
+  const d = describeError(error, what);
+  return (
+    <p
+      role="alert"
+      className={cn('text-body-s text-text-danger', className)}
+      data-testid="read-error"
+    >
+      <span className="font-semibold">Could not load {what}.</span> Nothing was claimed. {d.description}
+    </p>
   );
 }
 

@@ -32,6 +32,7 @@ import {
 } from '../../common/request';
 import { createZodDto } from '../../common/zod';
 import { PlayerAuth, type PlayerPolicyOptions } from '../auth/guards';
+import { GeoService } from '../compliance/geo.service';
 import { STEP_UP_HEADER } from '../security/step-up.service';
 import { ReferralClicksService } from './referral-clicks.service';
 import { ReferralCodesService } from './referral-codes.service';
@@ -70,6 +71,7 @@ export class ReferralsController {
   constructor(
     private readonly codes: ReferralCodesService,
     private readonly clicks: ReferralClicksService,
+    private readonly geo: GeoService,
     private readonly overview: ReferralOverviewService,
     private readonly invited: ReferralInvitedService,
     private readonly payouts: ReferralPayoutsService,
@@ -90,10 +92,12 @@ export class ReferralsController {
   @HttpCode(200)
   @Throttle({ default: { limit: publicLimit('REFERRAL_PUBLIC_THROTTLE_LIMIT', 60), ttl: 60_000 } })
   @ApiOperation({
-    summary: 'Public: record a click on an invite link (once per device per UTC day)',
+    summary:
+      'Public: record a click on an invite link (counted once per network address per code per UTC day; nothing is recorded for a restricted location)',
   })
-  click(@Body() body: ClickDto, @ReqMeta() meta: RequestMeta) {
-    return this.clicks.record(body.code, body.channel, meta);
+  async click(@Body() body: ClickDto, @ReqMeta() meta: RequestMeta, @Req() req: GpRequest) {
+    const region = await this.geo.checkRequest(req);
+    return this.clicks.record(body.code, body.channel, meta, new Date(), region.permitted);
   }
 
   // ── member views ─────────────────────────────────────────────────────────────────────────────

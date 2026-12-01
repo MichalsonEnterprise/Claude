@@ -158,12 +158,12 @@ function StatusHero({ d }: { d: VipSummaryView }) {
           {progressSentence(d)}
         </p>
         <div className="mt-auto flex flex-wrap items-center gap-3 pt-1">
-          <Button asChild size="m" trailingIcon={<ArrowRight aria-hidden />}>
+          <Button className="max-tablet:min-h-11" asChild size="m" trailingIcon={<ArrowRight aria-hidden />}>
             <Link href={VIP_ROUTES.benefits}>
               {nextName ? `See what ${nextName} unlocks` : 'See all tiers'}
             </Link>
           </Button>
-          <Button asChild variant="ghost" size="m" leadingIcon={<History aria-hidden />}>
+          <Button className="max-tablet:min-h-11" asChild variant="ghost" size="m" leadingIcon={<History aria-hidden />}>
             <Link href={VIP_ROUTES.points}>Points history</Link>
           </Button>
         </div>
@@ -407,7 +407,7 @@ function BenefitsCard({ d }: { d: VipSummaryView }) {
           The same odds, limits and security checks as every tier
         </li>
       </ul>
-      <Button asChild variant="ghost" size="s" className="mt-auto self-start" trailingIcon={<ArrowRight aria-hidden />}>
+      <Button asChild variant="ghost" size="s" className="mt-auto self-start max-tablet:min-h-11" trailingIcon={<ArrowRight aria-hidden />}>
         <Link href={VIP_ROUTES.benefits}>Compare all tiers</Link>
       </Button>
     </Card>
@@ -472,10 +472,10 @@ export function VipLevelPage() {
       rewardsCount={d?.rewards.claimableCount}
       actions={
         <>
-          <Button asChild variant="ghost" size="m">
+          <Button className="max-tablet:min-h-11" asChild variant="ghost" size="m">
             <Link href={`${VIP_ROUTES.programme}#how-it-works`}>How VIP works</Link>
           </Button>
-          <Button asChild variant="secondary" size="m" trailingIcon={<ArrowRight aria-hidden />}>
+          <Button className="max-tablet:min-h-11" asChild variant="secondary" size="m" trailingIcon={<ArrowRight aria-hidden />}>
             <Link href={VIP_ROUTES.benefits}>Compare tiers</Link>
           </Button>
         </>
@@ -498,7 +498,7 @@ export function VipLevelPage() {
             <WeeklyCard d={d} />
           </div>
           <Ladder d={d} />
-          <div className="grid gap-4 laptop:grid-cols-3">
+          <div className="grid gap-4 laptop:grid-cols-3 laptop:items-start">
             <BenefitsCard d={d} />
             <EarnCard />
             <PlayWithinLimitsCard limitsSet={limitsSet} />

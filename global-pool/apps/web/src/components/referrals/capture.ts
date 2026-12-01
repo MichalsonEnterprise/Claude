@@ -105,7 +105,10 @@ export type CaptureDecision =
   /** Save the code on this device and record the (de-duplicated, pseudonymous) click. */
   | { action: 'capture' }
   /** Do neither. `reason` tells the page what to say. */
-  | { action: 'skip'; reason: 'member' | 'restricted' | 'under_age' | 'unknown_location' };
+  | {
+      action: 'skip';
+      reason: 'member' | 'restricted' | 'under_age' | 'unknown_location' | 'age_unconfirmed';
+    };
 
 /**
  * Decides, from facts the page already has, whether opening an invite link may write the `gp_ref` cookie and POST the click
@@ -114,6 +117,10 @@ export type CaptureDecision =
  *    neither is written. A member who is still onboarding keeps the capture: the onboarding form reads it.
  *  - a visitor from a restricted location, or one who answered "under 18" on the age gate, gets neither (the compliance gate
  *    covers these pages too; this check does not depend on it).
+ *  - nothing is written until THIS browser holds a valid 18+ confirmation (`readAgeConfirmation()`): a signed-out visitor
+ *    answers the age gate first, and so does a signed-in member who is still onboarding — their 18+ consent is only
+ *    recorded at the end of onboarding, so on the onboarding-exempt invite page the browser answer is all there is
+ *    (verify3 privacy#0). The compliance gate holds the page until then; this check does not depend on it.
  *  - while any input is still unknown nothing is written (no "write first, undo later").
  * The consent question itself (cookie only after an opt-in / carry the code in the URL instead) is an owner decision and is
  * deliberately NOT decided here — see docs/REFERRALS.md §5.5.
@@ -125,6 +132,8 @@ export function captureDecision(input: {
   /** `null` = the location check has not answered yet; `'error'` = it failed. */
   geo: 'permitted' | 'restricted' | 'error' | null;
   underAge: boolean;
+  /** This browser holds a valid (30-day) 18+ confirmation: the gate's cookie / localStorage answer, `readAgeConfirmation() !== null`. */
+  ageConfirmed: boolean;
 }): CaptureDecision {
   if (input.underAge) return { action: 'skip', reason: 'under_age' };
   if (input.auth === 'loading') return { action: 'wait' };
@@ -136,5 +145,6 @@ export function captureDecision(input: {
   if (input.geo === 'restricted') return { action: 'skip', reason: 'restricted' };
   // A failed location check proves nothing: store nothing rather than guess (the sign-up field still takes a typed code).
   if (input.geo === 'error') return { action: 'skip', reason: 'unknown_location' };
+  if (!input.ageConfirmed) return { action: 'skip', reason: 'age_unconfirmed' };
   return { action: 'capture' };
 }

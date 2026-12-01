@@ -32,11 +32,12 @@ import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { CheckboxField } from '@/components/ui/checkbox';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { ErrorState } from '@/components/ui/error-state';
+import { CHECKBOX_FIELD_TOUCH } from '@/components/states/touch';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/sonner';
+import { useSetPublicBoardsFromPromotions } from '@/lib/api/community';
 import { failedQueries } from '@/lib/api/errors';
 import {
-  promoKeys,
   promotionsApi,
   useClaimMutation,
   usePromoSummary,
@@ -44,7 +45,6 @@ import {
 } from '@/lib/api/promotions';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import {
   CASHBACK_CLAIM_TIME,
@@ -52,6 +52,7 @@ import {
   compactRemaining,
   fmt,
   isPositive,
+  publicBoardsPreview,
   showPlayCta,
   windowEndLabel,
 } from './format';
@@ -356,14 +357,9 @@ function OffersGrid({ data }: { data?: HubView }) {
 
 function MemberHub({ data }: { data: HubView }) {
   const now = useServerNow(data.serverTime);
-  const qc = useQueryClient();
   const claim = useClaimMutation((_: void, key) => promotionsApi.claimDaily(key));
-  const setPref = useMutation({
-    mutationFn: (v: boolean) => promotionsApi.setPreferences(v),
-    onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: promoKeys.all });
-    },
-  });
+  const setPref = useSetPublicBoardsFromPromotions();
+  const handle = useAuth().profile?.handle ?? null;
   const blocked = !data.eligibility.canClaim;
   const w = data.welcome;
   const t = data.tournament;
@@ -771,6 +767,7 @@ function MemberHub({ data }: { data: HubView }) {
             Promotion preferences
           </CardTitle>
           <CheckboxField
+            className={CHECKBOX_FIELD_TOUCH}
             label="Show me on public boards"
             description={PUBLIC_BOARDS_HELP}
             checked={data.preferences.leaderboardPublic}
@@ -778,6 +775,13 @@ function MemberHub({ data }: { data: HubView }) {
             onCheckedChange={(v) => setPref.mutate(v === true)}
             data-testid="hub-public-display"
           />
+          <p
+            role="status"
+            className="text-caption text-text-secondary"
+            data-testid="hub-public-preview"
+          >
+            {publicBoardsPreview(data.preferences, handle)}
+          </p>
           {setPref.isError && <ClaimErrorNote error={setPref.error} />}
           <Link
             href={`${data.preferences.managedAt}#public-boards`}

@@ -87,14 +87,21 @@ export class PreferencesService {
   ): Promise<CommunityPreferencesView> {
     const saved = await this.prisma.tx(async (tx) => {
       const before = await tx.communityPreference.findUnique({ where: { userId: user.id } });
-      const nameStyle = input.nameStyle ?? (before?.nameStyle === 'handle' ? 'handle' : 'masked');
+      const wasOn = before?.showOnPublicBoards ?? false;
+      // An explicit style always wins. Without one, staying ON keeps the stored style and switching OFF keeps it too (so the
+      // card still shows the last choice) — but switching OFF -> ON starts MASKED again (verify3 privacy#1): a player who chose
+      // "My handle" long ago, switched off and later ticks the switch (the promotions page names no style at all) must not be
+      // named by their raw @handle on the strength of a choice they made before they were hidden.
+      const stored: NameStyle = before?.nameStyle === 'handle' ? 'handle' : 'masked';
+      const nameStyle: NameStyle =
+        input.nameStyle ?? (input.showOnPublicBoards && !wasOn ? 'masked' : stored);
       const row = await tx.communityPreference.upsert({
         where: { userId: user.id },
         create: { userId: user.id, showOnPublicBoards: input.showOnPublicBoards, nameStyle },
         update: { showOnPublicBoards: input.showOnPublicBoards, nameStyle },
       });
       if (
-        (before?.showOnPublicBoards ?? false) !== row.showOnPublicBoards ||
+        wasOn !== row.showOnPublicBoards ||
         (before?.nameStyle ?? 'masked') !== row.nameStyle
       ) {
         await this.audit.record(

@@ -13,7 +13,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState } from '@/components/ui/error-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useGeoDecision } from '@/components/compliance/use-geo';
-import { readUnderAge } from '@/components/compliance/storage';
+import { readAgeConfirmation, readUnderAge } from '@/components/compliance/storage';
 import { referralsApi, useCodeCheck } from '@/lib/api/referrals';
 import { useAuth } from '@/lib/auth';
 import {
@@ -58,6 +58,9 @@ export function InviteLandingPage({ code: rawCode, src }: { code: string; src?: 
       authStatus === 'member' ? (typeof profileOnboarding === 'boolean' ? profileOnboarding : null) : false,
     geo: geoState,
     underAge: readUnderAge(),
+    // The 18+ answer of THIS browser (the gate's cookie / localStorage): a member who is still onboarding has no recorded
+    // consent yet, so they must have given it here before anything is written (verify3 privacy#0).
+    ageConfirmed: readAgeConfirmation() !== null,
   });
   React.useEffect(() => {
     if (!valid || !code) return;
@@ -216,9 +219,15 @@ export function InviteLandingPage({ code: rawCode, src }: { code: string; src?: 
           <div className="flex flex-col gap-3">
             {needsOnboarding ? (
               <>
-                <p className="text-body-s text-text-secondary">
-                  You’re signed in and still setting up your account — the code is in the sign-up
-                  form.
+                <p className="text-body-s text-text-secondary" data-testid="invite-onboarding-note">
+                  {saved === 'skipped' ? (
+                    <>
+                      You’re signed in and still setting up your account. Nothing is saved on this device — type{' '}
+                      <span className="font-mono">{code}</span> into the sign-up form.
+                    </>
+                  ) : (
+                    'You’re signed in and still setting up your account — the code is in the sign-up form.'
+                  )}
                 </p>
                 <Button asChild size="l" block>
                   <Link href="/onboarding">Continue setting up</Link>

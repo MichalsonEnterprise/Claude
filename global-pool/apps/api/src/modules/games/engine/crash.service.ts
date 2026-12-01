@@ -387,6 +387,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
       { scope: 'games.crash.bet', ownerId: user.id, key: body.idempotencyKey, request: body },
       async (tx) => {
         const now = this.clock.now();
+        await this.policy.lockPlayer(tx, user.id); // lock order: RG lock first (see GamesPolicyService)
         const live = await this.lockLive(tx);
         if (!live || live.status !== 'betting' || now >= live.startedAt) {
           throw new AppError(

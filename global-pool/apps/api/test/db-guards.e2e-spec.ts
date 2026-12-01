@@ -321,6 +321,41 @@ describe('promo_tournaments.settled_at and referral_codes', () => {
     expect(again).toHaveLength(0);
   });
 
+  it('money#8: payouts_completed_at is set once, for a settled tournament, and never cleared or moved (migration 20261202110000)', async () => {
+    const tour = await tournament();
+    // not on a tournament that has not settled
+    await rejects(`UPDATE promo_tournaments SET payouts_completed_at = now() WHERE id = $1::uuid`, tour.id);
+    await t.prisma.$queryRawUnsafe(
+      `UPDATE promo_tournaments SET status = 'settled', settled_at = now() WHERE id = $1::uuid AND status = 'scheduled' RETURNING id::text AS id`,
+      tour.id,
+    );
+    // an unrelated update of a settled tournament (no change to the marker) still works
+    await sql(`UPDATE promo_tournaments SET title = title WHERE id = $1::uuid`, tour.id);
+    // the compare-and-set the distribution performs (tournament.service markDistributed): NULL -> now, exactly once
+    const marked = await t.prisma.$queryRawUnsafe<{ id: string }[]>(
+      `UPDATE promo_tournaments SET payouts_completed_at = now() WHERE id = $1::uuid AND status = 'settled' AND payouts_completed_at IS NULL RETURNING id::text AS id`,
+      tour.id,
+    );
+    expect(marked).toHaveLength(1);
+    await rejects(`UPDATE promo_tournaments SET payouts_completed_at = NULL WHERE id = $1::uuid`, tour.id);
+    await rejects(
+      `UPDATE promo_tournaments SET payouts_completed_at = payouts_completed_at + interval '1 day' WHERE id = $1::uuid`,
+      tour.id,
+    );
+    await rejects(`UPDATE promo_tournaments SET payouts_completed_at = now() WHERE id = $1::uuid`, tour.id);
+    // a second distribution marks nothing (the IS NULL compare-and-set matches no row)
+    const again = await t.prisma.$queryRawUnsafe<{ id: string }[]>(
+      `UPDATE promo_tournaments SET payouts_completed_at = now() WHERE id = $1::uuid AND status = 'settled' AND payouts_completed_at IS NULL RETURNING id::text AS id`,
+      tour.id,
+    );
+    expect(again).toHaveLength(0);
+    // the earlier rules of the guard are untouched
+    await rejects(`UPDATE promo_tournaments SET settled_at = NULL WHERE id = $1::uuid`, tour.id);
+    await rejects(`UPDATE promo_tournaments SET status = 'scheduled' WHERE id = $1::uuid`, tour.id);
+    await rejects(`UPDATE promo_tournaments SET prize_pool = 1 WHERE id = $1::uuid`, tour.id);
+    await rejects(`DELETE FROM promo_tournaments WHERE id = $1::uuid`, tour.id);
+  });
+
   it('a referral code is never changed, deleted or re-issued; it can be disabled once and stays disabled', async () => {
     const owner = await newPlayer(t);
     const other = await newPlayer(t);

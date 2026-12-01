@@ -53,7 +53,7 @@ explains a locked state (`cooling_off`, `self_excluded`, `region`, `suspended`, 
 | POST | `/missions/claim` | claim | `{ missionKey }` — a completed mission of this week, once |
 | GET · POST | `/rakeback` · `/rakeback/claim` | player · claim | PROMO-03: claimable rakeback with the per-game calculation, 4 weeks of cashback · claim everything accrued since the last claim |
 | GET | `/cashback/older[?before=YYYY-MM-DD&limit=]` | player | claimable cashback weeks older than the 4-week table, newest first, bounded pages (default 12, max 26); `nextBefore` continues the list |
-| POST | `/cashback/claim` | claim | `{ week }` — a finished week (Monday), from Monday 10:00 UTC; never expires |
+| POST | `/cashback/claim` | claim | `{ week }` — a finished week (Monday), from Monday 10:00 UTC; never expires. `week` must be a real Monday inside `2025-01-06 … 2099-12-28` and not later than the current week, else `400` (never a 500: '9999-12-27' used to overflow the week arithmetic — verify3 money#4). The same window applies to `GET /cashback/older?before=` |
 | GET | `/tournament[?week=YYYY-MM-DD]` | **public** | PROMO-04: window, prize tiers, published tie-break, top 20 — named only through the community opt-in (`player`), `isDemo` marks seeded personas |
 | GET | `/tournament/me` | player | own rank / points / prize now / next tier / held prizes |
 | POST | `/tournament/claim` | claim | credits prizes that were **held** (break, self-exclusion, suspension, gaming hold, restricted region) once the player can receive them |
@@ -83,6 +83,12 @@ of a result or tournament, and any DELETE of a result.)
    once the player is eligible again; nothing is lost and nothing is paid automatically later. When every prize is credited or deliberately held the tournament is marked
    (`payouts_completed_at`, audit `promotions.tournament.prizes_distributed` with the paid / held counts). A crash or a transient error between the steps leaves the
    marker empty and the next job run finishes the distribution (two workers at once pay each prize once).
+
+**Failures are isolated (verify3 money#7).** `settleDue()` wraps the freeze and the distribution of **each** tournament in its own try / catch: a window whose freeze or
+`markDistributed` throws is logged, listed in the result's `failed`, retried by the next run, and the other due windows are still settled. The job (`PromotionsProcessor`) runs
+the welcome-bonus release / expiry `sweepAll` in a `finally`, so a failing settlement never skips it (and still fails the job). `test/promotions-job-isolation.e2e-spec.ts`
+injects the failures. **`payouts_completed_at` is set once in the database** (`gp_promo_tournament_guard`, migration `20261202110000_payouts_completed_set_once`): NULL → a timestamp
+is allowed once, for a settled tournament; clearing, moving or setting it early is rejected (`test/db-guards.e2e-spec.ts`).
 
 A second `settleDue` run is a no-op. The welcome-bonus **release** uses the same eligibility rules and the same lock order (`WelcomeService.sweep`); `sweepAll`
 visits **every** active bonus (keyset pagination by id, 500 per page — more than 500 active bonuses are all processed, one failing grant does not stop the rest).
@@ -145,7 +151,10 @@ opted in to public boards (masked by default, `@handle` if chosen; suspended / c
 * `GET /promotions/preferences` keeps working and keeps its `leaderboardPublic` field, but it is now a **read-only mirror** of `community_preferences.show_on_public_boards`
   (plus `nameStyle` and `managedAt: '/account/notifications'`). The meaning changed on purpose and is documented in `@gp/shared/promotions` (`PromoPreferencesView`).
 * `PUT /promotions/preferences { leaderboardPublic }` is kept as an **alias** that writes the community setting (audited as `user.community.boards_display_changed`, never blocked by a
-  break), so the existing toggle cannot disagree with the Winners Hall / Leaderboard switch. There is no second switch any more.
+  break), so the existing toggle cannot disagree with the Winners Hall / Leaderboard switch. There is no second switch any more. It names no style, so (verify3 privacy#1)
+  **switching OFF → ON starts MASKED** (also for `PUT /community/preferences { showOnPublicBoards: true }` without a `nameStyle`): a player who chose "My handle" once, switched off
+  and later ticks the switch is not named by their raw handle on the strength of that old choice. An explicit `nameStyle` always wins; ON → ON keeps the stored style; OFF keeps it for display.
+* `GET /promotions/tournament` answers `Cache-Control: public, no-cache` (names are resolved per request; the ETag stays) — the same directive as the community boards.
 * **Migration of the old flag: none, deliberately.** A consent given for "the tournament board" is not copied into the broader "public boards" setting (that would widen it). Everybody
   who had the old flag set is private on the tournament board until they opt in to public boards. The table and column stay for audit and are no longer read or written.
 * Web hand-off (copy is owned by the web agents): the promotions toggle / the tournament privacy card must say it is the same setting as the Winners Hall and the leaderboard, or
@@ -177,3 +186,10 @@ opted in to public boards (masked by default, `@handle` if chosen; suspended / c
 * **Rakeback accrues on every settled bet and is credited when claimed**; cashback never expires, so older claimable weeks are listed and paged.
 * **Idempotency keys are per target** (mission key, cashback week).
 * Blocked states never send a player to an unread inbox (suspended / hold → their status page with the case reference; region → the restricted-countries list).
+
+## 9. Web copy for the settle split (verify3 truth#5)
+
+`status: 'settled'` means the **ranking is frozen**, not that every prize is credited (§4: freeze, then distribute; a prize held for a break / exclusion / suspension / hold / restricted region is claimed afterwards). The tournament page therefore says
+*"Final · standings locked"* and *"Final standings were locked on …. Prizes are credited to every player who can receive them; a prize held for a break, exclusion, hold or restricted region is claimed afterwards."* to every viewer; only the player's own card is exact about their prize (`final.paid`).
+(The long-form promotion terms in `components/legal/support-promotions.tsx` still say "Prizes are credited once to your play balance right after settlement" — hand-off to the legal / info owner.)
+

@@ -79,7 +79,7 @@ export function ReferralOverviewPage() {
       title="Refer friends"
       description={`Share your link. When friends you invite play the Global Pool, you earn ${REFERRAL_PROGRAM.ratePercent}% of the platform fees they pay — for ${REFERRAL_PROGRAM.earningMonths} months. Commission is credited in DEMO credits (no cash value).`}
       actions={
-        <Button asChild variant="ghost" leadingIcon={<FileText aria-hidden />}>
+        <Button className="max-tablet:min-h-11" asChild variant="ghost" leadingIcon={<FileText aria-hidden />}>
           <Link href={REFERRAL_ROUTES.terms}>Affiliate terms</Link>
         </Button>
       }
@@ -279,6 +279,9 @@ function LinkHero({ d }: { d: OverviewView }) {
             </Button>
           </div>
         </div>
+        <p className="text-caption text-text-tertiary" data-testid="referral-code-note">
+          Your code starts with the first letters of your handle, so sharing it shows them.
+        </p>
         <p className="text-caption text-text-tertiary">
           Friends must be 18+ and live in a permitted country. Never promise winnings — players can
           lose their stake.
@@ -405,7 +408,7 @@ function EarningsCard({ d }: { d: OverviewView }) {
           asChild
           variant="ghost"
           size="s"
-          className="ml-auto"
+          className="ml-auto max-tablet:min-h-11"
           trailingIcon={<ArrowUpRight aria-hidden />}
         >
           <Link href={REFERRAL_ROUTES.earnings}>View earnings</Link>

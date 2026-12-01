@@ -30,6 +30,7 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { CheckboxField } from '@/components/ui/checkbox';
+import { CHECKBOX_FIELD_TOUCH } from '@/components/states/touch';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import {
   Dialog,
@@ -438,6 +439,7 @@ function OfferBody({ data }: { data: WelcomeView }) {
           </ol>
           <div className="flex flex-col gap-3 rounded-lg bg-surface-raised p-4">
             <CheckboxField
+              className={CHECKBOX_FIELD_TOUCH}
               label={t.consentText}
               description={`Unticked by default · terms version ${data.termsVersion}. You can play without a bonus.`}
               checked={ticked}
@@ -707,6 +709,7 @@ function ActiveBody({ data }: { data: WelcomeView }) {
           </p>
           <div>
             <Button
+              className="max-tablet:min-h-11"
               variant="secondary"
               size="m"
               leadingIcon={<XCircle aria-hidden />}
@@ -733,10 +736,11 @@ function ActiveBody({ data }: { data: WelcomeView }) {
             <ClaimErrorNote error={forfeit.error} />
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setForfeitOpen(false)}>
+            <Button className="max-tablet:min-h-11" variant="secondary" onClick={() => setForfeitOpen(false)}>
               Keep the bonus
             </Button>
             <Button
+              className="max-tablet:min-h-11"
               variant="danger"
               loading={forfeit.isPending}
               data-testid="forfeit-confirm"
@@ -777,7 +781,7 @@ function ActivityCard({ data }: { data: WelcomeView }) {
           title="No settled bets yet"
           description="Only bets placed after you opted in, and only once they settle, count toward wagering."
           actions={
-            <Button asChild size="m">
+            <Button className="max-tablet:min-h-11" asChild size="m">
               <Link href="/games">Browse games</Link>
             </Button>
           }

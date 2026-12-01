@@ -534,3 +534,28 @@ test.describe('States: error with retry, empty, rate limited, mobile', () => {
     await ctx.close();
   });
 });
+
+test.describe('A member who has not finished onboarding (verify3 runner#0 / truth#0)', () => {
+  test('/leaderboard shows the finish-setup prompt in "Your standing", never an empty skeleton, at 1440 / 768 / 390', async ({
+    browser,
+    request,
+  }) => {
+    const did = `did:privy:e2e-community-new-${uniq()}`;
+    const tok = await request.post(`${API}/auth/dev/token`, { data: { did } });
+    const { token } = (await tok.json()) as { token: string };
+    await request.post(`${API}/auth/session`, { headers: { authorization: `Bearer ${token}` } }); // signed in, onboarding NOT done
+    for (const width of [1440, 768, 390]) {
+      const ctx = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 1024 }, reducedMotion: 'reduce' });
+      const page = await ctx.newPage();
+      await signIn(page, { did, token, handle: '', userId: '' });
+      await page.goto('/leaderboard');
+      await expect(page.getByTestId('standing-onboarding')).toContainText('Finish setting up your account to see your own standing');
+      await expect(page.getByTestId('standing-onboarding').getByRole('link', { name: 'Finish setup' })).toHaveAttribute('href', '/onboarding');
+      await expect(page.getByTestId('board-rules')).toBeVisible({ timeout: 60_000 });
+      await page.waitForTimeout(1000);
+      await expect(page.locator('main [aria-busy="true"]')).toHaveCount(0);
+      await noOverflow(page);
+      await ctx.close();
+    }
+  });
+});

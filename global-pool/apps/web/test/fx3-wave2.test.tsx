@@ -813,8 +813,9 @@ describe('the promotions switch is the single public-boards setting (verify2 tru
   it('hub: relabelled, explained, linked to Account → Notifications → Public boards, "Hidden player" only', () => {
     const html = render(<PromotionsHubPage />, { data: [[promoKeys.summary, hub()]] });
     expect(text(html)).toContain('Show me on public boards');
+    // verify3 privacy#1: the ONE setting names the player on every public surface, so the help lists every one of them
     expect(text(html)).toContain(
-      'One setting for the Winners Hall, the leaderboards and the weekly tournament board',
+      'One setting for the Winners Hall, the leaderboards, the tournament table, Global Pool round, draw and feed pages and the Orbit Rush live bets',
     );
     expect(text(html)).toContain('Hidden player');
     expect(html).toContain('href="/account/notifications#public-boards"');

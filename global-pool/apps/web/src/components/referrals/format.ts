@@ -39,6 +39,8 @@ export const EARN_KYC = kycLevelName(REFERRAL_PROGRAM.minKycToEarn);
 
 /** '1,234.50' — 2 decimals, truncated (never rounded up). */
 export const fmt = (v: string): string => formatAmount(v);
+/** Is this DEMO credit amount (a decimal string) above zero? Exact decimal compare — amounts are never floats (truth#15). */
+export const isPositive = (v: string): boolean => money(v).gt(0);
 /** '1,904' */
 export const fmtInt = (n: number): string => new Intl.NumberFormat('en-US').format(n);
 /** '4 Mar 2026' (UTC). */

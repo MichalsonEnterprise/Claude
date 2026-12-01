@@ -64,7 +64,7 @@ export function AffiliateProgramPage() {
           executed and no real-money activity is possible. Referral programme terms version{' '}
           {REFERRAL_TERMS_VERSION}. 18+ only; players can lose their stake.
         </span>
-        <Button asChild variant="ghost" size="s">
+        <Button className="max-tablet:min-h-11" asChild variant="ghost" size="s">
           <Link href="/responsible-gaming">Responsible gaming</Link>
         </Button>
       </p>
@@ -147,7 +147,10 @@ function Hero() {
           </div>
           <p className="flex flex-wrap items-center gap-2 text-caption text-text-tertiary">
             You must be 18+ and in a permitted jurisdiction ·{' '}
-            <a href={AFFILIATE_TERMS_HREF} className="text-text-brand underline-offset-2 hover:underline">
+            <a
+              href={AFFILIATE_TERMS_HREF}
+              className="text-text-brand underline-offset-2 hover:underline max-tablet:inline-flex max-tablet:min-h-11 max-tablet:items-center"
+            >
               Terms apply
             </a>{' '}
             <AgeBadge />{' '}
@@ -617,7 +620,7 @@ function Terms() {
     {
       icon: Undo2,
       title: 'Corrections',
-      body: 'Accruals are append-only. A mistake is corrected by a new, visible line — history is never edited.',
+      body: 'Accruals are append-only: a row is never edited. In a live service a mistake would be corrected by a new, visible line; in this DEMO build nothing is corrected by hand.',
     },
     {
       icon: Users,
@@ -641,7 +644,7 @@ function Terms() {
         title="Key terms in plain language"
         body="This summary is part of the affiliate programme terms. Read it before you share your link."
         aside={
-          <Button asChild variant="secondary" trailingIcon={<FileText aria-hidden />}>
+          <Button className="max-tablet:min-h-11" asChild variant="secondary" trailingIcon={<FileText aria-hidden />}>
             <Link href="/legal/terms">Terms of Service</Link>
           </Button>
         }

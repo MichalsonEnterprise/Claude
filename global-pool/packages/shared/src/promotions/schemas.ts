@@ -39,9 +39,24 @@ export const missionClaimSchema = z.strictObject({
 });
 export type MissionClaimInput = z.infer<typeof missionClaimSchema>;
 
+/**
+ * Sanity window of a cashback `week` / `before` parameter (money#4). Not a product date: no DEMO bet can predate the platform
+ * and no real calendar goes past the ceiling, so a value outside is a client bug that must answer 400 — never reach the
+ * date arithmetic (`weekEndUtc` of '9999-12-27' overflows the year 9999 and used to answer 500). The service also refuses a
+ * Monday later than the current week with the same 400.
+ */
+export const CASHBACK_FIRST_WEEK = '2025-01-06';
+export const CASHBACK_LAST_WEEK = '2099-12-28';
+const cashbackWeekFormat = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+/** 'YYYY-MM-DD' strings sort like dates, so the window is a plain string comparison. */
+export const cashbackWeekSchema = cashbackWeekFormat.refine(
+  (w) => w >= CASHBACK_FIRST_WEEK && w <= CASHBACK_LAST_WEEK,
+  { error: 'The week is outside the supported range' },
+);
+
 export const cashbackClaimSchema = z.strictObject({
   /** Monday (UTC, 'YYYY-MM-DD') of the finished week to claim. */
-  week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  week: cashbackWeekSchema,
   idempotencyKey: promoIdempotencyKeySchema,
 });
 export type CashbackClaimInput = z.infer<typeof cashbackClaimSchema>;
@@ -54,10 +69,7 @@ export const CASHBACK_OLDER_PAGE_SIZE = 12;
  * `before` = Monday (UTC) of the last week already shown; omitted = the first page.
  */
 export const cashbackOlderQuerySchema = z.object({
-  before: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
+  before: cashbackWeekSchema.optional(),
   limit: z.coerce.number().int().min(1).max(26).default(CASHBACK_OLDER_PAGE_SIZE),
 });
 export type CashbackOlderQuery = z.infer<typeof cashbackOlderQuerySchema>;

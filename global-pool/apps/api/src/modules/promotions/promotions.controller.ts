@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpCode, Post, Put, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Post, Put, Query, Req } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { COMMUNITY_CACHE_CONTROL } from '@gp/shared/community';
 import {
   cashbackClaimSchema,
   cashbackOlderQuerySchema,
@@ -166,6 +167,9 @@ export class PromotionsController {
   // ── tournament ─────────────────────────────────────────────────────────────────────────────
 
   @Get('tournament')
+  // names are resolved per request (opt-in, style, active account): a shared cache must revalidate (the ETag stays) — the same
+  // directive as the community boards (verify3 privacy#6)
+  @Header('Cache-Control', COMMUNITY_CACHE_CONTROL)
   @ApiOperation({
     summary:
       'PROMO-04 (public): the weekly tournament, prize tiers and the leaderboard — only players who opted in show a handle',

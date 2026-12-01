@@ -7,6 +7,7 @@ import type { PromoClaimKind } from '@gp/shared/promotions';
 import { AppError } from '../../common/errors';
 import type { RequestMeta } from '../../common/request';
 import type { Tx } from '../../infra/prisma/prisma.service';
+import { utcTs } from '../../infra/prisma/utc';
 import { CreditsService } from '../games/engine/credits.service';
 import { amountOf, type ClaimRow } from './promotions-common';
 
@@ -48,7 +49,7 @@ export class PromoPayoutService {
     const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
       INSERT INTO promo_claims (id, user_id, kind, claim_key, amount, currency, period_key, details, idempotency_key, created_at)
       VALUES (gen_random_uuid(), ${input.userId}::uuid, ${input.kind}, ${input.claimKey}, ${amount.toFixed()}::numeric, 'DEMO',
-              ${input.periodKey ?? null}, ${JSON.stringify(input.details ?? {})}::jsonb, ${input.idempotencyKey}, ${input.now})
+              ${input.periodKey ?? null}, ${JSON.stringify(input.details ?? {})}::jsonb, ${input.idempotencyKey}, ${utcTs(input.now)})
       ON CONFLICT (claim_key) DO NOTHING
       RETURNING id::text AS id`);
     const row = rows[0];

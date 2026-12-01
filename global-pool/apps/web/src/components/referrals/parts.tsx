@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { CountBadge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { OnboardingPrompt, useOnboardingPending } from '@/components/states/onboarding-pending';
 import { useReferralOverview } from '@/lib/api/referrals';
 import { cn } from '@/lib/utils';
 import type { ReferralEligibility } from '@gp/shared/referrals';
@@ -91,6 +92,10 @@ export function ReferralsPage({
   children: React.ReactNode;
 }) {
   const current = SECTIONS.find((s) => s.id === section)!;
+  // A member who has not finished onboarding has no referral data to show: the queries behind these pages stay off, so
+  // the body is the shared finish-setup prompt, never an endless skeleton (verify3 runner#0). These pages normally
+  // redirect such a member to /onboarding first.
+  const onboardingPending = useOnboardingPending();
   return (
     <DashboardPage
       tab="referrals"
@@ -107,7 +112,15 @@ export function ReferralsPage({
       failure={failure}
     >
       <SubNav section={section} />
-      {children}
+      {onboardingPending ? (
+        <OnboardingPrompt
+          what="referral link, invited players and earnings"
+          open="the affiliate programme page and its terms are open to everyone"
+          data-testid="referrals-onboarding"
+        />
+      ) : (
+        children
+      )}
     </DashboardPage>
   );
 }
@@ -171,20 +184,20 @@ export function BlockedBanner({ eligibility }: { eligibility: ReferralEligibilit
       data-testid="referral-blocked"
       actions={
         c.rg ? (
-          <Button asChild variant="secondary" size="s" leadingIcon={<HeartHandshake aria-hidden />}>
+          <Button className="max-tablet:min-h-11" asChild variant="secondary" size="s" leadingIcon={<HeartHandshake aria-hidden />}>
             <Link href="/responsible-gaming">Responsible gaming</Link>
           </Button>
         ) : eligibility.blocked.reason === 'onboarding' ? (
-          <Button asChild variant="secondary" size="s">
+          <Button className="max-tablet:min-h-11" asChild variant="secondary" size="s">
             <Link href="/onboarding">Finish setup</Link>
           </Button>
         ) : eligibility.blocked.reason === 'region' ? (
-          <Button asChild variant="secondary" size="s">
+          <Button className="max-tablet:min-h-11" asChild variant="secondary" size="s">
             <Link href="/legal/restricted-countries">Restricted countries</Link>
           </Button>
         ) : (
           // "Contact support" would be a dead end: nobody reads the DEMO support inbox. The status page has the case reference.
-          <Button asChild variant="secondary" size="s">
+          <Button className="max-tablet:min-h-11" asChild variant="secondary" size="s">
             <Link href="/restricted">View account status</Link>
           </Button>
         )
@@ -202,10 +215,10 @@ export function ComplianceStrip({ children }: { children: React.ReactNode }) {
       <AgeBadge />
       <p className="flex-1 text-caption text-text-tertiary">{children}</p>
       <div className="flex flex-wrap gap-2">
-        <Button asChild variant="ghost" size="s">
+        <Button className="max-tablet:min-h-11" asChild variant="ghost" size="s">
           <Link href="/responsible-gaming">Responsible gaming</Link>
         </Button>
-        <Button asChild variant="ghost" size="s">
+        <Button className="max-tablet:min-h-11" asChild variant="ghost" size="s">
           <Link href={REFERRAL_ROUTES.terms}>Affiliate terms</Link>
         </Button>
       </div>

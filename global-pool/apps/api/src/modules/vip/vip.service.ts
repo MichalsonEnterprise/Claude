@@ -37,6 +37,7 @@ import {
 
 import type { AuthUser, GpRequest } from '../../common/request';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { utcTs } from '../../infra/prisma/utc';
 import { CreditsService } from '../games/engine/credits.service';
 import { GameClock } from '../games/engine/games-common';
 import { amountOf, baseView, gameName, rewardView } from './vip-common';
@@ -267,7 +268,7 @@ export class VipService {
         this.prisma.$queryRaw<{ wk: string; pts: number }[]>(Prisma.sql`
           SELECT to_char(date_trunc('week', e.earned_at), 'YYYY-MM-DD') AS wk, COALESCE(sum(e.points), 0)::int AS pts
           FROM vip_point_entries e
-          WHERE e.user_id = ${user.id}::uuid AND e.earned_at >= ${firstWeek.toISOString()}::timestamp
+          WHERE e.user_id = ${user.id}::uuid AND e.earned_at >= ${utcTs(firstWeek)}
           GROUP BY 1`),
         this.prisma.$queryRaw<HistoryRow[]>(Prisma.sql`
           ${cte}

@@ -41,7 +41,17 @@ import {
   ReferralsPage,
   downloadText,
 } from './parts';
-import { EARN_KYC, FILTER_LABEL, INVITED_BADGE, fmt, fmtDate, fmtInt, invitedCsv, kycText } from './format';
+import {
+  EARN_KYC,
+  FILTER_LABEL,
+  INVITED_BADGE,
+  fmt,
+  fmtDate,
+  fmtInt,
+  invitedCsv,
+  isPositive,
+  kycText,
+} from './format';
 
 const PAGE_SIZE = 10;
 
@@ -74,9 +84,10 @@ export function ReferralInvitedPage() {
             onClear={() => setSearch('')}
             placeholder="Search by handle…"
             aria-label="Search invited players by their visible handle"
-            groupClassName="w-full tablet:w-[240px]"
+            groupClassName="w-full max-tablet:h-12 tablet:w-[240px]"
           />
           <Button
+            className="max-tablet:min-h-11"
             variant="secondary"
             leadingIcon={<Download aria-hidden />}
             disabled={!d || d.items.length === 0}
@@ -150,7 +161,7 @@ function InvitedBody({
         >
           <TabsList variant="segmented" aria-label="Filter invited players" className="max-w-full">
             {INVITED_FILTERS.map((f) => (
-              <TabsTrigger key={f} value={f} className="min-h-9">
+              <TabsTrigger key={f} value={f} className="min-h-9 max-tablet:min-h-11">
                 {FILTER_LABEL[f]} · {fmtInt(d.counts[f])}
               </TabsTrigger>
             ))}
@@ -173,7 +184,7 @@ function InvitedBody({
               title="Nobody has joined with your link yet"
               description="When a friend signs up with your link or code, they appear here with a masked handle. Share your link from the overview."
               actions={
-                <Button asChild>
+                <Button className="max-tablet:min-h-11" asChild>
                   <Link href={REFERRAL_ROUTES.overview}>Get your link</Link>
                 </Button>
               }
@@ -184,7 +195,7 @@ function InvitedBody({
               title={searching ? 'No player matches that search' : 'No players in this filter'}
               description="Try another filter, or clear the search. Search only matches the visible part of a handle."
               actions={
-                <Button variant="secondary" onClick={() => onFilter('all')}>
+                <Button className="max-tablet:min-h-11" variant="secondary" onClick={() => onFilter('all')}>
                   Show everyone
                 </Button>
               }
@@ -205,6 +216,7 @@ function InvitedBody({
           </p>
           <div className="flex items-center gap-2">
             <Button
+              className="max-tablet:min-h-11"
               variant="secondary"
               size="m"
               disabled={page <= 1}
@@ -217,6 +229,7 @@ function InvitedBody({
               Page {page} of {pages}
             </span>
             <Button
+              className="max-tablet:min-h-11"
               variant="secondary"
               size="m"
               disabled={page >= pages}
@@ -318,7 +331,7 @@ function DesktopTable({ d }: { d: InvitedView }) {
               </TableCell>
               <TableCell
                 align="right"
-                className={Number(r.commission) > 0 ? 'text-text-success' : 'text-text-tertiary'}
+                className={isPositive(r.commission) ? 'text-text-success' : 'text-text-tertiary'}
               >
                 {fmt(r.commission)}
               </TableCell>
@@ -368,7 +381,7 @@ function MobileCards({ d }: { d: InvitedView }) {
                 [
                   `Your ${REFERRAL_PROGRAM.ratePercent}%`,
                   fmt(r.commission),
-                  Number(r.commission) > 0 ? 'text-text-success' : 'text-text-tertiary',
+                  isPositive(r.commission) ? 'text-text-success' : 'text-text-tertiary',
                 ],
               ].map(([k, v, c]) => (
                 <div key={k}>

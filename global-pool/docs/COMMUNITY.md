@@ -27,6 +27,9 @@ tests `apps/api/test/community.e2e-spec.ts`, `src/modules/community/*.spec.ts`, 
 * `community_preferences` (`show_on_public_boards` **default false**, `name_style` `masked` | `handle`). No row = off. The API requires
   `showOnPublicBoards` to be sent **explicitly** (omission → 400), so nothing can switch it on by default. Every change is audited
   (`user.community.boards_display_changed`). It is never blocked by a break / self-exclusion (hiding yourself always works).
+  **Switching OFF → ON without an explicit `nameStyle` starts MASKED** (verify3 privacy#1): the stored style is kept while the setting is off (so the card still shows the last
+  choice) but is NOT revived by the next opt-in — a player who once chose "My handle" is never named by their raw handle because of a choice made before they were hidden. An explicit
+  `nameStyle` always wins; ON → ON keeps the stored style. The promotions alias (`PUT /promotions/preferences`) names no style, so it follows the same rule.
 * Players appear **only while it is on** and active, under a **masked name** (`n****k`: first letter + four stars + last letter — the star
   count is fixed so the handle's length is not revealed) or, only if they pick it, their **handle**. Everyone else is **"Hidden player"** on the
   Winners Hall (amount, date and proof stay public, as on the Global Pool verify page) and **absent** from the leaderboard (ranks are among
@@ -94,3 +97,12 @@ Real players are never opted in.
 boards, the Global Pool pages and feeds, the `/pool` and `/crash` sockets and the tournament table (see above). What is **not** covered by the opt-in, and is therefore not claimed:
 the staff consoles (RBAC, masked), the masked handle that a referrer sees for the players they invited (REFERRALS.md §3), and the signed-in player's own rows. The web renders the contract
 in `components/pool/public-player.ts` (`Hidden player`, no `@`, no link, a neutral avatar; a masked name gets no `@` and no initials; "You" from the server's `mine` flag).
+
+### Wording of the one setting (verify3 privacy#1 / truth#11 / privacy#6, web)
+
+- The switch on the promotion pages (hub, tournament) and the account card use ONE list of surfaces (`PUBLIC_BOARDS_SURFACES`): the Winners Hall, the leaderboards, the tournament table, Global Pool round / draw / feed pages and the Orbit Rush live bets — the list of the privacy
+  policy. The promotion switch shows how the player appears (`You appear as n****k (masked name).`) from the server's answer: when the setting goes from off to on without an explicit style the API names the player **masked**, so the preview never shows a remembered `@handle`.
+- "Off" says what is true: *no public board, round page, live feed or tournament table names you; the player who invited you sees you masked* (staff consoles are role-based and masked). It no longer says "nothing names you".
+- After a successful change the web refetches `['community']`, `['promotions']`, the Global Pool keys (`['pool']`) and the Orbit Rush keys at once (the player's own open round page used to show the old name for up to 30 s).
+- Open (web hand-off to the privacy policy text, `legal-docs.tsx`): the policy line "when a signed-out visitor opens an invite link" should read "a signed-out visitor or a member who is still setting up an account", because `captureDecision()` also records the click for the latter once the browser holds an 18+ confirmation.
+
