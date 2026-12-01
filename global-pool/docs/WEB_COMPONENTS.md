@@ -434,6 +434,11 @@ The H2 threshold meters anchor their "Min …" label with `markerLabelPlacement(
 while it fits, start / end aligned within 16 % of either end, so a pool at / below the minimum (marker 100 %) never pushes
 the page wider than the viewport.
 
+**Responsive fixes found by the verify3 measurement (fx7).** The deposit banner of H6 (title + five chain chips + button) is a single row only from `desktop:` (1440, content 1200 px); at 1280 the sidebar leaves 976 px and the row was ~1,060 px wide, so
+the home page scrolled sideways by 86 px — it now stacks until 1440 (the Deposit button stays left-aligned, the network cards' "Typical · varies with load" wraps instead of being clipped). The H2 pool chart (`pool-chart.tsx`) renders 640 px wide until
+it has been measured, so it is clipped with `overflow-x-clip` (and measured before the first paint): on a phone the server-rendered page no longer scrolls sideways for that first frame. `e2e/fx7-wave2.spec.ts` asserts no horizontal overflow at 1280 / 768 / 390 for
+the home, recovery, contact, official channels, privacy, FAQ, sign-up and History → Rewards pages. The hero carousel's slide dots and pause button are 44 × 44 below 768 (`max-tablet:h-11 min-w-11`, pill 48 px tall).
+
 **Dev-only state preview** (`src/lib/home-preview.ts`; enabled in `next dev` or builds with
 `NEXT_PUBLIC_STATE_PREVIEW=true`): `/?state=member`, `restricted`, `no-round`, `guest`, combinable
 (`/?state=member,no-round`). A dev switcher is rendered at the end of the page when enabled.

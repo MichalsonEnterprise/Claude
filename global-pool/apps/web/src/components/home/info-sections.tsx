@@ -326,7 +326,7 @@ function NetworkCard({ n }: { n: NetworkView }) {
           </div>
         ))}
       </dl>
-      <p className="mt-auto flex items-center gap-2 text-caption whitespace-nowrap text-text-tertiary">
+      <p className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-text-tertiary">
         {n.isDemo && <DemoBadge size="xs" />} Typical · varies with load
       </p>
     </li>
@@ -353,10 +353,12 @@ export function NetworksSection() {
         <div
           className={cn(
             card,
-            'flex flex-col gap-4 p-5 laptop:flex-row laptop:items-center laptop:gap-3 laptop:px-6 laptop:py-4',
+            // one row only from 1440 (content 1200 px): at 1280 the sidebar leaves 976 px and the title + five chain chips + button
+            // are ~1,060 px wide, so the row made the whole page scroll sideways (verify3 responsive check) — it stacks until then
+            'flex flex-col gap-4 p-5 desktop:flex-row desktop:items-center desktop:gap-3 desktop:px-6 desktop:py-4',
           )}
         >
-          <div className="flex min-w-0 items-center gap-3 laptop:shrink-0">
+          <div className="flex min-w-0 items-center gap-3 desktop:shrink-0">
             <TokenMark size={40} />
             <div className="min-w-0">
               <p className="text-h4 text-text-primary">
@@ -368,7 +370,7 @@ export function NetworksSection() {
               </p>
             </div>
           </div>
-          <ul className="flex flex-wrap items-center gap-2 laptop:ml-auto laptop:flex-nowrap">
+          <ul className="flex flex-wrap items-center gap-2 desktop:ml-auto desktop:flex-nowrap">
             {list.map((n) => (
               <li
                 key={n.key}
@@ -390,13 +392,17 @@ export function NetworksSection() {
             ))}
           </ul>
           {viewer === 'member' ? (
-            <Button asChild>
+            <Button asChild className="max-desktop:self-start">
               <Link href={ROUTES.deposit}>
                 <Download aria-hidden /> Deposit
               </Link>
             </Button>
           ) : (
-            <Button leadingIcon={<Download aria-hidden />} onClick={signUp}>
+            <Button
+              className="max-desktop:self-start"
+              leadingIcon={<Download aria-hidden />}
+              onClick={signUp}
+            >
               Deposit
             </Button>
           )}

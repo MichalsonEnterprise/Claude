@@ -18,6 +18,8 @@ const H = 260;
 const PAD = { top: 18, right: 18, bottom: 30, left: 46 };
 
 /** Monotone cubic (Fritsch–Carlson) path — no overshoot below 0 or above real values. */
+const useIsomorphicLayoutEffect = typeof window === 'undefined' ? React.useEffect : React.useLayoutEffect;
+
 export function monotonePath(pts: [number, number][]): string {
   const n = pts.length;
   if (n === 0) return '';
@@ -75,9 +77,12 @@ export function PoolBalanceChart({
   const [hover, setHover] = React.useState<number | null>(null);
   const titleId = React.useId();
 
-  React.useEffect(() => {
+  // Measured BEFORE the first paint: the initial 640 px would otherwise make the page scroll sideways for a frame on a phone
+  // (the SVG and the "cancelled · refunded" label are positioned from `width`).
+  useIsomorphicLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    setWidth(Math.max(280, Math.round(el.getBoundingClientRect().width)));
     const ro = new ResizeObserver(
       ([e]) => e && setWidth(Math.max(280, Math.round(e.contentRect.width))),
     );
@@ -121,7 +126,9 @@ export function PoolBalanceChart({
   const hp = hover !== null ? points[hover] : undefined;
 
   return (
-    <div ref={ref} className={cn('relative w-full', className)}>
+    // overflow-x-clip: the server-rendered chart is 640 px wide until it is measured — it must never make a phone's page scroll
+    // sideways for that first frame (the label of a cancelled round is positioned from the same width).
+    <div ref={ref} className={cn('relative w-full overflow-x-clip', className)}>
       <div
         role="slider"
         tabIndex={0}
