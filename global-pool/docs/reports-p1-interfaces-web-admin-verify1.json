@@ -1,0 +1,765 @@
+{
+ "runner": {
+  "summary": "Wave 3 at HEAD 1f33820a9ee2c4bac7a43b39b8341d610d858cdf holds up on money, admin-power and DB invariants: no blocker was found. Static checks are green. The API e2e suite is green on a fresh DB (48 files / 551 tests) and on a dirty re-run (48 / 551). 22 of 24 Playwright files are green, the exceptions being 2 test-defect failures plus the web-closeout-pass2 failure listed under findings 6-7. Of the four builder claims: (a) is NOT reproduced (the chain e2e passed in all 4 configurations); (b) is sound; (c) holds (generic approve/reject return 400 for every module-owned kind, with one gap on generic withdraw); (d) is TRUE, the player-facing referral copy is now untrue and corrected wording is given. The real defects are: the public status page says things are paused that stay running; a Marketing admin alone can suspend affiliates and dismiss fraud holds (reason only); two aml.resolve routes skip the policy's MFA; the four-eyes inbox overflows and overlaps text; the pf_logs export carries unmasked handles; and three regression specs are stale or date-dependent. All hard limits held: 95 guessed paths returned 404, the mapped /admin route list has no outcome, seed, balance, bet, commission or paytable route, and the USDT, fee and pool ledgers were byte-identical (md5) across every admin write. Dual control: a different person is enough for games, geo, sanctions, maintenance, flags, API settings and affiliate payouts; blockchain address changes also need a different role; marketing needs author != reviewer. Cleanup done (my processes killed by PID, both scratch DBs dropped, redis db 9 flushed, .next-w3v and dist-w3v removed, tsconfig.json and next-env.d.ts restored, tree clean).",
+  "findings": [
+   {
+    "severity": "major",
+    "area": "truthfulness (player-facing)",
+    "where": "apps/api/src/modules/public-status/public-status.service.ts (withMaintenance/paused); GET /public/status; web /status",
+    "problem": "Maintenance mode only informs players, but the public status page states that the affected areas are paused. With affects = games, deposits, withdrawals, sign_in the status page reports \"Sign-in is paused during the maintenance window\" while sign-in, DEV deposits and game bets all kept working. No withdrawal, deposit, game or auth code reads the maintenance setting. The admin screen discloses this (\"it does not stop a server route by itself\") but the player-facing text contradicts reality.",
+    "evidence": "fe-others 4e-4f: maintenance approved (200) with affects [games,deposits,withdrawals,sign_in]; /public/status -> api component 'maintenance: Sign-in is paused during the maintenance window.'; in the same window a new player signed in and onboarded, POST /dev/deposits/simulate -> 200 and POST /games/double-side/bets -> 201. grep: only public-status/* and admin-system consume the setting.",
+    "fix": "Either drop the 'paused' wording (say 'maintenance is announced for X; X may be affected') or really enforce it; do not allow 'withdrawals' in affects (never obstruct withdrawals). Rename the 'Announced as paused' label too."
+   },
+   {
+    "severity": "major",
+    "area": "RBAC / segregation of duties (commissions)",
+    "where": "POST /admin/affiliates/:userId/status and POST /admin/affiliates/fraud/:id/actions (affiliates.manage, policy REASON, held by the Marketing role); admin-growth/affiliates-admin.service.ts, affiliate-fraud.service.ts",
+    "problem": "A single Marketing admin, with only a reason (no MFA, no second admin), can suspend an affiliate (accrual then books skipped zero rows, so commission for that period is lost for good) and can dismiss a review-severity fraud case (\"the referral is released and earns from the next accrual run\"). That is one admin deciding who earns commission. If the owner reads the HARD LIMIT on 'commissions' broadly this is a blocker. The status schema is a strictObject without mfaCode (a sent mfaCode is rejected 400).",
+    "evidence": "fe-growth S3: marketing POST /admin/affiliates/<id>/status {action:'suspend', reason} -> 200 'Commission stops accruing...'; F2: marketing POST /admin/affiliates/fraud/<id>/actions {action:'dismiss', reason} -> 200 'the referral is released and earns from the next accrual run'. Compliance 'confirm' does require a fresh code (F3 400 without it). Role matrix: marketing has affiliates.read + affiliates.manage.",
+    "fix": "Owner decision. Recommended: remove affiliates.manage from Marketing (keep read), or require MFA plus a second approver (Compliance) for suspend and dismiss, as for payouts; at minimum require MFA on dismiss/suspend."
+   },
+   {
+    "severity": "major",
+    "area": "RBAC policy vs routes",
+    "where": "POST /admin/compliance/cases/:id/notes and POST /admin/compliance/sanctions/screenings (permission aml.resolve; PERMISSION_POLICY['aml.resolve'] = REASON_MFA)",
+    "problem": "The shared policy says every use of aml.resolve needs reason + fresh MFA, but case notes take only {note} (no reason, no MFA) and sanction screenings take {subjectType, subject, player?, reason, idempotencyKey} (reason, no MFA). By the brief's own rule (without MFA where the policy says so) this is a policy miss. Impact is low (append-only note, screening against a fictional list) but the policy table and the routes disagree.",
+    "evidence": "packages/shared/src/enums.ts: 'aml.resolve': REASON_MFA; schemas/admin-compliance.ts: sanctionsRunSchema has no mfaCode; caseNoteSchema = {note}; docs/API.md rows for both routes list no MFA. Dismiss and confirm-request on the same controller do take mfaCode.",
+    "fix": "Either add mfaCode (and a reason for notes) to these two routes, or document the exception in PERMISSION_POLICY (split aml.note / aml.screen from aml.resolve)."
+   },
+   {
+    "severity": "major",
+    "area": "web admin: four-eyes inbox (wave-3 regression)",
+    "where": "/admin/approvals, 'Decided today' list (apps/web/src/components/admin-a/approvals.tsx / four-eyes.tsx)",
+    "problem": "The long wave-3 action labels (\"Change game status (pause / resume / maintenance) · orbit-rush\") overflow their row, overlap the status pill and the meta text, and push the whole page sideways: horizontal page overflow of 236 px at 1440 and 321 px at 390 for Super Admin, Finance and Compliance (Support: 4 px / 89 px). Only in the crawls, only this route. The page copy is also stale: 'requests expire after 4 h' (wave-3 requests last 24 h) and the examples list omits every wave-3 request type.",
+    "evidence": "qa-crawler full run (1480 visits) and admin run (480 visits, 1440/768/390): 8 rows 'horizontal overflow ... span.truncate.text-body-s.text-text-primary right=1676/711'; screenshot /tmp/gp-w3v/shots/appr_super_admin/admin_approvals_1440.png shows the overlap.",
+    "fix": "Give the title span min-w-0 inside the flex row (truncate needs it), wrap the pill below on narrow widths; make the expiry copy per-module (4 h / 24 h) and add games/blockchain/compliance/system/affiliates to the example list."
+   },
+   {
+    "severity": "major",
+    "area": "truthfulness (claim d: player-facing referral copy)",
+    "where": "packages/shared/src/referrals/terms.ts:28-33 (PAYOUT_EXECUTION_DISABLED_DETAIL, also the API notice in referrals/referral-payouts.service.ts:132); apps/web/src/components/referrals/payouts.tsx lines ~101, 227, 240, 357, 536, 541, 575; affiliate-program.tsx ~514, 522-523, 576; invited.tsx:264; docs/REFERRALS.md s1 'Execution', s2, s8",
+    "problem": "Untrue since wave 3: a payout request IS now reviewed by two admins (propose + confirm, reason + 2FA each) and an approved request is marked 'approved'; a fraud hold CAN be cleared (dismiss), confirmed or kept on hold by an admin. The copy still says 'no review is running', 'no review queue runs', 'nothing is approved, rejected or paid', 'Approved, rejected or paid - not available (no review runs)' and 'nothing clears the hold'. (payouts.tsx:361-364 'Approved. Execution is disabled in this DEMO build' is already right.)",
+    "evidence": "grep output; admin payout flow proven: fe-growth P3-P9 (finance proposes -> different admin confirms -> status 'approved', never 'paid'); fraud actions F2/F4.",
+    "fix": "Corrected wording. DETAIL: 'In this DEMO build a payout request reserves the amount and is reviewed by two admins (one proposes, a different admin confirms, each with a written reason). Approval only marks the request approved: nothing is paid, credited or converted. You can cancel a request while it is still Requested. DEMO credits have no cash value.' payouts.tsx:101: 'A request is reserved and reviewed by two admins. Approval only marks it approved - nothing is paid and DEMO credits have no cash value.' :240: 'An admin review approves or rejects a request (two admins, written reason). An approved request is only marked approved - nothing is paid in this DEMO build.' :357: 'Requested - waiting for an admin review. Nothing is paid in this DEMO build. Cancel to release the amount.' :536/:575: 'It is reserved and waits for an admin review; nothing is paid out in this DEMO build.' :541: 'An approval only marks the request approved; nothing is paid in this DEMO build.' affiliate-program.tsx 'Requested by you, recorded only' -> 'Requested by you, reviewed by two admins, never paid in this DEMO build'; :576 -> 'Approved or rejected - decided by two admins (an approval only marks the request). Paid - never, in this DEMO build.' invited.tsx:264: 'A player held by a fraud check earns nothing until an admin review clears it (or confirms the flag, which voids the referral).' Update the asserted strings in apps/web/test/referrals.test.tsx and apps/api/test/referrals.e2e-spec.ts and REFERRALS.md s1/s2/s8."
+   },
+   {
+    "severity": "major",
+    "area": "privacy / exports",
+    "where": "POST /admin/games/exports {dataset:'pf_logs'} (admin-games/exports.service.ts, pf.service.ts)",
+    "problem": "docs/API.md and the export dialog say handles are masked in games exports. The history, catalogue and statistics CSVs mask them (\"'@w•••r\"), but the pf_logs JSON export carries full player handles in every 'scope' string (58 hits).",
+    "evidence": "/tmp/gp-w3v/probes/exports/games-pf-logs.csv line 370: \"scope\": \"Player seed pair · @w3v_mnt_y7r2h1wr\"; games-history.csv shows \"'@w•••r\". 0 e-mails and 0 wallet addresses in any export.",
+    "fix": "Pass the scope text through maskHandle() in pf_logs exports (and decide whether the on-screen G6/G7 should mask too; they show full handles to games.read holders)."
+   },
+   {
+    "severity": "major",
+    "area": "regression test defect",
+    "where": "apps/web/e2e/web-closeout-pass2.spec.ts:288-309 (Q08 / Q13)",
+    "problem": "Deterministic failure: the spec still expects Game Management, Blockchain Management, Affiliate Management and Marketing to be 'not in this build yet' for Support. Wave 3 built them (nav-config planned:true removed). Support now sees Game Management and Blockchain Management as links and Affiliate Management / Marketing as 'no access for your role'.",
+    "evidence": "pw-web-closeout-pass2: 1 failed 8 passed (also on re-run); locator getByLabel('Game Management - not in this build yet') not found; snapshot nav: link 'Game Management', link 'Blockchain Management', 'Affiliate Management - no access for your role', 'Marketing - no access for your role'.",
+    "fix": "Update the assertion to the new nav (links for games/blockchain, 'no access for your role' for affiliates/marketing)."
+   },
+   {
+    "severity": "major",
+    "area": "wave-3 test defects (state / date dependent)",
+    "where": "apps/web/e2e/admin-chain.spec.ts:77-78; apps/web/e2e/admin-growth.spec.ts:94",
+    "problem": "Both specs only pass when the database holds particular data. admin-chain: after clicking the Deposits filter it asserts getByText(/transfers match/); on a freshly seeded DB there is no Arbitrum deposit (the DEMO seed deposits are bnb/ethereum) so the page shows '0 transfers match' AND the empty state 'No transfers match' -> strict-mode violation. It passes (4/4) once any Arbitrum DEMO deposit exists (created by later specs). admin-growth: asserts 'fees x 20%, rounded down' on the Commissions table, but the page defaults to the current UTC month; all seeded accruals are 2026-11 and the run date is 2026-12-01, so the month is empty (it would fail on the first of every month). Failed again on re-run.",
+    "evidence": "pw-admin-chain: 1 failed 3 passed -> after the regression specs 4 passed; pw-admin-growth: 1 failed 4 passed, twice. SQL: referral_commissions only 2026-11 rows; deposits: arbitrum rows only after the other specs.",
+    "fix": "Have each spec create its own data (an Arbitrum DEMO deposit via /dev/deposits/simulate; select a month with accruals, or seed one dated now) and use .first() on the ambiguous locator. Also seed Arbitrum-network DEMO deposits and a current-month accrual so the Blockchain and Commissions screens are not empty on a hosted DEMO."
+   },
+   {
+    "severity": "minor",
+    "area": "seed wiring (Dockerfile.api)",
+    "where": "Dockerfile.api CMD seed chain; apps/api/prisma/seed-adm-compliance.ts",
+    "problem": "seed-adm-compliance (self-exclusions, limits, 2 sanctions screenings) is NOT in the Dockerfile.api chain (seed, history-demo, admin-ops, promotions, vip, referrals, community) nor wired anywhere else (git grep). The compliance screens work without it (API 200, honest empty states, crawler clean), but a hosted DEMO shows no C4/C6/C7 data.",
+    "evidence": "git grep seed-adm-compliance: only its own header and docs/API.md; chain run twice rc=0 without it.",
+    "fix": "Append 'node dist/prisma/seed-adm-compliance.js' to the CMD (idempotent per its header) or document it as manual."
+   },
+   {
+    "severity": "minor",
+    "area": "DEMO data / wording",
+    "where": "apps/api/src/modules/admin-games/stats.service.ts:346-352 (commits check); seed-history-demo",
+    "problem": "On a freshly seeded DB the Statistics and Provably-fair-logs screens show two 'Review' amber items: 31 of 277 bets 'precede their seed commitment' (DEMO-seeded bets backdated before their seed pair row: nova.k and the personas). The detail text is also inverted/garbled for the bad case: '31 of 277 bets were placed after their seed commitment existed' while flagging Review.",
+    "evidence": "SELECT count(*) FROM game_results r JOIN game_sessions s ON s.id=r.session_id WHERE r.created_at < s.created_at = 31; screenshots admin_games_stats_1440 / admin_games_pf-logs_1440.",
+    "fix": "Make the seed create the seed pair before (or at the same time as) its bets; reword the bad case to '31 of 277 bets were placed BEFORE their seed commitment existed'."
+   },
+   {
+    "severity": "minor",
+    "area": "web default (mock) build",
+    "where": "apps/web/src/components/admin-a/login.tsx:102 (GET /health)",
+    "problem": "Every /admin route of the default build (83 routes smoked incl. /admin/games/fair) redirects to /admin/login, which fires GET http://localhost:4000/health. With no API this is ERR_CONNECTION_REFUSED: 1 console error + 1 failed request per route (the designed 'API unreachable - Try again' state does render; no crash, no other request). The wave-2 default-build smoke bar is zero of both. NOTE: the brief names G7 as /admin/games/fair; the real route is /admin/games/pf-logs; /admin/games/fair renders the honest 'Module not available' placeholder with HTTP 200.",
+    "evidence": "/tmp/gp-w3v/smoke-default.json; only unique error 'Failed to load resource: net::ERR_CONNECTION_REFUSED', request GET http://localhost:4000/health; / /about /promotions send nothing.",
+    "fix": "Skip the health probe when the data source is mock, or accept it explicitly in the smoke spec."
+   },
+   {
+    "severity": "minor",
+    "area": "RBAC design",
+    "where": "POST /admin/games/rounds/flags (games.read); POST /admin/compliance/rg-reports/export (rg.read + audit.read)",
+    "problem": "The 'External auditor (read-only)' role can write an audited flag (201) and export the RG aggregate report (201). Both are harmless (a note that changes nothing, aggregates only) but a read-only role performs audited writes.",
+    "evidence": "rbac matrix and fe-extra 3: read_only POST /admin/games/rounds/flags -> 201 auditSeq 341; exports.txt: read_only rg-reports export -> 201.",
+    "fix": "Confirm intent; otherwise require games.configure or a flag permission for flags."
+   },
+   {
+    "severity": "minor",
+    "area": "audit / exports (blockchain)",
+    "where": "apps/web/src/components/admin/blockchain/{addresses-page.tsx,events-page.tsx,format.ts}",
+    "problem": "Blockchain CSV exports (address book, events page) are generated in the browser: no audit row, unlike every other wave-3 export. addressBookCsv uses a local esc() without the formula guard that csvCell has (data are static labels/addresses, so low risk). The events CSV 'summary' column may carry transfer addresses (not verified: the scratch DB had no on-chain events).",
+    "evidence": "git grep csv; server side exports each wrote one audit row (games.exported x4, compliance.rg_exported x4, growth.export x4).",
+    "fix": "Route through a server export with the watermark and audit entry, or at least reuse csvCell."
+   },
+   {
+    "severity": "minor",
+    "area": "audit integrity",
+    "where": "game_config_activations / game_status_events writers (admin-games/config-admin.service.ts)",
+    "problem": "'Audit row cannot be skipped' is enforced by the code path only for games, affiliates and the rest; unlike system_settings / platform_incidents there is no deferred DB constraint. Application-level atomicity is proven (below) but a future writer could forget it.",
+    "evidence": "migrations: gp_require_setting_audit / gp_require_incident_audit only. Proof of atomicity: with a scratch-DB trigger that fails the audit insert, a games approval returned 500, wrote no activation row and left the request pending; an affiliate suspend returned 500 and wrote no state/event row; audit-chain verify stayed ok (306 rows).",
+    "fix": "Optional: add the same deferred constraint trigger for the games, affiliates and marketing tables."
+   },
+   {
+    "severity": "minor",
+    "area": "copy",
+    "where": "affiliates payout pre-check API message; admin-a login page",
+    "problem": "(1) Payout approval refused with 'PO-1006 cannot be approved: no open fraud case' for a request that HAS an open case (the message prints the requirement, not the failure; the UI label 'No open fraud case - 1 open' is fine). (2) Admin login card still lists only 'withdrawal releases, withdrawal holds, suspensions and role changes' as four-eyes. (3) Networks row says 'USDT (Arbitrum One)' for the Arbitrum Sepolia testnet.",
+    "evidence": "fe-growth P10 response; default-build login screenshot; admin_blockchain_networks_1440.png.",
+    "fix": "Reword to 'has an open fraud case'; widen the four-eyes list; label the token 'Test USDT (Arbitrum Sepolia)'."
+   },
+   {
+    "severity": "minor",
+    "area": "UI layout",
+    "where": "/admin/blockchain/networks table at 1440",
+    "problem": "The RPC column is clipped at the right edge of the card ('head 334,200,30...', 'Not enabled' pill cut).",
+    "evidence": "admin_blockchain_networks_1440.png.",
+    "fix": "Allow the table to shrink or wrap the RPC cell."
+   },
+   {
+    "severity": "minor",
+    "area": "builder claim (a) not reproduced",
+    "where": "apps/api/test/chain.e2e-spec.ts (deposit watcher re-org tests)",
+    "problem": "The builders' claim that two Anvil re-org tests fail could not be reproduced: they pass in every configuration I ran. Cause unproven; I could not make a stray confirming deposit row break them either. Most likely a parallel run against the same database or Redis (another agent was running admin-chain + chain against globalpool_skm_test at the same time), i.e. environment, not wave 3.",
+    "evidence": "fresh DB full suite 48/551; same DB second full run 48/551; chain alone on a fresh DB 13/13; admin-chain + chain on a fresh DB 35/35; with a stray non-demo confirming deposit inserted 13/13.",
+    "fix": "None needed on wave 3; do not run two e2e suites on one DB / Redis prefix (BULLMQ_PREFIX is hard-coded gp-test in setup-env)."
+   },
+   {
+    "severity": "nit",
+    "area": "four-eyes machine",
+    "where": "POST /admin/approvals/:id/withdraw",
+    "problem": "Not refused for module-owned requests (unlike approve/reject which return 400 decideAt). A requester can withdraw a games request through the generic endpoint; module state stays consistent (shows cancelled) but the audit action is approval.withdrawn instead of games.request.withdrawn.",
+    "evidence": "fe-extra 1.",
+    "fix": "Optionally refuse with decideAt too, for one audit vocabulary."
+   },
+   {
+    "severity": "nit",
+    "area": "environment (pre-existing, not wave 3)",
+    "where": "GET /community/winners",
+    "problem": "Rate limited (429, 42x) during the full crawl from one address; the pages that embed it (guest /sign-in, /sign-up, /verify, nova /, new-player game pages) show 16 skeletons for >10 s instead of an error state.",
+    "evidence": "crawl summary: 14 rows '16 skeleton(s) still visible after 10s' + '429 GET /community/winners RATE_LIMITED'.",
+    "fix": "Not wave 3; the panel could show an error/try-again state on 429."
+   }
+  ],
+  "verified": [
+   "Repo at 1f33820a9ee2c4bac7a43b39b8341d610d858cdf, tree clean apart from apps/web/tsconfig.json and next-env.d.ts, which my builds touched and I restored with git checkout.",
+   "Step 1 (each command ran green): pnpm --filter @gp/shared build (9 s); shared typecheck; shared lint; shared test = 16 files / 289 tests; api typecheck; api lint; api test:unit = 42 files / 293 tests; web typecheck; web lint; web test = 54 files / 1810 tests.",
+   "Step 2 on a fresh globalpool_w3v_test (DATABASE_URL_TEST, REDIS_URL redis db 9): pnpm --filter @gp/api test:e2e = 48 files / 551 tests, RC 0, 236 s. Second run on the same dirty DB with --reporter=verbose = 48 / 551, RC 0, 230 s. test/chain.e2e-spec.ts alone on a fresh DB = 13/13 (3 re-org tests included); admin-chain + chain on a fresh DB = 35/35. Anvil 1.9.0 found at ~/.foundry/bin: no file skipped, all Anvil specs ran.",
+   "Step 3: createdb globalpool_w3v; pnpm --filter @gp/api db:migrate:deploy applied 19 migrations; there is no 20261203100000 migration and none is needed (the 13 new Prisma models are games/compliance/growth; admin-chain only uses existing models: adminApproval, chainTransaction, deposit, withdrawal, roundChainOp, randomnessRequest, chainSignerNonce, platformIncident). Seed chain exactly as Dockerfile.api CMD from compiled output (node .dev/dist-w3v/prisma/seed, seed-history-demo, seed-admin-ops, seed-promotions, seed-vip, seed-referrals, seed-community) run TWICE: all rc 0, row counts of all 89 public tables identical after pass 2; second pass reports 'nothing to do'. skipDuplicates is sound: migration inserts system.config.manage with WHERE NOT EXISTS and the seed then succeeds; DB holds 35 permissions, no duplicate key, role counts compliance 23 / finance 13 / marketing 7 / read_only 15 / super_admin 35 / support 9 = packages/shared ROLE_PERMISSIONS; system.config.manage held by super_admin and compliance. prisma migrate diff migrations->schema and live DB->schema: 'No difference detected'; re-running migrate deploy: no pending migrations. tsc -p tsconfig.build.json --outDir .dev/dist-w3v rc 0 (14 s). API on 4265 with the brief's env: /health = ok, demoMode true, realMoneyEnabled false.",
+   "Step 4: default build (flock, NEXT_DIST_DIR=.next-w3v pnpm --filter @gp/web build) RC 0, 182 s; API-data build (NEXT_PUBLIC_DATA_SOURCE=api, API 4265, WS 4265) RC 0, 156 s, served with next start -p 3165. Default build smoked without API: 83 /admin routes (all page.tsx incl. dynamic samples and /admin/games/fair) answer 200 and land on /admin/login, no crash; one console error + one failed GET :4000/health each (finding).",
+   "Step 5 Playwright (E2E_DATABASE_URL=globalpool_w3v, one file at a time): admin-games 4/4; admin-chain 3/4 then 4/4 on re-run; admin-compliance 4/4; admin-growth 4/5 (same failure on re-run); regression: admin-a 2/2, admin-b 1/1, auth 3/3, gates 7/7, states 8/8, games-kit 1/1, games-stateful 6/6, games-instant-a 12/12, games-instant-b 12/12, games-crash 2/2, games-roulette 1/1, games-stale-tab 2/2, referrals 9/9, public-b 27/27, web-closeout-pass2 8/9 (1 deterministic fail), web-closeout-pass6 11/11, pool 2/2, wallet 1/1.",
+   "Step 6 crawler (QA_CRAWL_OUT=/tmp/gp-w3v/crawl, SHOTS=false): whole site 1480 visits, 0 page errors, 0 console errors, 0 dead links, shell links 0 bad; 26 problem visits = 8 /admin/approvals overflow rows + 18 stuck-skeleton rows from 429 on /community/winners. Admin routes of this wave at 1440/768/390 for super-admin, finance, compliance, support: 480 visits, only /admin/approvals problems, 0 unexpected API failures (403s for roles without access are expected), no overflow at 768 on any wave-3 route.",
+   "Step 7: Playwright screenshots of every new route as Super Admin at 1440 and 390 (768 for heavy routes) plus Compliance, Finance, Support, Marketing sets, in /tmp/gp-w3v/shots/<role>/ (176 visits), with automated metrics (overflow, 'undefined/NaN/[object Object]/null', raw ids, skeletons, USDT, console and failed requests): no overflow, no bad strings, no skeletons on any wave-3 route except /admin/approvals. USDT appears only where correct (Global Pool 0.05 USDT fee/entry, blockchain screens, 'never touching the USDT ledger' notes); games/affiliates/marketing amounts are labelled DEMO credits. No control reads as choosing a result (config = stake limits/enabled/regions only; status = pause/resume/maintenance; flag = a note).",
+   "Step 8a RBAC matrix: 96 admin routes x (anon, player, super, finance, compliance, support, marketing, read_only; later extra admins) with each route's declared permission: 0 mismatches; anon always 401, player 401/403. Service-level checks with valid bodies: support/read_only cannot propose or decide chain changes (403), finance2 (same role) cannot approve a finance proposal (403 different role), support/marketing/read_only cannot author marketing or decide games/compliance/payout requests, support cannot run RG/self-exclusion exports (403 'need rg.read and audit.read').",
+   "Step 8b hard limits: 95 guessed paths (PATCH/PUT/DELETE /admin/games/rounds/:id, POST /admin/games/:slug/seed, /rounds/:id/settle, PUT paytable/house-edge/timing, bets edit/delete, affiliates commission/rate/pay/execute, marketing credit/send/dispatch, users balance/credit, ledger, pool winners/settle/draw, vip points/levels, rankings, prizes, self-exclusion end/shorten/delete, blockchain transfers/keys/sign/send, REAL_MONEY toggles, ...) with a Super Admin token: all 404, 0 x 2xx. Structural proof: all 166 mapped /admin routes listed from the API start-up log; the only non-GET/POST are PUT /admin/system/config/notices and /web-component.",
+   "Step 8c four-eyes (games, 50 PASS): short/missing reason 400, missing/used TOTP step refused (attemptsRemaining counter), self-approve 403 self_approval, generic /admin/approvals approve and reject 400 decideAt, second open request 409 OPEN_REQUEST, stale base 409 STALE_BASE, second approval 409, withdrawn/rejected/expired (created_at and expiresAt moved back in SQL) cannot be approved (409, nothing changed), two parallel approvals by two Super Admins: exactly one 200, one 409, one activation row, one games.config.applied audit row. Chain/compliance/system (47 PASS): same-role finance2 refused, two different-role approvers in parallel one 200 + one 409, address change only 'recorded - rollout waiting', geo rule, sanctions confirmation (never freezes), maintenance, flags (withdrawals.enabled, real_money.enabled and pool.entries.enabled refused 403), API settings (secrets/wildcard CORS/non-numeric refused): generic approve/reject of each kind = 400 (claim c holds). Payouts: proposer cannot confirm own, marketing/compliance cannot decide, open fraud case blocks, two parallel confirmations one 200 one 409, status 'approved' never 'paid' (no row can be paid). Marketing: author cannot submit others' drafts or approve own version even with full checklist + code (403 self_review), approval needs checklist (5 keys) + reason + fresh code, 'risk-free / guaranteed / cannot lose' copy blocked 409 BLOCKING_FINDINGS, clean promotion approved 200 and live.",
+   "Step 8d enforcement: after an approved max-bet narrowing a 5.01 bet = 400 BET_ABOVE_MAX (limit, source game_config, configVersion), 5.00 = 201, 6.00 before approval 201; pause approved -> new bet 503 GAME_PAUSED, resume restores; region switch-off (PT) -> 451 GAME_REGION_BLOCKED; an open Twenty-One hand played to settlement while twenty-one was paused (new hand 503); an Orbit Rush bet accepted before a pause settled normally while a new bet got 503.",
+   "Step 8e audit: per write exactly one audit row with reason and actor (e.g. games: 3 requested / 3 applied / 1 withdrawn / 1 rejected / 1 expired system row for 5 status requests; chain, geo, sanctions, payouts each 1); POST /admin/system/security/audit-chain/verify ok at 230, 261, 302 and 306 rows, firstBrokenSeq null. A write whose audit insert fails rolls back (scratch-DB trigger test: games approval 500, no activation, request still pending; affiliate suspend 500, no rows).",
+   "Step 8f append-only: UPDATE and DELETE rejected by trigger on game_config_versions, game_config_activations, game_status_events, affiliate_admin_events (delete), affiliate_fraud_notes (delete), aml_case_notes (delete); a submitted marketing version cannot be edited in SQL; a system_settings row cannot change without a same-transaction audit row (deferred constraint trigger). marketing_comments / marketing_dispatches had 0 rows (trigger not exercised).",
+   "Step 8g: /health realMoneyEnabled false; md5 of ledger_entries (13728 rows), fee_ledger (3417), pool_ledger (3418) and ledger_postings (3449) identical before and after the whole growth probe (payout approval, fraud actions, status changes, marketing); no payout can reach 'paid'.",
+   "Step 8h exports (11 files in /tmp/gp-w3v/probes/exports): 0 formula cells (leading =,+,-,@ are neutralised with a quote; reason '=HYPERLINK...' not echoed), 0 e-mails, 0 wallet addresses, handles masked in CSVs (except the pf_logs finding), self-exclusion export 'handles not included' with GP- refs, each export wrote one audit row (games.exported, compliance.rg_exported, growth.export) with the reason; RBAC: support/read_only/marketing refused where required.",
+   "Step 9 cleanup: my API (pid file) and my web (found by NEXT_DIST_DIR=.next-w3v in /proc, not by pattern kill) stopped; globalpool_w3v, globalpool_w3v_test and the shadow DB dropped; redis -n 9 flushed; .next-w3v and apps/api/.dev/dist-w3v deleted; tsconfig.json and next-env.d.ts restored; git status clean. Shared DB 'globalpool' and globalpool_co3_test never touched; demo-admins.json / demo-player.json never edited (creds in /tmp/gp-w3v/creds). Shots, logs and probe evidence kept in /tmp/gp-w3v (shots/, logs/, probes/, crawl/, crawl-admin/)."
+  ],
+  "notVerified": [
+   "Screens actually looked at (images): games list, config, status, stats, rounds, history, pf-logs; blockchain networks, contracts, addresses, transactions; sanctions; system config; affiliates payouts; one marketing item; /admin/approvals at 1440; 390 contact sheets for affiliates, blockchain/compliance and games rounds/stats/status/banners; default-build login. The other routes, the 768 shots and the Compliance/Finance/Support/Marketing shot sets were captured and measured automatically (overflow, bad strings, skeletons, console, 4xx/5xx) but not eyeballed, so subtle visual defects there could be missed.",
+   "Multi-instance behaviour: GameConfigService caches 2 s per API instance (invalidate() only clears the local instance), so a second instance could accept a limit-violating bet for up to 2 s after approval; only a single instance was run.",
+   "The CDN-header edge guard for blocked regions (x-country with TRUST_PROXY) was not exercised separately; region 451 was verified through the declared country only. Orbit Rush manual cash-out after a pause was not tested (auto-cash-out bet settled normally).",
+   "Marketing delivery (MarketingProcessor, one-time idempotent dispatch, opt-in-only) needs JOBS_ENABLED=true; not run. marketing_comments and marketing_dispatches append-only triggers were not exercised (no rows). Public banners/announcements showing only approved in-force content was only checked as empty lists.",
+   "Blockchain screens ran against an unconfigured DEMO environment (no contract, no keys, no on-chain events): populated B3/B5/B7/B8 states and the Anvil-backed retry of a stuck withdrawal rely on the builders' passing admin-chain spec and e2e; the client-side address-book / events CSV were not opened and the events CSV 'summary' column was not checked for addresses.",
+   "seed-adm-compliance.ts was never run (not in the Dockerfile chain); the first-boot look of C4/C6/C7 before any spec data existed was not captured. Pre-existing wave-2 pages (stuck skeletons behind the 429) were not investigated beyond the crawler rows.",
+   "The 2 s-window TOTP behaviour (codes accepted for step now-1..now+1, each step once) and the 5-attempt counter were relied on, not tested to lockout; no admin was locked.",
+   "No facts from the user's stored memory were used; nothing new worth saving was learned about the user."
+  ]
+ },
+ "skeptics": [
+  {
+   "summary": "I found no blocker: no admin route in the five modules chooses or changes outcomes, seeds, crash points, cards, winners, balances, commissions or paytables, settles a round by hand, edits a bet, or moves funds. The Prisma write targets across the five modules are only admin_approvals, the new append-only game/AML/affiliate/marketing tables, geo_rules, feature_flags, games.enabled, referral status rows and referral_payout_requests (approved/rejected only, never paid). I did find 4 major and several minor defects. (1) The request-location region guard for a switched-off title is bypassed by changing the case of the URL path; I reproduced it on every new-bet route. (2) Migration 20261203120000 does not grant Compliance affiliates.read/manage, so an already-seeded database differs from a fresh seed and from the docs; I reproduced it. (3) The Marketing and Compliance roles hold affiliates.manage, which is reason-only (no MFA, no second admin). With it a Marketing admin can dismiss an escalated fraud case, suspend an affiliate and reinstate one; I reproduced the suspend and reinstate. (4) The player-facing referral copy is now untrue. Builder claim (a) is NOT reproduced: chain.e2e-spec passes (13/13) alone, after admin-chain, after all 11 preceding spec files, and on a dirty DB, and the whole API e2e suite passes 48 files / 551 tests on a fresh DB with Anvil present. So the failure is not caused by wave 3 and was most likely shared-DB or concurrency pollution. Claim (b) is sound. Claim (c) holds with one gap: the generic withdraw route is not scoped. Claim (d) is confirmed, with corrected wording below. Migration 20261203100000 is correctly absent: there is no chain model in schema.prisma, and prisma migrate diff reports no drift.",
+   "findings": [
+    {
+     "severity": "major",
+     "area": "games config enforcement / region switch-off",
+     "where": "apps/api/src/modules/admin-games/game-region.guard.ts:8-10,15-16,35 (NEW_BET / NEW_ROUND regexes matched against req.path)",
+     "problem": "The edge check that refuses a title in an admin-switched-off REQUEST location only matches the lower-case path. Express routes case-insensitively, so POST /GAMES/pool-dice/bets or /Games/pool-dice/Bets skips the guard and the bet is accepted. Only the declared-country check in the service remains, so a player who declared a permitted country but connects from the switched-off region plays freely.",
+     "evidence": "Probe (DB globalpool_skm_test, DEV_COUNTRY_OVERRIDE=PT, pool-dice blockedRegions=[PT] approved by two admins, player declared DE): POST /games/pool-dice/bets -> 451 GAME_REGION_BLOCKED; POST /GAMES/pool-dice/bets -> 201 (bet accepted); POST /Games/pool-dice/Bets -> 201; trailing slash -> 451. Same on twenty-one/hands, vault-sweeper/rounds, high-card/rounds (UPPER -> 201 and /Games -> 409 ROUND_IN_PROGRESS because the UPPER hand was already open), orbit-rush/bets (UPPER and /Games -> 409 ROUND_NOT_OPEN, i.e. past the guard) and pool-roulette/bets (/Games -> 201).",
+     "fix": "Normalise before matching (req.path.toLowerCase(), or match with the /i flag and also collapse '//'), or better pass the Request into GameConfigService.assertAcceptsNewBets and check the request location inside the bet transaction, like the declared country. Add an e2e that posts the same bet to /GAMES/... under a blocked region."
+    },
+    {
+     "severity": "major",
+     "area": "RBAC consistency (migration vs seed vs docs)",
+     "where": "apps/api/prisma/migrations/20261203120000_admin_growth/migration.sql (no RBAC statements); packages/shared/src/enums.ts:469-470 (compliance gets affiliates.read/manage); docs/API.md:1224",
+     "problem": "docs/API.md says 'The compliance role gained affiliates.read + affiliates.manage (additive)', but only prisma/seed.ts (fresh databases) grants it. Migrations 090000 (games.read/configure for Compliance, four_eyes always) and 110000 (system.config.manage for super_admin and compliance) carry their grants, but the growth migration carries none. On an already-seeded database (the shared dev DB, Railway, any DB seeded before wave 3) Compliance cannot read the affiliate screens or review fraud cases. The test helper ensureRbac (skipDuplicates createMany from the matrix) masks this in e2e.",
+     "evidence": "Reproduced: applied migrations up to 20261202110000, created compliance/marketing/super_admin plus a pre-wave RBAC set, then applied the three wave-3 migrations. Compliance ended with aml.read, games.configure, games.read, system.config.manage and NOT affiliates.read / affiliates.manage. On a fresh DB + seed, Compliance has all five (seed chain run twice, exit 0, 35 permissions / 6 roles).",
+     "fix": "Add to the growth migration: INSERT INTO admin_role_permissions SELECT r.id, p.id ... WHERE r.key='compliance' AND p.key IN ('affiliates.read','affiliates.manage') ON CONFLICT DO NOTHING (same pattern as 090000). Add a CI check that, after migrate on a seeded DB, ROLE_PERMISSIONS equals the DB matrix."
+    },
+    {
+     "severity": "major",
+     "area": "growth console / separation of duties, commissions",
+     "where": "apps/api/src/modules/admin-growth/affiliates.controller.ts:160-162,195-197; affiliate-fraud.service.ts:198-262 (act: dismiss/keep_hold/escalate/confirm); affiliates-admin.service.ts:36-120 (setStatus); packages/shared/src/enums.ts:413,469-470,486-487 (affiliates.manage: policy REASON; held by marketing and compliance)",
+     "problem": "affiliates.manage needs only a 5-character reason (no MFA, no second admin, except confirm which needs a TOTP code). The Marketing role (and Compliance) can therefore (a) dismiss a review-severity fraud case, including one another admin ESCALATED 'to Compliance', which releases the held referral so commission accrues and removes the 'no open fraud case' payout pre-check; (b) suspend an affiliate: from then on the accrual job writes permanent zero 'skipped' rows (ON CONFLICT DO NOTHING), and re-approving does not catch them up, so one admin decision permanently zeroes commission for the suspension window; (c) reinstate a suspension another admin placed. The doc and enums comment frame fraud review as Compliance's job and say only that Compliance 'does not approve payouts'.",
+     "evidence": "Probe: marketing admin POST /admin/affiliates/{userId}/status {action:'suspend', reason:'probe suspend'} -> 200, then {action:'approve', reason:'probe lift'} -> 200; payout proposal by marketing -> 403 (payouts are protected). The builders' own test/admin-growth.e2e-spec.ts:596-603 has a marketing admin dismiss an escalated case (status dismissed, referral back to active). referral-accrual.service.ts: suspended -> 'skipped' amount 0 row, unique (referral_id, round_id).",
+     "fix": "Owner decision, but at minimum: require a fresh TOTP for dismiss / approve / suspend (the lenient directions, not only confirm); restrict dismiss of an 'escalated' case and reinstatement of a suspended affiliate to Compliance (or require a different person/role); document that suspension zeroes accrual rows for good, or make approve re-evaluate skipped rows."
+    },
+    {
+     "severity": "major",
+     "area": "player-facing referral copy (claim d)",
+     "where": "packages/shared/src/referrals/terms.ts:28-33 (PAYOUT_EXECUTION_DISABLED_DETAIL, also the API notice at apps/api/src/modules/referrals/referral-payouts.service.ts:132); apps/web/src/components/referrals/payouts.tsx:101,357,536,575; affiliate-program.tsx:514,523,576; invited.tsx:264",
+     "problem": "Copy still says 'no review queue is running / no review is running / nothing is approved, rejected or paid / Approved, rejected or paid - not available (no review runs) / nothing clears the hold'. Wave 3 added the two-admin payout review (a request can now become Approved or Rejected, visible to the player) and a fraud-case review that releases or voids a hold, so these sentences are now untrue. Payment is still disabled, so that part stays true.",
+     "evidence": "Code reading (affiliate-payouts.service.ts decide() sets referral_payout_requests.status approved/rejected; affiliate-fraud.service.ts dismiss releases a held referral) and the grep of the strings above. docs/REFERRALS.md §8 and §10 already list these places as needing the change. Existing assertions: packages/shared/test/referrals.test.ts:54, apps/web/test/referrals.test.tsx and test/referrals.e2e-spec.ts assert some of these strings, so update them too.",
+     "fix": "Suggested wording. DETAIL (terms.ts): 'In this DEMO build a payout request reserves the amount and is reviewed by two admins, who can approve or decline it with a written reason. An approval only marks the request approved: nothing is paid to a wallet because payout execution is disabled. Cancel an open request any time to release the amount. DEMO credits have no cash value.' payouts.tsx:101: 'Ask to move settled commission out of your affiliate balance. In this DEMO build two admins review each request and can approve or decline it, but an approval only marks it approved: nothing is paid and DEMO credits have no cash value.' payouts.tsx:357: 'Requested - waiting for review by two admins. An approval only marks it approved; nothing is paid in this DEMO build. Cancel to release the amount.' payouts.tsx:536/575: 'A request is reviewed by two admins. An approval only marks it approved: nothing is paid out in this DEMO build.' affiliate-program.tsx:514: 'A request reserves its amount and goes to review: two different admins decide it, each with a written reason. Approval only marks it approved - nothing is paid. You can cancel an open request any time to release the amount.' affiliate-program.tsx:523: replace 'no review queue is running and nothing is paid. ... When a review is built, this page changes with it.' with 'it waits for a two-admin review; an approved request is only marked approved and nothing is paid.' affiliate-program.tsx:576: 'Approved or declined after a two-admin review; paid - not available in this DEMO build (payout execution is disabled)'. invited.tsx:264: 'A player held by a fraud check earns nothing until an admin reviews the case: a dismissed case releases the hold, a confirmed one voids the referral.' Also update docs/REFERRALS.md §1 (Execution row says no route approves) and §2."
+    },
+    {
+     "severity": "minor",
+     "area": "audit unskippable (round-2 privacy#3) - DB trigger coverage",
+     "where": "apps/api/prisma/migrations/20261203110000_admin_compliance_system/migration.sql (gp_require_setting_audit / gp_require_incident_audit); docs/API.md ~1146 ('even a direct SQL write cannot change a settings row without one')",
+     "problem": "Through the application there is no way around the audit: put() and PlatformIncidentsService write the row themselves in the same transaction, validate the actor as an ACTIVE admin id and a >=5-char reason, and a raw UPDATE without audit is refused at COMMIT. But the doc's claim about raw SQL is overstated. (1) The deferred trigger only looks for ANY audit_logs row with the right target/action/version and xmin = this transaction, so a forged audit row inserted in the same transaction satisfies it (the hash chain then breaks, tamper-evident only if somebody runs verify; updated_by accepts free text at DB level). (2) TRUNCATE does not fire row triggers and system_settings / platform_incidents have no gp_reject_truncate guard. (3) The app role is the migration/table owner, so it could also DISABLE the trigger.",
+     "evidence": "Probe as the app role: UPDATE system_settings without audit -> error 23514 at commit (good). UPDATE + forged audit_logs row in one transaction -> COMMITTED; AuditService.verify() then reports ok:false, firstBrokenSeq 33, 'prev_hash does not match the previous row'. TRUNCATE (inside a rolled-back transaction) succeeded on system_settings, platform_incidents, marketing_versions, marketing_items, affiliate_admin_states, sanctions_screenings, geo_rules, feature_flags; only affiliate_fraud_cases refused (via CASCADE into an append-only table).",
+     "fix": "Add BEFORE TRUNCATE gp_reject_truncate triggers to system_settings, platform_incidents and the new record tables that are 'never deleted' (marketing_versions, marketing_items, affiliate_admin_states, affiliate_fraud_cases, sanctions_screenings); in the trigger also require audit.actor_id = NEW.updated_by and a hash-chain-consistent prev_hash (or an audit-write function the app calls); run the API as a non-owner role distinct from the migrator; soften the doc sentence to what is true."
+    },
+    {
+     "severity": "minor",
+     "area": "four-eyes: generic route not scoped",
+     "where": "apps/api/src/modules/admin/four-eyes.service.ts:477-516 (withdraw has no isOwnAction check); controller apps/api/src/modules/admin/admin-console.controller.ts:98-109",
+     "problem": "Claim (c) holds for approve and reject, but POST /admin/approvals/:id/withdraw is not scoped: the requester of a module request (games, chain, payouts, compliance, system) can withdraw it through the generic route. The effect is the same (status cancelled, nothing applied) but it writes the generic approval.withdrawn audit action instead of the module's (games.request.withdrawn, chain.change_request.withdrawn, affiliates.payout.proposal_withdrawn, ...), skipping the module's own checks and bookkeeping.",
+     "evidence": "Probe: S proposes a pool-dice config change; generic approve (compliance and finance) -> 400 'decided in its own module'; generic reject -> 400; generic withdraw by S -> 200 cancelled; audit actions for that approvalId: games.config.requested, approval.withdrawn (no games.request.withdrawn); module view shows cancelled. Cross-module decision/withdraw routes (compliance/system/blockchain/affiliates) -> 404 for foreign kinds.",
+     "fix": "In FourEyesService.withdraw apply the same isOwnAction/decideAt refusal as assertDecidable (400 with decideAt)."
+    },
+    {
+     "severity": "minor",
+     "area": "four-eyes: one open request per target is check-then-insert",
+     "where": "apps/api/src/modules/admin-games/config-admin.service.ts:543-561,604,616 (assertNoOpenRequest, no lock); admin-compliance/change-requests.service.ts:264-274; admin-chain/admin-chain-changes.service.ts (existing pending lookup); admin-growth/affiliate-payouts.service.ts:311,325",
+     "problem": "Config proposals are protected only by the (game_slug, version) unique index (the loser gets 409, fine), but status requests, chain address/retry requests, generic change requests and payout proposals have no lock or unique open-request constraint, so two concurrent requests both succeed and the invariant 'one open request per game / target' breaks. Applying both is safe: payout approval is guarded by FOR UPDATE + status re-check, flags and geo rules re-check state in execute, but game status events do not re-check the current state.",
+     "evidence": "Probe: two super admins POST /admin/games/status/skyline/requests {action:'pause'} concurrently -> 201 and 201, two pending admin_approvals rows. Two concurrent config proposals -> 201 + 409 (correct). Double approval of one request by two approvers at once -> 200 + 409, exactly one activation (CAS works).",
+     "fix": "Take an advisory/row lock on (action,target) in the proposing transaction, or add a partial unique index on admin_approvals (action, target_id) WHERE status='pending'."
+    },
+    {
+     "severity": "minor",
+     "area": "dual-control rules differ per module / policy matrix",
+     "where": "packages/shared/src/enums.ts:420-421 (system.config.manage = REASON_MFA_4EYES) vs apps/api/src/modules/admin-system/system-config.service.ts:343-375,434-480 and admin-system.controller.ts (PUT notices, PUT web-component, incidents are single-admin); config-admin.service.ts:672-704 (games: different person only); admin-chain-changes.service.ts:403-413 (different person AND role)",
+     "problem": "The permission row says four_eyes='always' for system.config.manage, but banner messages, web-component state and incidents are applied by one admin (reason + MFA), so the permissions matrix shown in the admin UI overstates the control. Games, Compliance/System requests and payouts need a different PERSON only (two Super Admins can pass a game config change although the RBAC comments describe 'Super Admin <-> Compliance'); only chain requires a different ROLE.",
+     "evidence": "Code reading; probe: chain approval by another finance admin -> 403 (same role), by super_admin -> 200; games approvals have no role check.",
+     "fix": "Pick one rule and document it; at least label the single-admin S6 writes as 'reason + MFA' in the permission matrix, or add a second approver for public status text."
+    },
+    {
+     "severity": "minor",
+     "area": "growth console / player-visible payout reason",
+     "where": "packages/shared/src/schemas/admin-growth.ts:77-90 (PAYOUT_REASON_CATEGORIES defined, but reasonCategory is z.string().trim().max(60)); apps/api/src/modules/admin-growth/affiliate-payouts.service.ts:435-440 and referrals/referral-payouts.service.ts:52",
+     "problem": "The 'neutral category' shown to the player on a rejected payout is any admin-typed string up to 60 characters; the enum exists but is not enforced, so an admin can put internal remarks (fraud suspicion, names) in the field the player sees.",
+     "evidence": "Code reading; the builders' e2e only proves the standard category 'Affiliate review open' is passed through.",
+     "fix": "Validate reasonCategory against PAYOUT_REASON_CATEGORIES (z.enum) and keep the free text in reason only."
+    },
+    {
+     "severity": "minor",
+     "area": "read-only role can write",
+     "where": "apps/api/src/modules/admin-games/admin-games.controller.ts:208-216 (POST rounds/flags needs only games.read); apps/api/src/modules/admin-system/admin-system.controller.ts:87-95 (POST security/audit-chain/verify needs audit.read)",
+     "problem": "The read_only role (all *.read permissions) and Support can append audit rows with no MFA (round flag note; every chain verification is itself an audit row) and trigger an O(N) full-chain recomputation on demand.",
+     "evidence": "Probe as read_only: POST /admin/games/rounds/flags -> 201; POST /admin/system/security/audit-chain/verify -> 200.",
+     "fix": "Require a non-read permission (e.g. games.configure or aml.resolve) for the flag note, rate-limit or cache the chain verification."
+    },
+    {
+     "severity": "minor",
+     "area": "audit in the same transaction (non-state writes)",
+     "where": "apps/api/src/modules/admin-growth/marketing-dispatch.service.ts:69-78; apps/api/src/modules/admin-chain/admin-chain-changes.service.ts:586-636 (executeRetry)",
+     "problem": "marketing.dispatched is recorded after the notification inserts, outside their transaction and only if delivered>0 per run (a crash leaves delivered notifications without an audit row). The broadcast retry runs the broadcaster after the decision transaction committed and records chain.broadcast_retry.executed in a third transaction; an error there loses the execution record although the transfer may have been sent. The approval row records the intent, so this is bounded.",
+     "evidence": "Code reading.",
+     "fix": "Write an 'execution started' audit row inside the decision transaction (or an outbox row) and update it after the broadcaster returns; write the dispatch audit row in the batch transaction."
+    },
+    {
+     "severity": "minor",
+     "area": "game config cache and stale base (multi-instance)",
+     "where": "apps/api/src/modules/admin-games/game-config.service.ts:97-100,153-166 (2 s in-process cache, invalidate() local only); config-admin.service.ts:429 (proposeConfig reads effective() through the cache)",
+     "problem": "After an approval other API instances keep the old limits/status for up to 2 s, so a bet can be accepted after a pause took effect (history then derives configVersion from createdAt, so it would label that bet with the new version). proposeConfig compares baseVersion against the cached value, so on another instance a stale proposal can pass the STALE_BASE check for 2 s (activation still re-checks the base, so nothing wrong can apply).",
+     "evidence": "Code reading; single-instance invalidate works (probe: pause visible at once after invalidate; all 11 stake-placing routes then 503 GAME_PAUSED).",
+     "fix": "Accept and document (2 s), or version-stamp each bet with the configVersion read in its transaction, or use a Redis pub/sub invalidation."
+    },
+    {
+     "severity": "minor",
+     "area": "append-only coverage in wave-3 migrations",
+     "where": "apps/api/prisma/migrations/20261203120000_admin_growth/migration.sql (marketing_versions guard has no TRUNCATE trigger; marketing_items, affiliate_admin_states, affiliate_fraud_cases only block DELETE); 20261203110000 (sanctions_screenings has no DELETE/TRUNCATE guard)",
+     "problem": "The task's 'UPDATE and DELETE and TRUNCATE' holds for game_config_versions / activations / game_status_events, aml_case_notes, affiliate_admin_events, affiliate_fraud_notes, marketing_comments and marketing_dispatches, but not for the record tables listed. gp_marketing_version_guard also lets decided_by_admin_id / decision_reason / checklist change after approval, so the author-cannot-approve rule is only enforced on the transition.",
+     "evidence": "Probe: TRUNCATE succeeded (rolled back) on marketing_versions, marketing_items, affiliate_admin_states, sanctions_screenings; DDL read.",
+     "fix": "Add gp_reject_truncate triggers; freeze decided_*/checklist/findings once status leaves in_review; add a DELETE guard to sanctions_screenings."
+    },
+    {
+     "severity": "nit",
+     "area": "Twenty-One add-stake actions",
+     "where": "apps/api/src/modules/games/engine/stateful.service.ts:131-180 (step(): double/split/insurance debit extraStake without GameConfigService)",
+     "problem": "Only starting a hand/round calls assertAcceptsNewBets/assertStake. Double, split and insurance on an accepted hand add stake without a config check, so they stay possible while the title is paused or disabled, and the total on a hand can exceed the configured maxBet (the loss limit assertCanAddStake still applies). This matches the documented 'a pause never alters an accepted hand' but should be a conscious owner decision.",
+     "evidence": "Probe: with all 11 titles paused, 'stand' on an accepted hand and 'reveal' on an accepted round -> 200 settled; Twenty-One action code path has no config call.",
+     "fix": "Document it, or apply the configured maxBet to the doubled/split total."
+    },
+    {
+     "severity": "nit",
+     "area": "seeds / Docker chain",
+     "where": "Dockerfile.api:34 (chain: seed, history-demo, admin-ops, promotions, vip, referrals, community); apps/api/prisma/seed-adm-compliance.ts",
+     "problem": "seed-adm-compliance.ts (C4/C6/C7 demo rows) is not in the Docker seed chain or in seed.ts, so a hosted DEMO environment shows empty sanctions/self-exclusion/RG screens unless it is run by hand.",
+     "evidence": "grep: referenced only by docs and reports; run manually it exits 0 on a fresh DB and again on the second run.",
+     "fix": "Append node dist/prisma/seed-adm-compliance.js to the chain (check it is emitted into dist/prisma)."
+    },
+    {
+     "severity": "nit",
+     "area": "compliance: asymmetric/sensitive decisions",
+     "where": "apps/api/src/modules/admin-compliance/sanctions.service.ts:328-369 (dismiss by one admin) vs 372-396 (confirm needs two); geo-rules.service.ts:89-150 (permit)",
+     "problem": "Dismissing a sanctions potential match (the lenient outcome) needs one admin with reason + MFA while recording a confirmation needs two; a restricted-country 'permit' by two admins can re-open the default-restricted list (CU, IR, KP, SY, US) with no floor for embargoed jurisdictions. Both are as designed but are owner decisions worth confirming given 'do not bypass gambling regulations'. Also blockedRegions accepts any [A-Z]{2} ('ZZ').",
+     "evidence": "Code reading; fuzz probe: blockedRegions ['ZZ'] passed validation (401 at MFA).",
+     "fix": "Consider two-person dismissal of sanctions hits, a hard floor in code for embargoed countries, and validate region codes against the ISO list."
+    },
+    {
+     "severity": "nit",
+     "area": "theoretical lock order (not reproduced)",
+     "where": "apps/api/src/modules/admin/four-eyes.service.ts:521-548 and the copies in config-admin.service.ts:159-187, affiliate-payouts.service.ts:282-299",
+     "problem": "expireStale takes the audit advisory lock for the first expired row and then updates further approval rows while holding it, while a decision transaction holds one approval row and then waits for the audit lock (row -> audit). With two expired requests, one of them being decided at that moment, Postgres would abort one transaction (deadlock). Very low likelihood.",
+     "evidence": "Code reading only. Concurrent audit traffic (9 parallel proposals + 9 parallel approvals) kept the chain valid: verify ok, 36 rows.",
+     "fix": "Expire in a single UPDATE ... RETURNING and write the audit rows afterwards, or order the work row-first."
+    }
+   ],
+   "verified": [
+    "Claim (a) chain e2e: NOT reproduced. chain.e2e-spec.ts alone on a fresh DB: 13/13 (including the two Anvil re-org tests); admin-chain + chain: 35/35; the 11 spec files preceding chain in suite order then chain: 12 files / 169 tests; chain again on the dirty DB: 13/13; the whole suite on a fresh DB: 48 files / 551 tests passed (Anvil from ~/.foundry/bin, DATABASE_URL_TEST=globalpool_skm_test, Redis db 10). Not caused by wave 3; likely shared-DB/Redis/concurrency pollution in the builders' run.",
+    "Claim (b) seeds: on a fresh DB, migrate deploy (all 19 migrations) then the Dockerfile.api seed chain (seed, history-demo, admin-ops, promotions, vip, referrals, community, plus seed-adm-compliance) run twice, every step exit 0, 35 permissions / 6 roles, no duplicate rows. skipDuplicates (prisma/seed.ts:178-180) is sound: the migration-inserted system.config.manage has requires_reason/mfa true and four_eyes 'always' = PERMISSION_POLICY, and super_admin/compliance get it from the seed. prisma migrate diff migrations -> schema.prisma: no drift. No 20261203100000 migration is needed: schema diff adds only 13 models for games/compliance/growth, no chain model, nothing removed.",
+    "Claim (c): POST /admin/approvals/:id/approve and /reject on a games.config.change request answer 400 'decided in its own module' for compliance, finance and any non-requester (four-eyes.service.ts:590-600; no module action is in FOUR_EYES_ACTION_PERMISSION). Module decision routes refuse foreign kinds with 404 (compliance, system, blockchain, affiliates). (Withdraw is not scoped, see findings.)",
+    "Write surface (item 1): enumerated every write route of the five modules and every Prisma/raw write; none touch ledger, credits, balances, bets, game_results, seeds, crash rounds, randomness, withdrawals/deposits, fee or pool ledgers. Raw SQL writes are only marketing_dispatches/notifications (opt-in audience), affiliate_admin_states. History/PF/exports select server_seed only for rotated pairs (pf.service.ts:80-96), crash seed/crash_point only when status crashed (crash.service.ts:304-313), active rounds show 'Round in progress' (result-labels.ts:63); server_seed_enc never selected.",
+    "Config bounds (item 2): probes against pool-dice and pool-roulette: min>max, max 1000.01, min 0.09, 999999.99, 1e3, -1.00, NaN, '10', 0.105, ' 10.00', full-width digits, tableMax on a non-roulette title, roulette tableMax < max / null / 5000.01, stale base -> all 400/409 before any request is stored (shared/fair/config.ts:101-169, schemas/admin-games.ts:30-35). Decimal-only comparisons (money()); the engine's own parseStake still bounds every stake, so even a corrupt stored version cannot widen the certified limits. A region list can only add switched-off regions (Compliance geo is separate); no other writer of games.enabled exists.",
+    "Four-eyes (item 3): a double approval by two approvers at once -> 200 + 409 with exactly one activation (CAS updateMany where status pending); approve after reject / withdraw / expiry -> 409; approver whose role permission was revoked -> 403; 2-char and whitespace reasons -> 400 server-side (assertSensitive + zod trim().min(5)); self-approval refused by admin id regardless of session (config-admin.service.ts:692-700, chain/compliance/payout equivalents); stale base re-checked at activation (config-admin.service.ts:776-789); geo, flag, maintenance and sanctions re-check state or CAS inside the decision transaction.",
+    "Audit chain (item 5): every state-changing path reviewed (games, chain, compliance, system, growth) writes its hash-chained row via audit.record(tx) in the same transaction, apart from the items listed as findings. 9 parallel proposals + 9 parallel approvals left the chain valid (36 rows). SystemSettingsService.put / PlatformIncidentsService are the only code writers (grep), validate an active admin and reason, row-lock with CAS (concurrent first create -> 200 + 409), and a raw UPDATE without audit is refused at commit (error 23514).",
+    "Stake routes (item 6): with all titles paused, every stake-placing route answers 503 GAME_PAUSED: POST /games/{pool-dice,double-side,pool-roulette,skyline,pinfall,fortune-ring,pool-keno}/bets, /games/twenty-one/hands, /games/vault-sweeper/rounds, /games/high-card/rounds, /games/orbit-rush/bets (the crash:bet socket reaches the same placeBet and re-runs the region/policy check per bet, crash.gateway.ts:114-124,160-171). /games/<stateful>/bets is 400. Hands/rounds opened before the pause finish normally (stand, reveal -> 200), and an idempotent replay of an accepted bet while paused returns the original (201, replayed:true). The config check takes no locks (reads only), so the documented lock order is unchanged; the approval transaction takes row locks that do not conflict with the bet path's FOR KEY SHARE on games; the config check is cache-served, so the hot-path cost is negligible.",
+    "Chain console (item 7): the only writes are admin_approvals rows plus the existing WithdrawalBroadcasterService.broadcast/trackOne for ONE stored withdrawal (no amount/destination/nonce/fee input); approving an address change only records the decision (probe: address book identical after approval, rollout 'waiting'); different PERSON and different ROLE enforced (same-role approval 403). No key material returned (address-book.service.ts).",
+    "Growth (item 8): payout approval only sets referral_payout_requests.status to approved/rejected inside a FOR UPDATE transaction with all pre-checks re-run, no route or code path writes 'paid', REAL_MONEY never read as true; proposer != confirmer; Marketing cannot propose or decide payouts (403); commissions/attribution/rates are not editable; marketing promotion terms come from programmeKeyTerms, hrefs are internal paths, public reads show only approved in-force versions, notification delivery is opt-in and idempotent, the author cannot approve (service + DB trigger).",
+    "Migrations (item 9): wave-3 migrations are additive (3 files, 515 insertions, no removals); append-only UPDATE/DELETE/TRUNCATE triggers on the three games tables, aml_case_notes, affiliate_admin_events, affiliate_fraud_notes, marketing_comments, marketing_dispatches; games.configure four_eyes 'always' and Compliance games.read/configure applied by 090000; system.config.manage inserted idempotently by 110000; nothing grants a non-admin anything.",
+    "Money isolation: all amount arithmetic in the five modules uses Decimal/money(); Number() is used only for reference numbers and display statistics."
+   ],
+   "notVerified": [
+    "Web pages and components (apps/web admin consoles): only the API client URLs (all documented routes) and the nav permissions were read; no Playwright/visual check.",
+    "Live Orbit Rush: no live crash round existed in the test runs, so 'the live curve never exposes the crash point' rests on code reading (crash_round.crash_point/seed are written only at the crash; rounds.service.ts uses the public snapshot and multiplierAt). The crash:bet socket path was not exercised over socket.io (code reading of crash.gateway.ts + placeBet only).",
+    "The real execution of an approved broadcast retry against a stuck withdrawal (needs the Anvil devnet flow; covered only by the existing admin-chain e2e, which passed) and the broadcaster's own idempotency when status is 'queued' after a half-failed send.",
+    "Multi-instance behaviour (2 s cache, per-instance invalidate, 60 s geo cache) and production database roles (app role = migration owner was inferred from the Dockerfile.api CMD and dev DATABASE_URL, not inspected on Railway).",
+    "Fraud-case dismissal by Marketing and a player seeing the free-text payout reason were not re-run live; they rest on the builders' own e2e (admin-growth.e2e-spec.ts:596-603, :480-510) plus code reading. The suspend/reinstate by Marketing was reproduced live.",
+    "Sanctions provider, RG/self-exclusion exports and CSV formula-injection escaping, and marketing audience maths were only skimmed.",
+    "The repo working tree shows two modified tracked files I did not touch (apps/web/next-env.d.ts, apps/web/tsconfig.json), most likely build artefacts from another agent's Next run. The brief's 'two build artefacts named below' were not named in my task text, so I left them alone (nothing committed, stashed or checked out). My scratch DBs globalpool_skm and globalpool_skm_test are dropped and Redis db 10 is flushed; probe sources remain in /tmp/gp-w3v/skm/probes. No notes from the memory index (Figma-related only) bore on this task."
+   ]
+  },
+  {
+   "summary": "Skeptic 2 (security, privacy, exports). I read the five admin-* API modules, the four-eyes machinery, the exports and the web client layer. I probed them on my own scratch API (4267), DB and Redis db 11, all since removed. No blocker found. There is no SQL injection, SSRF, XSS or secret/key/RPC-URL exposure, and every route sits behind a guard. There are 3 major defects: a write route open to Read-only and Support, a \"service notice\" path that reaches self-excluded players and passes the automated checks with promotional copy, and affiliate controls that Marketing can lift alone. Also 7 minor and 3 nits. Of the four builder claims, (b) is sound, (c) is confirmed, and (d) is true: the player copy is now wrong, with corrected wording below. (a) was outside my role and I did not test it. The tracked repo is untouched; only the two pre-existing build artefacts show as modified.",
+   "findings": [
+    {
+     "severity": "major",
+     "area": "authorisation / read-only must not write",
+     "where": "apps/api/src/modules/admin-games/admin-games.controller.ts:208-217 (POST /admin/games/rounds/flags, @RequirePermissions('games.read')); rounds.service.ts:264-288",
+     "problem": "A write route is gated by the read permission. Any holder of games.read can append rows to the hash-chained audit_logs: Support, Read-only (the external-auditor role), Compliance and Super Admin. The route needs no MFA and has no per-route limit beyond the global 120 req/min per IP. The audit trail an auditor relies on can be filled with notes by the auditor role itself.",
+     "evidence": "On my scratch API, read_only and support each got 201 with an auditSeq and hash, and audit_logs grew by 2. 40 consecutive POSTs from read_only all returned 201. Compare POST /admin/marketing/items as read_only, which returns 403 as expected.",
+     "fix": "Gate the route with a write permission such as games.configure or aml.resolve (not games.read). Optionally add a per-admin throttle or per-day cap and an idempotency key."
+    },
+    {
+     "severity": "major",
+     "area": "marketing delivery / self-exclusion / consent",
+     "where": "packages/shared/src/schemas/marketing.ts:501-502 (OFFER_RE), :514 (textFields skips statusHref), :736-745 (service_notice check); apps/api/src/modules/admin-growth/marketing-dispatch.service.ts:109; marketing-audience.service.ts:53 (serviceWhere = u.status='active'); notifications/notifications.service.ts:44",
+     "problem": "An announcement is a 'service notice' and is delivered in-app to every active account. That includes self-excluded and cooling-off players, and it ignores marketing_opt_in and the 'Offers & promotions' preference. The only guard is a narrow word regex on title and message (bonus, offer, promo, claim, reward, cashback, deposit now, and a few more). The link field statusHref is excluded from the check, although the UI and docs promise 'no bonus links or deposit buttons'. Promotional copy with a link to a game or the deposit page therefore passes with 0 blocking findings and reaches self-excluded players. It is filed under the player's Account category, not Promotions, so promotion filters do not catch it either.",
+     "evidence": "I ran runMarketingChecks('announcement', ...) on the built shared package. Title 'A new table is open for you', message 'Orbit Rush has a fresh round starting. Jump in and play now.', statusHref '/games/orbit-rush': blocking 0, warnings 0. The same result for statusHref '/deposit' with 'Top up and play', and for statusHref '/promotions' with 'A gift for you'. Delivery code path: marketing-dispatch.service.ts:100-111 calls serviceWhere() for announcements.",
+     "fix": "(1) For announcements, allow statusHref only from an allow-list of informational paths (/status, /maintenance, /legal/*, /responsible-gaming, /support, /security). Refuse any statusHref pointing at /games, /pool, /wallet/deposit or /promotions. (2) Make the type 'info' announcement skip self-excluded and cooling-off players. Only maintenance, warning and regulatory types may reach them. (3) Treat promotional intent as a human-checklist item and not only a regex."
+    },
+    {
+     "severity": "major",
+     "area": "affiliate controls / segregation of duties",
+     "where": "apps/api/src/modules/admin-growth/affiliates-admin.service.ts:18,43 (approve: ['under_review','suspended'], assertSensitive reason only); affiliate-fraud.service.ts:199,233-281 (dismiss releases the hold, reason only); packages/shared/src/enums.ts:484-492 (marketing has affiliates.manage; PERMISSION_POLICY 'affiliates.manage': REASON)",
+     "problem": "The Marketing role, which runs the affiliate programme, can alone and with no MFA lift a suspension, approve an affiliate under review (the affiliate is caught up on accrual), and dismiss a review-severity fraud flag, which releases the held referral so it earns commission. The control is inverted: voiding a referral (confirm) needs fresh TOTP, while releasing earnings needs only a reason. No second person is involved.",
+     "evidence": "On the scratch API, K. Osei (compliance) suspended affiliate nova.k and got 200 (auditSeq 73). L. Moreau (marketing) then lifted it with POST /admin/affiliates/{id}/status {action:'approve', reason} and got 200 (auditSeq 74): no MFA, no second admin. Fraud dismissal uses the same reason-only path (code-read; the seed has no fraud cases to try it live).",
+     "fix": "Require fresh TOTP for approve-from-suspended and for dismiss. Preferably split a new permission (for example affiliates.fraud.review or affiliates.release) granted to Compliance and Super Admin only. Marketing keeps read, review and suspend. Alternatively make release a four-eyes request."
+    },
+    {
+     "severity": "minor",
+     "area": "authorisation / least privilege (Support)",
+     "where": "admin-compliance.controller.ts:204-206 (self-exclusions, rg.read) and :221-223; packages/shared/src/enums.ts:477 (support has rg.read, kyc.read); nav-config.ts adds rg.read to the Compliance group",
+     "problem": "Support can read the self-exclusion and cooling-off register, which lists publicId, handle, kind, duration and dates for each player. It can also read the restricted-countries page (aggregates, pre-existing kyc.read) and the RG reports. The brief says Support must not see self-exclusion registers. Read-only also sees the register, the compliance cases (withdrawal destination address) and the sanctions screenings (screened names, matched entries). Reads of the register and cases are not audited. Only exports are.",
+     "evidence": "As support, GET /admin/compliance/self-exclusions returned 200 with 8 named rows (for example GP-D00307 player_0307, permanent). cases and sanctions return 403 for support and marketing. Read-only gets 200 on cases, sanctions and self-exclusions.",
+     "fix": "Gate C6 (list) with a permission Support does not hold (aml.read, or a new rg.register.read), or reduce what Support sees. Decide explicitly whether the Read-only auditor should see sanctions subject names. Audit reads of the register and case detail if the product wants that."
+    },
+    {
+     "severity": "minor",
+     "area": "info exposure / least privilege",
+     "where": "admin-system.controller.ts:80-83 (security overview, system.read OR audit.read); security.service.ts:~180-232",
+     "problem": "S5 (Security) is readable with audit.read alone. Finance and the Read-only auditor therefore see every admin's email, roles, MFA state, live session IP and device, and last seen time. Staff reconnaissance data is available to roles with no system duty.",
+     "evidence": "As finance, GET /admin/system/security returned 200 with the admins[] list (email, roles, mfa) and sessions[] (ip, device, lastSeenAt) of all six admins.",
+     "fix": "Require system.read for the admins and sessions blocks, or return them only to system.read holders and keep the aggregate KPIs for audit.read."
+    },
+    {
+     "severity": "minor",
+     "area": "DoS / write by a read role",
+     "where": "admin-system.controller.ts:87-93; security.service.ts:242-268 (POST /admin/system/security/audit-chain/verify, audit.read)",
+     "problem": "Any audit.read holder (Finance, Compliance, Read-only auditor, Super Admin) can trigger a full-table recomputation of the audit hash chain with no cooldown or cache, and each call appends an audit row. The cost grows with the size of audit_logs.",
+     "evidence": "read_only called it twice and got 200 both times, and audit_logs gained 2 rows. Verified only on a small table. The scan cost is from code reading.",
+     "fix": "Add a cooldown (for example one run per 5 minutes, cached result) and restrict it to a role that holds something stronger than audit.read, or make it a scheduled job."
+    },
+    {
+     "severity": "minor",
+     "area": "restricted countries / regulatory bypass",
+     "where": "admin-compliance/geo-rules.service.ts:127-143 (execute), :235-259 (propose); packages/shared/src/schemas/admin-compliance.ts:~300-310 (reasonCategory is a free string though GEO_REASON_CATEGORIES exists)",
+     "problem": "Removing a restriction ('permit', which overrides even the default restricted list) takes the same path as adding one: two admins holding compliance.geo_rules.manage (any two Super Admin or Compliance accounts, no different-role rule), reason and TOTP each. The reason category is optional and unvalidated, and there is no legal-basis requirement or cooldown for permit. Two colluding or compromised privileged admins can reopen a prohibited jurisdiction. The decision is fully audited, and the lock-out risk is nil because maintenance and geo do not touch admin routes.",
+     "evidence": "Live: Osei requested restrict FR, Iyer approved through /admin/compliance/changes/{id}/decision, and /compliance/geo with x-country FR then returned permitted:false. The 'permit' branch is code-read only.",
+     "fix": "For change==='permit', require a reasonCategory from the enum (Legal advice or Licence condition), require approvers with different roles (as chain does), and add a minimum delay or Super Admin plus Compliance sign-off. Keep restrict at the current bar."
+    },
+    {
+     "severity": "minor",
+     "area": "public text / single-admin publication",
+     "where": "admin-system/system-config.service.ts:343-375, 434-480 (notices, web-component state, incidents: reason + MFA, no second admin); public-status/settings.schemas.ts",
+     "problem": "Status-page banner messages, incident titles/summaries/updates and the web-component note go straight to the public page (/public/status) from one admin, with no review. Marketing content needs an author and a different reviewer. The text is plain (no link or markup field), the web renders it as text, and there is no markdown or dangerouslySetInnerHTML in the new web code, so XSS is not possible. A single compromised admin can still publish any plausible message (for example 'send funds to ...').",
+     "evidence": "Posted an incident with title '<img src=x onerror=alert(1)>' and summary '[click](javascript:alert(1))': stored and returned verbatim by /public/status as JSON. A grep of apps/web/src found no markdown, linkify or innerHTML in the status components.",
+     "fix": "Optional: require a second admin for notices and incident creation when impact is major or critical. Add a server-side rule refusing URLs and wallet-address patterns in these free-text fields."
+    },
+    {
+     "severity": "minor",
+     "area": "marketing targeting",
+     "where": "marketing-audience.service.ts:21-31 (vip_members segment = vip_tier <> 'bronze'); marketing-public.service.ts:~101",
+     "problem": "One of the fixed audience segments targets players by loyalty tier, which tracks play volume. Promotions aimed at the highest-volume players are a known vulnerable-customer risk. Self-excluded, cooling-off, restricted and non-consenting players stay excluded and cannot be targeted. The segment list contains no protected attribute.",
+     "evidence": "Code read. The consent and audience screens show only aggregates (including a count of self-excluded players among opted-in players) to Marketing.",
+     "fix": "Remove vip_members from promotional notification and banner audiences, or limit it to non-promotional VIP service messages. Consider hiding the self-excluded count from the Marketing role."
+    },
+    {
+     "severity": "minor",
+     "area": "export masking",
+     "where": "apps/api/src/modules/admin-growth/growth-common.ts:69-73 (maskHandle); admin-ops/csv.ts:19-20",
+     "problem": "The affiliate/fraud export 'masks' handles by keeping the first two and last two characters. Handles of length 4 or less are fully visible, 5 characters show 4 of 5, and the public_id and referral code are exported in full next to it. The masking gives little privacy. Also, csvCell prefixes every masked '@handle' with an apostrophe (shown as '@e•••y).",
+     "evidence": "Export row: GP-48213,no•••.k,NOVAK27. History export cell: '@e•••y.",
+     "fix": "Mask to first character plus fixed length (a•••) for all handles. Drop the leading '@' from the masked form so the apostrophe prefix is not needed."
+    },
+    {
+     "severity": "minor",
+     "area": "DoS / unbounded work",
+     "where": "admin-games/exports.service.ts:70-90 (up to 500 pages x 3 queries); growth exports; marketing.service.ts:175,196-204 (summary loads 500 items with all versions and content; list takes 200)",
+     "problem": "The Games history export (limit 50,000 rows) paginates in 100-row pages inside one request. Each page runs a UNION query plus a count and a sum, so a large export can take minutes of DB time. It is reachable only by Super Admin (games.read plus reports.export). marketing.summary loads 500 items with every version's JSON on every call, for any marketing.promotions.read role including Read-only.",
+     "evidence": "Code read. Not load-tested.",
+     "fix": "Stream the export or run it as a background job. Select counts and status in SQL for the marketing summary, and page the list."
+    },
+    {
+     "severity": "nit",
+     "area": "policy consistency",
+     "where": "admin-compliance/cases.service.ts:299-330 and sanctions.service.ts run(); packages/shared/src/enums.ts:393 (aml.resolve: REASON_MFA)",
+     "problem": "Case notes and sanctions screenings need aml.resolve, which the permission policy marks as requiring reason and MFA, but both routes check neither (note: no reason, no MFA). Sanctions dismiss does require TOTP, but a single admin can dismiss a potential match, while confirm is four-eyes.",
+     "evidence": "Code read.",
+     "fix": "Either document the exception or require reason and MFA as the policy says. Consider four-eyes for dismissal of a high-score match."
+    },
+    {
+     "severity": "nit",
+     "area": "audit gap",
+     "where": "marketing.service.ts:574-591 (comment)",
+     "problem": "Marketing comments are append-only rows but write no audit entry, and no reason or MFA is required.",
+     "evidence": "Code read.",
+     "fix": "Write a lightweight audit row (action marketing.commented, no body)."
+    },
+    {
+     "severity": "nit",
+     "area": "deployment",
+     "where": "Dockerfile.api:CMD seed chain",
+     "problem": "seed-adm-compliance (DEMO exclusions, limits, sanctions screenings) is not part of the SEED_ON_START chain, so a hosted DEMO environment shows empty C5-C7 data.",
+     "evidence": "The chain runs seed, seed-history-demo, seed-admin-ops, seed-promotions, seed-vip, seed-referrals and seed-community only.",
+     "fix": "Add node dist/prisma/seed-adm-compliance.js to the chain."
+    },
+    {
+     "severity": "minor",
+     "area": "claim (d): player-facing copy is now untrue",
+     "where": "apps/web/src/components/referrals/payouts.tsx:101,240,357,540; affiliate-program.tsx:514,523,576; invited.tsx:264; packages/shared/src/referrals/terms.ts:28-33 (PAYOUT_REQUEST_NOTE)",
+     "problem": "The copy says no review queue runs, nothing is approved or rejected, you can cancel any time, and nothing clears a fraud hold. Wave 3 added a two-admin payout review (approve or reject, execution still disabled) and an admin fraud review that can release or void a hold. Referral rows can now become Approved or Rejected. The API refuses cancellation once a request is Approved (referral-payouts.service.ts:328). So 'you can cancel it any time' is also false. Execution is still disabled, so 'nothing is paid' stays true.",
+     "evidence": "grep of the strings above; PAYOUT_STATUSES includes approved/rejected; the cancel path throws unless status==='requested'.",
+     "fix": "Suggested wording. Payouts (payouts.tsx:101, affiliate-program.tsx:514/523, terms.ts PAYOUT_REQUEST_NOTE): 'In this DEMO build a payout request is recorded and the amount is reserved. Two administrators review each request (one proposes, a different one confirms) and can mark it Approved or Rejected. Nothing is paid to a wallet: payout execution is switched off, and DEMO credits have no cash value. You can cancel a request while it is still Requested; once it is Approved or Rejected it can no longer be cancelled, and a rejected request releases the reserved amount.' Life-of-a-request list (affiliate-program.tsx:576): replace the 'Approved, rejected or paid - not available' line with 'Approved or Rejected - decided by two administrators; Paid - not available (execution disabled)'. Fraud hold (invited.tsx:264): 'A player held by a fraud check earns nothing until an administrator reviews the case: a dismissed review-level flag releases the hold and commission accrues from the next run; a confirmed one voids the referral for good. A blocking rule (self-referral, shared wallet) voids the referral at sign-up and cannot be dismissed.'"
+    }
+   ],
+   "verified": [
+    "Every probed admin route answers 401 without a token and for an alg:none token (15 GET, 9 POST) - checked live; the admin-* controllers carry @AdminAuth()/AdminAnyOf/ChainAdminAuth at class or method level (admin-games.controller.ts:47, admin-chain.controller.ts:38, affiliates.controller.ts:46, marketing.controller.ts:41, admin-compliance.controller.ts, admin-system.controller.ts).",
+    "RBAC matrix run live for 6 roles x 40 GET routes: Marketing gets 403 on cases, sanctions, self-exclusion, RG reports, cases detail and the four-eyes detail of a geo request; Support gets 403 on cases, sanctions, API settings, system config and affiliates; Read-only gets 403 on POST /admin/marketing/items and POST case notes.",
+    "Claim (c) confirmed live: POST /admin/approvals/{id}/approve and /reject return 400 'decided in its own module' for geo_rule, maintenance, feature_flag and api_setting requests (admin/four-eyes.service.ts:590-600). The same ids answer 404 when decided through the games, chain, compliance or system routes of another module (no cross-module decision).",
+    "Claim (b) sound: fresh DB, migrations 20261203090000, 110000, 120000 apply in order; seed.ts, seed-history-demo, seed-admin-ops, seed-promotions, seed-vip, seed-referrals, seed-community, seed-adm-compliance run rc=0 twice; a second migrate deploy reports nothing pending. The migration inserts system.config.manage with requires_reason true, requires_mfa true, four_eyes 'always', identical to PERMISSION_POLICY, so skipDuplicates (seed.ts) changes nothing. There is no 20261203100000 migration and none was needed: git diff shows 13 new models, none for admin-chain.",
+    "Four-eyes: self-approval refused with 403 self_approval on the geo and games flows. TOTP replay refused live: the same code twice on incidents returns 401 invalid_code (totp.service.ts:155-179, afterTimeStep plus atomic lastUsedStep). verifyActive is called with allowBackup:false on all new admin writes. A revoked session is refused at once: after /admin/auth/logout the same access token returns 401 'Admin session revoked' (admin-auth.service.ts:284-295; permissions are re-read from the DB on every request).",
+    "Games config hard limits hold: a version with extra keys (houseEdge, rtp, crashPoint, serverSeed, payoutMultiplier) stores only minBet, maxBet, tableMax, enabled and blockedRegions; maxBet 999999 is refused 400 with the engine bounds; the change applies only after a different admin approves (config-admin.service.ts:418-541, 672-764; fair/config.ts:119-191).",
+    "No secrets: S4 lists secret slots as configured/not_set with masked values; RPC URL shown as 'URL masked'; checkApiSetting refuses secret-looking keys; no outbound fetch/HTTP client exists in admin-games/chain/compliance/system/growth (grep), so no SSRF; chain console derives public signer addresses only and never prints keys (address-book.service.ts, chain-catalog.ts); errorSummary uses viem shortMessage so no RPC URL leaks into logs or responses.",
+    "No raw SQL injection: every $queryRaw/Prisma.sql in the new modules uses tagged-template parameters; the only Prisma.raw is a fixed 'r'/'b' alias (history.service.ts:59); history search escapes LIKE wildcards and validates hex prefixes; ids are ParseUUIDPipe on every :id route; query/body schemas are zod with bounds (pageSize capped by MAX_PAGE_SIZE, q max 60-80, reason 5-500, idempotency key 8-128 chars).",
+    "Exports: csvCell neutralises = + - @ TAB CR (admin-ops/csv.ts:9-16); export routes need reports.export (or rg.read plus audit.read) plus a reason, handles masked, watermark, SHA-256, audit row with filters and row count but no PII; filename and dataset built server-side from enums (dataset '../../etc/passwd' gets 400), so no header injection; the self-exclusion export has no names, emails or birth dates, and includePersonalData needs users.pii.read (403 for read_only live); the RG report export is aggregates only. Sanctions run audit stores no screened subject.",
+    "Game secrets: admin history detail and /pf/logs never show an active server seed (live check with an active pair: serverSeed null, revealed false) and the open Vault Sweeper and Twenty-One rounds expose no mine layout or hidden card; crash_point and seed are persisted only at the crash (crash.service.ts:304-309), so history cannot leak the live crash point.",
+    "Marketing content: every link field uses internalPathSchema (same-site path, no //, no scheme), content schemas are strictObject, there is no markdown, linkify or dangerouslySetInnerHTML in any new web file, and the approval flow enforces author != approver (service and DB guard), fresh TOTP, the full checklist and a re-run of the automated checks at approval (marketing.service.ts:443-539). Notification campaigns reach only players with marketing_opt_in AND the in-app Offers switch, excluding self-excluded, cooling-off, restricted-region, suspended and gaming-blocked accounts; delivery is idempotent per (version, player, channel) and one-time via run_complete; banners are viewer-aware and withheld for restricted regions and excluded players.",
+    "Maintenance and flags: maintenance mode only informs (no route is stopped by it), so it cannot lock admins out; withdrawals and real_money flags are not editable; geo changes and maintenance go only through the audited four-eyes path with the effect and audit row in the same transaction; the public /public/restricted-countries page does not expose the admin's rule reason; the generic /admin/approvals detail is filtered per module (marketing and support get 403 on a geo request).",
+    "Web: new admin code has no localStorage or sessionStorage, no console logging, no innerHTML; all query keys are rooted under ['admin', ...] so sign-out clears cached admin data (lib/api/admin-*.ts); API-key-bearing values are never rendered."
+   ],
+   "notVerified": [
+    "Claim (a): I did not run the Anvil re-org tests in test/chain.e2e-spec.ts or the full API e2e suite, so I cannot say whether the two failures are state pollution, a flake or caused by wave 3.",
+    "Live chain writes: address-change and retry-of-stuck-withdrawal flows (needs a funded broadcaster and RPC or Anvil). The different-role rule for chain decisions is code-read only (admin-chain-changes.service.ts:107-123, 509-517).",
+    "Live affiliate payout propose/decide and fraud-case actions: the seed has one rejected payout request and no fraud cases. The dismiss/confirm paths and the two-admin payout rules are code-read; the suspend/lift path was exercised live.",
+    "Marketing item lifecycle end to end (draft, submit, review with TOTP, scheduled dispatch via the queue with JOBS_ENABLED) and the public banners for a self-excluded viewer; the delivery filters were verified by reading the SQL and the check functions, not by delivering a campaign.",
+    "Browser-level rendering of hostile text in the real Next pages (no Playwright run); the XSS conclusion rests on grep (no unsafe sinks) and React's default escaping.",
+    "Load and timing of the games export, stats and audit-chain verify on a large dataset; the scratch DB was tiny.",
+    "Anything in the existing admin-a/admin-b modules (user PII reveal, withdrawals) and the games engine bet path (GameConfigService enforcement inside the bet transaction), beyond RBAC reachability."
+   ]
+  },
+  {
+   "summary": "Skeptic 3 (copy truthfulness, honest states, accessibility, docs vs behaviour), done by reading code, docs and builder screenshots only. I ran nothing against a server. The one thing I executed was a /tmp node script that copies the M6 regexes, to try the bypasses. There are no blockers, but 9 majors to fix before wave 3 is called verified. The player-facing referral copy (claim d) is untrue and needs the rewrites below. The Marketing M6 prohibited-copy check is easy to get around. Several admin screens describe Compliance hand-offs, a one-click unsubscribe, an S5 fresh-code rule for exports, and certified house edges that nothing in the code backs. On desktop, many selectable table rows cannot be reached by keyboard. A4 can send a rejected player the reason \"Terms and checks verified\" by default. What holds up: sanctions \"No match in DEMO list\" wording, S5 \"Not configured\" policies, the chain console's source/upper-bound labelling, no fabricated v14/CR-0418/MW-118/uptime/p95/Production strings, no ComingSoonPage or dead routes in the admin tree, the 400 refusal of generic approvals (read, not run), and the absence of a 20261203100000 migration.",
+   "findings": [
+    {
+     "severity": "major",
+     "area": "docs vs behaviour / player-facing copy (claim d)",
+     "where": "packages/shared/src/referrals/terms.ts:33 (PAYOUT_EXECUTION_DISABLED_DETAIL, also the API notice at apps/api/src/modules/referrals/referral-payouts.service.ts:132); apps/web/src/components/referrals/payouts.tsx:101, 240, 357, 536, 540, 575; apps/web/src/components/referrals/affiliate-program.tsx:513-514, 522-523, 576",
+     "problem": "Wave 3 added a two-admin payout review (A4: approve or reject, then a different admin confirms). The player pages still say no review exists, so they are now untrue. Player-visible statuses 'approved' and 'rejected' can now occur, and the player copy says they cannot ('Approved, rejected or paid — not available in this DEMO build (no review runs)').",
+     "evidence": "terms.ts:33 'no review queue is running and nothing is paid to a wallet'; payouts.tsx:101 'no review is running'; :240 'No review queue runs in this DEMO build: a request is only recorded and stays open until you cancel it. Nothing is approved, rejected or paid.'; :357 'Requested — recorded only. No review queue runs…'; :536/:575 'It is recorded only: nothing is reviewed or paid out'; :540 'No review queue is running in this DEMO build, so nothing will be approved or paid'; affiliate-program.tsx:514 'No review queue is running, nothing is approved or paid'; :523 '…no review queue is running… When a review is built, this page changes with it.'; :576 '(no review runs)'. Versus apps/api/src/modules/admin-growth/affiliate-payouts.service.ts:435-455 (the request moves to 'approved' or 'rejected'). Four tests assert the old strings and must change with the copy: apps/web/test/referrals.test.tsx:963, 1240-1270.",
+     "fix": "Truthful wording. terms.ts:33: 'In this DEMO build a payout request reserves its amount and is reviewed by two admins in the DEMO admin console. Approving only marks it approved: nothing is paid, credited or converted, because payout execution is disabled. A rejected request releases the amount. You can cancel an open request any time to release it. DEMO credits have no cash value.' payouts.tsx:101: '…a request reserves the amount and waits for an admin review. Approval only marks it approved — nothing is paid, and DEMO credits have no cash value.' :240: 'Two admins review each request. An approval only marks it approved; a rejection releases the amount and shows a reason category. Nothing is paid in this DEMO build. You can cancel an open request yourself.' :357: 'Requested — waiting for an admin review. Nothing is paid in this DEMO build. Cancel to release the amount.' :536/:575: 'It is reserved and waits for an admin review; nothing is paid out in this DEMO build.' :540: 'An admin review decides it; even if approved, nothing is paid in this DEMO build.' affiliate-program.tsx:513-514 title 'Reviewed by admins; never paid in this DEMO build' / body 'A request reserves its amount and two admins review it. Approval only marks it approved; nothing is paid.' :522 'Requested by you, reviewed by admins, never paid in this DEMO build'. :523 delete 'When a review is built, this page changes with it.' :576 'Approved or rejected — decided by two admins in the DEMO console; Paid — never in this DEMO build.' Update docs/REFERRALS.md:26, :33 and §8 (137-144) as well, and the tests named above."
+    },
+    {
+     "severity": "major",
+     "area": "docs vs behaviour / player-facing copy (claim d)",
+     "where": "apps/web/src/components/referrals/invited.tsx:264 (also docs/REFERRALS.md:33)",
+     "problem": "'A player held by a fraud check earns nothing, and in this DEMO build nothing clears the hold.' is untrue. A5 lets an admin keep the hold, dismiss it (review-severity rules; the referral earns again from the next accrual run), or confirm fraud (the referral is voided).",
+     "evidence": "invited.tsx:264. apps/web/src/components/admin/affiliates/fraud-page.tsx:28-31 ACTION_COPY.dismiss 'Releases the held referral…', confirm 'Voids the referral'; docs/REFERRALS.md:153-170 §10 itself says this copy is out of date.",
+     "fix": "'A player held by a fraud check earns nothing until an admin releases the hold. If an admin confirms the fraud, the referral is voided and never earns.' Also fix the sibling note in docs/REFERRALS.md:33 ('the clear/confirm action ships with the admin wave')."
+    },
+    {
+     "severity": "major",
+     "area": "dark pattern / misleading reason shown to the player (A4)",
+     "where": "apps/web/src/components/admin/affiliates/payouts-page.tsx:66 (default category), :165, :247 (auto-selected request); packages/shared/src/schemas/admin-growth.ts:77-82; apps/api/src/modules/admin-growth/affiliate-payouts.service.ts:435-440",
+     "problem": "The 'Reason category' <select> sits outside the confirm dialog and defaults to PAYOUT_REASON_CATEGORIES[0] = 'Terms and checks verified'. The same list serves approve and reject. On a rejection the API stores that category as the player-visible reason. A reviewer who does not touch the dropdown rejects a player's request with the visible reason 'Terms and checks verified'. The reject dialog says 'The player sees the reason category' but never shows which one. The first 'requested' row is also auto-selected (:247), so a live 'Propose approval' button is already showing for a request nobody chose.",
+     "evidence": "affiliate-payouts.service.ts:435-440 'playerReason = proposed === approve ? … : p.reasonCategory'. Screenshot apps/web/test-results/visual/adm-growth/a4-payouts-1440.png shows PO-1041 pre-selected with 'Terms and checks verified' next to 'Propose rejection' (the same request has a failing pre-check).",
+     "fix": "Move the category into the reject dialog only, with no default (placeholder 'Choose why the player is told'), and require it. Offer decision-specific lists (reject: 'Minimum or KYC not met', 'Affiliate review open', 'Other'; none for approve). Echo the chosen category in the confirm dialog summary. Do not auto-select a request: show 'Select a request' until a row is chosen (same for fraud-page.tsx, which selects d.items[0])."
+    },
+    {
+     "severity": "major",
+     "area": "accessibility (keyboard)",
+     "where": "apps/web/src/components/admin-b/primitives.tsx:664 (DataTable <tr onClick>); consumers: compliance/sanctions-page.tsx:344, compliance/cases-page.tsx:419, affiliates/fraud-page.tsx:189, affiliates/payouts-page.tsx:281, affiliates/commissions-page.tsx:184, games/history-page.tsx:513",
+     "problem": "From 768 px up the table replaces the card list, and its rows are selectable only by mouse: <tr onClick> with cursor-pointer, no tabindex, no role, no key handler, no button or link in the row (the mobile list does use <button>). A keyboard or screen-reader user cannot open a sanctions screening (so cannot dismiss it or request confirmation), a case, a commission drill-down or a game-history proof. In payouts and fraud only the auto-selected first row is reachable. The chain tables (events, transactions, failures) and rounds do add a per-row button, which shows the pattern was known.",
+     "evidence": "primitives.tsx:661-666 onClick on <tr> only; grep of those pages' column cells shows no <button> or <Link> in the selectable rows (sanctions 'ref' cell is a <span>).",
+     "fix": "In DataTable, when onRowClick is set, render the first cell's content inside a <button type=\"button\" aria-pressed={selected}> (or a visible 'Open' button column) and keep the row click as a convenience. Add a unit test that tabbing reaches every row action."
+    },
+    {
+     "severity": "major",
+     "area": "dark pattern / M6 prohibited-copy check can be bypassed",
+     "where": "packages/shared/src/schemas/marketing.ts:467-497 (PROHIBITED_RULES), :580-588 (scan, no normalisation); no .normalize() anywhere in apps/api/src/modules/admin-growth",
+     "problem": "M6 is a set of ASCII-only literal regexes run on the raw string. I ran copies of the six regexes in /tmp/gp-w3v/m6-bypass.js. Controls are blocked ('Risk-free', 'Risk free', 'Riskfree', 'cannot lose', 'Guaranteed', 'sure win', 'Hurry', 'Don't miss out', 'VPN'). Passing: 'Risk  free' (2 spaces), 'Risk free' (nbsp), 'Risk‑free' (non-breaking hyphen), 'Risk—free' (em dash), 'Risk​-free' (zero-width space), 'Rіsk-free' (Cyrillic і), fullwidth 'ｒｉｓｋ－ｆｒｅｅ', 'r1sk-free', 'Zero-risk spins', 'No risk, all reward', 'You can not lose', 'There is no way to lose', 'A win is certain', 'always winning'. Loss-chasing and deposit-after-loss all pass: 'Win back your losses today', 'Make up for yesterday's losses', 'Down on your luck? Top up and play on', 'Your luck is about to change - deposit now', 'Lost a round? Reload and try again'. Urgency passes: 'Limited time only - ends tonight', 'Act now before it is gone', 'Ends soon!'. Geo wording passes: 'Use a mirror site to get in'. Only the human checklist (marketing.ts:810) stands behind the automated 'none found' pass.",
+     "evidence": "node /tmp/gp-w3v/m6-bypass.js prints PASSES for every line above. marketing.ts:474 `can(?:'|’)?t lose|cannot lose` does not match 'can not lose'. :479 'win (it|your (money|losses)) back' does not match 'win back your losses'. :484 has no 'limited time', 'ends soon', 'today only', 'act now'.",
+     "fix": "Normalise before matching: NFKC, strip \\p{Cf} and zero-width characters, fold common confusables (Cyrillic/Greek lookalikes, leetspeak digits), map all dash/hyphen/nbsp variants and runs of whitespace to a single space, lowercase. Add rules for: no|zero|without risk, risk-less, can not lose, no way to lose, certain win, always winning; win back|make up for|recoup|get even … loss(es); (after|following) a loss, lost a round, 'luck (will|is about to) (change|turn)'; reload|top up|deposit (again|now) within ~40 chars of a loss word; limited time, today only, ends (soon|tonight|today), act (now|fast), while it lasts, final hours — and make urgency wording blocking unless the version has a real end time. State in the UI that the automated check is advisory and the human checklist is the control; do not show 'none found' as a pass for the claims item."
+    },
+    {
+     "severity": "major",
+     "area": "unbacked compliance claim",
+     "where": "packages/shared/src/schemas/marketing.ts:99-100 (MARKETING_CONSENT_NOTE), :771-777 (always-'pass' 'Marketing opt-in only' check); apps/api/src/modules/admin-growth/marketing-dispatch.service.ts:96-140",
+     "problem": "The notification report tells the reviewer marketing messages 'carry a one-click unsubscribe'. The dispatcher inserts a plain in-app notification with only the CTA href. No unsubscribe link or action exists anywhere in admin-growth or the notification payload. The only opt-out is the Promotions switch under Account notification preferences. The same row is a hard-coded state:'pass', so it reads as a verified check.",
+     "evidence": "marketing-dispatch.service.ts:105-110 data = {ref, version, href?, marketing}; no unsubscribe field. grep -i unsubscribe in apps/api/src/modules/admin-growth and apps/web/src/components/admin/marketing: only marketing.ts:100.",
+     "fix": "Replace with what is true: 'Marketing messages reach only players with a recorded opt-in, who can switch Promotions off any time in Account › Notifications. Never sent to the excluded groups. Service notices are separate.' Show the 'consent' and 'audience' rows (marketing.ts:771, :790-800) as 'Policy applied on send', not as pass/fail checks."
+    },
+    {
+     "severity": "major",
+     "area": "processes presented that do not exist",
+     "where": "apps/web/src/components/admin/affiliates/fraud-page.tsx:29, :90 ('Escalate to Compliance', primary button); games/stats-page.tsx:282, :412; games/history-page.tsx:570 (links to /support); games/rounds-page.tsx:51, :281; games/pf-page.tsx:520",
+     "problem": "The UI says escalations, deviations and disputes 'go to Compliance' or 'open a Compliance review'. In code the only effect is a status flag or an audit-log note. Nothing creates a Compliance case, queue item or notification, and the Compliance console (C3 cases = AML alerts) cannot list affiliate fraud cases or 'games.round.flagged' notes. The history page sends the reader to /support, which the product itself describes as unread in this DEMO build.",
+     "evidence": "fraud-page.tsx:29 help 'The referral stays held while Compliance looks at the pattern.'; only apps/api/src/modules/admin-growth/{affiliates-read,affiliate-fraud,affiliate-payouts}.service.ts reference affiliate_fraud_cases; games.round.flagged is written at rounds.service.ts:270 and read only by counters (stats.service.ts:199, rounds.service.ts:56). stats-page.tsx:412 'A deviation opens a Compliance review'; history-page.tsx:570 'A player dispute goes to Compliance with the seed proof attached'.",
+     "fix": "Say what happens: fraud 'Escalate' → 'Mark as escalated. The referral stays held. This only changes the case status and is written to the audit log; nobody is notified automatically.' Rounds: 'Add an audited note (visible in the audit log). No Compliance queue exists yet.' Stats/history OutcomesNotes: 'A deviation is a note for the compliance team to follow up outside this console' and drop the dispute claim and /support link, or build the hand-off. Do not style Escalate as the primary button."
+    },
+    {
+     "severity": "major",
+     "area": "fabricated 'certified' figures (G1)",
+     "where": "apps/web/src/components/admin/games/list-page.tsx:~335 (page description 'certified house edge'), column 'House edge / RTP'; apps/api/src/modules/admin-games/titles.ts:edgeDisplay; packages/shared/src/demo/catalogue.ts (labels)",
+     "problem": "For the 22 non-engine titles the column prints the demo catalogue's marketing label as if it were a certified edge: 8 slots 'RTP 96.0–96.7%', Orbit Rush Duel and Ascend '1.00% house edge', Baccarat '1.06% house edge (banker)', Sic Bo '2.78%', Dragon & Phoenix '3.73%', live titles '2.70%' / '≈0.50%'. These titles have no engine rules and cannot take a bet. titles.ts promises 'never with invented figures', and the page says 'All 33 catalogue titles with live status, certified house edge and bet limits'.",
+     "evidence": "titles.ts edgeDisplay returns {kind:'label', display: title.edgeLabel} when !title.engine; screenshot adm-games/list_1440.png shows 'Orbit Rush Duel — 1.00% house edge — Catalogue only' and 'Ascend — 1.00% house edge — Catalogue only'.",
+     "fix": "For catalogue_only rows show '— (not certified, no engine)' and keep the catalogue label out of this column, or prefix it 'Catalogue label, not certified: …'. Reword the description to 'Live status, published house edge and bet limits for the 11 engine titles; the other titles are catalogue entries only.'"
+    },
+    {
+     "severity": "major",
+     "area": "S5 policy statements the system does not honour",
+     "where": "apps/api/src/modules/admin-system/security.service.ts:54 and :62 (rendered by apps/web/src/components/admin/system/security-page.tsx 'Sign-in policy'); docs/DEV_CONVENTIONS.md:10",
+     "problem": "S5 shows two locked policies as 'Enforced'. (1) 're-authenticate: Approvals, restrictions, exports and configuration ask for a fresh code. Locked. / Fresh code on every use'. The wave-3 exports ask for no code: games export, self-exclusion regulator export (which can include @handles), RG export, affiliate export, all with mfa={false}; reports.export is policy REASON (packages/shared/src/enums.ts:416). Banner messages and the web state need a code but not a second admin. (2) 'Role changes, withdrawal holds, restricted countries, maintenance mode and configuration need a second admin' — banner messages, web state and incidents (reason + 2FA, no second admin per docs/API.md:1127-1129) do not.",
+     "evidence": "compliance/shared.tsx ExportDialog passes mfa={false}; games/export-dialog.tsx; affiliates/shared.tsx:337 sends {dataset, month, reason} only; docs/API.md:1118-1120, 1127.",
+     "fix": "Either require a fresh code for exports (at least the PII export) or reword: 'Approvals, restrictions and configuration changes ask for a fresh authenticator code. Exports ask for a written reason and are audited.' And 'Maintenance mode, feature flags, API-setting proposals, restricted countries, role changes and withdrawal holds need a second admin; banner messages, web state and incidents need a reason and a fresh code only.'"
+    },
+    {
+     "severity": "minor",
+     "area": "honest states (G3 health checks)",
+     "where": "apps/api/src/modules/admin-games/catalogue.service.ts:310-345 (engineHealth), rendered at apps/web/src/components/admin/games/status-page.tsx 'Catalogue health'",
+     "problem": "'seed_pairs' has tone 'ok' hard-coded and says 'each committed (hash shown) before its first bet'; no query checks that. 'settlement' says 'No bet is waiting for settlement' but looks only at crashed-round Orbit Rush bets and stateful rounds idle for 6 h. 'Operational · N' just counts titles that are not paused or disabled. 'Running' for the crash loop is inferred from the newest round row's updatedAt being under 60 s old, which can read as 'Not running' during a long (up to about 60 s) running phase.",
+     "evidence": "catalogue.service.ts:342-345 tone:'ok' literal; :310-312 loopRunning.",
+     "fix": "Show seed_pairs as informational (neutral tone) or add a real check (every active pair has a stored hash). Reword settlement to 'No Orbit Rush bet is unsettled after a crash and no stateful round has been idle for 6 h'. Rename 'Operational' to 'Accepting new bets'. Derive loop liveness from a heartbeat, not round updatedAt."
+    },
+    {
+     "severity": "minor",
+     "area": "honest states (G2 version history)",
+     "where": "apps/web/src/components/admin/games/config-page.tsx:345",
+     "problem": "`{v.approvedBy ?? v.decidedBy ?? '(pending)'}` prints '(pending)' for withdrawn, expired and rejected-without-decider versions (state withdrawn/expired).",
+     "evidence": "VERSION_STATE_LABEL includes withdrawn and expired (format.ts); those rows have no decidedBy.",
+     "fix": "Branch on v.state: pending/proposed → '(awaiting approver)', withdrawn → 'withdrawn by {requestedBy}', expired → 'expired — nobody decided'."
+    },
+    {
+     "severity": "minor",
+     "area": "copy",
+     "where": "apps/web/src/components/admin/games/config-page.tsx:371 and :475",
+     "problem": "The button 'View full diff log' only reveals more history rows and no diff is shown. 'nothing has been changed in production' implies a production environment on a DEMO/testnet product; the Figma 'Production' pill was deliberately dropped elsewhere.",
+     "evidence": "config-page.tsx:371, :475.",
+     "fix": "'Show all versions' / 'nothing has been sent'."
+    },
+    {
+     "severity": "minor",
+     "area": "copy (player text inside an admin screen)",
+     "where": "apps/web/src/components/admin/games/stats-page.tsx:273-275",
+     "problem": "The admin Roll-distribution panel says 'Every roll is generated from a committed server seed + your client seed + nonce — verify any roll in Provably fair. House edge 1.00%. You can lose your stake.' This is player copy: an admin has no client seed and no stake, and '1.00%' is a literal rather than the API value.",
+     "evidence": "stats-page.tsx:273-275.",
+     "fix": "'Rolls come from the committed server seed, the player's client seed and a nonce; any revealed roll can be re-derived in Provably fair logs. Published house edge {value from API}.'"
+    },
+    {
+     "severity": "minor",
+     "area": "unbacked assurance wording",
+     "where": "47 occurrences in apps/web/src/components/admin/games/*, apps/api/src/modules/admin-games/*, packages/shared/src/fair/config.ts (e.g. list-page.tsx description, config-page.tsx 'Certified game maths', 'House edge (certified)'); docs/GAMES.md:214-227",
+     "problem": "'Certified' implies independent lab certification; nothing in the repo records one. G2 'House edge (certified)' prints 0.50% for Twenty-One while G1 prints ≈0.50% and GAMES.md:78 says ≈0.50% with basic strategy. Pool Dice is 98.98–99.00% after truncation and the designers' Pinfall 16·Medium is 99.016% (GAMES.md:82), yet both show as a flat 1.00% 'certified'.",
+     "evidence": "fixedGameFacts() (packages/shared/src/fair/config.ts) gives '0.50% / 99.50%' for twenty-one.",
+     "fix": "Use 'published' or 'engine-defined' (and 'bounds = the engine's published limits') unless an external certificate is on record. Show Twenty-One as ≈ everywhere."
+    },
+    {
+     "severity": "minor",
+     "area": "fabricated attribute",
+     "where": "apps/api/src/modules/admin-games/titles.ts:36-44 (PROVIDER map), column 'Provider' in games/list-page.tsx",
+     "problem": "'GP Studios', 'GP Live', 'GP Draws', 'GP Bingo' are derived from the category string. There is no provider data model, and these titles are catalogue-only.",
+     "evidence": "titles.ts PROVIDER; screenshots show 'GP Originals' for every original.",
+     "fix": "Drop the column, or show 'Platform (in-house)' only for engine titles and '—' for catalogue-only ones."
+    },
+    {
+     "severity": "minor",
+     "area": "'verified' badge not derived from a real check",
+     "where": "apps/web/src/components/admin/blockchain/format.ts:97; blockchain/addresses-page.tsx:251; apps/api/src/modules/admin-chain/chain-state.service.ts:150-202",
+     "problem": "'Verified on-chain' and '3 of 4 configured addresses verified on-chain' mean only that some contract code exists at the address (or none for a signer). There is no bytecode-hash or ABI match.",
+     "evidence": "chain-state.service.ts:197-203 state 'verified' when hasCode.",
+     "fix": "Label 'Contract code present' / 'Wallet (no code)' and 'checked at block N'; reserve 'verified' for a bytecode hash match against @gp/contracts."
+    },
+    {
+     "severity": "minor",
+     "area": "overclaim",
+     "where": "apps/web/src/components/admin/compliance/geo-page.tsx:136 and :288 (also apps/api/src/modules/admin-compliance/geo-rules.service.ts RESTRICTED_PLAYERS, PLAYER_MESSAGE)",
+     "problem": "'Sign-in and withdrawals: always available' / 'can always sign in, see balances and withdraw'. Withdrawals can still be held (AML hold, account/withdrawals freeze, KYC and limits, circuit breaker).",
+     "evidence": "geo-page.tsx:136, :288.",
+     "fix": "'Can sign in, see balances and request withdrawals (the normal withdrawal checks still apply).' Also show the target country name and the affected player count in the propose dialog summary (geo-page.tsx ProposeDialog has only the 2-letter code and a default 'Restrict')."
+    },
+    {
+     "severity": "minor",
+     "area": "honest states (S6)",
+     "where": "apps/web/src/components/admin/system/config-page.tsx:641; apps/api/src/modules/admin-system/system-config.service.ts:325",
+     "problem": "'Web app on the status page: operational' is bold with no caveat. It is operator-reported, and 'operational' is the default when nobody ever wrote it. The public status page itself says 'operator-reported (default: operational)'.",
+     "evidence": "public-status.service.ts:252-260 source:'reported'.",
+     "fix": "'Web app: operational (operator-reported; never set)' using webComponent.meta.version === null."
+    },
+    {
+     "severity": "minor",
+     "area": "inconsistent time zone",
+     "where": "apps/web/src/components/admin/system/config-page.tsx:161, :168, :247 ('Starts (your time zone)') vs apps/web/src/components/admin/games/status-page.tsx:231 ('Window starts (UTC)')",
+     "problem": "The two maintenance forms use different zones; the request cards and the rest of the console show UTC.",
+     "evidence": "as cited.",
+     "fix": "Use UTC inputs with an explicit 'UTC' label in S6, or show the converted UTC time next to the field."
+    },
+    {
+     "severity": "minor",
+     "area": "dead-end / inbox state",
+     "where": "apps/web/src/components/admin/games/list-page.tsx:243-247; apps/api/src/modules/admin/four-eyes.service.ts:802-806 with apps/web/src/components/admin-a/approvals.tsx:104-114, :319",
+     "problem": "'Review change requests (N)' always opens /admin/games/config (default Orbit Rush), not the game that has the request (the request shows only under 'Other open requests'). In the inbox every pending wave-3 request has yourRole 'external', so the requester and non-eligible admins also get 'Decide in its module' and lose the 'You requested' / 'Not your role' states.",
+     "evidence": "config-page.tsx DEFAULT_GAME='orbit-rush'; four-eyes.service.ts view(): decideAt → 'external' before the requester check.",
+     "fix": "Link to /admin/games/config?game=<first pending slug>. In view(), compute requester/not_eligible for external rows too and keep 'Decide in its module' only for eligible approvers."
+    },
+    {
+     "severity": "minor",
+     "area": "dialogs / swallowed failure",
+     "where": "apps/web/src/components/admin-b/reason-dialog.tsx:112-143 and :253-262 with apps/web/src/components/ui/dialog.tsx (no onEscapeKeyDown/onInteractOutside guard)",
+     "problem": "Escape or an outside click closes the dialog while the request is in flight (only the Cancel button is disabled). If the request then fails, serverError is set on a closed form and nothing is shown. Also `/code/i.test(err.message)` routes any error containing 'code' (for example 'country code') to the 2FA field.",
+     "evidence": "onOpenChange is passed straight to Dialog and Sheet; no busy guard.",
+     "fix": "Ignore dismissal while formState.isSubmitting, or raise an error toast on failure after close; match on err.code instead of the message."
+    },
+    {
+     "severity": "minor",
+     "area": "stale-data state",
+     "where": "apps/web/src/components/admin-b/primitives.tsx:528-547 (QueryView); polling hooks in apps/web/src/lib/api/admin-games.ts:580-616 (rounds every 2 s, config/catalogue 30 s)",
+     "problem": "By reading (not run): there is no stale-data state. In TanStack Query v5 a failed background refetch sets isError while data is kept. QueryView then replaces the whole page with the error panel and unmounts its children, including an open G2 draft (reason, limits, 2FA code in Editor) or a decision dialog. The failure is honest but destructive.",
+     "evidence": "QueryView: `if (query.isError || query.data === undefined) return <QueryError …>`.",
+     "fix": "When data exists, keep rendering it with a 'Could not refresh — showing data from HH:MM UTC · Retry' banner."
+    },
+    {
+     "severity": "minor",
+     "area": "accessibility (graded as asked)",
+     "where": "apps/web/src/components/admin-b/primitives.tsx:432-448 (CopyHash); apps/web/src/components/ui/search-input.tsx:75; apps/web/src/components/admin-a/primitives.tsx:63 (breadcrumbs)",
+     "problem": "CopyHash is 32 px (size-8). Below the project's 44 px mobile rule but above the 24 px AA minimum; minor. It also calls navigator.clipboard?.writeText(value).then(…): when clipboard is undefined (non-secure context) `.then` throws; a rejection is unhandled; the 'copied' tick is not announced (no aria-live) and the label stays 'Copy …'. SearchInput is 38 px and its clear button 28 px (size-7): minor. Breadcrumb links are about 20 px high with no focus-visible class (focus relies on the global style): minor, borderline for 2.5.8; the 44 px project rule is not met at 390.",
+     "evidence": "as cited.",
+     "fix": "Make CopyHash min 44 px on max-tablet, guard the promise (`await navigator.clipboard?.writeText` in try/catch) and add role=\"status\" 'Copied'. Add min-h-11 to SearchInput and its clear control, and py-3 plus focus-visible:shadow-focus-ring on breadcrumb links (max-tablet)."
+    },
+    {
+     "severity": "minor",
+     "area": "permission-aware nav",
+     "where": "apps/web/src/components/admin-b/nav.ts:34-43 (COMPLIANCE_NAV) via admin-b/primitives.tsx:119-123; apps/web/src/app/admin/(console)/compliance/page.tsx:4",
+     "problem": "The below-1280 Compliance tab row shows all seven tabs to any role that can open Compliance, including 'KYC queue' for a role with only rg.read or aml.read. /admin/compliance redirects to /admin/compliance/kyc unconditionally, so such a role lands on a 403. (Blockchain, Games, Marketing, Affiliates tabs share the group permission, so they are fine; the System tab row is filtered.)",
+     "evidence": "visibleSystemNav is used only for System.",
+     "fix": "Filter COMPLIANCE_NAV by each item's anyOf as nav-config.ts does, and redirect /admin/compliance to the first permitted child."
+    },
+    {
+     "severity": "minor",
+     "area": "guardrail consistency (reason-only actions)",
+     "where": "apps/web/src/components/admin/affiliates/affiliates-page.tsx:73-85 (mfa={false}), affiliates/fraud-page.tsx:29-31 (dismiss/keep_hold/escalate mfa:false), compliance/sanctions-page.tsx:197-203 (dismiss as false positive: reason + 2FA, no second admin); packages/shared/src/schemas/admin-ops.ts:16-20",
+     "problem": "Releasing a fraud hold (commission then flows), suspending or approving an affiliate, and clearing a potential sanctions match are single-admin decisions, while payouts and sanctions confirmation need two. The reason rule everywhere is `min(5)` after trim, so 'aaaaa' or '.....' is accepted for any audited decision. The sanctions dismissal policy ('only when at least one strong identifier clearly differs') has no field to record the differing identifier.",
+     "evidence": "enums.ts:413 'affiliates.manage': REASON; adminReasonSchema min 5.",
+     "fix": "Owner decision: raise dismiss/release to four-eyes or at least 2FA. Require a reason with at least 3 words / 20 characters for four-eyes and compliance actions, and add a 'differing identifier' field to sanctions dismissal."
+    },
+    {
+     "severity": "nit",
+     "area": "honest labels in automated reports",
+     "where": "packages/shared/src/schemas/marketing.ts:702-710 and :771-800",
+     "problem": "A 'Fake urgency' copy hit (for example the word 'hurry') makes the 'Countdown source' check read 'looping timer', although no timer exists. The 'consent' and 'audience' rows are static passes.",
+     "evidence": "marketing.ts:702 `looping = hits.some(h => h.rule.title === 'Fake urgency')`.",
+     "fix": "Report 'urgency wording' for copy hits, and 'looping timer' only if the countdown field is set."
+    },
+    {
+     "severity": "nit",
+     "area": "docs vs behaviour",
+     "where": "docs/GAMES.md:200 (section title 'Admin (read-only)'), :207-261; docs/dev-ledger.json (no rows for any wave-3 ADM-G/B/C3-C7/S4-S6/A/M id); docs/REFERRALS.md:26, :33, :137-144; task brief route '/fair'",
+     "problem": "GAMES.md §7 is still titled read-only while §7.1 adds configuration and status writes; the ledger has no rows for the wave-3 screens, so no 'IMPLEMENTED' claim is tracked there. REFERRALS.md still says the four-eyes approval 'is built in the admin wave' and still carries the §8 'copy that changes when…' text. The G7 route is /admin/games/pf-logs, not /fair (docs and nav agree with each other; the brief does not).",
+     "evidence": "as cited; python walk of dev-ledger.json rows found only ADM-C1/C2/S1-S3 for the admin range.",
+     "fix": "Rename §7 to 'Admin'; add ledger rows with an honest dev status; update REFERRALS.md as in the player-copy finding."
+    },
+    {
+     "severity": "nit",
+     "area": "builder claims vs evidence",
+     "where": "docs/reports-p1-interfaces-web-admin.json (adm-games vs adm-chain entries)",
+     "problem": "The reports contradict each other on claim (a). adm-games says chain.e2e-spec 'failed on my first, stale _test DB and passes 13/13 on a fresh DB, so that was stale-data pollution'. adm-chain says the two re-org tests 'fail the same way when run alone' and are pre-existing. I cannot decide this by reading. Other claims I could not confirm by reading: adm-chain 'all of my buttons are at least 44 px at 390' (not measured), adm-games 'no horizontal overflow on any screen' (only seen on the screenshots I opened).",
+     "evidence": "the two report texts.",
+     "fix": "Re-run chain.e2e-spec alone on a freshly migrated and seeded DB (owner of the verification run)."
+    },
+    {
+     "severity": "nit",
+     "area": "copy",
+     "where": "apps/web/src/components/admin/affiliates/affiliates-page.tsx:58-62 (EFFECT.approve); blockchain/transactions-page.tsx:171, failures-page.tsx:73 ('Amount (USDT)')",
+     "problem": "One approve text, 'Commission accrues again from the next accrual run', is used for both 'release a hold' (docs say the held rounds are caught up) and 'lift a suspension' (skipped rounds never accrue). The chain amount columns say 'USDT' where the owner decision is test USDT on Arbitrum Sepolia (addresses-page.tsx correctly says 'test USDT').",
+     "evidence": "docs/API.md:1168-1171 and 1177-1178 vs the single EFFECT text.",
+     "fix": "Split the approve effect by the current status; label chain amounts 'test USDT'."
+    }
+   ],
+   "verified": [
+    "No fabricated v14 / CR-0418 / MW-118 / uptime / p95 / 'Production' / incident-id figures in apps/web/src/components/admin/** (grep for uptime|p95|production|operational|v14|CR-0418|MW-1|99.9 shows only enum labels and one comment)",
+    "No ComingSoonPage use in the admin tree (only defined at apps/web/src/components/legal/info-page.tsx:166); ADMIN_NAV (admin-a/nav-config.ts) has no `planned` group left; every /admin/... path string in components/admin*, admin-a and admin-b resolves to an existing page.tsx; the unknown-path fallback is the catch-all [...slug]/page.tsx (ModuleNotBuilt)",
+    "No 20261203100000 migration exists: migrations dir ends 20261203090000_admin_games, 20261203110000_admin_compliance_system, 20261203120000_admin_growth; admin-chain reuses admin_approvals/audit_logs/chain tables (docs/API.md:1046-1047)",
+    "Claim (b) reading only: seed.ts diff is the single `skipDuplicates: true` on the permissions createMany; migration 20261203110000 inserts system.config.manage with `WHERE NOT EXISTS` (migration.sql:136-137), so the duplicate is benign. Not applied twice on a fresh DB by me",
+    "Claim (c) by code reading, not run: four-eyes.service.ts:570-600 assertDecidable answers 400 'decided in its own module' (with details.decideAt) for any action not in FOUR_EYES_ACTION_PERMISSION (packages/shared/src/enums.ts:602-606 lists only withdrawal.approve, user.restriction.apply, admin.role.permissions.change), so geo, sanctions, maintenance, flag, API-setting, games, chain and payout requests cannot be decided through generic approve/reject; the requester still gets 403 self_approval first",
+    "Sanctions honesty (compliance/sanctions-page.tsx; apps/api/.../sanctions.service.ts:28,36,215): 'No match in DEMO list' is neutral-toned, 'No live provider connected' alert, 'Fictional entries — not a real sanctions list', toast 'This is not a clean result from a real provider', and the screening dialog repeats it",
+    "S5 policies ip_allowlist, security_keys and new_device are state 'not_configured' (security.service.ts:99-118); no session-revocation control appears; the audit-chain check is read-only and its result is recorded; the KPI shows 'Not checked' until run",
+    "Chain console labelling: every chain-derived value carries RPC block and age or 'mirrored' (blockchain/primitives.tsx RpcLine/SourceNote); gas is labelled 'Fee upper bound' and never converted to USDT (gas-page.tsx:6-7,114,132,180); DEMO simulations excluded from KPIs; address-change approval reads 'waiting for rollout' vs 'applied' (compliance/shared.tsx:147-157)",
+    "Destructive or irreversible actions reviewed all sit behind ReasonDialog or a bespoke dialog with reason + fresh 2FA where the API requires it, a danger variant for reject/restrict/confirm/retire, and a four-eyes notice: games decide/withdraw, config propose, status propose, geo propose, sanctions dismiss/confirm, case resolve, maintenance/flags/incidents/notices, payouts propose/confirm/decline/withdraw, fraud confirm, marketing approve/changes/retire. Approve/Decline are not offered to the requester (games/shared.tsx, compliance/shared.tsx ChangeRequestCard, payouts-page.tsx DecisionPanel, marketing ReviewPanel via d.you.canReview)",
+    "Marketing review checklist starts unticked and Approve is disabled while any blocking finding is open (marketing/workspace.tsx:239-262); the export dialog never pre-checks '@handles' (compliance/shared.tsx ExportDialog)",
+    "Four-eyes inbox: MODULE_OF covers every wave-3 targetType incl. 'Games' (four-eyes.service.ts:34-50); games config and status requests carry decideAt '/admin/games/config?game=<slug>' and '/admin/games/status?game=<slug>' (config-admin.service.ts:479,631) and the destination pages show the pending card with Approve/Reject",
+    "Games limits and bounds shown in G2 come from the API's gameSettingsBounds (data.bounds) and match the engine catalogue (0.10–1,000.00; roulette per spot with table max 5,000.00; Twenty-One minimum 1.00; Vault Sweeper / High Card max payout 100,000.00); editor validation uses validateGameSettings from @gp/shared/fair; DEMO-credit labelling is consistent and no USDT appears in games screens; the Global Pool row's '0.05 USDT fee / entry' is the correct pool fact",
+    "Reduced motion: only motion-safe: animations in admin components plus the global prefers-reduced-motion rule (globals.css:158); pager buttons and filter chips are 44 px at max-tablet (admin-b/primitives.tsx:733-751, :786); tables have <caption> and scope=col headers; charts in games have role=img with aria-label (a table twin is not provided for the histogram bins, only the summary); status pills carry text",
+    "S6 web-app state is labelled operator-reported in its dialog, maintenance is stated to 'inform only', real money is shown read-only (system/config-page.tsx:300-333, :623-626; system-config.service.ts:315-318)",
+    "Games rounds screen shows the live crash multiplier but never the crash point, and no unrevealed seed is displayed (games/rounds-page.tsx, pf-page.tsx 'Sealed' cells); no admin control edits outcomes, seeds, odds, balances, rankings, prizes, commissions (affiliates/marketing/games/compliance UIs read in full where cited)"
+   ],
+   "notVerified": [
+    "Nothing was run: no API, web, Playwright or DB, so claim (c) is verified by code reading only (not tried), claim (a) (chain.e2e re-org failures: pollution vs flake vs wave 3) is undecided, and claim (b) was not exercised by applying migrations plus seeds in Dockerfile.api order on a fresh DB twice",
+    "I read the screenshots for adm-games list_1440 and adm-growth a4-payouts 1440/390 only; the other ~90 PNGs under test-results/visual/adm-*/ were not opened, so 390 px overflow, 44 px targets and focus order are not graded visually. The adm-games screenshots predate the nav change (sidebar still shows 'SOON' on Affiliate Management and Marketing); I treated that as stale, not a defect",
+    "No keyboard or axe pass was run. Focus trap, focus restore and Escape for the Radix Dialog/Sheet wrappers were assumed from the library, not tested. Row operability was judged from the DataTable source",
+    "Files read only partly or by grep: games/history-page, pf-page, rounds-page, stats-page (copy lines only), blockchain pages other than primitives/format (grepped for balance/confirmation/gas/verified wording), affiliates stats/commissions, marketing forms/previews/lists/notifications/referral/cms pages, compliance exclusions/rg-reports (copy lines), system api-settings (read), apps/api game-config enforcement inside bet transactions, referral-accrual.service.ts, and docs/STATES.md and docs/WEB_COMPONENTS.md outside the wave-3 sections",
+    "I did not check that the 'Provider' labels, catalogue labels or seeded Pool Dice config version (list screenshot shows 'v2 · in force' and a 0.10–400.00 limit) come from a seed rather than the builder's scratch DB; whether seed-adm-compliance.ts or seed.ts write config versions without audit rows was not inspected",
+    "Not assessed: RBAC matrix correctness per role (which roles can approve what), audit-row-in-same-transaction enforcement, hash-chain behaviour, throttling/429 behaviour in the live flow, offline banner behaviour, Figma deviations beyond those the builders list, and the admin-a/admin-b pre-wave-3 screens"
+   ]
+  }
+ ]
+}
