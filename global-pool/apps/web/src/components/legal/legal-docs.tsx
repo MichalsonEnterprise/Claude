@@ -597,6 +597,7 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
             <li>Your 18+ confirmation and country check, so the gate is not repeated on every page.</li>
             <li>Sidebar layout preference and dismissed notices — remembered on this device.</li>
             <li>An unsent withdrawal draft — kept in this tab only, cleared when you finish.</li>
+            <li>The referral code of an invite link you opened (<code className="font-mono text-mono-s">gp_ref</code>, 30 days) — only until you sign up or remove it on the invite page; it is shown in the sign-up form, never applied silently.</li>
             <li>Your cookie choice itself (<code className="font-mono text-mono-s">gp.cookieConsent</code>, on this device).</li>
           </ul>
         ),

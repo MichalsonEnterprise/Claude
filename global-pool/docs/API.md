@@ -102,6 +102,7 @@ pnpm --filter @gp/api start:dev                     # http://localhost:4000 · /
 | `feature-flags`  | operational kill switches (`pool.entries.enabled`, `deposits.enabled`, `withdrawals.enabled`, …)                                                                                           |
 | `platform`       | public config (`/config`): fees, limits, chains, round rules, auth mode                                                                                                                    |
 | `public-status`  | public status page (`/public/status`: components, RPC lag, VRF, breaker, maintenance, banners, incidents), `/public/restricted-countries`, `/public/contact`; `system_settings` store with audited `put()` (no HTTP write) |
+| `community`      | Winners Hall + Leaderboard (PUB-05 / PUB-06): public, read-only views over settled Global Pool prizes and settled DEMO-credit game wins; opt-in privacy setting (default OFF, masked name or handle); see COMMUNITY.md |
 
 ## Endpoints
 
@@ -474,6 +475,22 @@ of sign-up; a payout is only a REQUEST (execution disabled, `REAL_MONEY_ENABLED=
 sign-up form is attributed once, in the onboarding transaction (unknown code → 400 `VALIDATION_FAILED`, `details.field =
 referralCode`). There is no route that re-assigns an attribution, edits a code, approves or executes a payout.
 
+### community (Winners Hall + Leaderboard — settled results only, DEMO credits)
+
+Read-only; nothing here creates, edits, ranks by hand or hides a result, changes odds or touches a balance / the USDT ledger. A player is named
+only while they have opted in (`PUT /community/preferences`, default OFF, explicit); everyone else is `Hidden player` (wins) or absent
+(leaderboard). Public routes: anonymous, throttled (`COMMUNITY_THROTTLE_LIMIT`, 60 / min / client), `pageSize` ≤ 50, `Cache-Control: public,
+no-cache` + ETag, 20 s server cache whose key carries the opt-in fingerprint (a switch-off shows on the next request). See COMMUNITY.md.
+
+| Method | Path                          | Auth                | Description |
+| ------ | ----------------------------- | ------------------- | ----------- |
+| GET    | `/community/winners`          | public (throttled)  | PUB-05 list: `?scope=all\|pool\|games&game=<slug\|global-pool>&period=24h\|7d\|30d\|all&minPrize=0\|100\|1000\|10000&sort=newest\|win\|multiplier&page=&pageSize=` → `{ serverTime, query, from, total, page, pageSize, rows[{ id, kind pool\|game, game{slug,name}, player{name,hidden}, amount, unit USDT\|DEMO, at, multiplier, stake, reference, pool{roundNumber,place,shareBps,poolAmount}, proof{kind round\|orbit_round\|commitment,label,href,verifiable,commitment,provider}, isDemo }] }`. `scope=all` is newest-first only (two units) — `sort=win` there, or `multiplier` for pool prizes, is `400` |
+| GET    | `/community/winners/summary`  | public (throttled)  | Latest settled round + podium + paid total, next round (real close time), last 3 settled rounds (paid total, cancelled / refunded numbers between them), biggest prize of 7 days, prize split, `verifiableRounds { verifiable, settled }` |
+| GET    | `/community/leaderboard`      | public (throttled)  | PUB-06: `?period=day\|week\|month\|all&metric=wagered\|multiplier\|win&page=&pageSize=` → `{ window { period, from, resetsAt }, listedPlayers, totals, rows[{ rank, player{name,hidden:false}, bets, wagered, bestMultiplier, bestWin }] }` — opted-in players only, DEMO credits |
+| GET    | `/community/leaderboard/me`   | player              | Your own numbers for the window (always yours, listed or not), `rank` only while you are on the public board, `publicDisplay { enabled, nameStyle }` |
+| GET    | `/community/preferences`      | player              | `{ showOnPublicBoards, nameStyle masked\|handle, previewName, updatedAt }` — default OFF / masked |
+| PUT    | `/community/preferences`      | player              | `{ showOnPublicBoards: boolean (required), nameStyle? }` — audited `user.community.boards_display_changed`; never blocked by a break / self-exclusion |
+
 ### dev (DEMO only)
 
 | Method | Path                                     | Auth   | Description                                                                                        |
@@ -839,7 +856,7 @@ Tables: `users`, `user_profiles`, `user_wallets`, `deposit_addresses`, `sessions
 `responsible_gaming_limits`, `responsible_gaming_self_exclusions`, `responsible_gaming_settings`, `deposits`,
 `withdrawals`, `withdrawal_events`, `transactions`, `ledger_accounts`, `ledger_postings`, `ledger_entries`,
 `pool_ledger`, `fee_ledger`, `rounds`, `entries`, `winners`, `prize_claims`, `randomness_requests`, `games`,
-`game_sessions`, `game_results`, `demo_credit_accounts`, `demo_credit_entries`, `crash_chains`, `crash_rounds`, `crash_bets`, `referrals`, `affiliates`, `vip_levels`, `notifications`, `admin_users`,
+`game_sessions`, `game_results`, `demo_credit_accounts`, `demo_credit_entries`, `crash_chains`, `crash_rounds`, `crash_bets`, `referrals`, `affiliates`, `community_preferences`, `vip_levels`, `notifications`, `admin_users`,
 `admin_roles`, `admin_permissions`, `admin_role_permissions`, `admin_user_roles`, `admin_approvals`, `audit_logs`,
 `idempotency_keys`, `feature_flags`, `chain_cursors`, and for on-chain operations `chain_signer_nonces`,
 `chain_transactions` (signed-tx outbox), `round_chain_ops`, `entry_commitments` (append-only) and `round_payouts`

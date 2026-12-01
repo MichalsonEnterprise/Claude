@@ -1,19 +1,20 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
-import { ComingSoonPage } from '@/components/legal/info-page';
+import { WinnersPage } from '@/components/community/winners';
+import { Skeleton } from '@/components/ui/skeleton';
 
-export const metadata: Metadata = { title: 'Winners (DEMO)' };
+export const metadata: Metadata = {
+  title: 'Winners Hall — settled wins with proof (DEMO)',
+  description:
+    'Every settled Global Pool prize and DEMO-credit game win, with a link to check the draw or result. Players appear only if they opted in; nothing is added or edited.',
+};
 
-/** Planned route linked from the navigation: an honest "not in this build yet" state (no dead link). */
-export default function WinnersPage() {
+/** PUB-05 — `useSearchParams` (shareable filters) needs a Suspense boundary. */
+export default function WinnersRoute() {
   return (
-    <ComingSoonPage
-      title="Winners"
-      description="Recent big wins across games and the Global Pool will be listed here."
-      alternatives={[
-        { label: 'Past Global Pool rounds and their winners', href: '/pool/history' },
-        { label: 'Provably Fair — verify a draw', href: '/provably-fair' },
-      ]}
-    />
+    <Suspense fallback={<Skeleton className="mx-auto h-96 w-full max-w-[1200px] rounded-lg" />}>
+      <WinnersPage />
+    </Suspense>
   );
 }

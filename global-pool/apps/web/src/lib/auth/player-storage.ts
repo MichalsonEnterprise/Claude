@@ -62,6 +62,9 @@ export const DEVICE_STORAGE_KEYS: readonly string[] = [
   'gp.admin.expired',
   // Cookie consent choice (PUB-23): a device-level choice, kept across sign-out and account switches.
   'gp.cookieConsent',
+  // Referral invite code (cookie `gp_ref`, referrals module): captured BEFORE an account exists, shown in the sign-up
+  // form and cleared when onboarding finishes — it never belongs to a signed-in player, so sign-out leaves it alone.
+  'gp_ref',
 ];
 
 /** The two Web Storage areas a screen may use; `null` = unavailable (blocked, SSR). */

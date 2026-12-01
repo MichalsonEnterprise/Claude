@@ -18,6 +18,7 @@ import { AmlModule } from './modules/aml/aml.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BlockchainModule } from './modules/blockchain/blockchain.module';
+import { CommunityModule } from './modules/community/community.module';
 import { ComplianceModule } from './modules/compliance/compliance.module';
 import { DepositsModule } from './modules/deposits/deposits.module';
 import { EmailModule } from './modules/email/email.module';
@@ -92,6 +93,7 @@ import { WithdrawalsModule } from './modules/withdrawals/withdrawals.module';
     PromotionsModule,
     VipModule,
     ReferralsModule,
+    CommunityModule,
     HistoryModule,
     AdminModule,
     AdminOpsModule,

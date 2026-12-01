@@ -50,6 +50,7 @@ export const FOOTER_COLUMNS: FooterColumn[] = [
       { label: 'Promotions', href: ROUTES.promotions },
       { label: 'VIP Club', href: ROUTES.vip },
       { label: 'Affiliates', href: ROUTES.affiliates },
+      { label: 'Leaderboards', href: ROUTES.leaderboard },
     ],
   },
   {

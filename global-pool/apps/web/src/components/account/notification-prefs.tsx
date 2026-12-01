@@ -18,6 +18,8 @@ import {
 } from '@/lib/api/account';
 import { cn } from '@/lib/utils';
 
+import { PublicBoardsSetting } from '@/components/community/privacy-setting';
+
 import { ACCOUNT_ROUTES } from './nav';
 import { DashboardPage } from './page-shell';
 import { CardSkeleton, QueryState, ToneChip, utc } from './primitives';
@@ -312,6 +314,7 @@ export function NotificationPrefsPage() {
                 {saveBtn}
               </div>
             </Card>
+            <PublicBoardsSetting handle={me.data?.handle ?? null} />
           </>
         )}
       </QueryState>

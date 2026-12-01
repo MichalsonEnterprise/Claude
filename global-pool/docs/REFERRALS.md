@@ -69,7 +69,12 @@ payout: none can exist in this build.
    destination, minimum (20.00), KYC level (L2) and fee (0.00).
 3. **What a payout does** once execution is enabled (credit DEMO play balance? a real transfer?) and the four-eyes approval flow.
 4. **Review of `under_review` referrals** (clear / confirm / void) and clawback policy.
-5. The Figma "Refer-a-friend boost (RC-14)" promo (5.00 USDT bonus funds each after KYC L2 + first deposit) is **not built**: it
+5. **Is the invite cookie `gp_ref` strictly necessary?** It is written only after the visitor opens an invite link (`/r/<code>`), holds
+   just the code + share channel (30 days, first-party, `SameSite=Lax`), is shown on the invite page and in the sign-up field, can be
+   removed on the invite page, and is cleared when onboarding finishes. It is listed under "Essential storage" in the cookie policy
+   (`legal-docs.tsx`) and classified as device-level in `lib/auth/player-storage.ts`. Whether it needs opt-in consent under the
+   operator's jurisdiction is a legal call: if it does, move it behind the "Preferences" category (the sign-up field still accepts a typed code).
+6. The Figma "Refer-a-friend boost (RC-14)" promo (5.00 USDT bonus funds each after KYC L2 + first deposit) is **not built**: it
    needs deposits and real bonus funds.
 
 ## 6. Deviations from the frames

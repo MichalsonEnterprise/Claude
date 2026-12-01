@@ -223,10 +223,10 @@ export function isActivePlayer(lastEntryAt: Date | null | undefined, now: Date):
 
 // ── KYC / status ────────────────────────────────────────────────────────────────────────────────────────────────
 
-export const kycAtLeast = (level: KycLevelKey | string, needed: KycLevelKey): boolean =>
+export const kycAtLeast = (level: string, needed: KycLevelKey): boolean =>
   KYC_ORDER.indexOf(level as KycLevelKey) >= KYC_ORDER.indexOf(needed);
 
-export const kycLabel = (level: KycLevelKey | string): string =>
+export const kycLabel = (level: string): string =>
   level === 'level_1' ? 'L1' : level === 'level_2' ? 'L2' : level === 'level_3' ? 'L3' : '—';
 
 /** Status shown for an invited player. */
@@ -274,9 +274,9 @@ export function maxPayout(available: MoneyInput): string {
 }
 
 export const reservesBalance = (status: PayoutStatus): boolean =>
-  (PAYOUT_RESERVING as readonly PayoutStatus[]).includes(status);
+  PAYOUT_RESERVING.includes(status);
 export const isOpenPayout = (status: PayoutStatus): boolean =>
-  (PAYOUT_OPEN as readonly PayoutStatus[]).includes(status);
+  PAYOUT_OPEN.includes(status);
 
 /** 'PO-0412' from a sequence number. */
 export const payoutReference = (n: number): string => `PO-${String(n).padStart(4, '0')}`;

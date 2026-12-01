@@ -344,6 +344,7 @@ model User {
   promoClaims        PromoClaim[]
   promoBonusGrants   PromoBonusGrant[]
   promoPreference    PromoPreference?
+  communityPreference CommunityPreference?
   vipPointEntries    VipPointEntry[]
   vipLevelUps        VipLevelUp[]
   vipRewards         VipReward[]
@@ -2165,4 +2166,24 @@ model ReferralPayoutRequest {
   @@unique([userId, idempotencyKey])
   @@index([userId, createdAt])
   @@map("referral_payout_requests")
+}
+
+// ─── Community boards (Winners Hall · Leaderboard) ───────────────────────────────────────────────────────────
+
+/// Opt-in to the PUBLIC community boards. A player appears on the Winners Hall and the Leaderboard only while
+/// `showOnPublicBoards` is true (default FALSE — never pre-checked, never switched on by omission), and then under a
+/// masked name (first letter + stars + last letter) or, when `nameStyle = 'handle'`, their chosen handle. The row is read
+/// at request time, so switching it off hides the player from every board (history included) on the next request.
+/// No other table stores a public name; nothing here changes odds, results or balances.
+model CommunityPreference {
+  userId             String   @id @map("user_id") @db.Uuid
+  showOnPublicBoards Boolean  @default(false) @map("show_on_public_boards")
+  /// masked | handle
+  nameStyle          String   @default("masked") @map("name_style")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([showOnPublicBoards])
+  @@map("community_preferences")
 }

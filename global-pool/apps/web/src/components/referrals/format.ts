@@ -264,6 +264,17 @@ export function niceScale(max: number): { top: number; ticks: number[] } {
   return { top: Number(top.toFixed(6)), ticks };
 }
 
+/**
+ * Which bars of a daily chart carry an axis label: all of a short range, otherwise at most ~5 evenly spaced ones; the
+ * last day is labelled only when it is far enough from the previous label for the two never to touch (390 px).
+ */
+export function showDayTick(i: number, n: number): boolean {
+  if (n <= 10) return true;
+  const step = Math.ceil(n / 5);
+  if (i % step === 0) return true;
+  return i === n - 1 && (n - 1) % step >= Math.ceil(step * 0.8);
+}
+
 // ── CSV (client-side, from the rows the player can already see) ────────────────────────────────
 
 export function invitedCsv(rows: readonly InvitedRow[]): string {

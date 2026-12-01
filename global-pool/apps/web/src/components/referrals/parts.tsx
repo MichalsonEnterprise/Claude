@@ -379,28 +379,43 @@ export function BarChart({
   testId?: string;
 }) {
   const max = Math.max(0, ...bars.map((b) => b.value + (b.pending ?? 0)));
-  const { top, ticks } = niceScale(max);
+  const { top, ticks: gridTicks } = niceScale(max);
+  // Every grid line and its label sit at their TRUE height (value / top), with the zero baseline labelled: the bars
+  // use the same scale, so a bar of 10 reaches the line labelled 10.
+  const ticks = [0, ...gridTicks];
+  const at = (t: number) => `${(t / top) * 100}%`;
   return (
     <figure className={cn('flex flex-col gap-2', className)} data-testid={testId}>
       <div className="flex gap-3">
         <div
           aria-hidden
-          className="flex flex-col-reverse justify-between pb-6 text-caption tabular-nums text-text-tertiary"
+          className="relative text-caption tabular-nums text-text-tertiary"
           style={{ height }}
+          data-testid="chart-axis"
         >
-          {ticks.map((t) => (
-            <span key={t} className="leading-none">
-              {format(t)}
-            </span>
-          ))}
+          {/* in-flow, invisible: gives the axis the width of its widest label */}
+          <span className="invisible block h-0 leading-none">{format(top)}</span>
+          <div className="absolute inset-x-0 top-0 bottom-6">
+            {ticks.map((t) => (
+              <span
+                key={t}
+                className="absolute right-0 translate-y-1/2 leading-none"
+                style={{ bottom: at(t) }}
+                data-tick={t}
+              >
+                {format(t)}
+              </span>
+            ))}
+          </div>
         </div>
         <div className="relative min-w-0 flex-1" style={{ height }}>
-          <div
-            aria-hidden
-            className="absolute inset-x-0 top-0 bottom-6 flex flex-col-reverse justify-between"
-          >
+          <div aria-hidden className="absolute inset-x-0 top-0 bottom-6">
             {ticks.map((t) => (
-              <div key={t} className="border-t border-border-subtle" />
+              <div
+                key={t}
+                className="absolute inset-x-0 border-t border-border-subtle"
+                style={{ bottom: at(t) }}
+              />
             ))}
           </div>
           <div

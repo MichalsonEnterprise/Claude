@@ -38,7 +38,7 @@ pnpm --filter @gp/web visual             # Playwright screenshots → apps/web/t
 | `src/app/(app)/promotions/**` | Promotions (PROMO-01…05, DEMO credits): hub `/promotions`, `/promotions/{daily,rakeback,tournament,welcome}`; the full terms stay at `/promotions/terms` (`components/promotions/*`, `lib/api/promotions.ts`; see PROMOTIONS.md) |
 | `/vip` · `/account/vip/**` | VIP Club (PUB-10 public programme, USR-V1…V4 member pages, DEMO credits; `components/vip/*`, `lib/api/vip.ts`; see VIP.md). The sidebar's VIP item is also active on `/account/vip/*` (`NavItem.match`) |
 | `/affiliates` · `/account/referrals/**` · `/r/[code]` | Referral / affiliate programme (PUB-11 public page + calculator, USR-R1…R5 member pages: overview `/account/referrals`, `/statistics`, `/invited`, `/earnings`, `/payouts`; DEMO credits; `components/referrals/*`, `lib/api/referrals.ts`; see REFERRALS.md). `/r/<code>` is the invite landing (code shown, saved in the `gp_ref` cookie, removable); the sign-up form shows it in an editable "Referral code (optional)" field. The sidebar's Affiliates item is also active on `/account/referrals/*` |
-| `/winners` | honest "not in this build yet" page (`ComingSoonPage`) unless another module has replaced it |
+| `/winners` · `/leaderboard` | Community boards (PUB-05 Winners Hall · PUB-06 Leaderboard): real settled results only, names by opt-in; `components/community/*`, `lib/api/community.ts`; see COMMUNITY.md. Sidebar "Winners" + "Leaderboards", footer Promo column; the opt-in card lives in Account → Notification preferences |
 | `/about` `/security` `/status` `/official-channels` `/how-it-works` `/networks` `/faq` `/contact` `/maintenance` `/account-recovery` `/reset-password` | real public pages — see "Public information, legal, status & error surfaces" below |
 
 ## Auth — `@/lib/auth` + `@/components/auth/*`
@@ -561,6 +561,23 @@ the public page needs no request.
 
 QA: `apps/web/test/vip.test.tsx` (state matrix), `apps/web/e2e/vip.spec.ts`
 (`E2E_BASE_URL=… E2E_API_URL=… pnpm --filter @gp/web test:e2e -- e2e/vip.spec.ts`), screenshots in `test-results/visual/vip/`.
+
+## Community boards (key community) — `src/components/community/*`, routes `/winners` · `/leaderboard`
+
+PUB-05 + PUB-06 (full rules: **COMMUNITY.md**). Data: `src/lib/api/community.ts` (`communityApi`, `communityKeys`, `useWinners` / `useWinnersSummary` /
+`useLeaderboard` / `useMyStanding` / `useCommunityPreferences` / `useSetCommunityPreferences`); names, windows, schemas and view contracts come from
+`@gp/shared/community`. Public pages need no sign-in; filters live in the URL (`parseWinnersFilters` / `winnersSearch`, `parseBoardParams` / `boardSearch`).
+
+| File | Notes |
+| --- | --- |
+| `format.ts` | pure helpers (unit-tested): amounts + units (`unitText`, `amountSpoken`), UTC labels, countdown to a REAL reset, URL ⇄ filter state (never an API-refused combination), range / paging, win details, standing notes, `playBlocked` (no play CTA on a break / region / hold) |
+| `parts.tsx` | `CommunityFrame`, `PlayerName` (avatar + name, "Hidden player" muted), `ProofLink`, `Pagination`, `CommunityFooter`, `useServerNow`, route map |
+| `winners.tsx` | `WinnersPage`: latest-round banner + podium, 4-stat strip, filter bar (inline ≥ 768 · "Filters" bottom sheet < 768), table ≥ 1440 / compact rows below, pagination, empty / no-match / error / stale states, info cards |
+| `leaderboard.tsx` | `LeaderboardPage`: period + metric controls, hero with a real countdown (none for all time), podium, standings, "Your standing", rules, "Boards are optional" |
+| `privacy-setting.tsx` | `PublicBoardsSetting` (Account → Notification preferences): switch OFF by default, saved on change, masked / handle choice, live preview, error with honest outcome text |
+
+QA: `apps/web/test/community.test.tsx` (state matrix), `apps/web/e2e/community.spec.ts` (needs a scratch `E2E_DATABASE_URL`),
+screenshots in `test-results/visual/community/`.
 
 ## Games kit (P1) — `src/components/games/kit/*` (import from `@/components/games/kit`)
 

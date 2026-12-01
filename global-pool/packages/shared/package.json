@@ -159,6 +159,16 @@
         "types": "./dist/referrals.d.cts",
         "default": "./dist/referrals.cjs"
       }
+    },
+    "./community": {
+      "import": {
+        "types": "./dist/community.d.ts",
+        "default": "./dist/community.js"
+      },
+      "require": {
+        "types": "./dist/community.d.cts",
+        "default": "./dist/community.cjs"
+      }
     }
   },
   "typesVersions": {
@@ -204,6 +214,9 @@
       ],
       "referrals": [
         "./dist/referrals.d.ts"
+      ],
+      "community": [
+        "./dist/community.d.ts"
       ]
     }
   },

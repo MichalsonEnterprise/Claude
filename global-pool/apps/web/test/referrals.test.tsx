@@ -49,6 +49,7 @@ import {
   payoutErrorText,
   qrLink,
   shareLinks,
+  showDayTick,
   signedPercent,
   statsCsv,
 } from '@/components/referrals/format';
@@ -471,6 +472,50 @@ describe('referral format helpers', () => {
     expect(niceScale(0).ticks.length).toBeGreaterThan(0);
     expect(niceScale(Number.NaN).top).toBe(1);
     expect(niceScale(0.07).top).toBeGreaterThanOrEqual(0.07);
+  });
+
+  it('daily chart labels: every day of a short range, ≤ 6 well-spaced labels of a long one, never two touching', () => {
+    expect(Array.from({ length: 7 }, (_, i) => showDayTick(i, 7))).toEqual(Array(7).fill(true));
+    for (const n of [30, 90]) {
+      const idx = Array.from({ length: n }, (_, i) => i).filter((i) => showDayTick(i, n));
+      expect(idx.length).toBeLessThanOrEqual(6);
+      expect(idx[0]).toBe(0);
+      const step = Math.ceil(n / 5);
+      for (let k = 1; k < idx.length; k++)
+        expect(idx[k]! - idx[k - 1]!).toBeGreaterThanOrEqual(Math.ceil(step * 0.8));
+    }
+    // 30 days: the last day (index 29) is labelled because it is 5 bars after the previous label (24)
+    expect(showDayTick(29, 30)).toBe(true);
+    expect(showDayTick(26, 30)).toBe(false);
+  });
+
+  it('chart grid lines and labels sit at their TRUE height, with the zero baseline labelled (bars use the same scale)', async () => {
+    const { BarChart } = await import('@/components/referrals/parts');
+    const html = renderToStaticMarkup(
+      React.createElement(BarChart, {
+        bars: [
+          { label: 'a', value: 10 },
+          { label: 'b', value: 50 },
+        ],
+        caption: 'test chart',
+        height: 200,
+      }),
+    );
+    // top = 50, ticks 10..50 + 0: each label is placed at value/top of the plot height
+    const placed = [...html.matchAll(/style="bottom:([\d.]+)%"[^>]*data-tick="([\d.]+)"/g)].map(
+      (m) => [Number(m[2]), Number(m[1])],
+    );
+    expect(placed).toEqual([
+      [0, 0],
+      [10, 20],
+      [20, 40],
+      [30, 60],
+      [40, 80],
+      [50, 100],
+    ]);
+    // the bars reach the same scale: 10 → 20 % of the plot, 50 → 100 %
+    expect(html).toContain('height:20%');
+    expect(html).toContain('height:100%');
   });
 
   it('CSV exports only contain what the page shows (masked handles) and neutralise formulas', () => {

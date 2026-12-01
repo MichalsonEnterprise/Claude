@@ -19,6 +19,7 @@ import {
   Layers,
   LayoutGrid,
   LifeBuoy,
+  Medal,
   Rocket,
   ShieldCheck,
   Spade,
@@ -32,8 +33,8 @@ import {
 
 /**
  * Casino-shell navigation, exactly as the Figma Shell/Sidebar (CASINO-01). Every href resolves to a built page:
- * game categories go to the games lobby (`/games?category=…`); planned sections (Winners, Affiliates)
- * render an honest "not in this build yet" page. test/logic.test.ts checks every href against src/app.
+ * game categories go to the games lobby (`/games?category=…`); Winners and Leaderboards are the community boards
+ * (real settled results only). test/logic.test.ts checks every href against src/app.
  */
 export interface NavItem {
   id: string;
@@ -62,6 +63,7 @@ export const ROUTES = {
   favourites: '/favourites',
   recent: '/recently-played',
   winners: '/winners',
+  leaderboard: '/leaderboard',
   provablyFair: '/provably-fair',
   vip: '/vip',
   affiliates: '/affiliates',
@@ -123,6 +125,7 @@ export const PRIMARY_NAV: NavItem[] = [
   { id: 'favourites', label: 'Favourites', href: ROUTES.favourites, icon: Heart },
   { id: 'recent', label: 'Recently played', href: ROUTES.recent, icon: History },
   { id: 'winners', label: 'Winners', href: ROUTES.winners, icon: Trophy },
+  { id: 'leaderboard', label: 'Leaderboards', href: ROUTES.leaderboard, icon: Medal },
   { id: 'provably-fair', label: 'Provably Fair', href: ROUTES.provablyFair, icon: ShieldCheck },
   {
     id: 'vip',

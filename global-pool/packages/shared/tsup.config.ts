@@ -12,6 +12,7 @@ export default defineConfig({
     promotions: 'src/promotions/index.ts',
     vip: 'src/vip/index.ts',
     referrals: 'src/referrals/index.ts',
+    community: 'src/community/index.ts',
     ...Object.fromEntries(entries.map((e) => [e, `src/${e}.ts`])),
   },
   format: ['esm', 'cjs'],

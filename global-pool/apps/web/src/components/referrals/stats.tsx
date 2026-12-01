@@ -53,7 +53,7 @@ import {
   ReferralsPage,
   downloadText,
 } from './parts';
-import { changeCaption, fmt, fmtDate, fmtInt, pct, statsCsv } from './format';
+import { changeCaption, fmt, fmtDate, fmtInt, pct, showDayTick, statsCsv } from './format';
 
 const CHANNEL_ICON: Record<ReferralChannel, LucideIcon> = {
   link: Copy,
@@ -209,12 +209,8 @@ function StatsBody({ d, fetching }: { d: StatsView; fetching: boolean }) {
             caption={`Commission accrued per day in DEMO credits, ${fmtDate(d.from)} to ${fmtDate(d.to)}`}
             bars={d.daily.map((x, i) => ({
               label: fmtDate(x.date),
-              tick:
-                d.daily.length <= 10 ||
-                i % Math.ceil(d.daily.length / 6) === 0 ||
-                i === d.daily.length - 1
-                  ? day(x.date)
-                  : '',
+              // ≤ 5 labels so they never touch at 390 px; the last day is labelled only if it is far enough from the previous one
+              tick: showDayTick(i, d.daily.length) ? day(x.date) : '',
               value: Number(x.amount),
               pending: Number(x.pending),
             }))}
@@ -266,10 +262,10 @@ function StatsBody({ d, fetching }: { d: StatsView; fetching: boolean }) {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Channel</TableHead>
-                      <TableHead className="text-right">Clicks</TableHead>
-                      <TableHead className="text-right">Sign-ups</TableHead>
-                      <TableHead className="text-right">Conv.</TableHead>
+                      <TableHead className="px-3 tablet:px-4">Channel</TableHead>
+                      <TableHead className="px-2 text-right tablet:px-4">Clicks</TableHead>
+                      <TableHead className="px-2 text-right tablet:px-4">Sign-ups</TableHead>
+                      <TableHead className="px-3 text-right tablet:px-4">Conv.</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -277,19 +273,19 @@ function StatsBody({ d, fetching }: { d: StatsView; fetching: boolean }) {
                       const Icon = CHANNEL_ICON[c.channel];
                       return (
                         <TableRow key={c.channel}>
-                          <TableCell>
+                          <TableCell className="px-3 tablet:px-4">
                             <span className="inline-flex items-center gap-2">
                               <Icon aria-hidden className="size-4 text-icon-muted" />
                               {c.label}
                             </span>
                           </TableCell>
-                          <TableCell className="text-right tabular-nums">
+                          <TableCell className="px-2 text-right tabular-nums tablet:px-4">
                             {fmtInt(c.clicks)}
                           </TableCell>
-                          <TableCell className="text-right tabular-nums">
+                          <TableCell className="px-2 text-right tabular-nums tablet:px-4">
                             {fmtInt(c.signUps)}
                           </TableCell>
-                          <TableCell className="text-right tabular-nums text-text-secondary">
+                          <TableCell className="px-3 text-right tabular-nums text-text-secondary tablet:px-4">
                             {pct(c.conversionPercent)}
                           </TableCell>
                         </TableRow>
