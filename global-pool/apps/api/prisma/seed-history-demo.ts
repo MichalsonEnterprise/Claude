@@ -145,6 +145,9 @@ async function main() {
           clientSeed,
           nonce: plan.bets,
           isSimulation: true,
+          // the seed pair (the commitment) exists from the moment the session starts, BEFORE its first bet (runner#9):
+          // a DB default of "now" made every backdated bet look as if it had been placed before its commitment
+          createdAt: start,
           startedAt: start,
           endedAt: plan.ended ? new Date(start.getTime() + (plan.bets + 1) * 75_000) : null,
           results: { create: results },
@@ -162,6 +165,14 @@ async function main() {
       `Double Side (engine bets): inserted ${r.inserted}, replaced ${r.removedLegacy} legacy session(s)`,
     );
   }
+  // Every seed pair is created at or before its first bet. The Double Side engine bets above are backdated by their own seed
+  // (seed-history-flips) while the pair row is created now, so pull the DEMO pair's creation time back to one minute before
+  // its first bet. Idempotent (only moves a pair that is LATER than its first bet) and limited to this DEMO player's rows.
+  const fixed = await prisma.$executeRaw`
+    UPDATE game_sessions s SET created_at = f.first_bet - interval '1 minute'
+    FROM (SELECT session_id, MIN(created_at) AS first_bet FROM game_results GROUP BY session_id) f
+    WHERE f.session_id = s.id AND s.user_id = ${user.id}::uuid AND s.created_at > f.first_bet`;
+  console.info(`Seed pairs created after their first bet, moved before it: ${fixed}`);
   for (const slug of FAVOURITES) {
     const game = await prisma.game.findUnique({ where: { slug } });
     if (!game) continue;

@@ -417,6 +417,7 @@ export function CasesPage() {
                   rowKey={(c) => c.id}
                   selectedKey={current?.id ?? null}
                   onRowClick={(c) => setSelected(c.id)}
+                  rowLabel={(c) => `Open case ${c.reference}`}
                   empty={
                     <EmptyState
                       type="no-results"

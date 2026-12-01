@@ -25,6 +25,25 @@ const FAILED_ACTIONS = {
 export const CHAIN_CHECK_ACTION = 'audit.chain.verified';
 
 /**
+ * One full recomputation of the audit hash chain per cool-down, shared by everybody (fx8, power#9 / security#5): the cost is
+ * O(rows of audit_logs) and every run appends an audit row, so an unlimited trigger was both a load lever and a way for a read
+ * role to fill the log. The last run is read back from the audit log itself (`audit.chain.verified`), so the rule holds across
+ * instances and restarts without any extra state.
+ */
+export const CHAIN_VERIFY_COOLDOWN_MS = 5 * 60_000;
+
+/** Is a new recomputation allowed at `now` given when the last one ran? Pure (unit-tested). */
+export function chainCheckCooldown(
+  lastRunAt: Date | null,
+  now: Date,
+  cooldownMs = CHAIN_VERIFY_COOLDOWN_MS,
+): { allowed: boolean; nextRunAt: Date | null } {
+  if (!lastRunAt) return { allowed: true, nextRunAt: null };
+  const next = new Date(lastRunAt.getTime() + cooldownMs);
+  return next > now ? { allowed: false, nextRunAt: next } : { allowed: true, nextRunAt: null };
+}
+
+/**
  * ADM-S5 — admin security: who is signed in, MFA coverage, the failed sign-in log, the platform's sign-in policy (only
  * what is actually enforced — nothing is claimed that this build does not do) and the audit hash-chain integrity check.
  * Read-only apart from the check, which recomputes the chain, writes nothing but its own audit row, and changes nothing else.
@@ -51,18 +70,20 @@ export class SecurityService {
       {
         key: 'reauth',
         label: 'Re-authenticate for sensitive actions',
-        detail: 'Approvals, restrictions, exports and configuration ask for a fresh code. Locked.',
+        detail:
+          'Approvals, restrictions and configuration changes ask for a fresh authenticator code. Exports ask for a written reason and are audited (watermark, checksum, audit entry); they do not ask for a code. Locked.',
         state: 'enforced',
         locked: true,
-        value: 'Fresh code on every use',
+        value: 'Fresh code: approvals, restrictions, configuration · Exports: reason + audit',
       },
       {
         key: 'four_eyes',
         label: 'Second approver for high-impact changes',
-        detail: 'Role changes, withdrawal holds, restricted countries, maintenance mode and configuration need a second admin.',
+        detail:
+          'Role changes, withdrawal holds and account suspensions, restricted countries, sanctions confirmations, maintenance mode, operational feature flags, API-setting proposals, game configuration and status, chain address changes and broadcast retries, and affiliate payouts need a second admin. Status banner messages, the web-app state and incidents are applied by one admin (reason + fresh code, no second admin).',
         state: 'enforced',
         locked: true,
-        value: 'Different admin, own reason + code',
+        value: 'Different admin, own reason + code (not for banner messages, web state, incidents)',
       },
       {
         key: 'idle',
@@ -143,6 +164,9 @@ export class SecurityService {
 
   async overview(admin: AuthAdmin, now = new Date()): Promise<SecurityResponse> {
     const idleMs = this.config.env.ADMIN_IDLE_TIMEOUT * 1000;
+    // fx8 (security#4): the admin list (e-mail, roles, MFA state) and the live sessions (IP, device, last seen) are staff
+    // reconnaissance data — only `system.read` holders get them. `audit.read` alone (Finance, Compliance) keeps the aggregates.
+    const people = admin.permissions.includes('system.read');
     const [admins, sessions, failed, failed24, chain] = await Promise.all([
       this.prisma.adminUser.findMany({
         orderBy: { name: 'asc' },
@@ -228,20 +252,53 @@ export class SecurityService {
         auditChain: chain,
       },
       policies: this.policies(),
-      sessions: sessionRows,
+      sessions: people ? sessionRows : [],
       failedLogins: failedRows,
-      admins: adminRows,
-      controls: { canVerifyChain: admin.permissions.includes('audit.read') },
+      admins: people ? adminRows : [],
+      controls: {
+        canVerifyChain: this.canVerify(admin),
+        canSeePeople: people,
+      },
     };
   }
 
+  /** Running a recomputation needs MORE than reading the log: `audit.read` + `system.read` (Super Admin, Read-only auditor). */
+  private canVerify(admin: AuthAdmin): boolean {
+    return admin.permissions.includes('audit.read') && admin.permissions.includes('system.read');
+  }
+
+  private inflight: Promise<AuditChainCheck> | null = null;
+
   /**
-   * Recompute the audit hash chain end to end and record the result as an audit row (so every check is itself
-   * on the record). Read-only for the chain: it never repairs, rewrites or deletes anything.
+   * Recompute the audit hash chain end to end and record the result as an audit row (so every check is itself on the
+   * record). Read-only for the chain: it never repairs, rewrites or deletes anything. At most ONE recomputation per
+   * `CHAIN_VERIFY_COOLDOWN_MS` (read from the last `audit.chain.verified` row): inside the window the last result comes back
+   * unchanged, flagged `cached: true` with its `computedAt` and the time the next run is allowed — no recomputation and no
+   * new audit row. Concurrent requests on one instance share the run in flight.
    */
-  async verifyChain(admin: AuthAdmin, meta: RequestMeta): Promise<AuditChainCheck> {
-    if (!admin.permissions.includes('audit.read'))
-      throw new AppError('FORBIDDEN', 'Your role does not allow this action', { missingPermissions: ['audit.read'] });
+  async verifyChain(admin: AuthAdmin, meta: RequestMeta, now = new Date()): Promise<AuditChainCheck> {
+    if (!this.canVerify(admin))
+      throw new AppError('FORBIDDEN', 'Your role does not allow this action', {
+        missingPermissions: ['audit.read', 'system.read'].filter((p) => !admin.permissions.includes(p)),
+      });
+    const last = await this.lastChainCheck();
+    const gate = chainCheckCooldown(last ? new Date(last.at) : null, now);
+    if (!gate.allowed && last) {
+      return {
+        ...last,
+        computedAt: last.at,
+        cached: true,
+        nextRunAt: gate.nextRunAt!.toISOString(),
+      };
+    }
+    if (this.inflight) return { ...(await this.inflight), cached: true };
+    this.inflight = this.runChainCheck(admin, meta, now).finally(() => {
+      this.inflight = null;
+    });
+    return this.inflight;
+  }
+
+  private async runChainCheck(admin: AuthAdmin, meta: RequestMeta, now: Date): Promise<AuditChainCheck> {
     const result = await this.audit.verify();
     const entry = await this.audit.record({
       actorType: 'admin',
@@ -263,8 +320,12 @@ export class SecurityService {
       },
     });
     const at = await this.prisma.auditLog.findUnique({ where: { seq: BigInt(entry.seq) }, select: { createdAt: true } });
+    const computedAt = (at?.createdAt ?? now).toISOString();
     return {
-      at: (at?.createdAt ?? new Date()).toISOString(),
+      at: computedAt,
+      computedAt,
+      cached: false,
+      nextRunAt: new Date(new Date(computedAt).getTime() + CHAIN_VERIFY_COOLDOWN_MS).toISOString(),
       by: admin.name,
       ok: result.ok,
       checked: result.checked,

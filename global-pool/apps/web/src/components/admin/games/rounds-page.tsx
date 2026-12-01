@@ -295,6 +295,7 @@ export function RoundsPageView() {
                   rowKey={(r) => r.key}
                   selectedKey={sel?.key ?? null}
                   onRowClick={(r) => setSelected(r.key)}
+                  rowAction="none"
                   empty={
                     <EmptyState
                       type="no-data"

@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 
 import { AppConfig } from '../../config/app-config';
 import { AppError, notFound } from '../../common/errors';
+import { maskHandle } from '../admin-ops/csv';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { BetsService } from '../games/engine/bets.service';
 import { HistoryService } from './history.service';
@@ -104,7 +105,12 @@ export class PfService {
     return Prisma.sql`SELECT * FROM (${union}) e ${query.event ? Prisma.sql`WHERE e.kind = ${query.event}` : Prisma.empty}`;
   }
 
-  async logs(query: PfLogsQuery) {
+  /**
+   * `maskHandles`: the audited EXPORT passes true so the file carries "@n•••k" exactly like the history, catalogue and
+   * statistics exports (fx8, runner#5); the on-screen G7 view (games.read holders) shows the handle as before — an open owner
+   * decision.
+   */
+  async logs(query: PfLogsQuery, opts: { maskHandles?: boolean } = {}) {
     const base = this.eventsSql(query);
     const offset = (query.page - 1) * query.pageSize;
     const [rows, count] = await Promise.all([
@@ -135,7 +141,7 @@ export class PfService {
         scope:
           r.kind === 'round_committed' || r.kind === 'round_revealed'
             ? `Round #${r.round_number}${r.crash_point ? ` · crashed ${r.crash_point}×` : ''}`
-            : `${r.scope}${r.handle ? ` · @${r.handle}` : ''}`,
+            : `${r.scope}${r.handle ? ` · ${opts.maskHandles ? maskHandle(r.handle) : `@${r.handle}`}` : ''}`,
         commitment: r.commitment,
         commitmentShort: shortHash(r.commitment),
         // Only a REVEALED seed is ever returned: it is NULL for every active pair / live round.

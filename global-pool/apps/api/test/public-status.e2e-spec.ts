@@ -67,7 +67,8 @@ async function withAudit<T>(
 async function seedIncidents(rows: Parameters<PrismaService['platformIncident']['create']>[0]['data'][]) {
   for (const data of rows) {
     await prisma.tx(async (tx) => {
-      const row = await tx.platformIncident.create({ data });
+      // the deferred audit trigger also checks WHO: an inserted incident's `created_by` must be the audit row's actor
+      const row = await tx.platformIncident.create({ data: { createdBy: adminId, ...data } });
       await t.app.get(AuditService).record(
         {
           actorType: 'admin',
@@ -261,7 +262,11 @@ describe('GET /public/status', () => {
     expect(body.components.find((c) => c.key === 'deposits')?.status).toBe('maintenance');
     expect(body.components.find((c) => c.key === 'withdrawals')?.status).toBe('operational');
     expect(body.banners[0]).toMatchObject({ kind: 'maintenance_active', components: ['games', 'deposits'] });
-    expect(body.banners[0]!.message).toContain('Paused during this window: games and deposits.');
+    expect(body.banners[0]!.message).toContain('Maintenance is announced for games and deposits; they may be affected during this window.');
+    // runner#0: maintenance only INFORMS — the status page never says a component is "paused" by it
+    const games = body.components.find((c) => c.key === 'games')!;
+    expect(games.summary).toBe('Maintenance is announced for games; games may be affected during the window.');
+    expect(JSON.stringify(body)).not.toMatch(/paused during/i);
 
     // the window ended 1 minute ago: the flag is still stored but it is no longer active
     await settings.put({

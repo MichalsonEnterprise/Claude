@@ -220,7 +220,6 @@ const SCOPE_COMPONENTS: Record<MaintenanceScope, ComponentKey[]> = {
   games: ['games'],
   pool_entries: ['pool'],
   deposits: ['deposits'],
-  withdrawals: ['withdrawals'],
   sign_in: ['api'],
 };
 
@@ -232,17 +231,20 @@ const SCOPE_WORDS: Record<MaintenanceScope, string> = {
   games: 'games',
   pool_entries: 'new Global Pool entries',
   deposits: 'deposits',
-  withdrawals: 'withdrawals',
   sign_in: 'sign-in',
 };
 
-/** "games and deposits" — what a maintenance window pauses; everything else is stated as running. */
+/**
+ * "games and deposits" — what a maintenance window is ANNOUNCED for. Maintenance mode only informs (no route reads it, nothing
+ * is switched off by it), so the text says "announced … may be affected", never "paused" (fx8, runner#0). Withdrawals are
+ * never named: the platform does not obstruct them.
+ */
 export function scopeSentence(affects: readonly MaintenanceScope[]): string {
   const words = affects.map((s) => SCOPE_WORDS[s]);
-  if (words.length === 0) return 'Nothing is paused by this notice.';
+  if (words.length === 0) return 'No part of the platform is named in this notice.';
   const list =
     words.length === 1 ? words[0]! : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]!}`;
-  return `Paused during this window: ${list}.`;
+  return `Maintenance is announced for ${list}; ${words.length === 1 ? 'it' : 'they'} may be affected during this window. Nothing is switched off automatically.`;
 }
 
 function inWindow(now: Date, from: Date | null, to: Date | null): boolean {

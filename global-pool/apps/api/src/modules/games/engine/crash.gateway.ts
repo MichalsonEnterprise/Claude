@@ -117,7 +117,7 @@ export class CrashGateway implements OnGatewayInit, OnGatewayConnection, OnModul
       const parsed = crashBetSchema.safeParse(body);
       if (!parsed.success) throw new AppError('VALIDATION_FAILED', 'Invalid bet');
       await this.assertPolicy(client, user, true);
-      return { bet: await this.engine.placeBet(user, parsed.data) };
+      return { bet: await this.engine.placeBet(user, parsed.data, this.requestShim(client)) };
     });
   }
 
@@ -159,17 +159,22 @@ export class CrashGateway implements OnGatewayInit, OnGatewayConnection, OnModul
       );
     }
     if (newStake) {
-      const headers = client.handshake.headers;
-      const shim = {
-        get: (name: string) => {
-          const v = headers[name.toLowerCase()];
-          return Array.isArray(v) ? v[0] : v;
-        },
-      } as unknown as Request;
+      const shim = this.requestShim(client);
       await this.geo.assertPermitted(shim, user.country);
       // adm-games: regions an admin switched off for this title (request location; the declared country is checked in placeBet)
       await this.gameConfig.assertRequestRegion('orbit-rush', shim);
     }
+  }
+
+  /** The handshake headers as a minimal `Request` (the geo checks only read headers through `get`). */
+  private requestShim(client: Socket): Request {
+    const headers = client.handshake.headers;
+    return {
+      get: (name: string) => {
+        const v = headers[name.toLowerCase()];
+        return Array.isArray(v) ? v[0] : v;
+      },
+    } as unknown as Request;
   }
 
   private async run(client: Socket, fn: (user: AuthUser) => Promise<Record<string, unknown>>) {

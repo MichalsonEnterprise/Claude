@@ -1,12 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import type { GeoRule } from '@prisma/client';
-import type {
-  AdminGeoQuery,
-  CountryRow,
-  GeoChangeRequestInput,
-  GeoResponse,
-  GeoView,
+import {
+  GEO_PERMIT_REASON_CATEGORIES,
+  type AdminGeoQuery,
+  type CountryRow,
+  type GeoChangeRequestInput,
+  type GeoResponse,
+  type GeoView,
 } from '@gp/shared/schemas';
+
+import { isIsoCountryCode } from '@gp/shared/fair';
 
 import { AppError } from '../../common/errors';
 import type { AuthAdmin, RequestMeta } from '../../common/request';
@@ -18,20 +21,33 @@ import { ChangeRequestsService } from './change-requests.service';
 
 export const GEO_CHANGE_ACTION = 'compliance.geo_rule.change';
 
-let regionNames: Intl.DisplayNames | null = null;
-/** Region codes Intl names that are not countries (the unknown region, EU, UN, the eurozone). */
-const NOT_COUNTRIES = new Set(['ZZ', 'EU', 'UN', 'EZ']);
-
-/** True for an ISO country code Intl knows (rejects "ZZ", "QQ", "EU" …). */
+/** True for an officially assigned ISO 3166-1 alpha-2 code (rejects "ZZ", "XX", "EU", "UK" …) — the shared list the DTO uses too. */
 export function isKnownRegion(code: string): boolean {
-  try {
-    const c = code.toUpperCase();
-    if (!/^[A-Z]{2}$/.test(c) || NOT_COUNTRIES.has(c)) return false;
-    regionNames ??= new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' });
-    return regionNames.of(c) !== undefined;
-  } catch {
-    return false;
+  return /^[A-Za-z]{2}$/.test(code) && isIsoCountryCode(code);
+}
+
+/**
+ * Removing a restriction ('permit') overrides even the platform default list, so it needs more than adding one (fx8, security#6):
+ * a documented legal basis (`reasonCategory`, validated in the DTO) AND an approver who holds a DIFFERENT role than the proposer
+ * (the same dual-control rule as the chain console). Restricting stays at the plain four-eyes bar. Owner questions, NOT
+ * implemented: a hard floor in code for embargoed jurisdictions, and a minimum delay.
+ */
+export function permitApprovalBlock(
+  payload: Record<string, unknown>,
+  approverRoles: readonly string[],
+): { message: string; details: Record<string, unknown> } | null {
+  if (payload.change !== 'permit') return null;
+  const requesterRoles = Array.isArray(payload.requesterRoles)
+    ? (payload.requesterRoles as unknown[]).filter((r): r is string => typeof r === 'string')
+    : [];
+  if (approverRoles.length > 0 && approverRoles.every((r) => requesterRoles.includes(r))) {
+    return {
+      message:
+        'Dual control for removing a restriction: the second approver must hold a different role than the requester.',
+      details: { requesterRoles },
+    };
   }
+  return null;
 }
 
 /**
@@ -120,10 +136,11 @@ export class GeoRulesService {
           pendingEffect:
             change === 'restrict'
               ? `Approving restricts ${name} on the server: new play, entries and deposits from there are refused; sign-in, balances and withdrawals stay available.`
-              : `Approving permits ${name} again on the server: play, entries and deposits from there are accepted again.`,
+              : `Approving permits ${name} again on the server: play, entries and deposits from there are accepted again. Removing a restriction needs a legal basis and an approver who holds a different role than the requester.`,
           appliedEffect: `Applied on the server (${change === 'restrict' ? 'restricted' : 'permitted'}).`,
         };
       },
+      approvalBlock: ({ payload, approver }) => permitApprovalBlock(payload, approver.roles),
       execute: async ({ tx, approval, approver, decisionReason, meta }) => {
         const code = approval.targetId;
         const change = (approval.payload as { change?: string }).change === 'permit' ? 'permit' : 'restrict';
@@ -236,6 +253,13 @@ export class GeoRulesService {
     const code = input.countryCode;
     if (!isKnownRegion(code))
       throw new AppError('VALIDATION_FAILED', `“${code}” is not a known ISO country code`, { field: 'countryCode' });
+    // the DTO already enforces this; repeated here so the rule also holds for any other caller of the service
+    if (input.change === 'permit' && !(GEO_PERMIT_REASON_CATEGORIES as readonly string[]).includes(input.reasonCategory ?? ''))
+      throw new AppError(
+        'VALIDATION_FAILED',
+        `Removing a restriction needs a legal basis: choose ${GEO_PERMIT_REASON_CATEGORIES.join(' or ')}`,
+        { field: 'reasonCategory' },
+      );
     const rule = await this.prisma.geoRule.findUnique({ where: { countryCode: code } });
     const now = countryState(code, this.config.env.RESTRICTED_COUNTRIES, rule);
     if ((input.change === 'restrict') === (now.status === 'restricted'))
@@ -253,7 +277,7 @@ export class GeoRulesService {
         mfaCode: input.mfaCode,
         idempotencyKey: input.idempotencyKey,
         dedupeKey: 'change',
-        payload: { change: input.change, currentStatus: now.status },
+        payload: { change: input.change, currentStatus: now.status, requesterRoles: [...admin.roles].sort() },
       },
       meta,
     );

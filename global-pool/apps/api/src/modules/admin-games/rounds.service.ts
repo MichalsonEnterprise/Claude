@@ -3,7 +3,7 @@ import { FAIR_GAMES, crash, fairGame } from '@gp/shared/fair';
 import { money } from '@gp/shared/money';
 import type { RoundFlag } from '@gp/shared/schemas';
 
-import { notFound } from '../../common/errors';
+import { AppError, notFound } from '../../common/errors';
 import type { AuthAdmin, RequestMeta } from '../../common/request';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -13,6 +13,9 @@ import { GameConfigService } from './game-config.service';
 import { STATE_LABEL, titleState, toTitle } from './titles';
 
 const IDLE_HOURS = 6;
+/** Flags per admin per window (security#0): a flag appends to the hash-chained audit log. */
+const FLAG_LIMIT = 10;
+const FLAG_WINDOW_MS = 10 * 60_000;
 const shortHash = (h: string | null | undefined) => (h ? `${h.slice(0, 4)}…${h.slice(-4)}` : null);
 
 /**
@@ -263,6 +266,19 @@ export class RoundsService {
 
   async flag(admin: AuthAdmin, input: RoundFlag, meta: RequestMeta) {
     if (!fairGame(input.game)) throw notFound('Game');
+    // fx8 (security#0): a flag appends a row to the hash-chained audit log, so it is rate-limited PER ADMIN (counted from the
+    // audit log itself: holds across instances and restarts, no extra state).
+    const since = new Date(Date.now() - FLAG_WINDOW_MS);
+    const recent = await this.prisma.auditLog.count({
+      where: { action: 'games.round.flagged', actorId: admin.id, createdAt: { gte: since } },
+    });
+    if (recent >= FLAG_LIMIT) {
+      throw new AppError(
+        'RATE_LIMITED',
+        `At most ${FLAG_LIMIT} flags per ${FLAG_WINDOW_MS / 60_000} minutes — try again later`,
+        { limit: FLAG_LIMIT, windowMinutes: FLAG_WINDOW_MS / 60_000 },
+      );
+    }
     const entry = await this.audit.record({
       actorType: 'admin',
       actorId: admin.id,

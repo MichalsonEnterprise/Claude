@@ -1089,3 +1089,20 @@ control, no raw hex, no browser storage, no float arithmetic on money). e2e: `e2
 Deviations from the frames (all deliberate honesty decisions): USDT → DEMO credits; one flat commission plan (no revenue share / CPA / hybrid, no partner invitation, no
 KYB); payouts are listed per request, not as a batch, and approval only marks a request approved; promotion terms come from the programme (no free-typed bonus amounts); a
 notification send is one-time and in-app only; fraud rules are shown read-only (an engineering change, not an admin setting).
+
+## Admin shared building blocks — fixes of the wave-3 verification (fx9)
+
+`components/admin-b/primitives.tsx` is shared by every admin console (finance, pool, compliance, blockchain, games, system, affiliates, marketing). What changed, and what a new page must do:
+
+| Piece | Rule |
+| --- | --- |
+| `DataTable` `onRowClick` (truth#3) | A clickable row is no longer mouse-only. The first cell carries a real `<button type="button">` (covering the cell, `pointer-events-none` so links / copy buttons inside the cell keep working; the row's own `onClick` still handles the click, so there is one handler): Tab reaches it, Enter / Space open the row, a visible 2 px focus ring, `aria-pressed` when the table has a `selectedKey`. Its name is "Open" + the first cell's text, or `rowLabel(row)` ("Open sanctions screening SCR-12"). Tables whose rows already have an explicit per-row button (chain events / failed / transactions, games rounds) pass `rowAction="none"` — no second tab stop. Link rows (`rowHref`) are unchanged. `data-row-action` marks the button for tests. |
+| `QueryView` + `StaleBanner` (truth#21) | Error panel on the FIRST failed load; a failed refetch with data keeps the page and shows the banner (see STATES.md). `query.dataUpdatedAt` / `isFetching` are optional extras of the query object. |
+| `CopyHash` (truth#22) | `copyToClipboard()` never throws or leaves an unhandled rejection (no `navigator.clipboard` in a non-secure context, a refused permission); the button is 44 px below 768 px, its name becomes "Copied …" for 1.5 s and a `role="status"` region announces "Copied" (or the failure). |
+| `ModuleHeader` Compliance tabs (truth#23) | The tab row is the sidebar group's children (`ADMIN_NAV` → `COMPLIANCE_NAV` in `admin-b/nav.ts`), filtered by `permittedNav()` with the role's permissions (`useAdminMe()`); the breadcrumb links to `/admin/compliance` (the permission-aware index), never straight to `/kyc`. |
+| `ReasonDialog` (truth#20) | Dismissal is ignored while submitting; a failure after the form is gone becomes an error toast; `serverErrorTarget()` routes a failure by API code / field, not by message words. |
+| `ui/dialog.tsx` `DialogContent busy` | Additive: `busy` ignores Escape / outside interaction and disables the close icon. |
+| `ui/search-input.tsx`, admin breadcrumbs (truth#22) | 44 px targets below 768 px (the field, its clear button, breadcrumb links) with a visible focus ring. |
+| Time inputs (truth#18) | Admin datetime fields are UTC and say so in the label ("Starts (UTC)"); `utcInputToIso()` / `isoToUtcInput()` (`admin/compliance/format.ts`) convert without ever reading the browser's zone. |
+| Inbox rows (runner#3, truth#19) | The "Decided today" row clamps its title to two lines (`min-w-0`, flex basis) and wraps the status block below on narrow widths — no horizontal page overflow with the longest wave-3 label. A request owned by another module (`decideAt`) shows the viewer's role ("You requested" / "Not your role" / the link "Decide in its module" only for an admin who can decide — `opensInModule()`); it cannot be withdrawn from the inbox, the dialog links to its module. |
+

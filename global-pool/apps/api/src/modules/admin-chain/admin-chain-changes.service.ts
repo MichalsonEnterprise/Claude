@@ -15,6 +15,7 @@ import type { AuthAdmin, RequestMeta } from '../../common/request';
 import { addHours } from '../../common/time';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { approvalRef } from '../admin/four-eyes.service';
+import { expireLapsedApprovals, lockProposal } from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import { errorSummary } from '../blockchain/chain-errors';
 import { TotpService } from '../security/totp.service';
@@ -313,8 +314,28 @@ export class AdminChainChangesService {
     await this.verifyMfa(admin, input.mfaCode);
     const expiresAt = addHours(now, CHANGE_REQUEST_TTL_HOURS);
     const created = await this.prisma.tx(async (tx) => {
-      if (existing && !(await this.expire(tx, existing)))
-        throw new AppError('CONFLICT', 'The previous request just changed — reload');
+      // fx8 (power#6): serialise proposals for this entry, then look again (the lookup above was only an early refusal)
+      await lockProposal(tx, APPROVAL_ACTION.addressChange, APPROVAL_TARGET.config, input.entryKey);
+      const open = await tx.adminApproval.findFirst({
+        where: {
+          action: APPROVAL_ACTION.addressChange,
+          targetType: APPROVAL_TARGET.config,
+          targetId: input.entryKey,
+          status: 'pending',
+        },
+      });
+      if (open && expiryOf(open) > now)
+        throw new AppError(
+          'CONFLICT',
+          'A change for this address is already waiting for a second admin',
+          { ref: approvalRef(open.id) },
+        );
+      if (open)
+        await expireLapsedApprovals(tx, this.audit, {
+          actions: [APPROVAL_ACTION.addressChange],
+          now,
+          expiryOf,
+        });
       const approval = await tx.adminApproval.create({
         data: {
           action: APPROVAL_ACTION.addressChange,
@@ -432,8 +453,27 @@ export class AdminChainChangesService {
     const expiresAt = addHours(now, CHANGE_REQUEST_TTL_HOURS);
     const reference = `WD-${w.number}`;
     const created = await this.prisma.tx(async (tx) => {
-      if (existing && !(await this.expire(tx, existing)))
-        throw new AppError('CONFLICT', 'The previous request just changed — reload');
+      await lockProposal(tx, APPROVAL_ACTION.broadcastRetry, APPROVAL_TARGET.withdrawal, w.id);
+      const open = await tx.adminApproval.findFirst({
+        where: {
+          action: APPROVAL_ACTION.broadcastRetry,
+          targetType: APPROVAL_TARGET.withdrawal,
+          targetId: w.id,
+          status: 'pending',
+        },
+      });
+      if (open && expiryOf(open) > now)
+        throw new AppError(
+          'CONFLICT',
+          'A retry for this withdrawal is already waiting for a second admin',
+          { ref: approvalRef(open.id) },
+        );
+      if (open)
+        await expireLapsedApprovals(tx, this.audit, {
+          actions: [APPROVAL_ACTION.broadcastRetry],
+          now,
+          expiryOf,
+        });
       const approval = await tx.adminApproval.create({
         data: {
           action: APPROVAL_ACTION.broadcastRetry,
@@ -600,6 +640,33 @@ export class AdminChainChangesService {
         },
         tx,
       );
+      if (isRetry && approve) {
+        // fx8 (power#10): the broadcaster runs AFTER this transaction commits, so the record that an execution is about to be
+        // attempted is written HERE, atomically with the approval. An error after the broadcaster call can no longer lose it;
+        // `chain.broadcast_retry.executed` (below) still records the outcome.
+        await this.audit.record(
+          {
+            actorType: 'admin',
+            actorId: admin.id,
+            actorLabel: admin.name,
+            action: 'chain.broadcast_retry.started',
+            targetType: AUDIT_TARGET_WITHDRAWAL,
+            targetId: approval.targetId,
+            reason: input.reason,
+            ip: meta.ip,
+            userAgent: meta.userAgent,
+            requestId: meta.requestId,
+            metadata: {
+              approvalId: approval.id,
+              ref: approvalRef(approval.id),
+              reference: p.reference,
+              effect:
+                'the existing broadcaster is about to run once for this withdrawal (amount and destination are read from the stored withdrawal)',
+            },
+          },
+          tx,
+        );
+      }
       return tx.adminApproval.findUniqueOrThrow({
         where: { id: approval.id },
         include: { requestedBy: { select: { name: true } }, decidedBy: { select: { name: true } } },

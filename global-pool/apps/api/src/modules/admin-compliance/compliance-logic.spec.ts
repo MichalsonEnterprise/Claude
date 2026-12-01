@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { flagsOf, whereForView } from './cases.service';
-import { countryState, isKnownRegion } from './geo-rules.service';
+import { countryState, isKnownRegion, permitApprovalBlock } from './geo-rules.service';
 
 describe('cases · rule-based flags', () => {
   it('labels the comma list of check names from the rule catalogue and keeps unknown keys readable', () => {
@@ -41,5 +41,23 @@ describe('restricted countries · effective state (the same decision GeoService.
     expect(isKnownRegion('QQ')).toBe(false);
     expect(isKnownRegion('EU')).toBe(false);
     expect(isKnownRegion('PRT')).toBe(false);
+  });
+});
+
+describe('geo rules · ISO codes and the dual-role rule for removing a restriction (fx8)', () => {
+  it('only officially assigned ISO 3166-1 alpha-2 codes are known regions', () => {
+    for (const ok of ['PT', 'pt', 'US', 'GB', 'CU', 'KP']) expect(isKnownRegion(ok), ok).toBe(true);
+    for (const bad of ['ZZ', 'XX', 'UK', 'EU', 'QQ', 'USA', 'P', '', '1A']) expect(isKnownRegion(bad), bad).toBe(false);
+  });
+
+  it('a permit needs an approver whose role differs from the proposer; a restrict and a decline are never blocked', () => {
+    const permit = { change: 'permit', requesterRoles: ['compliance'] };
+    expect(permitApprovalBlock(permit, ['compliance'])).toMatchObject({ message: expect.stringMatching(/different role/) });
+    expect(permitApprovalBlock({ ...permit, requesterRoles: ['compliance', 'support'] }, ['compliance', 'support'])).not.toBeNull(); // every role of the approver is shared
+    expect(permitApprovalBlock(permit, ['compliance', 'support'])).toBeNull(); // holds a role the requester lacks (same rule as the chain console)
+    expect(permitApprovalBlock(permit, ['super_admin'])).toBeNull();
+    expect(permitApprovalBlock(permit, ['compliance', 'super_admin'])).toBeNull(); // holds a role the requester lacks
+    expect(permitApprovalBlock({ change: 'restrict', requesterRoles: ['compliance'] }, ['compliance'])).toBeNull();
+    expect(permitApprovalBlock({ change: 'permit' }, ['compliance'])).toBeNull(); // a legacy request without recorded roles
   });
 });

@@ -6,6 +6,7 @@
  * both admins; it takes effect on approval and is fully audited. Copy never hints at evading a restriction.
  */
 import {
+  GEO_PERMIT_REASON_CATEGORIES,
   GEO_REASON_CATEGORIES,
   type CountryRow,
   type GeoResponse,
@@ -87,11 +88,17 @@ function ProposeDialog({
       onSubmit={async (v: ReasonValues) => {
         const c = code.trim().toUpperCase();
         if (!/^[A-Z]{2}$/.test(c)) throw invalid('Enter a two-letter ISO country code (for example PT).');
+        const category = (GEO_REASON_CATEGORIES as readonly string[]).includes(v.reasonCategory ?? '')
+          ? (v.reasonCategory as (typeof GEO_REASON_CATEGORIES)[number])
+          : undefined;
+        // The server refuses to lift a restriction without a documented legal basis (same list); say it before the request.
+        if (change === 'permit' && !(GEO_PERMIT_REASON_CATEGORIES as readonly string[]).includes(category ?? ''))
+          throw invalid(`Removing a restriction needs a legal basis: choose ${GEO_PERMIT_REASON_CATEGORIES.join(' or ')} as the reason category.`);
         const res = await propose.mutateAsync({
           countryCode: c,
           change,
           reason: v.reason,
-          reasonCategory: v.reasonCategory,
+          ...(category ? { reasonCategory: category } : {}),
           mfaCode: v.mfaCode ?? '',
           idempotencyKey: idem,
         });

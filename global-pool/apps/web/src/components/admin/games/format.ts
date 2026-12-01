@@ -117,6 +117,30 @@ export const REQUEST_STATUS_LABEL: Readonly<Record<string, string>> = {
   expired: 'Expired',
 };
 
+/**
+ * "Who asked → who decided" line of a version-history row. Never prints "(pending)" for a version that is NOT pending: a
+ * withdrawn, expired or rejected version says what happened (truth#10).
+ */
+export function versionTrail(v: {
+  state: string;
+  requestedBy: string;
+  approvedBy: string | null;
+  decidedBy: string | null;
+}): string {
+  switch (v.state) {
+    case 'proposed':
+      return `${v.requestedBy} → awaiting approver`;
+    case 'withdrawn':
+      return `withdrawn by ${v.requestedBy}`;
+    case 'expired':
+      return `${v.requestedBy} → expired — nobody decided`;
+    case 'rejected':
+      return `${v.requestedBy} → rejected${v.decidedBy ? ` by ${v.decidedBy}` : ''}`;
+    default:
+      return `${v.requestedBy} → ${v.approvedBy ?? v.decidedBy ?? '—'}`;
+  }
+}
+
 export const VERSION_STATE_LABEL: Readonly<Record<string, string>> = {
   in_force: 'In force',
   superseded: 'Superseded',

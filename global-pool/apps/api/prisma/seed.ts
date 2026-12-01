@@ -175,7 +175,8 @@ async function seedRbacAndAdmins(tx: Tx) {
       requiresMfa: PERMISSION_POLICY[key].requiresMfa,
       fourEyes: PERMISSION_POLICY[key].fourEyes,
     })),
-    // a migration (20261203110000_admin_compliance_system) already inserts `system.config.manage` into a fresh database
+    // migrations already insert some wave-3 permissions into a fresh database (20261203110000: system.config.manage;
+    // 20261203130000_admin_rbac_catchup: affiliates.release, aml.note, aml.screen) — their policy columns equal PERMISSION_POLICY
     skipDuplicates: true,
   });
   await tx.adminRole.createMany({
@@ -190,6 +191,7 @@ async function seedRbacAndAdmins(tx: Tx) {
         permissionId: perms.find((x) => x.key === p)!.id,
       })),
     ),
+    skipDuplicates: true,
   });
 
   const password = process.env.ADMIN_SEED_PASSWORD || 'GlobalPool-Demo-2026!';

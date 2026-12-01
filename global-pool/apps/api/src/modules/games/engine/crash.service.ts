@@ -10,6 +10,7 @@ import {
 import { FAIR_GAMES, crash, creditString, parseStake } from '@gp/shared/fair';
 import { money } from '@gp/shared/money';
 import type { CrashBet, CrashRound, Prisma } from '@prisma/client';
+import type { Request } from 'express';
 import type Redis from 'ioredis';
 import { Subject } from 'rxjs';
 
@@ -377,6 +378,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
   async placeBet(
     user: AuthUser,
     body: { stake: string; autoCashOut?: string | null; currency?: string; idempotencyKey: string },
+    request: Request,
   ) {
     const info = FAIR_GAMES[SLUG];
     const game = await this.prisma.game.findUnique({ where: { slug: SLUG } });
@@ -390,7 +392,12 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
       async (tx) => {
         const now = this.clock.now();
         // adm-games: paused / maintenance / disabled / region-blocked titles refuse NEW bets; limits in force apply to the stake.
-        await this.gameConfig.assertAcceptsNewBets(SLUG, user.country, undefined, tx);
+        await this.gameConfig.assertAcceptsNewBets(
+          SLUG,
+          { declaredCountry: user.country, request },
+          undefined,
+          tx,
+        );
         await this.gameConfig.assertStake(SLUG, stake, undefined, undefined, tx);
         await this.policy.lockPlayer(tx, user.id); // lock order: RG lock first (see GamesPolicyService)
         const live = await this.lockLive(tx);

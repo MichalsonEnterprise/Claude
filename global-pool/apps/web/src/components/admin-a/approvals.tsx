@@ -41,7 +41,9 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { ApprovalItem } from '@/lib/api/admin-a';
 import { cn } from '@/lib/utils';
 
-import { approvalStatusBadge, ApprovalReviewDialog } from './four-eyes';
+import { StaleBanner } from '@/components/admin-b/primitives';
+
+import { approvalStatusBadge, ApprovalReviewDialog, opensInModule } from './four-eyes';
 import { useApprovalsInbox } from './hooks';
 import {
   AdminPageHeader,
@@ -78,6 +80,16 @@ export function timeLeft(iso: string | null, now: number) {
 }
 
 function YourRole({ a }: { a: ApprovalItem }) {
+  if (opensInModule(a))
+    return (
+      <Link
+        href={a.decideAt!}
+        onClick={(e) => e.stopPropagation()}
+        className="inline-flex items-center gap-1.5 text-label-m text-text-brand hover:underline"
+      >
+        <ExternalLink aria-hidden className="size-4" /> Decide in its module
+      </Link>
+    );
   switch (a.yourRole) {
     case 'can_decide':
       return (
@@ -101,15 +113,7 @@ function YourRole({ a }: { a: ApprovalItem }) {
         </span>
       );
     case 'external':
-      return a.decideAt ? (
-        <Link
-          href={a.decideAt}
-          onClick={(e) => e.stopPropagation()}
-          className="inline-flex items-center gap-1.5 text-label-m text-text-brand hover:underline"
-        >
-          <ExternalLink aria-hidden className="size-4" /> Decide in its module
-        </Link>
-      ) : null;
+      return null;
     case 'decided':
     default:
       return (
@@ -170,13 +174,22 @@ export function ApprovalsPage() {
         every step is hash-chained in the audit log.
       </p>
 
+      {inbox.isError && inbox.data !== undefined ? (
+        <StaleBanner
+          error={inbox.error}
+          updatedAt={inbox.dataUpdatedAt}
+          retrying={inbox.isFetching}
+          onRetry={() => void inbox.refetch()}
+        />
+      ) : null}
+
       {inbox.isPending ? (
         <div className="flex flex-col gap-2" aria-busy>
           {Array.from({ length: 4 }, (_, i) => (
             <Skeleton key={i} className="h-16" />
           ))}
         </div>
-      ) : inbox.isError ? (
+      ) : inbox.data === undefined ? (
         <QueryErrorPanel
           error={inbox.error}
           onRetry={() => void inbox.refetch()}
@@ -316,9 +329,9 @@ export function ApprovalsPage() {
                     You can see it, but your role can&apos;t decide it.
                   </p>
                 )}
-                {a.yourRole === 'external' && a.decideAt ? (
+                {opensInModule(a) ? (
                   <Button asChild size="l" block variant="secondary">
-                    <Link href={a.decideAt}>Decide in its module</Link>
+                    <Link href={a.decideAt!}>Decide in its module</Link>
                   </Button>
                 ) : (
                   <Button
@@ -346,7 +359,7 @@ export function ApprovalsPage() {
         </>
       )}
 
-      <div className="grid gap-4 laptop:grid-cols-[1.6fr_1fr]">
+      <div className="grid gap-4 laptop:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <Panel title="How four-eyes works" icon={Users}>
           <ol className="grid gap-5 tablet:grid-cols-3">
             {[
@@ -385,23 +398,30 @@ export function ApprovalsPage() {
           ) : (decided.data?.items.length ?? 0) === 0 ? (
             <p className="text-body-s text-text-secondary">No decisions yet today (UTC).</p>
           ) : (
-            <ul className="flex flex-col">
+            <ul className="flex min-w-0 flex-col">
               {decided.data!.items.slice(0, 6).map((a, i) => (
                 <li
                   key={a.id}
-                  className={cn('flex gap-3 py-2.5', i > 0 && 'border-t border-border-subtle')}
+                  className={cn(
+                    'flex flex-wrap items-start gap-x-3 gap-y-1.5 py-2.5',
+                    i > 0 && 'border-t border-border-subtle',
+                  )}
                 >
+                  {/* min-w-0 + a flex basis: the title clamps to two lines instead of running under the pill; the pill block wraps below on narrow widths */}
                   <button
                     type="button"
-                    className="flex min-w-0 flex-1 flex-col items-start text-left"
+                    className="flex min-h-11 min-w-0 flex-[1_1_12rem] flex-col items-stretch text-left outline-none focus-visible:shadow-focus-ring tablet:min-h-0"
                     onClick={() => setOpenId(a.id)}
+                    title={`${a.ref}: ${a.summary}`}
                   >
                     <span className="font-mono text-mono-s text-text-tertiary">{a.ref}</span>
-                    <span className="truncate text-body-s text-text-primary">{a.summary}</span>
+                    <span className="line-clamp-2 min-w-0 break-words text-body-s text-text-primary">
+                      {a.summary}
+                    </span>
                   </button>
-                  <span className="flex shrink-0 flex-col items-end gap-0.5">
+                  <span className="flex min-w-0 max-w-full shrink-0 flex-col items-start gap-0.5 tablet:items-end">
                     {approvalStatusBadge(a.status)}
-                    <span className="text-caption text-text-tertiary">
+                    <span className="max-w-full break-words text-caption text-text-tertiary">
                       {a.decidedBy?.name ?? '—'}
                       {a.decidedAt ? ` · ${formatTimeUTC(a.decidedAt)}` : ''}
                     </span>

@@ -225,10 +225,15 @@ export class GameConfigService {
   /**
    * Gate for a NEW bet / round (call it inside the bet transaction, after the idempotency lookup, so a replay of an
    * accepted bet is never refused). Throws a refusal that nothing was booked for.
+   *
+   * `where` carries BOTH locations: the player's declared country AND the request itself (its location header). The request
+   * location is checked here, in the bet transaction, exactly like the declared country, so no URL spelling (`/GAMES/…`,
+   * `//games/…`, a trailing slash) can route around it (fx8, power#0); `GameRegionGuard` at the HTTP edge is only an early
+   * refusal for the same rule. `request` is REQUIRED on purpose: a new caller cannot forget it.
    */
   async assertAcceptsNewBets(
     slug: string,
-    declaredCountry: string | null,
+    where: { declaredCountry: string | null; request: Request },
     now?: Date,
     db: Db = this.prisma,
   ): Promise<void> {
@@ -270,7 +275,9 @@ export class GameConfigService {
         },
       );
     }
-    if (declaredCountry) this.assertRegion(slug, config.settings, declaredCountry);
+    if (where.declaredCountry) this.assertRegion(slug, config.settings, where.declaredCountry);
+    const { country } = this.geo.requestCountry(where.request);
+    if (country) this.assertRegion(slug, config.settings, country);
   }
 
   /** The request location (CDN country header) against the title's switched-off regions — the HTTP edge calls this. */

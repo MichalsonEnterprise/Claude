@@ -18,6 +18,7 @@ import {
 } from '@gp/shared/fair';
 import { money } from '@gp/shared/money';
 import type { Game, GameResult, GameSession, Prisma } from '@prisma/client';
+import type { Request } from 'express';
 
 import { AppError, notFound } from '../../../common/errors';
 import type { AuthUser } from '../../../common/request';
@@ -56,7 +57,7 @@ export class BetsService {
   ) {}
 
   /** POST /games/:slug/bets — settles in the same DB transaction (stake out, payout in, one nonce). */
-  async placeInstant(user: AuthUser, slug: string, body: PlaceBetInput) {
+  async placeInstant(user: AuthUser, slug: string, body: PlaceBetInput, request: Request) {
     const info = gameInfo(slug);
     if (info.mode !== 'instant') {
       throw new AppError(
@@ -74,7 +75,12 @@ export class BetsService {
       async (tx) => {
         const now = this.clock.now();
         // adm-games: a paused / maintenance / disabled / region-blocked title refuses NEW bets (nothing is booked).
-        await this.gameConfig.assertAcceptsNewBets(slug, user.country, undefined, tx);
+        await this.gameConfig.assertAcceptsNewBets(
+          slug,
+          { declaredCountry: user.country, request },
+          undefined,
+          tx,
+        );
         await this.policy.lockPlayer(tx, user.id); // lock order: RG lock first (see GamesPolicyService)
         const pair = await this.seeds.lockActive(tx, user.id, game.id);
         const seed = await this.seeds.takeNonce(tx, pair);

@@ -124,17 +124,20 @@ export class GameExportsService {
         format = 'json';
         const events: Awaited<ReturnType<PfService['logs']>>['items'] = [];
         for (let page = 1; page <= 50; page++) {
-          const res = await this.pf.logs({
-            page,
-            pageSize: 100,
-            ...(input.game ? { game: input.game } : {}),
-          });
+          const res = await this.pf.logs(
+            {
+              page,
+              pageSize: 100,
+              ...(input.game ? { game: input.game } : {}),
+            },
+            { maskHandles: true },
+          );
           events.push(...res.items);
           if (page >= res.totalPages) break;
         }
         json = {
           generatedAt: now.toISOString(),
-          note: 'Commitments and revealed seeds only.',
+          note: 'Commitments and revealed seeds only; player handles are masked.',
           events,
         };
         break;

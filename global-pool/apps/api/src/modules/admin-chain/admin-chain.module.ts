@@ -8,6 +8,7 @@ import { AdminChainActivityService } from './admin-chain-activity.service';
 import { AdminChainChangesService } from './admin-chain-changes.service';
 import { AdminChainReadService } from './admin-chain-read.service';
 import { AdminChainController } from './admin-chain.controller';
+import { ChainExportService } from './chain-export.service';
 import { AnyPermissionGuard } from './chain-guards';
 import { ChainStateService } from './chain-state.service';
 
@@ -26,6 +27,7 @@ import { ChainStateService } from './chain-state.service';
     AdminChainChangesService,
     AdminChainReadService,
     AdminChainActivityService,
+    ChainExportService,
   ],
 })
 export class AdminChainModule {}

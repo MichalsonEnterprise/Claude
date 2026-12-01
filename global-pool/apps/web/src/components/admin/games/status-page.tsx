@@ -43,6 +43,7 @@ import {
 import { ApiRequestError } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 
+import { utcInputToIso } from '../compliance/format';
 import { clockUtc, count, dt, relativeTime } from './format';
 import {
   DecideDialog,
@@ -66,12 +67,8 @@ const ACTION_LABEL: Record<Action, string> = {
   maintenance: 'Schedule a maintenance window',
 };
 
-/** "2026-12-03T16:30" (a datetime-local value, read as UTC) → ISO instant. */
-export function utcInputToIso(v: string): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)) return null;
-  const d = new Date(`${v}:00.000Z`);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
+/** "2026-12-03T16:30" (a datetime-local value, read as UTC) → ISO instant (shared with the System maintenance form). */
+export { utcInputToIso };
 
 /** Which action a card offers for its title's current state. */
 export function cardAction(state: StatusPage['cards'][number]['state']): Action | null {
@@ -177,9 +174,15 @@ function StatusRequestDialog({
     }
   };
 
+  // Escape / outside click / the close icon are ignored while the request is in flight, so a failure lands on this form.
+  const guardedOpenChange = (next: boolean) => {
+    if (!next && propose.isPending) return;
+    onOpenChange(next);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="m">
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
+      <DialogContent size="m" busy={propose.isPending}>
         <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
           <DialogHeader>
             <DialogTitle>{ACTION_LABEL[action]}</DialogTitle>

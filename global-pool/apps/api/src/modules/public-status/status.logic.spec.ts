@@ -16,7 +16,8 @@ import {
   statusRank,
   type ChainProbe,
 } from './status.logic';
-import type { ComponentStatus, StatusComponent } from './status.types';
+import { maintenanceSettingSchema } from './settings.schemas';
+import { MAINTENANCE_SCOPES, type ComponentStatus, type StatusComponent } from './status.types';
 
 const NOW = new Date('2026-12-01T12:00:00.000Z');
 const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000);
@@ -241,7 +242,7 @@ describe('buildBanners — ERR-06 priority and real windows', () => {
       'info',
     ]);
     expect(banners[0]!.components).toEqual(['games', 'deposits']);
-    expect(banners[0]!.message).toContain('Paused during this window: games and deposits.');
+    expect(banners[0]!.message).toContain('Maintenance is announced for games and deposits; they may be affected during this window.');
   });
 
   it('announces scheduled maintenance only inside its lead window and never without a real start time', () => {
@@ -278,12 +279,30 @@ describe('buildBanners — ERR-06 priority and real windows', () => {
     expect(buildBanners({ ...base, notices: [{ ...n, startsAt: null, endsAt: minutesAgo(1).toISOString() }] })).toEqual([]);
   });
 
-  it('describes a maintenance scope in words and maps it to components', () => {
-    expect(scopeSentence([])).toBe('Nothing is paused by this notice.');
-    expect(scopeSentence(['games'])).toBe('Paused during this window: games.');
-    expect(scopeSentence(['games', 'pool_entries', 'withdrawals'])).toBe(
-      'Paused during this window: games, new Global Pool entries and withdrawals.',
+  it('describes a maintenance scope in words (announced, never "paused") and maps it to components', () => {
+    expect(scopeSentence([])).toBe('No part of the platform is named in this notice.');
+    expect(scopeSentence(['games'])).toBe(
+      'Maintenance is announced for games; it may be affected during this window. Nothing is switched off automatically.',
     );
+    expect(scopeSentence(['games', 'pool_entries', 'sign_in'])).toBe(
+      'Maintenance is announced for games, new Global Pool entries and sign-in; they may be affected during this window. Nothing is switched off automatically.',
+    );
+    for (const s of [['games'], ['games', 'deposits'], ['sign_in']] as const)
+      expect(scopeSentence(s)).not.toMatch(/paused/i);
     expect(maintenanceComponents(['games', 'pool_entries', 'sign_in'])).toEqual(['games', 'pool', 'api']);
+  });
+
+  it('a stored maintenance value that still lists withdrawals is read without it (runner#0), and withdrawals can never be named', () => {
+    const parsed = maintenanceSettingSchema.parse({
+      active: true,
+      title: 'T',
+      message: 'M',
+      startsAt: null,
+      endsAt: new Date(Date.now() + 3_600_000).toISOString(),
+      affects: ['games', 'withdrawals', 'games', 'bogus', 'sign_in'],
+    });
+    expect(parsed.affects).toEqual(['games', 'sign_in']);
+    expect(MAINTENANCE_SCOPES).not.toContain('withdrawals');
+    expect(scopeSentence(parsed.affects)).not.toMatch(/withdraw/i);
   });
 });

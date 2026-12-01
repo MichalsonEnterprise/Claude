@@ -60,7 +60,10 @@ export function AdminPageHeader({
               return (
                 <li key={`${c.label}-${i}`} className="flex items-center gap-1.5">
                   {c.href && !last ? (
-                    <Link href={c.href} className="hover:text-text-primary">
+                    <Link
+                      href={c.href}
+                      className="rounded-xs outline-none hover:text-text-primary focus-visible:shadow-focus-ring max-tablet:inline-flex max-tablet:min-h-11 max-tablet:items-center"
+                    >
                       {c.label}
                     </Link>
                   ) : (

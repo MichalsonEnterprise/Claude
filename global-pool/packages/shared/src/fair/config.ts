@@ -4,7 +4,7 @@
  *
  * Configurable (every change is a new immutable version, applied only after a SECOND admin approves it):
  *   · minimum / maximum stake (roulette: per spot) and the roulette table maximum per spin — always INSIDE the engine's
- *     published hard limits (`FAIR_GAMES`), so a change can only narrow what the certified engine allows;
+ *     published hard limits (`FAIR_GAMES`), so a change can only narrow what the engine's published rules allow;
  *   · enabled / disabled (a disabled title is hidden from the lobby and refuses new bets);
  *   · regions where this title is switched off on top of the compliance geo rules.
  *
@@ -54,6 +54,32 @@ export interface GameSettingsBounds {
 /** Most regions one version can switch off (the compliance geo rules are separate and unlimited). */
 export const MAX_BLOCKED_REGIONS = 100;
 export const REGION_CODE = /^[A-Z]{2}$/;
+
+/**
+ * The officially assigned ISO 3166-1 alpha-2 codes (249). A region switched off for a title (and a restricted country in
+ * Compliance) must be one of them: "ZZ" or "XX" would be accepted by REGION_CODE and silently do nothing.
+ */
+export const ISO_3166_1_ALPHA2: readonly string[] = (
+  'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ ' +
+  'BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ ' +
+  'CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ ' +
+  'DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR ' +
+  'GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY ' +
+  'HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP ' +
+  'KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY ' +
+  'MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ ' +
+  'NA NC NE NF NG NI NL NO NP NR NU NZ OM ' +
+  'PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW ' +
+  'SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ ' +
+  'TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ ' +
+  'VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'
+).split(' ');
+const ISO_SET: ReadonlySet<string> = new Set(ISO_3166_1_ALPHA2);
+
+/** True for an officially assigned ISO 3166-1 alpha-2 code (case-insensitive). */
+export function isIsoCountryCode(code: string): boolean {
+  return ISO_SET.has(code.trim().toUpperCase());
+}
 const STAKE_PATTERN = /^\d{1,7}\.\d{2}$/;
 
 /** What the engine publishes: the settings in force before any admin version exists ("version 0"). */
@@ -78,11 +104,32 @@ export function gameSettingsBounds(slug: string): GameSettingsBounds {
   };
 }
 
+/**
+ * What the engine PUBLISHES about its edge, worded the way docs/GAMES.md states it (no external certificate is on record, so
+ * nothing here is called "certified"): Twenty-One is an approximation that assumes basic strategy; Pool Dice and Pinfall return
+ * slightly less than the nominal 99.00 % once multipliers are truncated; Keno is a range per table.
+ */
+export function publishedEdgeText(info: Pick<FairGameInfo, 'slug' | 'houseEdgePercent' | 'rtpPercent'>): string {
+  const base = `${info.houseEdgePercent}% / ${info.rtpPercent}%`;
+  switch (info.slug) {
+    case 'twenty-one':
+      return `≈ ${info.houseEdgePercent}% / ≈ ${info.rtpPercent}% (with basic strategy; depends on the player's decisions)`;
+    case 'pool-dice':
+      return `${base} nominal (exact RTP 98.98–99.00% after the multiplier is truncated to 4 decimals)`;
+    case 'pinfall':
+      return `${base} nominal (exact RTP 98.98–99.00% per board; the designed 16-row Medium board returns 99.016%)`;
+    case 'pool-keno':
+      return `${base} nominal (exact RTP 98.65–99.00% per payout table)`;
+    default:
+      return base;
+  }
+}
+
 /** Facts of a game that are read-only here (shown as locked rows next to the editable ones). */
 export function fixedGameFacts(slug: string): { label: string; value: string }[] {
   const info = requireGame(slug);
   const facts = [
-    { label: 'House edge / RTP', value: `${info.houseEdgePercent}% / ${info.rtpPercent}%` },
+    { label: 'House edge / RTP', value: publishedEdgeText(info) },
     { label: 'Rules version', value: info.rulesVersion },
     { label: 'Randomness', value: 'HMAC-SHA256 over a committed server seed + client seed + nonce' },
   ];
@@ -179,11 +226,11 @@ export function validateGameSettings(slug: string, input: GameSettings): ConfigI
       message: `At most ${MAX_BLOCKED_REGIONS} regions can be switched off here`,
     });
   } else {
-    const bad = regions.filter((r) => !REGION_CODE.test(r));
+    const bad = regions.filter((r) => !REGION_CODE.test(r) || !isIsoCountryCode(r));
     if (bad.length > 0) {
       issues.push({
         field: 'blockedRegions',
-        message: `Use two-letter country codes such as PT or DE (not: ${bad.slice(0, 3).join(', ')})`,
+        message: `Use ISO 3166-1 country codes such as PT or DE (not: ${bad.slice(0, 3).join(', ')})`,
       });
     }
   }
@@ -253,5 +300,5 @@ function requireGame(slug: string): FairGameInfo {
   return info;
 }
 
-/** Slugs a configuration version can exist for (the games with certified engine rules). */
+/** Slugs a configuration version can exist for (the games with engine rules in this build). */
 export const CONFIGURABLE_GAME_SLUGS = Object.keys(FAIR_GAMES);

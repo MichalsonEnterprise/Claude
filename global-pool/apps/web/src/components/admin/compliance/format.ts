@@ -126,18 +126,20 @@ export function downloadCsv(result: { csv: string; contentType: string; fileName
   URL.revokeObjectURL(url);
 }
 
-/** Local datetime-local value ("2026-12-01T10:30") → ISO UTC string, or null when empty / invalid. */
-export function localToIso(v: string): string | null {
-  if (!v.trim()) return null;
-  const d = new Date(v);
+/**
+ * "2026-12-03T16:30" (a `datetime-local` value READ AS UTC — every time in the admin console is UTC, and the fields that
+ * use this say so in their label) → ISO instant, or null when empty / invalid. Never reads the browser's time zone.
+ */
+export function utcInputToIso(v: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v.trim())) return null;
+  const d = new Date(`${v.trim()}:00.000Z`);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-/** ISO → datetime-local value in the browser's zone ("" for null). */
-export function isoToLocal(iso: string | null | undefined): string {
+/** ISO instant → `datetime-local` value in UTC ("" for null / invalid): the inverse of `utcInputToIso`. */
+export function isoToUtcInput(iso: string | null | undefined): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  return d.toISOString().slice(0, 16);
 }

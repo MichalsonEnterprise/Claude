@@ -178,7 +178,7 @@ export class AdminGamesSectionController {
   @RequirePermissions('games.read')
   @ApiOperation({
     summary:
-      'ADM-G4: wagered, GGR and realised vs certified edge per title (24 h / 7 d / 30 d) with statistical checks',
+      'ADM-G4: wagered, GGR and realised vs published edge per title (24 h / 7 d / 30 d) with statistical checks',
   })
   statistics(@Query() query: StatsQueryDto) {
     return this.stats.stats(query.period);
@@ -207,10 +207,10 @@ export class AdminGamesSectionController {
 
   @Post('rounds/flags')
   @HttpCode(201)
-  @RequirePermissions('games.read')
+  @RequirePermissions('games.configure')
   @ApiOperation({
     summary:
-      'ADM-G5: flag a title / round for Compliance review (an audit note with a reason; changes nothing)',
+      'ADM-G5: flag a title / round for Compliance review (an audit note with a reason; changes nothing). A WRITE: needs games.configure (Super Admin, Compliance) — never the read permission — and is limited per admin',
   })
   flag(@CurrentAdmin() admin: AuthAdmin, @Body() body: FlagDto, @ReqMeta() meta: RequestMeta) {
     return this.rounds.flag(admin, body, meta);

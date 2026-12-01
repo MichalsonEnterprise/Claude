@@ -37,6 +37,7 @@ import {
   CONTRACT_NAME,
   VRF_NOTE,
   abiSummary,
+  adminTokenLabel,
 } from './chain-catalog';
 import { ChainStateService } from './chain-state.service';
 import { chainConfigRolesOf } from './chain-view';
@@ -129,11 +130,12 @@ export class AdminChainReadService {
             ? `The testnet broadcaster sends from the hot wallet and settles after ${this.env.WITHDRAWAL_CONFIRMATIONS} confirmations.`
             : 'The testnet broadcaster is off (WITHDRAWAL_BROADCASTER_ENABLED): withdrawals stay queued and DEMO ones are simulated.';
       }
+      const testnetName =
+        live && this.env.EVM_CHAIN_ID === 31_337 ? 'Local devnet (Anvil)' : c.testnet.name;
       return {
         key,
         name: c.name,
-        testnetName:
-          live && this.env.EVM_CHAIN_ID === 31_337 ? 'Local devnet (Anvil)' : c.testnet.name,
+        testnetName,
         chainId: evmChainId,
         status: live ? 'live' : 'coming_soon',
         health: live ? rpc.status : 'not_enabled',
@@ -146,7 +148,7 @@ export class AdminChainReadService {
                 ? 'Outage'
                 : 'No RPC configured'
           : 'Not enabled',
-        usdtStandard: c.usdtStandard,
+        usdtStandard: adminTokenLabel(testnetName, c.testnet.tokenLabel),
         tokenLabel: c.testnet.tokenLabel,
         tokenAddress: token,
         tokenExplorerUrl: token && live ? explorerAddressUrl(this.env.EVM_CHAIN_ID, token) : null,

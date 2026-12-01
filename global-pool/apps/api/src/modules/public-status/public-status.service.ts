@@ -23,6 +23,7 @@ import {
 import type {
   IncidentUpdate,
   IncidentView,
+  MaintenanceScope,
   MaintenanceState,
   PublicStatus,
   StatusComponent,
@@ -210,16 +211,19 @@ export class PublicStatusService {
     const webReported = componentSetting?.value.web;
     const maintenanceValue = maintenance?.value ?? null;
     const maintenanceActive = maintenanceIsActive(maintenanceValue, now);
-    const paused = (scope: 'games' | 'pool_entries' | 'deposits' | 'withdrawals' | 'sign_in') =>
+    const paused = (scope: MaintenanceScope) =>
       maintenanceActive && Boolean(maintenanceValue?.affects.includes(scope));
 
     const withMaintenance = (
       base: Pick<StatusComponent, 'status' | 'summary'>,
-      scope: 'games' | 'pool_entries' | 'deposits' | 'withdrawals' | 'sign_in',
+      scope: MaintenanceScope | null,
       label: string,
     ): Pick<StatusComponent, 'status' | 'summary'> =>
-      paused(scope) && base.status === 'operational'
-        ? { status: 'maintenance', summary: `${label} are paused during the maintenance window.` }
+      scope !== null && paused(scope) && base.status === 'operational'
+        ? {
+            status: 'maintenance',
+            summary: `Maintenance is announced for ${label.toLowerCase()}; ${label.toLowerCase()} may be affected during the window.`,
+          }
         : base;
 
     const dbDown = !dbUp;
@@ -238,7 +242,8 @@ export class PublicStatusService {
 
     const control = (
       enabled: boolean,
-      scope: 'games' | 'pool_entries' | 'deposits' | 'withdrawals' | 'sign_in',
+      /** null = a maintenance announcement can never change this row (withdrawals: never obstructed or announced as stopped) */
+      scope: MaintenanceScope | null,
       label: string,
       copy: { on: string; off: string },
     ) => {
@@ -268,7 +273,7 @@ export class PublicStatusService {
         summary: dbDown
           ? 'The database did not answer. Sign-in, wallet and account data are unavailable until it does.'
           : paused('sign_in')
-            ? 'Sign-in is paused during the maintenance window.'
+            ? 'Maintenance is announced for sign-in; sign-in may be affected during the window.'
             : 'The API answered and the database responded.',
         metrics: { databaseLatencyMs: dbLatencyMs, databaseUp: dbUp },
       },
@@ -311,7 +316,7 @@ export class PublicStatusService {
       {
         key: 'withdrawals',
         name: 'Withdrawals',
-        ...control(withdrawalsOn, 'withdrawals', 'Withdrawals', {
+        ...control(withdrawalsOn, null, 'Withdrawals', {
           on: 'Withdrawal requests are switched on (test USDT only). Individual accounts can still be on hold.',
           off: 'Withdrawal requests are paused by an operator control. Your balance is not changed.',
         }),

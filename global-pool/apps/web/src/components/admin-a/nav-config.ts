@@ -26,6 +26,11 @@ export interface AdminNavChild {
   href: string;
   /** Any of these permissions grants the page. */
   anyOf: readonly Permission[];
+  /**
+   * ALSO needed (every one of them), on top of `anyOf` — for a page whose API route requires several permissions at
+   * once (Self-exclusion register: `rg.read` AND `aml.read`). Absent for every other page.
+   */
+  allOf?: readonly Permission[];
   /** Live count key shown as a badge (from the topbar/sidebar data). */
   countKey?: 'approvals' | 'alerts' | 'kycPending' | 'amlOpen' | 'underReview';
 }
@@ -189,7 +194,13 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
         href: '/admin/compliance/restricted-countries',
         anyOf: ['aml.read', 'kyc.read', 'compliance.geo_rules.manage'],
       },
-      { label: 'Self-exclusion', href: '/admin/compliance/self-exclusion', anyOf: ['rg.read'] },
+      // the register names players: the API needs rg.read AND aml.read (Support holds only rg.read and gets no link)
+      {
+        label: 'Self-exclusion',
+        href: '/admin/compliance/self-exclusion',
+        anyOf: ['aml.read'],
+        allOf: ['rg.read'],
+      },
       { label: 'RG reports', href: '/admin/compliance/rg-reports', anyOf: ['rg.read'] },
     ],
   },
@@ -242,6 +253,14 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
     ],
   },
 ];
+
+/** Whether a role may open a child page: any of `anyOf`, and — when the page lists `allOf` — every one of those too. */
+export function navChildAllowed(
+  child: Pick<AdminNavChild, 'anyOf' | 'allOf'>,
+  has: (permission: Permission) => boolean,
+): boolean {
+  return child.anyOf.some(has) && (child.allOf ?? []).every(has);
+}
 
 /** The group (and child) that owns a pathname — most specific href wins. */
 export function resolveAdminNav(pathname: string): {

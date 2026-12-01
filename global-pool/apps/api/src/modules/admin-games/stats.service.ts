@@ -349,7 +349,9 @@ export class StatsService {
           detail:
             commits.total === 0
               ? 'No bets yet'
-              : `${commits.bad === 0 ? '100 %' : `${commits.bad} of ${commits.total}`} of ${commits.total.toLocaleString('en-US')} bets were placed after their seed commitment existed`,
+              : commits.bad === 0
+                ? `All ${commits.total.toLocaleString('en-US')} bets were placed after their seed commitment existed`
+                : `${commits.bad.toLocaleString('en-US')} of ${commits.total.toLocaleString('en-US')} bets were placed BEFORE their seed commitment existed`,
         },
         {
           key: 'flags',
@@ -362,7 +364,7 @@ export class StatsService {
         },
       ],
       method:
-        'Realised edge = (stakes − payouts) ÷ stakes. A title is compared with its certified RTP by a z-test on the exact sums (decimal arithmetic); results only describe what already happened.',
+        'Realised edge = (stakes − payouts) ÷ stakes. A title is compared with its published RTP by a z-test on the exact sums (decimal arithmetic); results only describe what already happened. No external certificate is on record for these rules.',
       currency: 'DEMO',
       isDemo: true,
       engineSlugs: ENGINE_SLUGS,
@@ -376,7 +378,7 @@ export class StatsService {
       'game',
       'wagered_demo_credits',
       'ggr_demo_credits',
-      'certified_edge_percent',
+      'published_edge_percent',
       'realised_edge_percent',
       'deviation_pp',
       'bets',

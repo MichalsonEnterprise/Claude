@@ -48,7 +48,14 @@ import {
 import { ApiRequestError } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 
-import { VERSION_STATE_LABEL, credits, dt, settingNote, settingValue } from './format';
+import {
+  VERSION_STATE_LABEL,
+  credits,
+  dt,
+  settingNote,
+  settingValue,
+  versionTrail,
+} from './format';
 import {
   ApprovalSteps,
   AuditHint,
@@ -342,7 +349,7 @@ function VersionHistory({
                     : `requested ${dt(v.requestedAt)}`}
                 </p>
                 <p className="text-caption text-text-tertiary">
-                  {v.requestedBy} → {v.approvedBy ?? v.decidedBy ?? '(pending)'}
+                  {versionTrail(v)}
                 </p>
               </div>
               <Pill
@@ -368,7 +375,7 @@ function VersionHistory({
           onClick={onToggle}
           className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-label-m text-text-primary outline-none hover:underline focus-visible:shadow-focus-ring tablet:min-h-6"
         >
-          {showAll ? 'Show fewer' : 'View full diff log'}
+          {showAll ? 'Show fewer versions' : 'Show all versions'}
           <ArrowRight aria-hidden className="size-4" />
         </button>
       ) : null}

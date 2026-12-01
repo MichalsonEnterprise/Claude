@@ -618,3 +618,32 @@ export interface ChainGasResponse {
   note: string;
   isDemo: boolean;
 }
+
+/**
+ * POST /admin/blockchain/exports — server-side CSV of the address book or the recorded chain events (fx8, runner#12: these two
+ * used to be generated in the browser with no audit row). Same shape as the other wave-3 exports: reason, watermark, SHA-256,
+ * audit entry, spreadsheet-formula guard; addresses and event summaries only (never keys, never player data beyond what the
+ * Blockchain screens already show).
+ */
+export const CHAIN_EXPORT_DATASETS = ['addresses', 'events'] as const;
+export type ChainExportDataset = (typeof CHAIN_EXPORT_DATASETS)[number];
+export const CHAIN_EXPORT_ROW_LIMIT = 10_000;
+export const chainExportSchema = z.object({
+  dataset: z.enum(CHAIN_EXPORT_DATASETS),
+  /** Events only: how many days back (default 7). */
+  days: z.coerce.number().int().min(1).max(90).optional(),
+  reason: adminReasonSchema,
+});
+export type ChainExportInput = z.infer<typeof chainExportSchema>;
+
+export interface ChainExportResult {
+  fileName: string;
+  dataset: ChainExportDataset;
+  rows: number;
+  bytes: number;
+  sha256: string;
+  generatedAt: string;
+  auditSeq: string;
+  contentType: string;
+  csv: string;
+}

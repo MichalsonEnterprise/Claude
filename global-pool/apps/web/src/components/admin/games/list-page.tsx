@@ -32,7 +32,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useCatalogue, type CatalogueItem } from '@/lib/api/admin-games';
+import {
+  reviewRequestsHref,
+  useCatalogue,
+  useRequestList,
+  type CatalogueItem,
+} from '@/lib/api/admin-games';
 import { cn } from '@/lib/utils';
 
 import { ExportButton } from './export-dialog';
@@ -125,6 +130,7 @@ export function GamesListPage() {
     category: category === 'all' ? undefined : category,
     status: status === 'any' ? undefined : status,
   });
+  const requests = useRequestList();
 
   const cols: Column<CatalogueItem>[] = [
     {
@@ -240,7 +246,7 @@ export function GamesListPage() {
           <>
             <ExportButton dataset="catalogue" label="Export CSV" noun="games list" />
             <Button asChild variant="primary" size="m">
-              <Link href="/admin/games/config">
+              <Link href={reviewRequestsHref(requests.data)}>
                 <UserCheck aria-hidden />
                 Review change requests
                 {query.data && query.data.kpis.pendingRequests > 0

@@ -78,7 +78,6 @@ function RunScreeningDialog({ open, onOpenChange }: { open: boolean; onOpenChang
       onOpenChange={onOpenChange}
       title="Run a screening"
       description="Checks ONE name or address against the DEMO list. A result of “no match in DEMO list” does not clear anyone — no live sanctions provider is connected."
-      mfa={false}
       confirmLabel="Run screening"
       reasonPlaceholder="Why this screening is being run (for the audit log)."
       onSubmit={async (v: ReasonValues) => {
@@ -88,6 +87,7 @@ function RunScreeningDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           subject: subject.trim(),
           player: player.trim() || undefined,
           reason: v.reason,
+          mfaCode: v.mfaCode ?? '',
           idempotencyKey: idem,
         });
         toast({
@@ -342,6 +342,7 @@ export function SanctionsPage() {
                     rowKey={(s) => s.id}
                     selectedKey={current?.id ?? null}
                     onRowClick={(s) => setSelected(s.id)}
+                    rowLabel={(s) => `Open sanctions screening ${s.reference}`}
                     empty={
                       <EmptyState
                         type="no-results"

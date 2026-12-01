@@ -28,28 +28,42 @@ export const SYSTEM_COMPONENT_KEYS = [
 ] as const;
 export type SystemComponentKey = (typeof SYSTEM_COMPONENT_KEYS)[number];
 
-export const MAINTENANCE_AFFECTS = [
-  'games',
-  'pool_entries',
-  'deposits',
-  'withdrawals',
-  'sign_in',
-] as const;
+/**
+ * What a maintenance announcement may NAME. Withdrawals are deliberately not in the list: the product never obstructs a
+ * withdrawal, and maintenance mode only INFORMS (no route reads it), so it must not announce one. A value stored before this
+ * rule that still contains `withdrawals` is rendered without it (see `public-status/settings.schemas.ts`).
+ */
+export const MAINTENANCE_AFFECTS = ['games', 'pool_entries', 'deposits', 'sign_in'] as const;
 export type MaintenanceAffect = (typeof MAINTENANCE_AFFECTS)[number];
 
 export const MAINTENANCE_AFFECT_LABEL: Readonly<Record<MaintenanceAffect, string>> = {
   games: 'Games',
   pool_entries: 'Global Pool entries',
   deposits: 'Deposits',
-  withdrawals: 'Withdrawals',
   sign_in: 'Sign-in',
 };
+
+/**
+ * Public status text is typed by ONE admin (reason + fresh code) and shown to every visitor, so it may not carry a link or a
+ * wallet address (a compromised or careless account could otherwise publish "send funds to 0x…" or a phishing URL). The web
+ * renders it as plain text (no markdown, no HTML), so markup is not an XSS risk and is not filtered here. Returns the problem, or
+ * null when the text is fine.
+ */
+export function publicTextProblem(text: string): string | null {
+  if (/\b(?:https?:\/\/|ftp:\/\/|www\.)\S+/i.test(text) || /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|xyz|app|dev|co|me|info|top|site|online|link|click|ru|cn)\b/i.test(text))
+    return 'Links are not allowed in public status text';
+  if (/\b0x[0-9a-fA-F]{40}\b/.test(text) || /\bbc1[a-z0-9]{25,87}\b/i.test(text) || /\b[13][a-km-zA-HJ-NP-Z1-9]{25,34}\b/.test(text) || /\bT[1-9A-HJ-NP-Za-km-z]{33}\b/.test(text))
+    return 'Wallet addresses are not allowed in public status text';
+  return null;
+}
+const plainPublicText = (s: z.ZodString) =>
+  s.refine((v) => publicTextProblem(v) === null, { error: (iss) => publicTextProblem(String(iss.input)) ?? 'Not allowed' });
 
 export const maintenanceValueSchema = z
   .object({
     active: z.boolean(),
-    title: z.string().trim().min(1, { error: 'A title is required' }).max(120),
-    message: z.string().trim().min(1, { error: 'A message is required' }).max(600),
+    title: plainPublicText(z.string().trim().min(1, { error: 'A title is required' }).max(120)),
+    message: plainPublicText(z.string().trim().min(1, { error: 'A message is required' }).max(600)),
     startsAt: isoDate.nullable().default(null),
     endsAt: isoDate.nullable().default(null),
     affects: z.array(z.enum(MAINTENANCE_AFFECTS)).max(MAINTENANCE_AFFECTS.length).default([]),
@@ -77,8 +91,8 @@ export type MaintenanceRequestInput = z.infer<typeof maintenanceRequestSchema>;
 export const noticeValueSchema = z.object({
   id: z.string().trim().min(1).max(64),
   kind: z.enum(['scheduled_maintenance', 'info']),
-  title: z.string().trim().min(1, { error: 'A title is required' }).max(120),
-  message: z.string().trim().min(1, { error: 'A message is required' }).max(600),
+  title: plainPublicText(z.string().trim().min(1, { error: 'A title is required' }).max(120)),
+  message: plainPublicText(z.string().trim().min(1, { error: 'A message is required' }).max(600)),
   startsAt: isoDate.nullable().default(null),
   endsAt: isoDate.nullable().default(null),
   showFrom: isoDate.nullable().default(null),
@@ -97,7 +111,7 @@ export type NoticesWriteInput = z.infer<typeof noticesWriteSchema>;
 
 export const webComponentWriteSchema = z.object({
   status: z.enum(['operational', 'degraded', 'maintenance', 'outage']),
-  note: z.string().trim().max(240).nullable().default(null),
+  note: plainPublicText(z.string().trim().max(240)).nullable().default(null),
   expectedVersion: z.number().int().min(1).nullable(),
   reason: adminReasonSchema,
   mfaCode: totpCodeSchema,
@@ -110,13 +124,13 @@ export const INCIDENT_IMPACTS = ['none', 'minor', 'major', 'critical'] as const;
 export type IncidentImpactValue = (typeof INCIDENT_IMPACTS)[number];
 
 export const incidentCreateSchema = z.object({
-  title: z.string().trim().min(3, { error: 'A title is required' }).max(140),
-  summary: z.string().trim().min(3, { error: 'A summary is required' }).max(600),
+  title: plainPublicText(z.string().trim().min(3, { error: 'A title is required' }).max(140)),
+  summary: plainPublicText(z.string().trim().min(3, { error: 'A summary is required' }).max(600)),
   status: z.enum(['investigating', 'identified', 'monitoring']).default('investigating'),
   impact: z.enum(INCIDENT_IMPACTS),
   components: z.array(z.enum(SYSTEM_COMPONENT_KEYS)).max(SYSTEM_COMPONENT_KEYS.length).default([]),
   /** The first timeline message shown on the public status page. */
-  message: z.string().trim().min(3, { error: 'A first public update is required' }).max(600),
+  message: plainPublicText(z.string().trim().min(3, { error: 'A first public update is required' }).max(600)),
   reason: adminReasonSchema,
   mfaCode: totpCodeSchema,
   idempotencyKey: idempotencyKeySchema,
@@ -126,7 +140,7 @@ export type IncidentCreateInput = z.infer<typeof incidentCreateSchema>;
 export const incidentUpdateSchema = z.object({
   status: z.enum(INCIDENT_STATUSES),
   impact: z.enum(INCIDENT_IMPACTS).optional(),
-  message: z.string().trim().min(3, { error: 'An update message is required' }).max(600),
+  message: plainPublicText(z.string().trim().min(3, { error: 'An update message is required' }).max(600)),
   reason: adminReasonSchema,
   mfaCode: totpCodeSchema,
 });
@@ -251,6 +265,7 @@ export interface SecurityAdminRow {
 }
 
 export interface AuditChainCheck {
+  /** When the chain was recomputed (= `computedAt`). */
   at: string;
   by: string;
   ok: boolean;
@@ -258,6 +273,14 @@ export interface AuditChainCheck {
   headHash: string;
   firstBrokenSeq: string | null;
   problem: string | null;
+  /**
+   * fx8 (power#9 / security#5): a full recomputation is O(rows), so one run per cool-down is shared by everybody. `cached: true`
+   * means this answer is the last run, returned as is (no new computation, no new audit row); `computedAt` says when it ran and
+   * `nextRunAt` when a new run is allowed again. Absent on a result read from older rows (treat as cached: false).
+   */
+  computedAt?: string;
+  cached?: boolean;
+  nextRunAt?: string;
 }
 
 export interface SecurityResponse {
@@ -273,7 +296,12 @@ export interface SecurityResponse {
   sessions: SecuritySessionRow[];
   failedLogins: FailedLoginRow[];
   admins: SecurityAdminRow[];
-  controls: { canVerifyChain: boolean };
+  controls: {
+    /** `audit.read` + `system.read` (Super Admin, Read-only auditor); the result is cached for the cool-down. */
+    canVerifyChain: boolean;
+    /** `system.read`: the admin list (e-mail, roles, MFA state) and live sessions (IP, device) are served only to it. */
+    canSeePeople: boolean;
+  };
 }
 
 // ── ADM-S6 · system configuration ─────────────────────────────────────────────────────────────────────────
@@ -331,7 +359,15 @@ export interface SystemConfigResponse {
     informsOnly: string;
   };
   notices: { value: NoticeValue[]; meta: SettingMeta };
-  webComponent: { status: string; note: string | null; meta: SettingMeta };
+  webComponent: {
+    status: string;
+    note: string | null;
+    meta: SettingMeta;
+    /** true = nobody ever wrote it: "operational" is the default, not a report (meta.version is null). */
+    neverSet: boolean;
+    /** "Operator-reported · never set …" / "Operator-reported by <name> · <time> UTC" — the honest source line. */
+    sourceLabel: string;
+  };
   incidents: { active: IncidentRowView[]; recent: IncidentRowView[] };
   featureFlags: FeatureFlagRow[];
   requests: ChangeRequestRow[];

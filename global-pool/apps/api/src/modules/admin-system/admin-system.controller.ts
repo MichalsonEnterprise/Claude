@@ -87,8 +87,11 @@ export class AdminSystemController {
   @Post('security/audit-chain/verify')
   @HttpCode(200)
   @AdminAuth()
-  @RequirePermissions('audit.read')
-  @ApiOperation({ summary: 'Recompute the audit hash chain end to end (records its own result as an audit row)' })
+  @RequirePermissions('audit.read', 'system.read')
+  @ApiOperation({
+    summary:
+      'Recompute the audit hash chain end to end (records its own result as an audit row; one run per 5 minutes — inside the window the last result is returned with computedAt)',
+  })
   verifyChain(@CurrentAdmin() admin: AuthAdmin, @ReqMeta() meta: RequestMeta) {
     return this.security.verifyChain(admin, meta);
   }

@@ -146,6 +146,7 @@ function EventTable({
       rows={data.items}
       rowKey={(r) => r.id}
       onRowClick={onOpen}
+      rowAction="none"
       mobileCard={(r) => (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">

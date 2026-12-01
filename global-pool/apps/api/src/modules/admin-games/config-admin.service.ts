@@ -24,6 +24,7 @@ import { addHours } from '../../common/time';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { AdminSecurityService } from '../admin/admin-security.service';
 import { approvalRef } from '../admin/four-eyes.service';
+import { expireLapsedApprovals, lockProposal } from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import {
   GameConfigService,
@@ -140,7 +141,7 @@ export class GameConfigAdminService {
     if (!title.engine) {
       throw new AppError(
         'BAD_REQUEST',
-        `${title.name} has no certified engine rules in this build, so it has nothing to configure`,
+        `${title.name} has no engine rules in this build, so it has nothing to configure`,
         { reason: 'CATALOGUE_ONLY' },
       );
     }
@@ -155,35 +156,12 @@ export class GameConfigAdminService {
     }
   }
 
-  /** Lazy expiry of this module's requests: past `expiresAt` and still pending → expired (system audit row). */
+  /**
+   * Lazy expiry of this module's requests: past `expiresAt` and still pending → expired (system audit row). One
+   * `UPDATE … RETURNING`, audit rows afterwards (row → audit lock order; fx8 power#16).
+   */
   async expireStale(tx: Tx, now = new Date()): Promise<void> {
-    const pending = await tx.adminApproval.findMany({
-      where: { status: 'pending', action: { in: ACTIONS } },
-    });
-    for (const a of pending) {
-      const exp = expiresAtOf(a);
-      if (!exp || exp > now) continue;
-      const res = await tx.adminApproval.updateMany({
-        where: { id: a.id, status: 'pending' },
-        data: { status: 'expired' },
-      });
-      if (res.count !== 1) continue;
-      await this.audit.record(
-        {
-          actorType: 'system',
-          action: 'approval.expired',
-          targetType: a.targetType,
-          targetId: a.targetId,
-          metadata: {
-            approvalId: a.id,
-            ref: approvalRef(a.id),
-            requestedAction: a.action,
-            expired: true,
-          },
-        },
-        tx,
-      );
-    }
+    await expireLapsedApprovals(tx, this.audit, { actions: ACTIONS, now });
   }
 
   private effectNoteOf(kind: 'config' | 'status'): string {
@@ -453,6 +431,8 @@ export class GameConfigAdminService {
     const expiresAt = addHours(now, GAME_REQUEST_TTL_HOURS);
     const versionId = randomUUID();
     const result = await this.prisma.tx(async (tx) => {
+      // serialise proposals for this game BEFORE the open-request lookup (fx8 power#6: two parallel proposals -> 201 + 409)
+      await lockProposal(tx, CONFIG_ACTION, 'game_config', slug);
       await this.expireStale(tx, now);
       await this.assertNoOpenRequest(slug, CONFIG_ACTION, 'configuration change', tx);
       const last = await tx.gameConfigVersion.findFirst({
@@ -612,6 +592,7 @@ export class GameConfigAdminService {
     const endsAt = input.action === 'maintenance' && input.endsAt ? new Date(input.endsAt) : null;
     const expiresAt = addHours(now, GAME_REQUEST_TTL_HOURS);
     return this.prisma.tx(async (tx) => {
+      await lockProposal(tx, STATUS_ACTION, 'game_status', slug);
       await this.expireStale(tx, now);
       await this.assertNoOpenRequest(slug, STATUS_ACTION, 'status request', tx);
       const approval = await tx.adminApproval.create({

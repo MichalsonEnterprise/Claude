@@ -53,10 +53,10 @@ export function realisedEdgePercent(a: Pick<Aggregate, 'stake' | 'payout'>): str
   return s.minus(money(a.payout)).div(s).times(100).toFixed(2, Decimal.ROUND_HALF_UP);
 }
 
-/** Realised minus certified edge, in percentage points, signed ("+0.03" / "−0.06" uses the ASCII minus here). */
-export function deviationPp(realised: string | null, certified: string | null): string | null {
-  if (realised === null || certified === null) return null;
-  return money(realised).minus(money(certified)).toFixed(2, Decimal.ROUND_HALF_UP);
+/** Realised minus published edge, in percentage points, signed ("+0.03" / "−0.06" uses the ASCII minus here). */
+export function deviationPp(realised: string | null, published: string | null): string | null {
+  if (realised === null || published === null) return null;
+  return money(realised).minus(money(published)).toFixed(2, Decimal.ROUND_HALF_UP);
 }
 
 /** Change against the previous period in percent (null when the previous value is zero). */
@@ -66,7 +66,7 @@ export function changePercent(current: string, previous: string): string | null 
   return money(current).minus(p).div(p.abs()).times(100).toFixed(1, Decimal.ROUND_HALF_UP);
 }
 
-/** Minimum number of settled bets before a title is compared with its certified RTP. */
+/** Minimum number of settled bets before a title is compared with its published RTP. */
 export const MIN_BETS_FOR_CHECK = 30;
 /** |z| above this flags a title for review (p < 0.0001 two-sided). */
 export const Z_LIMIT = 4;
@@ -75,14 +75,14 @@ export type CheckState = 'in_tolerance' | 'review' | 'insufficient' | 'not_compa
 
 export interface ToleranceResult {
   state: CheckState;
-  /** z-score of the realised return against the certified RTP (null when not computed). */
+  /** z-score of the realised return against the published RTP (null when not computed). */
   z: string | null;
 }
 
 /**
- * Is the realised return of `a` consistent with the certified RTP `rtpPercent`?
+ * Is the realised return of `a` consistent with the published RTP `rtpPercent`?
  *
- * Under the certified maths E[payout_i − ρ·stake_i] = 0 for every bet (ρ = RTP). The statistic is
+ * Under the published maths E[payout_i − ρ·stake_i] = 0 for every bet (ρ = RTP). The statistic is
  * z = Σ(payout_i − ρ·stake_i) / sqrt(Σ (payout_i − ρ·stake_i)²), where the denominator is the (conservative)
  * standard error of that sum, computed from the exact sums Σp², Σp·s, Σs². |z| > Z_LIMIT flags the title for a
  * Compliance review; fewer than MIN_BETS_FOR_CHECK bets are "not enough data" — never a verdict.
@@ -165,5 +165,5 @@ export function proportionCheck(
   };
 }
 
-/** Games whose realised edge depends on the player's decisions: no statistical comparison with the certified edge. */
+/** Games whose realised edge depends on the player's decisions: no statistical comparison with the published edge. */
 export const DECISION_DEPENDENT = new Set(['twenty-one']);

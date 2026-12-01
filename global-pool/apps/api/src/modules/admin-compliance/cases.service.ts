@@ -286,7 +286,7 @@ export class CasesService {
         at: t.createdAt.toISOString(),
       })),
       controls: {
-        canNote: admin.permissions.includes('aml.resolve'),
+        canNote: admin.permissions.includes('aml.note'),
         canDecide: admin.permissions.includes('aml.resolve') && LIVE.includes(a.status),
         restrictionPath: a.userId ? `/admin/users/${a.userId}/restrictions` : null,
         note: 'A case never freezes an account or moves funds. To restrict a player, use the existing restriction flow (reason + 2FA, four-eyes for withdrawal holds and suspensions).',
@@ -297,9 +297,9 @@ export class CasesService {
 
   /** Append a case note (never edited or deleted) — audited; the note text itself stays out of the audit metadata. */
   async addNote(admin: AuthAdmin, id: string, input: CaseNoteInput, meta: RequestMeta) {
-    if (!admin.permissions.includes('aml.resolve')) {
+    if (!admin.permissions.includes('aml.note')) {
       throw new AppError('FORBIDDEN', 'Your role does not allow this action', {
-        missingPermissions: ['aml.resolve'],
+        missingPermissions: ['aml.note'],
       });
     }
     const alert = await this.prisma.amlAlert.findUnique({ where: { id }, select: { id: true } });

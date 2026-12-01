@@ -237,7 +237,7 @@ export class SanctionsService {
       addressHits,
       requests,
       honesty: SANCTIONS_HONESTY,
-      controls: { canRun: admin.permissions.includes('aml.resolve') },
+      controls: { canRun: admin.permissions.includes('aml.screen') },
     };
   }
 
@@ -256,17 +256,20 @@ export class SanctionsService {
 
   /** Run ONE screening (idempotent per key). The provider is the DEMO list adapter; the result says so. */
   async run(admin: AuthAdmin, input: SanctionsRunInput, meta: RequestMeta) {
-    if (!admin.permissions.includes('aml.resolve'))
-      throw new AppError('FORBIDDEN', 'Your role does not allow this action', { missingPermissions: ['aml.resolve'] });
+    // fx8 (runner#2): a run is `aml.screen` = reason + a fresh authenticator code, exactly as the policy table says
+    if (!admin.permissions.includes('aml.screen'))
+      throw new AppError('FORBIDDEN', 'Your role does not allow this action', { missingPermissions: ['aml.screen'] });
     const existing = await this.prisma.sanctionsScreening.findUnique({
       where: { idempotencyKey: input.idempotencyKey },
     });
     const pending = await this.changes.pendingRefs(SANCTIONS_CONFIRM_ACTION);
     if (existing) {
+      // a replay of an already authorised run: the one-time code was used by the first request, so it is not asked again
       if (existing.subjectValue !== input.subject || existing.subjectType !== input.subjectType)
         throw new AppError('IDEMPOTENCY_CONFLICT', 'This idempotency key was used for a different screening');
       return { screening: this.row(existing, admin, pending), replayed: true };
     }
+    await this.totp.verifyActive({ adminUserId: admin.id }, input.mfaCode, { allowBackup: false });
     const player = await this.findPlayer(input.player);
     const match =
       input.subjectType === 'address'

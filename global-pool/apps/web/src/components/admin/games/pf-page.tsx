@@ -408,6 +408,7 @@ export function PfPageView() {
     {
       key: 'event',
       header: 'Event',
+      className: 'whitespace-normal',
       cell: (r) => (
         <span className="inline-flex items-center gap-2">
           {r.kind.endsWith('revealed') ? (
@@ -442,6 +443,7 @@ export function PfPageView() {
       key: 'seed',
       header: 'Revealed seed',
       hideBelow: 'laptop',
+      className: 'whitespace-normal',
       cell: (r) => <SeedCell item={r} />,
     },
     {
@@ -452,7 +454,7 @@ export function PfPageView() {
         <span className="font-mono text-mono-s text-text-secondary">{r.nonce ?? '—'}</span>
       ),
     },
-    { key: 'status', header: 'Status', cell: (r) => <StatusCell item={r} /> },
+    { key: 'status', header: 'Status', className: 'whitespace-normal', cell: (r) => <StatusCell item={r} /> },
   ];
 
   return (

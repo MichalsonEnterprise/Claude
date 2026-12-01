@@ -43,7 +43,7 @@ function ModeCell({ mode, note }: { mode: ChainNetworkRow['depositMode']; note: 
   return (
     <span className="flex flex-col items-start gap-1">
       <Pill tone={MODE_TONE[mode]}>{MODE_LABEL[mode]}</Pill>
-      <span className="max-w-[260px] text-caption whitespace-normal text-text-tertiary">
+      <span className="max-w-[200px] text-caption whitespace-normal text-text-tertiary">
         {note}
       </span>
     </span>
@@ -88,6 +88,7 @@ function NetworksTable({ data }: { data: ChainNetworksResponse }) {
       key: 'conf',
       header: 'Confirmations',
       align: 'right',
+      className: 'whitespace-normal',
       cell: (n) => (
         <span className="flex flex-col items-end text-body-s">
           <span className="text-text-primary">{n.confirmationsLabel} to credit</span>
@@ -114,6 +115,7 @@ function NetworksTable({ data }: { data: ChainNetworksResponse }) {
     {
       key: 'rpc',
       header: 'RPC',
+      className: 'whitespace-normal',
       cell: (n) => (
         <span className="flex flex-col items-start gap-1">
           <RpcPill status={n.health} />

@@ -10,7 +10,12 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createTestApp, newPlayer, uid, type TestApp, type TestPlayer } from './helpers';
+import { randomUUID } from 'node:crypto';
+
+import type { Prisma } from '@prisma/client';
+
+import { AuditService } from '../src/modules/audit/audit.service';
+import { createAdmin, createTestApp, newPlayer, uid, type TestApp, type TestPlayer } from './helpers';
 
 let t: TestApp;
 let p: TestPlayer;
@@ -390,5 +395,250 @@ describe('promo_tournaments.settled_at and referral_codes', () => {
     await rejects('DELETE FROM referral_payout_requests WHERE id = $1::uuid', req.id);
     await sql(`UPDATE referral_payout_requests SET status = 'approved' WHERE id = $1::uuid`, req.id);
     await rejects(`UPDATE referral_payout_requests SET status = 'requested' WHERE id = $1::uuid`, req.id);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+// fx8 (wave-3 verification, power#4 / power#12 / runner#13): migration 20261203140000_admin_append_only_hardening
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+type Tx = Prisma.TransactionClient;
+
+/** Run `fn` inside ONE transaction that is always rolled back (nothing is left behind in the shared test database). */
+async function scratch(fn: (tx: Tx) => Promise<void>) {
+  const ROLLBACK = new Error('rollback');
+  await expect(
+    t.prisma.$transaction(
+      async (tx) => {
+        await fn(tx);
+        throw ROLLBACK;
+      },
+      { timeout: 60_000, maxWait: 30_000 },
+    ),
+  ).rejects.toBe(ROLLBACK);
+}
+/** The statement must fail; the transaction survives (SAVEPOINT) so the next statement can run. Returns the error text. */
+async function fails(tx: Tx, query: string, ...params: unknown[]): Promise<string> {
+  await tx.$executeRawUnsafe('SAVEPOINT fx8_try');
+  try {
+    await tx.$executeRawUnsafe(query, ...params);
+  } catch (err) {
+    await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT fx8_try');
+    return String(err);
+  }
+  throw new Error(`expected this statement to be refused: ${query.slice(0, 120)}`);
+}
+
+describe('wave-3 record tables: TRUNCATE and DELETE are refused (power#4 / power#12)', () => {
+  it('TRUNCATE is refused on system_settings, platform_incidents, sanctions_screenings, marketing_versions / items, affiliate states and fraud cases', async () => {
+    for (const table of [
+      'system_settings',
+      'platform_incidents',
+      'sanctions_screenings',
+      'marketing_versions',
+      'marketing_items',
+      'affiliate_admin_states',
+      'affiliate_fraud_cases',
+      // already guarded by their own migrations — still guarded
+      'game_config_versions',
+      'game_config_activations',
+      'game_status_events',
+      'aml_case_notes',
+    ])
+      await rejects(`TRUNCATE ${table} CASCADE`);
+  });
+
+  it('a sanctions screening is a record: never deleted, identity and result frozen, a decision written once', async () => {
+    await scratch(async (tx) => {
+      const id = randomUUID();
+      const admin = randomUUID();
+      await tx.$executeRawUnsafe(
+        `INSERT INTO sanctions_screenings (id, subject_type, subject_value, provider, outcome, status, requested_by_admin_id, requested_by_name, idempotency_key, updated_at)
+         VALUES ($1::uuid, 'name', 'Test Subject', 'demo_list', 'potential_match', 'needs_review', $2::uuid, 'Req', $3, now())`,
+        id,
+        admin,
+        `fx8-${uid()}`,
+      );
+      expect(await fails(tx, `DELETE FROM sanctions_screenings WHERE id = $1::uuid`, id)).toMatch(REJECTED);
+      expect(await fails(tx, `UPDATE sanctions_screenings SET subject_value = 'Other' WHERE id = $1::uuid`, id)).toMatch(/identity and result/);
+      expect(await fails(tx, `UPDATE sanctions_screenings SET outcome = 'no_match_in_list' WHERE id = $1::uuid`, id)).toMatch(/identity and result/);
+      expect(await fails(tx, `UPDATE sanctions_screenings SET status = 'no_match' WHERE id = $1::uuid`, id)).toMatch(/not allowed/);
+      // the decision the services write (status + decision columns) still works, exactly once
+      await tx.$executeRawUnsafe(
+        `UPDATE sanctions_screenings SET status = 'dismissed', decision_reason = 'False positive', decided_by_admin_id = $2::uuid, decided_at = now() WHERE id = $1::uuid`,
+        id,
+        randomUUID(),
+      );
+      expect(await fails(tx, `UPDATE sanctions_screenings SET decision_reason = 'Edited later' WHERE id = $1::uuid`, id)).toMatch(/final/);
+      expect(await fails(tx, `UPDATE sanctions_screenings SET status = 'confirmed' WHERE id = $1::uuid`, id)).toMatch(/final/);
+    });
+  });
+
+  it('a marketing version decision is frozen once the version leaves in_review (the author-cannot-approve rule holds afterwards too)', async () => {
+    await scratch(async (tx) => {
+      const itemId = randomUUID();
+      const author = randomUUID();
+      const reviewer = randomUUID();
+      await tx.$executeRawUnsafe(
+        `INSERT INTO marketing_items (id, kind, number, created_by_admin_id, created_by_name, updated_at) VALUES ($1::uuid, 'banner', $2, $3::uuid, 'Author', now())`,
+        itemId,
+        900_000_000 + Math.floor(Math.random() * 90_000_000),
+        author,
+      );
+      await tx.$executeRawUnsafe(
+        `INSERT INTO marketing_versions (id, item_id, version, content, change_note, author_admin_id, author_name)
+         VALUES ($3::uuid, $1::uuid, 1, '{}'::jsonb, 'first', $2::uuid, 'Author')`,
+        itemId,
+        author,
+        randomUUID(),
+      );
+      const versionId = (await tx.$queryRawUnsafe<{ id: string }[]>(`SELECT id::text AS id FROM marketing_versions WHERE item_id = $1::uuid`, itemId))[0]!.id;
+      await tx.$executeRawUnsafe(`UPDATE marketing_versions SET status = 'in_review', submitted_at = now(), submit_note = 'ready' WHERE id = $1::uuid`, versionId);
+      // approving as the author is refused (the existing rule) …
+      expect(await fails(tx, `UPDATE marketing_versions SET status = 'approved', decided_by_admin_id = $2::uuid, decided_by_name = 'Author', decided_at = now() WHERE id = $1::uuid`, versionId, author)).toMatch(/author cannot approve/);
+      // … a different reviewer may, with the decision columns written in the same step
+      await tx.$executeRawUnsafe(
+        `UPDATE marketing_versions SET status = 'approved', decided_by_admin_id = $2::uuid, decided_by_name = 'Reviewer', decided_at = now(), decision_reason = 'Checklist complete', checklist = '{"a":true}'::jsonb, findings = '[]'::jsonb WHERE id = $1::uuid`,
+        versionId,
+        reviewer,
+      );
+      // … and afterwards NOTHING about the decision can be rewritten (it used to be: decided_by could be set to the author)
+      expect(await fails(tx, `UPDATE marketing_versions SET decided_by_admin_id = $2::uuid WHERE id = $1::uuid`, versionId, author)).toMatch(/decision of a marketing version is final/);
+      expect(await fails(tx, `UPDATE marketing_versions SET decision_reason = 'rewritten' WHERE id = $1::uuid`, versionId)).toMatch(/final/);
+      expect(await fails(tx, `UPDATE marketing_versions SET checklist = '{"a":false}'::jsonb WHERE id = $1::uuid`, versionId)).toMatch(/final/);
+      expect(await fails(tx, `UPDATE marketing_versions SET findings = '[1]'::jsonb WHERE id = $1::uuid`, versionId)).toMatch(/final/);
+      expect(await fails(tx, `UPDATE marketing_versions SET content = '{"x":1}'::jsonb WHERE id = $1::uuid`, versionId)).toMatch(/immutable/);
+      expect(await fails(tx, `DELETE FROM marketing_versions WHERE id = $1::uuid`, versionId)).toMatch(/cannot be deleted/);
+      // the one transition that follows an approval still works
+      await tx.$executeRawUnsafe(`UPDATE marketing_versions SET status = 'superseded' WHERE id = $1::uuid`, versionId);
+    });
+  });
+});
+
+describe('the deferred "audit row required" triggers also check WHO (forged-actor audit rows are refused)', () => {
+  /**
+   * The trigger looks for an audit row with `xmin = txid_current()`, so every case runs in its OWN transaction (a SAVEPOINT would give
+   * later rows a sub-transaction id). `SET CONSTRAINTS ALL IMMEDIATE` makes the deferred trigger fire at the end of each statement
+   * instead of COMMIT, so a refused case aborts its transaction and an accepted one is rolled back by the helper.
+   */
+  const inTx = (fn: (tx: Tx) => Promise<void>) =>
+    t.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe('SET CONSTRAINTS ALL IMMEDIATE');
+        await fn(tx);
+      },
+      { timeout: 60_000, maxWait: 30_000 },
+    );
+  const refused = (fn: (tx: Tx) => Promise<void>) =>
+    expect(inTx(fn)).rejects.toThrow(/without a matching audit row/);
+  const accepted = async (fn: (tx: Tx) => Promise<void>) => {
+    const ROLLBACK = new Error('rollback');
+    await expect(
+      inTx(async (tx) => {
+        await fn(tx);
+        throw ROLLBACK;
+      }),
+    ).rejects.toBe(ROLLBACK);
+  };
+  const audit = (tx: Tx, a: { id: string; name: string }, action: string, targetType: string, targetId: string, metadata: Record<string, unknown> = {}) =>
+    t.app.get(AuditService).record(
+      { actorType: 'admin', actorId: a.id, actorLabel: a.name, action, targetType, targetId, reason: 'fx8 guard test', metadata },
+      tx,
+    );
+
+  it('system_settings: no audit row, an audit row of ANOTHER admin, or of a non-admin is refused; the same admin passes', async () => {
+    const [a, b] = await Promise.all([createAdmin(t, 'super_admin', 'Guard A'), createAdmin(t, 'super_admin', 'Guard B')]);
+    const A = { id: a.id, name: 'Guard A' };
+    const B = { id: b.id, name: 'Guard B' };
+    const key = `fx8.guard.${uid()}`;
+    const insert = (tx: Tx, by: string, k = key) =>
+      tx.$executeRawUnsafe(
+        `INSERT INTO system_settings (id, key, value, version, updated_by, updated_at) VALUES (gen_random_uuid(), $1, '{}'::jsonb, 1, $2, now())`,
+        k,
+        by,
+      );
+    // 1. a raw write with no audit row at all
+    await refused(async (tx) => void (await insert(tx, A.id)));
+    // 2. an audit row exists, but for ANOTHER actor (the forgery the old trigger accepted)
+    await refused(async (tx) => {
+      await audit(tx, B, 'system.setting.updated', 'system_setting', key, { version: 1 });
+      await insert(tx, A.id);
+    });
+    // 3. an audit row whose actor is not an admin at all
+    await refused(async (tx) => {
+      const ghost = { id: randomUUID(), name: 'Ghost' };
+      await audit(tx, ghost, 'system.setting.updated', 'system_setting', key, { version: 1 });
+      await insert(tx, ghost.id);
+    });
+    // 4. the legitimate path: the audit row of the SAME admin (and version) in the same transaction
+    await accepted(async (tx) => {
+      await audit(tx, A, 'system.setting.updated', 'system_setting', key, { version: 1 });
+      await insert(tx, A.id);
+    });
+    // 5. an UPDATE needs its own audit row naming the new version and the SAME actor
+    await refused(async (tx) => {
+      await audit(tx, A, 'system.setting.updated', 'system_setting', key, { version: 1 });
+      await insert(tx, A.id);
+      await audit(tx, B, 'system.setting.updated', 'system_setting', key, { version: 2 });
+      await tx.$executeRawUnsafe(`UPDATE system_settings SET version = 2, updated_by = $2 WHERE key = $1`, key, A.id);
+    });
+    await accepted(async (tx) => {
+      await audit(tx, A, 'system.setting.updated', 'system_setting', key, { version: 1 });
+      await insert(tx, A.id);
+      await audit(tx, B, 'system.setting.updated', 'system_setting', key, { version: 2 });
+      await tx.$executeRawUnsafe(`UPDATE system_settings SET version = 2, updated_by = $2 WHERE key = $1`, key, B.id);
+    });
+  });
+
+  it('platform_incidents: an insert must be audited by its creator', async () => {
+    const [a, b] = await Promise.all([createAdmin(t, 'super_admin', 'Guard C'), createAdmin(t, 'super_admin', 'Guard D')]);
+    const id = randomUUID();
+    const insert = (tx: Tx, by: string) =>
+      tx.$executeRawUnsafe(
+        `INSERT INTO platform_incidents (id, title, summary, status, impact, components, updates, started_at, created_by, updated_at)
+         VALUES ($1::uuid, 'T', 'S', 'investigating', 'minor', ARRAY['web'], '[]'::jsonb, now(), $2, now())`,
+        id,
+        by,
+      );
+    await refused(async (tx) => {
+      await audit(tx, { id: b.id, name: 'Guard D' }, 'platform.incident.created', 'platform_incident', id);
+      await insert(tx, a.id); // created_by = C, audit by D
+    });
+    await accepted(async (tx) => {
+      await audit(tx, { id: b.id, name: 'Guard D' }, 'platform.incident.created', 'platform_incident', id);
+      await insert(tx, b.id); // created_by = D, audit by D
+    });
+  });
+
+  it('game_config_activations and game_status_events cannot be written without their audit row (runner#13)', async () => {
+    const a = await createAdmin(t, 'compliance', 'Guard E');
+    const b = await createAdmin(t, 'compliance', 'Guard F');
+    const E = { id: a.id, name: 'Guard E' };
+    const F = { id: b.id, name: 'Guard F' };
+    const activation = (tx: Tx) =>
+      tx.$executeRawUnsafe(
+        `INSERT INTO game_config_activations (id, version_id, game_slug, version, effective_from, approved_by_admin_id, approved_by_name, decision_reason)
+         VALUES (gen_random_uuid(), gen_random_uuid(), 'pool-dice', 9999, now(), $1::uuid, 'Guard E', 'fx8')`,
+        E.id,
+      );
+    const statusEvent = (tx: Tx) =>
+      tx.$executeRawUnsafe(
+        `INSERT INTO game_status_events (id, game_slug, state, starts_at, reason, requested_by_admin_id, requested_by_name, approved_by_admin_id, approved_by_name, approval_id)
+         VALUES (gen_random_uuid(), 'pool-dice', 'paused', now(), 'fx8', $1::uuid, 'R', $1::uuid, 'Guard E', gen_random_uuid())`,
+        E.id,
+      );
+    for (const [write, action, targetType] of [
+      [activation, 'games.config.applied', 'game_config'],
+      [statusEvent, 'games.status.applied', 'game_status'],
+    ] as const) {
+      await refused(async (tx) => void (await write(tx))); // no audit row at all
+      await refused(async (tx) => {
+        await audit(tx, F, action, targetType, 'pool-dice'); // approved by E, audited as F
+        await write(tx);
+      });
+      await accepted(async (tx) => {
+        await audit(tx, E, action, targetType, 'pool-dice'); // the approving admin's own audit row — exactly what the service writes
+        await write(tx);
+      });
+    }
   });
 });

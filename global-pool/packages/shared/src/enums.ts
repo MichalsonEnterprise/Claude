@@ -331,6 +331,10 @@ export const Permission = {
   KYC_REVIEW: 'kyc.review',
   AML_READ: 'aml.read',
   AML_RESOLVE: 'aml.resolve',
+  /** fx8: append-only case note (the reason IS the note). Held by exactly the roles that hold `aml.resolve`. */
+  AML_NOTE: 'aml.note',
+  /** fx8: run ONE sanctions screening (reason + fresh authenticator code). Held by exactly the roles that hold `aml.resolve`. */
+  AML_SCREEN: 'aml.screen',
   RG_READ: 'rg.read',
   GEO_RULES_MANAGE: 'compliance.geo_rules.manage',
   DEPOSITS_READ: 'deposits.read',
@@ -351,6 +355,11 @@ export const Permission = {
   AFFILIATES_READ: 'affiliates.read',
   AFFILIATES_MANAGE: 'affiliates.manage',
   AFFILIATE_PAYOUTS_APPROVE: 'affiliates.payouts.approve',
+  /**
+   * fx8: the lenient directions of the affiliate controls (dismiss a review-severity fraud case, approve / lift a suspended or
+   * under-review affiliate). Reason + fresh authenticator code; Compliance and Super Admin only (Marketing keeps read + manage).
+   */
+  AFFILIATES_RELEASE: 'affiliates.release',
   SUPPORT_TICKETS_MANAGE: 'support.tickets.manage',
   REPORTS_EXPORT: 'reports.export',
   AUDIT_READ: 'audit.read',
@@ -391,6 +400,10 @@ export const PERMISSION_POLICY: Readonly<Record<Permission, PermissionPolicy>> =
   'kyc.review': REASON,
   'aml.read': NONE,
   'aml.resolve': REASON_MFA,
+  // fx8: split out of aml.resolve so the policy table and the routes agree: a note's reason is the note itself, a screening run
+  // takes a reason and a fresh code (dismiss / confirm-request stay on aml.resolve: reason + MFA)
+  'aml.note': REASON,
+  'aml.screen': REASON_MFA,
   'rg.read': NONE,
   'compliance.geo_rules.manage': REASON_MFA_4EYES,
   'deposits.read': NONE,
@@ -412,14 +425,34 @@ export const PERMISSION_POLICY: Readonly<Record<Permission, PermissionPolicy>> =
   'affiliates.read': NONE,
   'affiliates.manage': REASON,
   'affiliates.payouts.approve': REASON_MFA_4EYES,
+  // fx8: releasing a held referral / lifting a suspension needs a fresh code, like voiding one does (Compliance + Super Admin only)
+  'affiliates.release': REASON_MFA,
   'support.tickets.manage': NONE,
   'reports.export': REASON,
   'audit.read': NONE,
   'admins.manage': REASON_MFA_4EYES,
   'system.feature_flags.manage': REASON_MFA_4EYES,
-  // adm-compliance: every use needs reason + MFA; maintenance mode and API-setting proposals also need a SECOND admin
-  'system.config.manage': REASON_MFA_4EYES,
+  // adm-compliance: every use needs reason + MFA. A SECOND admin is needed only for maintenance mode, operational flags and
+  // API-setting proposals (fx8: 'flagged' = for some changes, see PERMISSION_POLICY_NOTE); banner messages, the web-component
+  // state and incidents are applied by ONE admin (reason + fresh code), an owner decision that is still open.
+  'system.config.manage': { requiresReason: true, requiresMfa: true, fourEyes: 'flagged' },
   'system.read': NONE,
+};
+
+/**
+ * Where a policy needs more than three flags to be true. Served next to the policy by `GET /admin/permissions` so the matrix
+ * never claims more (or less) control than the routes enforce.
+ */
+export const PERMISSION_POLICY_NOTE: Readonly<Partial<Record<Permission, string>>> = {
+  'system.config.manage':
+    'Reason + fresh code for every use. A second admin is needed for maintenance mode, operational feature flags and API-setting proposals. Banner messages, the web-component state and incidents are applied by one admin (reason + fresh code).',
+  'aml.note': 'The reason IS the note (at least 5 characters, append-only, kept in the case file); no fresh code.',
+  'aml.screen': 'Reason + fresh code; runs one screening and records the result (never a clean certificate).',
+  'affiliates.manage':
+    'Reason only: review notes, keep on hold, escalate, suspend. Releasing a hold or lifting a suspension needs affiliates.release.',
+  'affiliates.release':
+    'Reason + fresh code: dismiss a review-severity fraud case, approve or lift a suspended / under-review affiliate.',
+  'reports.export': 'Reason; the export is watermarked and audited. No fresh code.',
 };
 
 const READ_PERMISSIONS = PERMISSIONS.filter((p) => p.endsWith('.read') && p !== 'users.pii.read');
@@ -451,6 +484,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<AdminRole, readonly Permission[]>
     'kyc.review',
     'aml.read',
     'aml.resolve',
+    'aml.note',
+    'aml.screen',
     'rg.read',
     'compliance.geo_rules.manage',
     'deposits.read',
@@ -465,9 +500,11 @@ export const ROLE_PERMISSIONS: Readonly<Record<AdminRole, readonly Permission[]>
     'games.configure',
     'marketing.promotions.read',
     'marketing.promotions.review',
-    // adm-growth: Compliance reviews referral fraud cases (ADM-A5) and sees the affiliate screens; it does not approve payouts
+    // adm-growth: Compliance reviews referral fraud cases (ADM-A5) and sees the affiliate screens; it does not approve payouts.
+    // fx8: it alone (with Super Admin) may release a hold / lift a suspension (affiliates.release).
     'affiliates.read',
     'affiliates.manage',
+    'affiliates.release',
     'audit.read',
   ],
   support: [
@@ -626,6 +663,8 @@ export const PERMISSION_LABEL: Readonly<Record<Permission, string>> = {
   'kyc.review': 'Review KYC',
   'aml.read': 'View AML alerts',
   'aml.resolve': 'Resolve AML alerts',
+  'aml.note': 'Add AML case notes',
+  'aml.screen': 'Run sanctions screenings',
   'rg.read': 'View responsible gaming',
   'compliance.geo_rules.manage': 'Manage restricted countries',
   'deposits.read': 'View deposits',
@@ -646,6 +685,7 @@ export const PERMISSION_LABEL: Readonly<Record<Permission, string>> = {
   'affiliates.read': 'View affiliates',
   'affiliates.manage': 'Manage affiliates',
   'affiliates.payouts.approve': 'Approve affiliate payouts',
+  'affiliates.release': 'Release affiliate holds and suspensions',
   'support.tickets.manage': 'Manage support tickets',
   'reports.export': 'Export reports',
   'audit.read': 'View audit log',

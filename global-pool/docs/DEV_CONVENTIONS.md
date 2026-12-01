@@ -35,6 +35,10 @@ Repository: `/home/user/Claude` (branch `claude/keen-wozniak-q8eb3p`). The platf
   `prod` is refused), and `REAL_MONEY_ENABLED` not `true` in the runner's environment. A round the helper created is removed
   again by `releaseEnsuredRounds()` while nobody entered it (entered rounds stay: ledger rows are append-only); the shared
   seed round is only ever extended, never deleted.
+- **Two API e2e suites on one Redis must not share a queue prefix (fx8, runner#16).** `test/setup-env.ts` defaults `BULLMQ_PREFIX` to `gp-test` but
+  honours the environment: run each suite with its own `BULLMQ_PREFIX=gp-<key>` (and `REDIS_URL=redis://127.0.0.1:6379/<db>` — the env loader never
+  overrides a variable that is already set). Use a separate `DATABASE_URL_TEST` too (the `_test` suffix is mandatory) and RECREATE that database before a
+  full run: a reused one accumulates rows that break global-audit assertions.
 - Anything else that must be proven against a specific state (a low pool, a slow `/auth/account-status`, a withdrawals
   freeze) is stubbed in the browser (`page.route`, `page.clock`) — never by adding a back door to the API.
 - Per-agent scratch database: `createdb globalpool_<key>`, `DATABASE_URL=… pnpm --filter @gp/api db:migrate:deploy`, then the

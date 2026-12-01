@@ -15,7 +15,10 @@ export interface SearchInputProps extends Omit<React.ComponentProps<'input'>, 's
   groupClassName?: string;
 }
 
-/** Input/Search: S 32 / M 40, ⌘K chip (Default) → Esc (Focus), clear button when filled. */
+/**
+ * Input/Search: S 32 / M 40 (44 px below 768 px, clear button included), ⌘K chip (Default) → Esc (Focus), clear button
+ * when filled.
+ */
 export function SearchInput({
   size = 'm',
   shortcut = false,
@@ -45,7 +48,10 @@ export function SearchInput({
   }, [shortcut]);
 
   return (
-    <InputGroup size={size} className={cn('bg-surface-default', groupClassName)}>
+    <InputGroup
+      size={size}
+      className={cn('bg-surface-default max-tablet:h-11 max-tablet:min-h-11', groupClassName)}
+    >
       <Search
         aria-hidden
         className={cn('text-icon-muted', size === 's' ? 'size-4' : 'size-[18px]')}
@@ -72,7 +78,7 @@ export function SearchInput({
             ref.current?.focus();
           }}
           aria-label="Clear search"
-          className="-mr-1 flex size-7 items-center justify-center rounded-sm text-icon-muted hover:bg-surface-hover hover:text-icon-default"
+          className="-mr-1 flex size-7 items-center justify-center rounded-sm text-icon-muted outline-none hover:bg-surface-hover hover:text-icon-default focus-visible:shadow-focus-ring max-tablet:-mr-2 max-tablet:size-11"
         >
           <X aria-hidden className="size-4" />
         </button>

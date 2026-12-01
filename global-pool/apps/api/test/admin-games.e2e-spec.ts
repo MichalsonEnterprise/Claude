@@ -238,19 +238,29 @@ describe('ADM-G1 games list', () => {
     expect(dicePage).toMatchObject({
       engine: true,
       state: 'live',
-      houseEdge: { kind: 'edge', display: '1.00%' },
+      // fx8 (truth#13): Pool Dice's multiplier is truncated, so the engine publishes a range (RTP 98.98–99.00 %), not a flat 1.00 %
+      houseEdge: { kind: 'approx', display: '1.00–1.02%' },
       limits: { minBet: '0.10', maxBet: '1000.00', tableMax: null },
     });
     expect(dicePage.config.label).toMatch(/Published rules|in force/);
     expect(bySlug.get('pool-roulette')).toMatchObject({
       limits: { tableMax: '5000.00', perSpot: true },
     });
+    // fx8 (truth#14): a catalogue-only title carries NO provider and NO house edge (null, never a made-up value)
     expect(bySlug.get('neon-koi')).toMatchObject({
       engine: false,
       state: 'catalogue_only',
       limits: null,
       players24h: null,
+      provider: null,
+      houseEdge: { kind: 'none', display: null },
     });
+    expect(bySlug.get('pool-dice')).toMatchObject({ provider: 'Platform (in-house)' });
+    expect(bySlug.get('twenty-one')).toMatchObject({ houseEdge: { kind: 'approx', display: '≈0.50%' } });
+    expect(JSON.stringify(res)).not.toMatch(/certified/i);
+    expect(
+      [...new Set((res.items as { provider: string | null }[]).map((i) => i.provider))].sort(),
+    ).toEqual(['Platform (in-house)', null]);
     expect(bySlug.get('global-pool')).toMatchObject({ state: 'managed_elsewhere' });
     expect(res.kpis.titles).toBe(res.total);
     expect(res.kpis.playable).toBe(FAIR_GAME_SLUGS.length);
@@ -862,13 +872,25 @@ describe('ADM-G4 statistics, G5 rounds, G6 history, G7 provably fair logs', () =
       idempotencyKey: key(),
     });
     // flag for Compliance: a reason is required, it is audited, and nothing else changes
-    await post(a, '/admin/games/rounds/flags', {
+    // fx8 (security#0 / power#9): a flag is a WRITE to the hash-chained audit log — the read permission is not enough
+    const auditRows = () => t.prisma.auditLog.count({ where: { action: 'games.round.flagged' } });
+    const flagsBefore = await auditRows();
+    const flagBody = { game: 'orbit-rush', ref: 'CR-1', reason: 'Read-only roles must not write audit rows' };
+    for (const role of ['support', 'read_only'] as const) {
+      const reader = await actor(role, `Reader ${role}`);
+      const denied = await post(reader, '/admin/games/rounds/flags', flagBody).expect(403);
+      expect(denied.body.error.details.missingPermissions).toEqual(['games.configure']);
+      await get(reader, '/admin/games/rounds').expect(200); // reading flags stays on games.read
+    }
+    expect(await auditRows()).toBe(flagsBefore);
+    const compliance = await actor('compliance', 'R. Duarte');
+    await post(compliance, '/admin/games/rounds/flags', {
       game: 'orbit-rush',
       ref: 'CR-1',
       reason: 'x',
     }).expect(400);
     const stakeBefore = await t.prisma.gameResult.count();
-    const flagged = await post(a, '/admin/games/rounds/flags', {
+    const flagged = await post(compliance, '/admin/games/rounds/flags', {
       game: 'orbit-rush',
       ref: 'CR-1',
       reason: 'Crash 1.00x streak to look at',

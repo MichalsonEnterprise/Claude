@@ -246,3 +246,15 @@ export function abiSummary(
 /** Public VRF v2.5 facts of Arbitrum Sepolia as documented in the contracts README ("verify before use"). */
 export const VRF_NOTE =
   'Chainlink VRF v2.5 (subscription method, LINK payment). Randomness is requested exactly once per round and never re-requested; a request still unfulfilled after the timeout cancels the round and refunds every entry. Values below are read-only: they come from the platform configuration and, when the contract can be read, from the contract itself.';
+
+/**
+ * The token label the admin Networks screen shows: this build only knows TEST tokens on testnets, so the row says
+ * "Test USDT (Arbitrum Sepolia)" — never the mainnet standard name "USDT (Arbitrum One)" from the player-facing catalogue
+ * (fx8, runner#14). Nothing mainnet is configured or announced here.
+ */
+export function adminTokenLabel(testnetName: string, tokenLabel = 'Test USDT'): string {
+  // "Test USDT (SPL)" + "Solana Devnet" → "Test USDT (SPL · Solana Devnet)" (no doubled brackets)
+  return tokenLabel.endsWith(')')
+    ? `${tokenLabel.slice(0, -1)} · ${testnetName})`
+    : `${tokenLabel} (${testnetName})`;
+}

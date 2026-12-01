@@ -77,13 +77,18 @@ export interface MaintenanceState {
   message: string;
   startsAt: string | null;
   endsAt: string | null;
-  /** What is paused while it lasts — everything not listed keeps working. */
+  /** What the announcement names as possibly affected. Announced only: nothing is switched off by it. */
   affects: MaintenanceScope[];
   version: number;
   updatedAt: string;
 }
 
-export const MAINTENANCE_SCOPES = ['games', 'pool_entries', 'deposits', 'withdrawals', 'sign_in'] as const;
+/**
+ * What an announced maintenance window may NAME. Withdrawals are deliberately absent (fx8, runner#0): the product never
+ * obstructs a withdrawal, and maintenance mode only INFORMS — no sign-in, deposit, bet or withdrawal route reads it. A stored
+ * value from before this rule that still lists `withdrawals` is read without it (settings.schemas.ts).
+ */
+export const MAINTENANCE_SCOPES = ['games', 'pool_entries', 'deposits', 'sign_in'] as const;
 export type MaintenanceScope = (typeof MAINTENANCE_SCOPES)[number];
 
 export interface IncidentUpdate {

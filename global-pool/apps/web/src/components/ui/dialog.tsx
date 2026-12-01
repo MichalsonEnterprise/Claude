@@ -40,11 +40,19 @@ export function DialogContent({
   children,
   size = 'm',
   showClose = true,
+  busy = false,
+  onEscapeKeyDown,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   size?: keyof typeof SIZE;
   /** Hide the close icon for decisions that need an explicit choice (e.g. reality check). */
   showClose?: boolean;
+  /**
+   * A request is in flight (a form is submitting): Escape, an outside click / focus move and the close icon are ignored
+   * until it settles, so a failure always lands on the form the person is looking at (truth#20).
+   */
+  busy?: boolean;
 }) {
   return (
     <DialogPortal>
@@ -57,13 +65,22 @@ export function DialogContent({
           SIZE[size],
           className,
         )}
+        onEscapeKeyDown={(e) => {
+          if (busy) e.preventDefault();
+          onEscapeKeyDown?.(e);
+        }}
+        onInteractOutside={(e) => {
+          if (busy) e.preventDefault();
+          onInteractOutside?.(e);
+        }}
         {...props}
       >
         {children}
         {showClose && (
           <DialogPrimitive.Close
             aria-label="Close"
-            className="absolute top-4 right-4 inline-flex size-10 items-center justify-center rounded-md text-icon-muted transition-colors hover:bg-surface-hover hover:text-icon-default"
+            disabled={busy}
+            className="absolute top-4 right-4 inline-flex size-10 items-center justify-center rounded-md text-icon-muted transition-colors hover:bg-surface-hover hover:text-icon-default disabled:pointer-events-none disabled:opacity-40"
           >
             <X aria-hidden className="size-5" />
           </DialogPrimitive.Close>

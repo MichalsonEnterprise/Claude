@@ -387,6 +387,7 @@ export function AmlAlertsPage() {
                     rowKey={(a) => a.id}
                     selectedKey={current?.id ?? null}
                     onRowClick={(a) => setSelected(a.id)}
+                    rowLabel={(a) => `Open AML alert ${a.reference}`}
                     empty={
                       <EmptyState
                         type="no-results"

@@ -153,6 +153,31 @@ test.describe('default build, no API: every wave-2 route answers, honestly', () 
     });
   }
 
+  // The admin console has no API in this build: every /admin route ends on /admin/login, which used to fire GET <api>/health
+  // (ERR_CONNECTION_REFUSED: 1 console error + 1 failed request per route — fx9, verify1 runner#10). It now shows the shared
+  // "needs the API" state and sends NOTHING.
+  for (const path of ['/admin/login', '/admin', '/admin/games', '/admin/compliance/kyc']) {
+    test(`${path} → the "needs the API" state (admin sign-in needs the API), no request, no console error`, async ({
+      page,
+    }) => {
+      const w = watch(page);
+      const res = await page.goto(path);
+      expect(res?.status(), path).toBe(200);
+      await page.waitForLoadState('networkidle');
+      await expect(page).toHaveURL(/\/admin\/login/);
+      const state = page.getByTestId('needs-api');
+      await expect(state).toBeVisible();
+      await expect(state).toContainText('This page needs the GLOBAL POOL API');
+      await expect(page.getByLabel('Work email')).toHaveCount(0);
+      await expect(
+        page.getByText(/You seem to be offline|Check your internet connection|API unreachable/),
+      ).toHaveCount(0);
+      expect(w.apiRequests, `${path} requests to the API origin`).toEqual([]);
+      expect(w.failed, `${path} failed requests`).toEqual([]);
+      expect(w.consoleErrors, `${path} console errors`).toEqual([]);
+    });
+  }
+
   test('/legal/restricted-countries keeps the written policy and shows the state only for the live list', async ({
     page,
   }) => {

@@ -8,6 +8,7 @@ import {
   CHAIN_CANNOT,
   CONTRACT_FUNCTION_POLICY,
   abiSummary,
+  adminTokenLabel,
 } from './chain-catalog';
 
 describe('contract function table vs the real ABI', () => {
@@ -84,5 +85,13 @@ describe('address book catalogue', () => {
     expect(CHAIN_CANNOT.join(' ')).toMatch(/private key/);
     expect(CHAIN_CANNOT.join(' ')).toMatch(/random word/);
     expect(CHAIN_CANNOT.join(' ')).toMatch(/winner/);
+  });
+});
+
+describe('admin token label (fx8, runner#14)', () => {
+  it('names the TEST token of the testnet, never the mainnet standard', () => {
+    expect(adminTokenLabel('Arbitrum Sepolia')).toBe('Test USDT (Arbitrum Sepolia)');
+    expect(adminTokenLabel('Solana Devnet', 'Test USDT (SPL)')).toBe('Test USDT (SPL · Solana Devnet)');
+    expect(adminTokenLabel('Arbitrum Sepolia')).not.toMatch(/Arbitrum One/);
   });
 });

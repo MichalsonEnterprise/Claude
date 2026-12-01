@@ -638,7 +638,7 @@ merely triggers those same lifecycle steps early — it takes no input that coul
 | GET    | `/admin/approvals/{id}`                 | admin | One request: eligible approvers + its audit trail (`403` without the module's read permission)                    |
 | POST   | `/admin/approvals/{id}/approve`         | admin | Second approver (different admin, own reason + fresh MFA); the requested action runs in the same transaction       |
 | POST   | `/admin/approvals/{id}/reject`          | admin | Reject (reason + MFA): nothing changes (a flagged withdrawal is rejected → funds back to Available)                |
-| POST   | `/admin/approvals/{id}/withdraw`        | admin | Requester withdraws their own pending request (reason; audited)                                                   |
+| POST   | `/admin/approvals/{id}/withdraw`        | admin | Requester withdraws their own pending request (reason; audited). A request another module owns (games, blockchain, compliance, system, affiliate payouts) is refused with `400` + `details.decideAt` / `details.withdrawAt` — it is withdrawn at its own endpoint so the module's own audit action (`games.request.withdrawn`, `chain.change_request.withdrawn`, …) and bookkeeping run (fx8). The circuit-breaker requests have no endpoint of their own and are still withdrawn here |
 | GET    | `/admin/user-stats`                     | admin | Users KPIs (total, active 30 d, KYC verified, restricted)                                                         |
 | GET    | `/admin/users/{id}/account`             | admin | Masked PII, consents, security, sessions                                                                          |
 | POST   | `/admin/users/{id}/pii/reveal`          | admin | Reveal ONE field (`email` · `date_of_birth` · `last_ip`) with a reason (`users.pii.read`; audited, value not logged) |
@@ -657,8 +657,10 @@ open-AML `amlRiskLevel` per row. **Restrictions:** `withdrawals_frozen` and `acc
 `{ status: 'pending_approval', approval: { id, ref, expiresAt } }` and nothing changes until a different admin with
 `users.restrict` approves. `gaming_blocked` / `deposits_blocked` still apply immediately (`status: 'active'`). Requests
 expire after `FOUR_EYES_EXPIRY_HOURS` (4) and then change nothing.
-Requests created by other modules (e.g. the NEW-entries circuit breaker `pool.entries.pause|resume`) appear in the inbox
-with `yourRole: 'external'` and their `decideAt` page; `/admin/approvals/{id}/approve|reject` refuses them (`400`, `details.decideAt`).
+Requests created by other modules (e.g. the NEW-entries circuit breaker `pool.entries.pause|resume`, games, blockchain, compliance, system, affiliate payouts) appear in the inbox
+with their `decideAt` page; `/admin/approvals/{id}/approve|reject|withdraw` refuse them (`400`, `details.decideAt`). Their `yourRole` is now computed like for native requests (fx8):
+`requester` (you asked: "You requested"), `external` (you hold the permission / role that may decide it: "Decide in its module"), `not_eligible` ("Not your role"), `decided`.
+`GET /admin/permissions` carries `policyNote` next to `policy` where three flags are not the whole truth (see `system.config.manage` below).
 
 ## Ledger model
 
@@ -1038,10 +1040,12 @@ by `test/admin-chain.e2e-spec.ts`).
 | GET | `/admin/blockchain/health` | B6 — RPC probe, per-network rows (only Arbitrum Sepolia is live), platform components (chain, VRF, deposits, withdrawals), signer nonces / in-flight, recorded send → mined time (24 h), 5-minute throughput buckets, incidents naming the chain or randomness. No uptime history is recorded and none is shown |
 | GET | `/admin/blockchain/failures?view=needs_action\|system_handled\|retry_requests` | B7 — stuck withdrawals (queued / broadcast for ≥ 10 min, non-DEMO), uncredited deposits, failed round steps; failed withdrawals and reverted / dropped round transactions as "handled by the system" (the ledger already returned the funds); retry requests of the last 30 days; KPIs (oldest open vs the 4 h target, amount still held) |
 | POST | `/admin/blockchain/failures/{withdrawalId}/retry-requests` | ask for ONE stuck withdrawal to go through the **existing** `WithdrawalBroadcasterService` again (four-eyes, action `chain.broadcast.retry`, target `chain_withdrawal`, audit rows target `withdrawal`). Only a non-DEMO Arbitrum withdrawal that is `queued` / `broadcast` and stuck, with the broadcaster enabled. Approval runs `broadcast(id)` (queued) or `trackOne(id)` (broadcast: re-checks the stored transaction and re-sends the SAME signed bytes only when it is stale — never a new transaction) — amount and destination are read from the stored withdrawal and cannot be supplied; the outcome (`sent` · `unchanged` · `confirmed` · `failed` · …) is stored on the request and in `chain.broadcast_retry.executed` |
+| POST | `/admin/blockchain/exports` | `{ dataset addresses\|events, days?, reason }` — chain read access (`system.read` or `deposits.read`) + `reports.export`: server-side CSV of the PUBLIC address book (key, label, type, env slot, address, shares-operator-key flag — never a key) or of the recorded events (last `days`, default 7, ≤ 10,000 rows); watermark line, SHA-256, spreadsheet-formula guard (`csvCell`), one hash-chained audit row `chain.exported` (fx8; the browser-generated CSVs are gone). Response `{ fileName, dataset, rows, bytes, sha256, generatedAt, auditSeq, contentType, csv }` |
 | GET | `/admin/blockchain/gas?days=` | B8 — gas used by transactions the platform signed (withdrawals, round steps) from the receipts it recorded; native-token fee is an **upper bound** (gas used × signed fee cap — the price paid per gas is not stored), nothing is converted to USDT; network fees charged to players come from the withdrawal ledger |
 
-Audit actions: `chain.address_change.requested|approved|declined`, `chain.broadcast_retry.requested|approved|declined|executed`,
-`chain.change_request.withdrawn`, plus the system `approval.expired`. Requests appear in the four-eyes inbox with
+Audit actions: `chain.address_change.requested|approved|declined`, `chain.broadcast_retry.requested|approved|declined|started|executed`
+(`started` is written INSIDE the decision transaction, before the broadcaster runs, so an error afterwards cannot lose the record that an execution was attempted — fx8),
+`chain.change_request.withdrawn`, `chain.exported`, plus the system `approval.expired`. The Networks row labels the token "Test USDT (Arbitrum Sepolia)", never the mainnet name. Requests appear in the four-eyes inbox with
 `decideAt` (`/admin/blockchain/addresses`, `/admin/blockchain/failed`); `POST /admin/approvals/{id}/approve` refuses them
 (decided in their own module). No new permission and no Prisma model were added: the section reuses `admin_approvals`,
 `audit_logs`, `chain_transactions`, `round_chain_ops`, `randomness_requests`, `deposits`, `withdrawals`.
@@ -1071,14 +1075,20 @@ edge / paytable / timing, settles a round by hand or edits a bet (those paths an
 | POST | `/admin/games/status/{slug}/requests` | request `{ action pause\|resume\|maintenance, startsAt?, endsAt?, publicMessage?, reason, mfaCode }`; a window is ≤ 24 h |
 | GET | `/admin/games/stats?period=24h\|7d\|30d` | G4 — wagered, GGR, realised vs certified edge with z-test, roll histogram (χ²), crash distribution, per-title table |
 | GET | `/admin/games/rounds` · `/rounds/{slug}/open` | G5 — monitor only: open rounds, the live Orbit Rush curve (never the crash point), seed commitments |
-| POST | `/admin/games/rounds/flags` | an audited note for Compliance `{ game, ref?, reason }` — changes nothing |
+| POST | `/admin/games/rounds/flags` | an audited note for Compliance `{ game, ref?, reason }` — changes nothing. It appends to the hash-chained audit log, so it is a WRITE: `games.configure` (Super Admin, Compliance), reason only (no fresh code), at most 10 per admin per 10 minutes (`429 RATE_LIMITED`). Support and the Read-only auditor read the flags (`games.read`) but cannot add one (fx8) |
 | GET | `/admin/games/history?…` · `/history/{id}` | G6 — append-only bets (instant, stateful, crash): filters `game` `q` `from` `to` `status` (settled\|active) `minStake` `result` (win\|loss); the detail re-derives the result through the engine's own verification |
 | GET | `/admin/games/pf/summary` · `/pf/logs` · `/pf/verify?game&ref` · `/pf/vrf` | G7 — commitments, rotations, reveals; verification by bet reference (revealed seeds only); Global Pool VRF requests (read-only) |
-| POST | `/admin/games/exports` | `{ dataset catalogue\|history\|statistics\|pf_logs, game?, from?, to?, period?, reason }` — `games.read` + `reports.export`; watermarked CSV (JSON for `pf_logs`) with a SHA-256, handles masked, audited with the filters (`games.exported`), ≤ 50,000 rows |
+| POST | `/admin/games/exports` | `{ dataset catalogue\|history\|statistics\|pf_logs, game?, from?, to?, period?, reason }` — `games.read` + `reports.export`; watermarked CSV (JSON for `pf_logs`) with a SHA-256, handles masked everywhere INCLUDING the `scope` text of `pf_logs` (`@n•••k`, fx8), audited with the filters (`games.exported`), ≤ 50,000 rows. No fresh code (a reason, not a code: owner question). The on-screen G6/G7 views show full handles to `games.read` holders (owner question) |
 
 Enforcement (player-facing, inside the bet transaction): `503 SERVICE_UNAVAILABLE` `details.reason` `GAME_DISABLED | GAME_PAUSED |
 GAME_MAINTENANCE`, `451 GEO_RESTRICTED` (`GAME_REGION_BLOCKED`), `400` `BET_BELOW_MIN | BET_ABOVE_MAX` with `limit`, `source: 'game_config'`
-and `configVersion`. `GET /games/{slug}` now also returns `configVersion` and `availability { state, until, message }`.
+and `configVersion`. **Both locations are checked inside the bet transaction** (fx8, power#0): `GameConfigService.assertAcceptsNewBets(slug, { declaredCountry, request })`
+receives the HTTP request (instant bets, roulette, Twenty-One hands, Vault Sweeper and High Card rounds, Orbit Rush REST and socket) and compares the request location
+(`x-country` / CDN header, trusted only with `TRUST_PROXY`) with the title's switched-off regions, so no URL spelling (`/GAMES/…`, `/Games/…/Bets`, `//games/…`,
+a trailing slash) can route around it; the edge `GameRegionGuard` is only an early refusal and normalises the path (case, doubled and trailing slashes) first. Region codes
+(game configuration and Compliance) must be officially assigned ISO 3166-1 alpha-2 codes (`ZZ`, `XX`, `UK` are rejected with 400).
+The configuration and status in force are read through a 2-second in-process cache per API instance (`GameConfigService`): after an approval the instance that approved it
+applies it at once, other instances up to 2 s later (see GAMES.md §7.1 and DEPLOY.md). `GET /games/{slug}` now also returns `configVersion` and `availability { state, until, message }`.
 Tables (migration `20261203090000_admin_games`): `game_config_versions`, `game_config_activations`, `game_status_events` — all
 append-only (Postgres triggers). Audit actions: `games.config.requested|applied|rejected`, `games.status.requested|applied|rejected`,
 `games.request.withdrawn`, `approval.expired`, `games.round.flagged`, `games.exported`.
@@ -1093,7 +1103,7 @@ Modules `src/modules/admin-compliance` (controller `admin/compliance`, ADM-C3…
 ADM-S4…S6); contracts in `@gp/shared/schemas` → `admin-compliance.ts`, `admin-system.ts`, `admin-changes.ts`; migration
 `20261203110000_admin_compliance_system`; DEMO seed `prisma/seed-adm-compliance.ts` (idempotent; writes no audit or ledger rows). Everything is
 DEMO / testnet: nothing here moves money, freezes an account, ends or shortens a self-exclusion, changes a result, winner, odds or balance, or
-touches `REAL_MONEY_ENABLED`. New permission `system.config.manage` (reason + MFA + four-eyes; Super Admin and Compliance only).
+touches `REAL_MONEY_ENABLED`. New permission `system.config.manage` (reason + MFA on every use; Super Admin and Compliance only). Its four-eyes flag is `flagged`, not `always` (fx8): a second admin is needed for maintenance mode, operational flags and API-setting proposals, while banner messages, the web-component state and incidents are applied by ONE admin (reason + fresh code) — `GET /admin/permissions` serves that sentence as `policyNote`. Whether public text should need a second admin (at least for major / critical incidents) is an owner question.
 
 One generic four-eyes machine (`ChangeRequestsService`, `admin-compliance/change-requests.service.ts`) serves restricted-country changes,
 sanctions confirmations, maintenance mode, feature flags and API-setting proposals: a request is an `admin_approvals` row (`payload.decideAt`
@@ -1105,26 +1115,26 @@ decision transaction with its audit row. Requests are listed in the four-eyes in
 | ------ | ---- | ---------- | ----------- |
 | GET | `/admin/compliance/cases?view&q&page&pageSize` | `aml.read` | C3 — cases on top of the AML alerts (`open\|escalated\|closed\|all`), rule-based flags, risk score, held-not-seized KPI, the tipping-off warning, the flag catalogue |
 | GET | `/admin/compliance/cases/{id}` | `aml.read` | case file: rule checks, player context, linked withdrawal, notes, audit trail, what the case can and cannot do |
-| POST | `/admin/compliance/cases/{id}/notes` | `aml.resolve` | append a note `{ note }` (append-only table `aml_case_notes`; the note text is not copied into the audit log) |
+| POST | `/admin/compliance/cases/{id}/notes` | `aml.note` | append a note `{ note }` (≥ 5 characters — the note IS the reason; no fresh code; append-only table `aml_case_notes`; the note text is not copied into the audit log). `aml.note` is held by exactly the roles that hold `aml.resolve` (fx8) |
 | — | `POST /admin/aml/alerts/{id}/resolve` (existing) | `aml.resolve` | escalate / close / dismiss `{ resolution, reason, mfaCode }`; never freezes an account (that stays in the restriction flow) |
 | GET | `/admin/compliance/sanctions?view&q&page&pageSize` | `aml.read` | C4 — provider status, lists, screenings, address hits from withdrawal screening, confirmation requests |
-| POST | `/admin/compliance/sanctions/screenings` | `aml.resolve` | run ONE screening `{ subjectType name\|address, subject, player?, reason, idempotencyKey }` against the provider interface |
+| POST | `/admin/compliance/sanctions/screenings` | `aml.screen` | run ONE screening `{ subjectType name\|address, subject, player?, reason, mfaCode, idempotencyKey }` against the provider interface — reason + fresh 2FA (a replay of an authorised key returns the stored result without asking for a code again). `aml.screen` is held by exactly the roles that hold `aml.resolve` (fx8) |
 | POST | `/admin/compliance/sanctions/{id}/dismiss` | `aml.resolve` | dismiss a potential match as a false positive `{ reason, mfaCode }` |
 | POST | `/admin/compliance/sanctions/{id}/confirm-requests` | `aml.resolve` | ask for a match to be recorded as CONFIRMED (four-eyes; never freezes anything by itself) |
 | GET | `/admin/compliance/restricted-countries?view&q` | any of `aml.read`, `kyc.read`, `compliance.geo_rules.manage` | C5 — countries (default list + explicit rules), players by declared country, pending changes, how the region is decided, the player-facing message |
-| POST | `/admin/compliance/restricted-countries/changes` | `compliance.geo_rules.manage` | propose `{ countryCode, change restrict\|permit, reason, reasonCategory?, mfaCode, idempotencyKey }` (four-eyes) |
+| POST | `/admin/compliance/restricted-countries/changes` | `compliance.geo_rules.manage` | propose `{ countryCode, change restrict\|permit, reason, reasonCategory?, mfaCode, idempotencyKey }` (four-eyes). `countryCode` must be an officially assigned ISO 3166-1 alpha-2 code (`ZZ` → 400); `reasonCategory` is one of `New national rules · Licence condition · Legal advice · Correcting a mistake · Other` (an enum, never free text). **Removing a restriction (`permit`)** — which overrides even the default list CU, IR, KP, SY, US — additionally REQUIRES `reasonCategory` = `Licence condition` or `Legal advice` and can be approved only by an admin whose role differs from the proposer's (`403 approval_blocked`, like the chain console; declining is never blocked). Not implemented, owner questions: a hard floor in code for embargoed jurisdictions, a minimum delay (fx8) |
 | GET | `/admin/compliance/changes` · POST `/changes/{id}/decision` · `/changes/{id}/withdraw` | per action | the Compliance requests: list, approve / decline `{ decision, reason, mfaCode }` (a different admin), requester withdraws `{ reason }` |
-| GET | `/admin/compliance/self-exclusions?view&q&page&pageSize` | `rg.read` | C6 — breaks and exclusions (`active\|ending\|reinstatement\|ended`); read only |
-| POST | `/admin/compliance/self-exclusions/export` | `rg.read` + `audit.read` (+ `users.pii.read` for `includePersonalData`) | regulator CSV `{ reason, includePersonalData=false, view? }`: pseudonymous refs, kind, dates, status; watermark + SHA-256 + audit entry; never names, e-mails or birth dates |
+| GET | `/admin/compliance/self-exclusions?view&q&page&pageSize` | `rg.read` + `aml.read` | C6 — breaks and exclusions (`active\|ending\|reinstatement\|ended`); read only. The register names players (public id, handle, kind, dates), so it needs `aml.read` as well: Support and Marketing no longer read it (fx8). Reads of the register and of a case file are not audited (owner question: the audit service has no read-event pattern except the PII reveal, which asks for a reason) |
+| POST | `/admin/compliance/self-exclusions/export` | `rg.read` + `aml.read` + `audit.read` (+ `users.pii.read` for `includePersonalData`) | regulator CSV `{ reason, includePersonalData=false, view? }`: pseudonymous refs, kind, dates, status; watermark + SHA-256 + audit entry; never names, e-mails or birth dates |
 | GET | `/admin/compliance/rg-reports?days=7..90` | `rg.read` | C7 — aggregated RG indicators (limits, breaks, reality-check answers, UTC-Monday weeks) and what is NOT measured |
 | POST | `/admin/compliance/rg-reports/export` | `rg.read` + `audit.read` | the same aggregates as CSV `{ reason, days }` — no player rows at all |
 | GET | `/admin/system/api-settings` | `system.read` or `system.config.manage` | S4 — rate limits, CORS origins, webhooks (none), API keys (none), secret slots (configured / not set, always masked), integrations, requests |
 | POST | `/admin/system/api-settings/changes` | `system.config.manage` | propose a NON-secret value `{ settingKey THROTTLE_LIMIT\|THROTTLE_TTL_SECONDS\|ADMIN_LOGIN_THROTTLE_LIMIT\|CORS_ORIGINS, newValue, reason, mfaCode, idempotencyKey }` (four-eyes); approval records the decision, `rollout: waiting\|applied` says whether the running configuration already holds it |
-| GET | `/admin/system/security` | `system.read` or `audit.read` | S5 — MFA coverage, sessions, failed-login log (7 d), policies (an IP allowlist / FIDO is labelled "not configured" when it is), admins and their authenticators, the last audit-chain check |
-| POST | `/admin/system/security/audit-chain/verify` | `audit.read` | recompute the hash chain from the first row; read-only (never repairs); the result is itself recorded as an audit entry (`audit.chain.verified`) |
+| GET | `/admin/system/security` | `system.read` or `audit.read` | S5 — MFA coverage, failed-login log (7 d), policies (an IP allowlist / FIDO is labelled "not configured" when it is; the policy texts state what the code enforces: approvals, restrictions and configuration changes ask for a fresh code, exports ask for a reason and are audited), the last audit-chain check. The admin list (e-mail, roles, MFA state) and the live sessions (IP, device, last seen) are served ONLY to `system.read` holders (`controls.canSeePeople`); `audit.read` alone (Finance, Compliance) keeps the aggregates (fx8) |
+| POST | `/admin/system/security/audit-chain/verify` | `audit.read` + `system.read` | recompute the hash chain from the first row; read-only (never repairs); the result is itself recorded as an audit entry (`audit.chain.verified`). One recomputation per 5 minutes across all callers: inside the window the last result is returned unchanged with `cached: true`, `computedAt` and `nextRunAt`, and no new audit row is written. Allowed to Super Admin and the Read-only auditor; Finance and Compliance (audit.read only) can read the last result but not trigger a run (fx8, choice documented) |
 | GET | `/admin/system/config` | `system.read` or `system.config.manage` | S6 — `REAL_MONEY_ENABLED` (read-only, always false), maintenance, banner messages, web state, incidents, feature flags, requests, history |
-| POST | `/admin/system/config/maintenance-requests` | `system.config.manage` | maintenance mode on / off `{ value, reason, mfaCode, idempotencyKey }` (four-eyes; "on" needs a real end time and switches itself off then) |
-| PUT | `/admin/system/config/notices` · `/config/web-component` | `system.config.manage` | status banner messages / web component state `{ …, expectedVersion, reason, mfaCode }` (reason + MFA, optimistic version, no second admin) |
+| POST | `/admin/system/config/maintenance-requests` | `system.config.manage` | maintenance mode on / off `{ value, reason, mfaCode, idempotencyKey }` (four-eyes; "on" needs a real end time and switches itself off then). `value.affects` may name `games`, `pool_entries`, `deposits`, `sign_in` — NOT `withdrawals` (400): the product never obstructs a withdrawal. Maintenance mode only INFORMS: no route reads it, so `GET /public/status` says "Maintenance is announced for X; X may be affected during this window", never "paused" (fx8); a stored value that still lists `withdrawals` is read without it. Whether maintenance should enforce server-side pauses is an owner question |
+| PUT | `/admin/system/config/notices` · `/config/web-component` | `system.config.manage` | status banner messages / web component state `{ …, expectedVersion, reason, mfaCode }` (reason + MFA, optimistic version, no second admin). Public free text (banner title / message, web note, incident title / summary / updates, maintenance title / message) refuses links and wallet addresses with 400 (fx8). The web-component state is OPERATOR-REPORTED: `GET /admin/system/config` returns `webComponent.neverSet` and `sourceLabel` ("Operator-reported · never set …") so "operational" is never shown as a measurement |
 | POST | `/admin/system/config/flag-requests` | `system.config.manage` | switch an operational flag `{ key, enabled, reason, mfaCode, idempotencyKey }` (four-eyes); locked switches and flags owned by the circuit breaker / game status are not editable here |
 | POST | `/admin/system/config/incidents` · `/incidents/{id}/updates` | `system.config.manage` | open an incident (idempotency key) / append a timeline update or resolve it `{ …, reason, mfaCode }` |
 | GET | `/admin/system/requests` · POST `/requests/{id}/decision` · `/requests/{id}/withdraw` | per action | the System requests (maintenance, flags, API settings) |
@@ -1144,7 +1154,7 @@ shortens, edits or deletes one — `test/admin-compliance.e2e-spec.ts` asserts t
 requires `updatedBy` to be a real admin id and a non-empty reason, and writes the hash-chained `audit_logs` row (`system.setting.updated`;
 incidents: `platform.incident.created|updated|resolved`) in the SAME transaction. A deferred constraint trigger
 (`gp_require_setting_audit`, `gp_require_incident_audit`, migration `20261203110000_admin_compliance_system`) checks at COMMIT that the
-transaction also wrote a matching audit row (same target and version), so even a direct SQL write cannot change a settings row without one.
+transaction also wrote a matching audit row (same target and version) **by the same actor** (`audit_logs.actor_id = system_settings.updated_by`; an incident insert: the audit actor = `created_by`, and the actor must be a real admin) — so an ordinary UPDATE / DELETE / script without the audit row, or with an audit row for somebody else, fails at COMMIT. This is **tamper-evident, not tamper-proof**: the application database role owns these tables and could disable or drop a trigger, and anyone who can write `audit_logs` could forge a matching row; what exposes that is the hash chain (`GET /admin/audit-logs/verify`, S5 "verify audit chain"). Migration `20261203140000_admin_append_only_hardening` adds the rest (see "Wave-3 verification hardening" below).
 Tests: `test/public-status.e2e-spec.ts` (hook ignored, actor validation, DB trigger refusal) and `test/admin-compliance.e2e-spec.ts`.
 
 Tables (additive): `aml_case_notes` (append-only trigger), `sanctions_screenings`. Audit actions: `aml.case.note_added`,
@@ -1156,6 +1166,62 @@ Tests: `src/modules/admin-compliance/*.spec.ts` + `src/modules/admin-system/*.sp
 validation) and `test/admin-compliance.e2e-spec.ts` (RBAC per role, the four-eyes flows with self-approval refused, replays, expiry, sanctions
 never claiming a clean result, geo rule enforced by the server after approval, exclusions cannot be ended, exports without PII, masked secrets,
 maintenance and flags, incidents, no forbidden routes, REAL_MONEY guard).
+
+## Wave-3 verification hardening (fx8)
+
+Fixes from the independent verification of the admin consoles (`docs/reports-p1-interfaces-web-admin-verify1.json`); the behaviour is described next
+to each route above, this section is the index of what changed and what is still an owner decision.
+
+**Permissions (migration `20261203130000_admin_rbac_catchup`, idempotent; `ROLE_PERMISSIONS` / `PERMISSION_POLICY` in `@gp/shared/enums` stay the source).**
+A database seeded before wave 3 lacked grants a fresh seed gives (the growth migration carried none: Compliance could not read the affiliate screens). The
+catch-up migration inserts every missing wave-3 grant and the new permissions with `ON CONFLICT DO NOTHING` and never removes one;
+`test/rbac-catchup.e2e-spec.ts` proves that "pre-wave-3 matrix + migration" equals "fresh seed" for roles and policy columns.
+
+| Permission | Policy | Held by | Used by |
+| ---------- | ------ | ------- | ------- |
+| `aml.note` | reason (the note) | Compliance, Super Admin (= `aml.resolve`) | `POST /admin/compliance/cases/{id}/notes` |
+| `aml.screen` | reason + fresh MFA | Compliance, Super Admin (= `aml.resolve`) | `POST /admin/compliance/sanctions/screenings` |
+| `affiliates.release` | reason + fresh MFA | Compliance, Super Admin ONLY | the lenient directions of the affiliate controls — see below (enforced by `admin-growth`) |
+| `system.config.manage` | reason + MFA, four-eyes `flagged` (was `always`) | Compliance, Super Admin | second admin only for maintenance, operational flags and API-setting proposals; banner messages, web state and incidents are one admin |
+
+**`affiliates.release` (owner question: confirm the split).** `affiliates.manage` is reason-only and held by Marketing and Compliance; it lets one admin dismiss a
+review-severity fraud case (which releases the held referral so commission accrues, and removes the "no open fraud case" payout pre-check), suspend an affiliate and lift a
+suspension another admin placed — while voiding a referral needs a fresh code. The safer default: Marketing keeps `affiliates.read` + `affiliates.manage` (review notes,
+keep on hold, escalate, suspend); **dismissing a review-severity fraud case and approving / lifting a suspended or under-review affiliate require `affiliates.release`**
+(reason + fresh MFA, Compliance and Super Admin only). The permission, its policy, the role grants, the catch-up migration and the seed are in place; the routes in
+`admin-growth` must require it (`AdminGrowth` handoff). Also documented here: **a suspension writes zero-amount `skipped` accrual rows (`affiliate_suspended`) for every
+round of the suspension window, and lifting the suspension does NOT catch them up** (an affiliate under review IS caught up on approval) — one admin decision can therefore
+zero a window of commission for good. Owner question: should lifting a suspension re-evaluate the skipped rows?
+
+**One open request per target, under concurrency.** Every proposing transaction (games status + configuration, blockchain address change + broadcast retry, the generic
+Compliance / System change requests, the generic four-eyes machine) takes a transaction-scoped advisory lock keyed on `(action, targetType, targetId)` BEFORE it
+expires stale rows, looks for an open request and inserts its own (`admin/four-eyes-support.ts → lockProposal`; payout proposals of `admin-growth` should call the same
+helper). Two parallel proposals: exactly one `201`, the other `409`. The lock order is proposal lock → approval rows → audit chain; a decision transaction starts at the
+approval row, so no cycle exists. Expiry of lapsed requests is one `UPDATE … RETURNING` (rows locked in id order) followed by one `approval.expired` audit row each
+(`expireLapsedApprovals`), never the old per-row loop that took the audit lock before locking the next row.
+
+**Database hardening (migration `20261203140000_admin_append_only_hardening`).** TRUNCATE guards (`gp_reject_truncate`) on `system_settings`, `platform_incidents`,
+`sanctions_screenings`, `marketing_versions`, `marketing_items`, `affiliate_admin_states`, `affiliate_fraud_cases` (the other wave-3 record tables already had one);
+`sanctions_screenings` is never deleted, its identity and result columns never change and its decision is written once; a marketing version's decider, decision reason,
+checklist and findings are frozen once it leaves `in_review` (the "author cannot approve" rule now also holds after the fact); the deferred "audit row required"
+triggers of `system_settings` and `platform_incidents` also require that the audit row's actor is the row's actor (`updated_by` / `created_by`) and a real admin, and the same
+deferred trigger now protects `game_config_activations` and `game_status_events` (`games.config.applied` / `games.status.applied` by the approving admin).
+Tests: `test/db-guards.e2e-spec.ts`. What this is **not**: tamper-proof. The application role owns the tables and could disable a trigger, and whoever can write
+`audit_logs` can forge a matching row; the hash chain (`GET /admin/audit-logs/verify`) is what makes that visible.
+
+**Honest wording served by the API.** Public status: maintenance is "announced", never "paused"; `withdrawals` cannot be named. Games: nothing is "certified" (no external
+certificate is on record); Pool Dice / Pinfall / Keno carry their exact RTP ranges, Twenty-One is `≈ 0.50 %` with basic strategy; a catalogue-only title has `provider: null`
+and `houseEdge: { kind: 'none', display: null }`; the engine checks name what they query (`seed_pairs` is a real query, the round-loop row says "last round activity").
+S5's policy rows say what the code enforces. `GET /admin/system/config → webComponent.neverSet` says when the web state was never written.
+
+**Owner decisions still open (listed, not decided):** exports need a fresh code? (the PII export of the self-exclusion register carries handles) · who may read the
+self-exclusion register (now `rg.read` + `aml.read`: Compliance, Super Admin, Read-only auditor) and whether reads of it / of a case file must be audited · whether the
+Read-only auditor sees sanctions subject names · a hard floor in code for embargoed countries and a delay for removing a restriction · two-person dismissal of a sanctions
+match · a second admin for public status text (banner, incident — at least major / critical) · whether Support may propose a game pause or flag a round · an admin-editable
+rules-text version · Redis pub/sub for the 2-second game-configuration cache · whether Twenty-One double / split / insurance stake is held to the configured maximum or to a
+pause · whether maintenance mode should enforce server-side pauses · whether lifting an affiliate suspension catches up skipped accrual rows · whether `Correcting a mistake`
+may justify permitting a country that is not on the default list · chain: store `effectiveGasPrice` for an exact gas cost, automate the address rollout, the thresholds
+(10 min stuck, 4 h SLA, 24 h lapse, different person AND role) · on-screen G6 / G7 show full player handles to `games.read` holders (the audited export masks them).
 
 ## Admin back-office: Affiliates and Marketing (`admin-growth`, key adm-growth)
 

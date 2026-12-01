@@ -511,6 +511,7 @@ export function HistoryPageView() {
                 rowKey={(r) => r.id}
                 selectedKey={selected}
                 onRowClick={(r) => setSelected(r.id)}
+                rowLabel={(r) => `Open the proof of bet ${r.ref}`}
                 empty={
                   <EmptyState
                     type="no-results"

@@ -156,7 +156,13 @@ export function SecurityBody({ d }: { d: SecurityResponse }) {
           columns={sessionCols}
           rows={d.sessions}
           rowKey={(s) => s.id}
-          empty={<EmptyState type="no-data" title="No active sessions" description="Admins appear here while they are signed in." className="py-10" />}
+          empty={
+            d.controls.canSeePeople ? (
+              <EmptyState type="no-data" title="No active sessions" description="Admins appear here while they are signed in." className="py-10" />
+            ) : (
+              <EmptyState type="no-data" title="Not shown to your role" description="Live sessions (device, address) are served only to roles with system.read. Your own role has the counts above." className="py-10" />
+            )
+          }
           mobileCard={(s) => (
             <div className="flex flex-col gap-0.5">
               <div className="flex items-center justify-between gap-2">
@@ -184,10 +190,13 @@ export function SecurityBody({ d }: { d: SecurityResponse }) {
         />
       </Panel>
       <Panel flush title="Admins and authenticators" icon={KeyRound} description="Every admin must have an active authenticator to sign in." demo>
+        {d.controls.canSeePeople ? null : (
+          <EmptyState type="no-data" title="Not shown to your role" description="The admin list (e-mail, roles, authenticator state) is served only to roles with system.read." className="py-10" />
+        )}
         <DataTable
           caption="Admins"
           columns={adminCols}
-          rows={d.admins}
+          rows={d.controls.canSeePeople ? d.admins : []}
           rowKey={(a) => a.id}
           mobileCard={(a) => (
             <div className="flex items-center justify-between gap-2">

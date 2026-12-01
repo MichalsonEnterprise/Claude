@@ -243,16 +243,37 @@ and a round in progress keep the terms (and `rules_version`) they were placed un
 re-runs a bet.
 
 **Enforcement is server-side, inside the bet transaction.** `GameConfigService.assertAcceptsNewBets` / `assertStake`
-run in `BetsService.place`, the Twenty-One / Vault Sweeper / High Card open paths and the Orbit Rush bet (REST and
+run in `BetsService.placeInstant`, the Twenty-One / Vault Sweeper / High Card open paths and the Orbit Rush bet (REST and
 socket). Refusals are typed: `503 SERVICE_UNAVAILABLE` with `details.reason` `GAME_DISABLED | GAME_PAUSED |
 GAME_MAINTENANCE` (+ `until`), `451 GEO_RESTRICTED` (`GAME_REGION_BLOCKED`), `400` with `details.reason`
-`BET_BELOW_MIN | BET_ABOVE_MAX`, `limit`, `source: 'game_config'`, `configVersion`. A global edge guard (`GameRegionGuard`)
-checks the request country for the new-bet routes; the service layer checks the declared country. `GET /games/:slug`
-returns the limits in force, the `configVersion` and an `availability` object for the player UI.
+`BET_BELOW_MIN | BET_ABOVE_MAX`, `limit`, `source: 'game_config'`, `configVersion`. **Both locations are checked in the bet
+transaction** (fx8): `assertAcceptsNewBets(slug, { declaredCountry, request })` receives the HTTP request itself, so the request
+location (`x-country`, trusted only with `TRUST_PROXY`) is compared with the title's switched-off regions exactly like the
+declared country — no URL spelling can route around it (Express answers `/GAMES/…`, `/Games/…/Bets` and a trailing slash with the same
+handler; a doubled leading slash is a 404 that never reaches a controller). The global edge guard (`GameRegionGuard`) is only an
+EARLY refusal for the same rule, on the normalised path. `GET /games/:slug` returns the limits in force, the `configVersion` and an
+`availability` object for the player UI.
+
+**Multi-instance staleness (documented, accepted).** `GameConfigService` keeps the configuration and status of each title in a
+2-second in-process cache per API instance; an approval invalidates the cache of the instance that served it at once, other
+instances read the new version up to 2 s later. So for at most ~2 s after an approval another instance can still accept a bet
+under the old limits or status (a pause never alters a bet that was accepted, so nothing wrong can be booked), and
+`proposeConfig` on that instance can pass the `STALE_BASE` check — the activation re-checks the base version, so a stale proposal can
+never apply. A Redis pub/sub invalidation would remove the window (owner question; DEPLOY.md lists it for multi-instance setups).
+
+**Twenty-One: add-stake actions are not re-checked against the configuration (documented, owner question).** Only STARTING a hand /
+round calls `assertAcceptsNewBets` and `assertStake`. Double, split and insurance on an already accepted hand add stake without a
+configuration check, so they stay possible while the title is paused or disabled (a pause "never alters an accepted hand"), and the
+total on a hand can exceed the configured `maxBet` (a double or a split can add up to the opening stake again; the player's loss
+limit and self-exclusion are still re-checked for every added stake). Behaviour is unchanged on purpose. Owner question: should a
+double / split stake be held to the configured maximum, or refused while the title is paused?
 
 **RBAC.** `games.configure` is now policy `REASON_MFA_4EYES` (was reason + MFA), and the Compliance role gains
-`games.read` + `games.configure` (migration `20261203090000_admin_games`; the shared matrix is the source). Status and
-history screens need `games.read`; exports need `games.read` + `reports.export` (+ reason, watermark, hash, audit entry).
+`games.read` + `games.configure` (migration `20261203090000_admin_games`; the shared matrix is the source; the catch-up migration
+`20261203130000_admin_rbac_catchup` repeats the grants idempotently for databases seeded before wave 3). Status and
+history screens need `games.read`; exports need `games.read` + `reports.export` (+ reason, watermark, hash, audit entry; handles
+masked, the `pf_logs` file included). **Flagging a round for Compliance appends a row to the hash-chained audit log, so it is a
+write**: `games.configure` (never `games.read`), reason only, at most 10 per admin per 10 minutes (fx8).
 
 **Deviations from Figma (all labelled in the UI).** Amounts are DEMO credits with no cash value, not USDT; the frames'
 fabricated figures, incident numbers, version numbers (v14 / CR-0418) and "licence schedule" bounds are not replicated

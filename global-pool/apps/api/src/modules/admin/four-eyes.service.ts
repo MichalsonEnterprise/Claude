@@ -19,6 +19,9 @@ import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { WithdrawalsService } from '../withdrawals/withdrawals.service';
 import { AdminSecurityService } from './admin-security.service';
+import { approvalRef, expireLapsedApprovals, lockProposal, payloadExpiry } from './four-eyes-support';
+
+export { approvalRef };
 
 type Approver = { id: string; name: string; title: string | null; roles: string[] };
 type ApprovalRow = AdminApproval & {
@@ -112,9 +115,6 @@ export function approvalViewPermission(a: { action: string; targetType: string }
 const canView = (admin: AuthAdmin, a: { action: string; targetType: string }) =>
   admin.permissions.includes(approvalViewPermission(a));
 
-/** Human reference for an approval request (AR-XXXXXX, derived from the UUID — display only). */
-export const approvalRef = (id: string) => `AR-${id.replace(/-/g, '').slice(0, 6).toUpperCase()}`;
-
 const startOfUtcDay = (d: Date) =>
   new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
@@ -122,10 +122,46 @@ function payloadOf(a: AdminApproval): Record<string, unknown> {
   return a.payload && typeof a.payload === 'object' && !Array.isArray(a.payload) ? a.payload : {};
 }
 
-function expiresAtOf(a: AdminApproval): Date | null {
-  const v = payloadOf(a).expiresAt;
-  return typeof v === 'string' ? new Date(v) : null;
-}
+const expiresAtOf = payloadExpiry;
+
+/**
+ * Who may DECIDE a request that another module owns (`payload.decideAt`) — only used to tell each admin whether to expect a
+ * "Decide in its module" link, "You requested" or "Not your role" in the inbox; the owning module enforces its own rule.
+ */
+const MODULE_DECISION_PERMISSION: Readonly<Record<string, Permission>> = {
+  'games.config.change': 'games.configure',
+  'games.status.change': 'games.configure',
+  'compliance.geo_rule.change': 'compliance.geo_rules.manage',
+  'compliance.sanctions.confirm': 'aml.resolve',
+  'system.maintenance.change': 'system.config.manage',
+  'system.flag.change': 'system.config.manage',
+  'system.api_setting.change': 'system.config.manage',
+  'affiliates.payout.approve': 'affiliates.payouts.approve',
+  'affiliates.payout.reject': 'affiliates.payouts.approve',
+};
+/** Dual control by ROLE (a different person holding a different role among these): the circuit breaker and the chain console. */
+const ROLE_DUAL_CONTROL_ROLES = ['super_admin', 'finance', 'compliance'] as const;
+const ROLE_DUAL_CONTROL_ACTIONS = new Set([
+  'pool.entries.pause',
+  'pool.entries.resume',
+  'chain.address.change',
+  'chain.broadcast.retry',
+]);
+
+/**
+ * Requests that a module decides AND withdraws at its own endpoints (their own audit action and bookkeeping run there). The
+ * generic withdraw refuses them with 400 + `details.decideAt` / `withdrawAt`, like approve / reject (fx8, power#5). The
+ * circuit breaker has no withdraw endpoint of its own, so the generic route stays its withdraw.
+ */
+const MODULE_WITHDRAW_ENDPOINT: ReadonlyArray<readonly [prefix: string, path: (id: string) => string]> = [
+  ['games.', (id) => `/admin/games/requests/${id}/withdraw`],
+  ['chain.', (id) => `/admin/blockchain/changes/${id}/withdraw`],
+  ['compliance.', (id) => `/admin/compliance/changes/${id}/withdraw`],
+  ['system.', (id) => `/admin/system/requests/${id}/withdraw`],
+  ['affiliates.', (id) => `/admin/affiliates/payouts/proposals/${id}/withdraw`],
+];
+const moduleWithdrawEndpoint = (a: Pick<AdminApproval, 'id' | 'action'>): string | null =>
+  MODULE_WITHDRAW_ENDPOINT.find(([prefix]) => a.action.startsWith(prefix))?.[1](a.id) ?? null;
 
 /**
  * Four-eyes approvals (ADM-X1). A request stores WHAT was asked (action + target + payload), WHO asked and WHY. A
@@ -168,6 +204,8 @@ export class FourEyesService {
     meta: RequestMeta,
   ) {
     return this.prisma.tx(async (tx) => {
+      // one open request per (action, target): serialise proposals BEFORE the lookup (fx8, power#6)
+      await lockProposal(tx, input.action, input.targetType, input.targetId);
       await this.expireStale(tx);
       const pending = await tx.adminApproval.findMany({
         where: {
@@ -476,6 +514,19 @@ export class FourEyesService {
   /** The requester withdraws their own pending request. Nothing else changes (no MFA needed). */
   async withdraw(admin: AuthAdmin, id: string, input: { reason: string }, meta: RequestMeta) {
     const a = await this.load(id);
+    // A module request is withdrawn at its own endpoint (its own audit action and bookkeeping) — same scoping as approve / reject.
+    const moduleEndpoint = !isOwnAction(a.action) ? moduleWithdrawEndpoint(a) : null;
+    if (moduleEndpoint) {
+      const decideAt = payloadOf(a).decideAt;
+      throw new AppError(
+        'BAD_REQUEST',
+        `This request is withdrawn in its own module (${moduleEndpoint})`,
+        {
+          ...(typeof decideAt === 'string' ? { decideAt } : {}),
+          withdrawAt: moduleEndpoint,
+        },
+      );
+    }
     if (a.requestedByAdminId !== admin.id) {
       throw new AppError('FORBIDDEN', 'Only the requester can withdraw a request');
     }
@@ -517,34 +568,12 @@ export class FourEyesService {
 
   // ── internals ─────────────────────────────────────────────────────────────────────────────────
 
-  /** Lazy expiry: pending requests past their expiry become `expired` (system audit row), changing nothing. */
+  /**
+   * Lazy expiry: pending requests past their expiry become `expired` (system audit row), changing nothing. One
+   * `UPDATE … RETURNING`, audit rows afterwards (row → audit lock order, like every decision; fx8 power#16).
+   */
   async expireStale(tx: Tx, now = new Date()) {
-    const pending = await tx.adminApproval.findMany({ where: { status: 'pending' } });
-    for (const a of pending) {
-      if (!isOwnAction(a.action)) continue; // other modules expire their own requests
-      const exp = expiresAtOf(a);
-      if (!exp || exp > now) continue;
-      const res = await tx.adminApproval.updateMany({
-        where: { id: a.id, status: 'pending' },
-        data: { status: 'expired' },
-      });
-      if (res.count !== 1) continue;
-      await this.audit.record(
-        {
-          actorType: 'system',
-          action: 'approval.expired',
-          targetType: a.targetType,
-          targetId: a.targetId,
-          metadata: {
-            approvalId: a.id,
-            ref: approvalRef(a.id),
-            requestedAction: a.action,
-            expired: true,
-          },
-        },
-        tx,
-      );
-    }
+    await expireLapsedApprovals(tx, this.audit, { now, accept: (a) => isOwnAction(a.action) }); // other modules expire their own requests
   }
 
   private async load(id: string): Promise<ApprovalRow> {
@@ -766,6 +795,7 @@ export class FourEyesService {
     const isRequester = a.requestedByAdminId === admin.id;
     const canDecide = !isRequester && permission !== null && admin.permissions.includes(permission);
     const decideAt = !isOwnAction(a.action) && typeof p.decideAt === 'string' ? p.decideAt : null;
+    const moduleEligible = decideAt ? this.moduleEligible(a, admin) : false;
     // A foreign request past its expiry is shown as expired (its module records the real transition).
     const lapsed = a.status === 'pending' && expiresAt !== null && expiresAt <= new Date();
     return {
@@ -799,17 +829,33 @@ export class FourEyesService {
       createdAt: a.createdAt.toISOString(),
       expiresAt: expiresAt?.toISOString() ?? null,
       decidedAt: a.decidedAt?.toISOString() ?? null,
+      // fx8 (truth#19): the requester of a module request sees "You requested", an admin whose role cannot decide it "Not your
+      // role"; only an ELIGIBLE approver is sent on to "Decide in its module" (`external`).
       yourRole:
         a.status !== 'pending' || lapsed
           ? ('decided' as const)
-          : decideAt
-            ? ('external' as const)
-            : isRequester
-              ? ('requester' as const)
+          : isRequester
+            ? ('requester' as const)
+            : decideAt
+              ? moduleEligible
+                ? ('external' as const)
+                : ('not_eligible' as const)
               : canDecide
                 ? ('can_decide' as const)
                 : ('not_eligible' as const),
     };
+  }
+
+  /** Would this admin be allowed to decide a request another module owns? (display only; the module re-checks.) */
+  private moduleEligible(a: ApprovalRow, admin: AuthAdmin): boolean {
+    if (ROLE_DUAL_CONTROL_ACTIONS.has(a.action)) {
+      const mine = admin.roles.filter((r) => (ROLE_DUAL_CONTROL_ROLES as readonly string[]).includes(r));
+      if (mine.length === 0) return false;
+      const requester = a.requestedBy.roles.map((r) => r.role.key);
+      return !mine.every((r) => requester.includes(r));
+    }
+    const needed = MODULE_DECISION_PERMISSION[a.action];
+    return needed ? admin.permissions.includes(needed) : true;
   }
 
   private summary(a: AdminApproval, p: Record<string, unknown>): string {

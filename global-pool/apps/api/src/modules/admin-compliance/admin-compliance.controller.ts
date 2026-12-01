@@ -84,7 +84,7 @@ export class AdminComplianceExtraController {
   @Post('cases/:id/notes')
   @HttpCode(201)
   @AdminAuth()
-  @RequirePermissions('aml.resolve')
+  @RequirePermissions('aml.note')
   @ApiOperation({ summary: 'Add a case note (append-only; audited). Decisions stay on POST /admin/aml/alerts/{id}/resolve.' })
   caseNote(
     @CurrentAdmin() admin: AuthAdmin,
@@ -108,8 +108,10 @@ export class AdminComplianceExtraController {
   @Post('sanctions/screenings')
   @HttpCode(201)
   @AdminAuth()
-  @RequirePermissions('aml.resolve')
-  @ApiOperation({ summary: 'Run ONE screening against the configured provider (the DEMO list adapter in this build)' })
+  @RequirePermissions('aml.screen')
+  @ApiOperation({
+    summary: 'Run ONE screening against the configured provider (the DEMO list adapter in this build) — reason + fresh 2FA',
+  })
   sanctionsRun(@CurrentAdmin() admin: AuthAdmin, @Body() body: SanctionsRunDto, @ReqMeta() meta: RequestMeta) {
     return this.sanctions.run(admin, body, meta);
   }
@@ -203,8 +205,11 @@ export class AdminComplianceExtraController {
 
   @Get('self-exclusions')
   @AdminAuth()
-  @RequirePermissions('rg.read')
-  @ApiOperation({ summary: 'ADM-C6 self-exclusions and cooling-off breaks (read-only)' })
+  @RequirePermissions('rg.read', 'aml.read')
+  @ApiOperation({
+    summary:
+      'ADM-C6 self-exclusions and cooling-off breaks (read-only). The register names players, so it needs aml.read as well as rg.read — Support (rg.read only) and Marketing cannot read it',
+  })
   exclusionList(@CurrentAdmin() admin: AuthAdmin, @Query() query: ExclusionsQueryDto) {
     return this.exclusions.list(admin, query);
   }
@@ -212,7 +217,7 @@ export class AdminComplianceExtraController {
   @Post('self-exclusions/export')
   @HttpCode(201)
   @AdminAuth()
-  @RequirePermissions('rg.read')
+  @RequirePermissions('rg.read', 'aml.read')
   @ApiOperation({ summary: 'Regulator CSV export (rg.read + audit.read; reason; watermarked; SHA-256; audited)' })
   exclusionExport(@CurrentAdmin() admin: AuthAdmin, @Body() body: RgExportDto, @ReqMeta() meta: RequestMeta) {
     return this.exclusions.export(admin, body, meta);

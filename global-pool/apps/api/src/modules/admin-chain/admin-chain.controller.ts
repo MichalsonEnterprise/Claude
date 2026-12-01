@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   adminChainEventsQuerySchema,
@@ -9,15 +19,18 @@ import {
   chainBroadcastRetryRequestSchema,
   chainChangeCancelSchema,
   chainChangeDecisionSchema,
+  chainExportSchema,
 } from '@gp/shared/schemas';
 
 import { notFound } from '../../common/errors';
 import { CurrentAdmin, ReqMeta, type AuthAdmin, type RequestMeta } from '../../common/request';
 import { createZodDto } from '../../common/zod';
+import { PermissionsGuard, RequirePermissions } from '../admin/admin.guards';
 import { AdminChainActivityService } from './admin-chain-activity.service';
 import { AdminChainChangesService } from './admin-chain-changes.service';
 import { AdminChainReadService } from './admin-chain-read.service';
 import { ChainAdminAuth } from './chain-guards';
+import { ChainExportService } from './chain-export.service';
 
 class TransactionsQueryDto extends createZodDto(adminChainTransactionsQuerySchema) {}
 class EventsQueryDto extends createZodDto(adminChainEventsQuerySchema) {}
@@ -27,6 +40,7 @@ class AddressChangeDto extends createZodDto(chainAddressChangeRequestSchema) {}
 class RetryDto extends createZodDto(chainBroadcastRetryRequestSchema) {}
 class DecisionDto extends createZodDto(chainChangeDecisionSchema) {}
 class CancelDto extends createZodDto(chainChangeCancelSchema) {}
+class ExportDto extends createZodDto(chainExportSchema) {}
 
 /**
  * Blockchain management (ADM-B1…B8). Read endpoints show what the platform recorded about the chain and say where
@@ -42,6 +56,7 @@ export class AdminChainController {
     private readonly read: AdminChainReadService,
     private readonly activity: AdminChainActivityService,
     private readonly changes: AdminChainChangesService,
+    private readonly exporter: ChainExportService,
   ) {}
 
   @Get('networks')
@@ -173,5 +188,21 @@ export class AdminChainController {
   @ApiOperation({ summary: 'ADM-B8 gas statistics from recorded transaction receipts' })
   gas(@Query() query: GasQueryDto) {
     return this.activity.gas(query);
+  }
+
+  @Post('exports')
+  @HttpCode(201)
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('reports.export')
+  @ApiOperation({
+    summary:
+      'Export the address book or the recorded chain events as CSV (chain read access + reports.export; reason; watermark; SHA-256; formula guard; one audit row). Public addresses and event rows only — never a key or a secret.',
+  })
+  exportData(
+    @CurrentAdmin() admin: AuthAdmin,
+    @Body() body: ExportDto,
+    @ReqMeta() meta: RequestMeta,
+  ) {
+    return this.exporter.export(admin, body, meta);
   }
 }

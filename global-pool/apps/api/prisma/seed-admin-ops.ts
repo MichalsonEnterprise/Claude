@@ -1,20 +1,186 @@
 /**
- * GLOBAL POOL — DEMO compliance cases for the admin back-office (ADM-C1 KYC queue, ADM-C2 AML alerts).
- * Runs only with DEMO_MODE=true:
+ * GLOBAL POOL — DEMO data for the admin back-office: compliance cases (ADM-C1 KYC queue, ADM-C2 AML alerts) and three
+ * Arbitrum Sepolia DEMO deposits for the Blockchain console (ADM-B4 transfers). Runs only with DEMO_MODE=true:
  *
  *   pnpm --filter @gp/api exec tsx prisma/seed-admin-ops.ts
  *
- * Idempotent and additive: creates open KYC cases and AML alerts for DEMO crowd players (provider ref / rule
- * marker `demo-admin-ops-v1`). It never touches the ledger, balances, deposits, withdrawals or rounds — these rows
- * only give reviewers something to decide in DEMO. Every row is is_demo = true.
+ * Idempotent and additive (provider ref / rule marker / tx hash derived from `demo-admin-ops-v1`). The KYC cases and AML alerts
+ * never touch the ledger, balances, deposits, withdrawals or rounds — they only give reviewers something to decide in DEMO.
+ * The three deposits are DEMO SIMULATIONS (`is_demo = true`, no token address, no block, no sender — nothing happened on a chain):
+ * each is booked through the SAME ledger lines the other DEMO deposits use (`depositDetectedLines` / `depositCreditedLines`,
+ * balanced, validated by `normalizePosting`, one posting per step with a unique event key), so the ledger stays balanced and
+ * reconcilable. Every row is is_demo = true. Blockchain B5 (recorded contract events and token transfers) lists only real
+ * on-chain facts, so a DEMO deployment without a chain correctly keeps showing it empty.
  */
-import { PrismaClient, type AmlRiskLevel, type KycLevel, type KycStatus } from '@prisma/client';
+import { createHash, randomUUID } from 'node:crypto';
+
+import {
+  PrismaClient,
+  type AmlRiskLevel,
+  type KycLevel,
+  type KycStatus,
+  type Prisma,
+} from '@prisma/client';
 
 import { loadEnvFiles } from '../src/config/load-env';
+import type { PrismaService } from '../src/infra/prisma/prisma.service';
+import { LedgerService } from '../src/modules/ledger/ledger.service';
+import {
+  depositCreditedLines,
+  depositDetectedLines,
+  normalizePosting,
+  type PostingLineInput,
+} from '../src/modules/ledger/posting';
 
 loadEnvFiles();
 const prisma = new PrismaClient();
+const ledger = new LedgerService(prisma as unknown as PrismaService);
 const MARKER = 'demo-admin-ops-v1';
+
+interface DemoDeposit {
+  handle: string;
+  amount: string;
+  /** Hours before the seed run the transfer was "detected". */
+  hoursAgo: number;
+  confirmations: number;
+}
+const ARBITRUM_REQUIRED_CONFIRMATIONS = 20;
+const ARBITRUM_DEPOSITS: DemoDeposit[] = [
+  { handle: 'player_0012', amount: '500.00', hoursAgo: 52, confirmations: 20 },
+  { handle: 'player_0027', amount: '1250.00', hoursAgo: 8, confirmations: 20 },
+  { handle: 'player_0041', amount: '300.00', hoursAgo: 1, confirmations: 9 },
+];
+
+const hex = (seed: string, bytes: number) =>
+  createHash('sha256')
+    .update(seed)
+    .digest('hex')
+    .slice(0, bytes * 2);
+
+/** One balanced posting (validated like LedgerService.post) with its own creation time — the same shape seed.ts bulkPost writes. */
+async function postDemo(
+  tx: Prisma.TransactionClient,
+  p: {
+    kind: 'deposit_detected' | 'deposit_credited';
+    description: string;
+    reference: string;
+    eventKey: string;
+    transactionId: string;
+    createdAt: Date;
+    lines: PostingLineInput[];
+  },
+) {
+  const lines = normalizePosting(p.lines);
+  const accounts = await ledger.ensureAccounts(
+    tx,
+    lines.map((l) => l.account),
+  );
+  const id = randomUUID();
+  await tx.ledgerPosting.create({
+    data: {
+      id,
+      kind: p.kind,
+      description: p.description,
+      reference: p.reference,
+      eventKey: p.eventKey,
+      transactionId: p.transactionId,
+      isDemo: true,
+      createdAt: p.createdAt,
+      updatedAt: p.createdAt,
+    },
+  });
+  await tx.ledgerEntry.createMany({
+    data: lines.map((l) => ({
+      postingId: id,
+      accountId: accounts.get(l.code)!,
+      amount: l.amount,
+      userId: l.userId,
+      createdAt: p.createdAt,
+      updatedAt: p.createdAt,
+    })),
+  });
+}
+
+async function seedArbitrumDeposits(now: number): Promise<number> {
+  let created = 0;
+  for (const d of ARBITRUM_DEPOSITS) {
+    const user = await prisma.user.findFirst({ where: { handle: d.handle, isDemo: true } });
+    if (!user) continue;
+    const txHash = `0x${hex(`${MARKER}:arbitrum-deposit:${d.handle}`, 32)}`;
+    const exists = await prisma.deposit.findFirst({ where: { network: 'arbitrum', txHash } });
+    if (exists) continue;
+    const credited = d.confirmations >= ARBITRUM_REQUIRED_CONFIRMATIONS;
+    const at = new Date(now - d.hoursAgo * 3_600_000);
+    await prisma.$transaction(async (tx) => {
+      const dep = await tx.deposit.create({
+        data: {
+          userId: user.id,
+          network: 'arbitrum',
+          txHash,
+          logIndex: 0,
+          toAddress: `0x${hex(`${MARKER}:deposit-address:${d.handle}`, 20)}`,
+          amount: d.amount,
+          amountOnchain: d.amount,
+          confirmations: d.confirmations,
+          requiredConfirmations: ARBITRUM_REQUIRED_CONFIRMATIONS,
+          status: credited ? 'credited' : 'confirming',
+          detectedAt: at,
+          creditedAt: credited ? at : null,
+          isDemo: true,
+          createdAt: at,
+        },
+      });
+      const reference = `DP-${dep.number}`;
+      const record = await tx.transaction.create({
+        data: {
+          userId: user.id,
+          type: 'deposit',
+          status: credited ? 'completed' : 'confirming',
+          reference,
+          amount: d.amount,
+          platformFee: '0.00',
+          netAmount: d.amount,
+          direction: 'in',
+          network: 'arbitrum',
+          txHash,
+          description: 'Deposit · Arbitrum Sepolia (DEMO simulation — no on-chain transfer)',
+          depositId: dep.id,
+          createdAt: at,
+          completedAt: credited ? at : null,
+          isDemo: true,
+          metadata: {
+            marker: MARKER,
+            statusDetail: credited
+              ? 'Credited (DEMO simulation)'
+              : `${d.confirmations} / ${ARBITRUM_REQUIRED_CONFIRMATIONS} confirmations (DEMO simulation)`,
+          },
+        },
+      });
+      await postDemo(tx, {
+        kind: 'deposit_detected',
+        description: `${reference} detected (DEMO)`,
+        reference,
+        eventKey: `deposit:${dep.id}:detected`,
+        transactionId: record.id,
+        createdAt: at,
+        lines: depositDetectedLines(user.id, 'arbitrum', d.amount),
+      });
+      if (credited) {
+        await postDemo(tx, {
+          kind: 'deposit_credited',
+          description: `${reference} credited (DEMO)`,
+          reference,
+          eventKey: `deposit:${dep.id}:credited`,
+          transactionId: record.id,
+          createdAt: at,
+          lines: depositCreditedLines(user.id, d.amount),
+        });
+      }
+    });
+    created++;
+  }
+  return created;
+}
 
 interface KycCase {
   handle: string;
@@ -141,7 +307,10 @@ async function main() {
     });
     aml++;
   }
-  console.info(`seed-admin-ops: +${kyc} KYC cases, +${aml} AML alerts (DEMO, non-ledger)`);
+  const deposits = await seedArbitrumDeposits(now);
+  console.info(
+    `seed-admin-ops: +${kyc} KYC cases, +${aml} AML alerts (DEMO, non-ledger), +${deposits} Arbitrum Sepolia DEMO deposits (balanced ledger postings)`,
+  );
 }
 
 main()

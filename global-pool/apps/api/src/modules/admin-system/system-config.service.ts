@@ -322,11 +322,21 @@ export class SystemConfigService {
         value: notices?.value.notices ?? [],
         meta: await this.metaOf(notices),
       },
-      webComponent: {
-        status: components?.value.web?.status ?? 'operational',
-        note: components?.value.web?.note ?? null,
-        meta: await this.metaOf(components),
-      },
+      webComponent: await (async () => {
+        const wmeta = await this.metaOf(components);
+        // fx8 (truth#17): the web app cannot be measured by the API, so its row is OPERATOR-REPORTED. Until somebody wrote it,
+        // "operational" is only the default — say so (`neverSet`), never present it as a confirmed state.
+        const neverSet = components?.value.web === undefined;
+        return {
+          status: components?.value.web?.status ?? 'operational',
+          note: components?.value.web?.note ?? null,
+          meta: wmeta,
+          neverSet,
+          sourceLabel: neverSet
+            ? 'Operator-reported · never set (the default is "operational", not a measurement)'
+            : `Operator-reported${wmeta.updatedBy ? ` by ${wmeta.updatedBy}` : ''}${wmeta.updatedAt ? ` · ${wmeta.updatedAt.slice(0, 16).replace('T', ' ')} UTC` : ''}`,
+        };
+      })(),
       incidents: {
         active: incidentViews.filter((i) => i.status !== 'resolved'),
         recent: incidentViews.filter((i) => i.status === 'resolved').slice(0, 10),

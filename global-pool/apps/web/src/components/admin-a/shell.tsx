@@ -53,6 +53,7 @@ import { CommandPalette, useCommandPaletteShortcut } from './command-palette';
 import { useAlerts, useApprovalsInbox, useDashboard, useSystemHealth } from './hooks';
 import {
   ADMIN_NAV,
+  navChildAllowed,
   resolveAdminNav,
   visibleAdminTabs,
   type AdminNavChild,
@@ -225,7 +226,7 @@ function SidebarChild({
   onNavigate?: () => void;
 }) {
   const { canAny } = useAdminSession();
-  const allowed = canAny(child.anyOf);
+  const allowed = navChildAllowed(child, (p) => canAny([p]));
   const count = child.countKey ? counts[child.countKey] : undefined;
   return (
     <li>

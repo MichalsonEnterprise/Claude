@@ -1216,8 +1216,13 @@ describe.skipIf(!hasAnvil)(
       expect(audits.map((a) => a.action)).toEqual([
         'chain.broadcast_retry.requested',
         'chain.broadcast_retry.approved',
+        // fx8 (power#10): written INSIDE the decision transaction, before the broadcaster runs
+        'chain.broadcast_retry.started',
         'chain.broadcast_retry.executed',
       ]);
+      // the started row commits atomically with the approval (adjacent sequence numbers: nothing else can sit between them)
+      const bySeq = audits.map((a) => ({ action: a.action, seq: BigInt(a.seq) }));
+      expect(bySeq[2]!.seq - bySeq[1]!.seq).toBe(1n);
       // a decided request cannot be re-run
       expect(
         (

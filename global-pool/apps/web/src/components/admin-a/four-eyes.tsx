@@ -56,6 +56,7 @@ import { Avatar } from '@/components/ui/avatar';
 import { StatusBadge, type BadgeStatus } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
+import { toast } from '@/components/ui/sonner';
 import {
   Dialog,
   DialogContent,
@@ -380,6 +381,23 @@ export function ConfirmWithReasonDialog({
   const [formError, setFormError] = React.useState<string | null>(null);
   const [outcome, setOutcome] = React.useState<SubmitOutcome | null>(null);
   const idPrefix = React.useId();
+  const submitting = form.formState.isSubmitting;
+  // Escape / outside click / the close icon / Cancel do nothing while the request is in flight (truth#20).
+  const guardedOpenChange = (next: boolean) => {
+    if (!next && submitting) return;
+    onOpenChange(next);
+  };
+  const openRef = React.useRef(open);
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    openRef.current = open;
+  }, [open]);
+  React.useEffect(
+    () => () => {
+      mountedRef.current = false;
+    },
+    [],
+  );
 
   React.useEffect(() => {
     if (!open) {
@@ -402,6 +420,11 @@ export function ConfirmWithReasonDialog({
       setOutcome(await onSubmit(v));
     } catch (err) {
       const e = actionErrorMessage(err);
+      if (!mountedRef.current || !openRef.current) {
+        // the form is gone: say it where it is seen
+        toast({ type: 'error', title: `${title} — not completed`, description: `${e.message} Nothing was changed.` });
+        return;
+      }
       form.setValue('mfaCode', '');
       if (e.field) form.setError(e.field, { message: e.message });
       else setFormError(e.message);
@@ -410,8 +433,8 @@ export function ConfirmWithReasonDialog({
 
   const Icon = icon;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="m" data-testid={testId} className="max-w-[560px]">
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
+      <DialogContent size="m" busy={submitting} data-testid={testId} className="max-w-[560px]">
         <div className="flex items-start gap-3.5 border-b border-border-subtle px-6 pt-5 pb-5 pr-16">
           <Tile
             icon={outcome ? (outcome.kind === 'pending' ? Hourglass : CircleCheck) : Icon}
@@ -508,7 +531,12 @@ export function ConfirmWithReasonDialog({
                 {footerNote ??
                   (fourEyes ? 'Nothing changes until approved' : 'Takes effect when you submit')}
               </p>
-              <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={submitting}
+                onClick={() => guardedOpenChange(false)}
+              >
                 Cancel
               </Button>
               <Button
@@ -537,6 +565,16 @@ const STATUS_BADGE: Record<string, BadgeStatus> = {
   expired: 'expired',
 };
 const STATUS_LABEL: Record<string, string> = { cancelled: 'Withdrawn' };
+
+/**
+ * A module-owned request (it carries `decideAt`: games, chain, compliance, system, affiliates …) is decided in its own
+ * module, never from the inbox. The viewer's role is still shown for every row: "You requested" / "Not your role" for the
+ * requester and the roles that cannot decide it, the link only for an admin who can (`can_decide`; older API answers
+ * label every such row `external`, which keeps the link).
+ */
+export function opensInModule(a: Pick<ApprovalItem, 'yourRole' | 'decideAt'>): boolean {
+  return Boolean(a.decideAt) && (a.yourRole === 'can_decide' || a.yourRole === 'external');
+}
 
 export function approvalStatusBadge(status: string) {
   return <StatusBadge status={STATUS_BADGE[status] ?? 'neutral'} label={STATUS_LABEL[status]} />;
@@ -847,9 +885,19 @@ export function ApprovalReviewDialog({
     };
   })();
 
+  // A decision / withdrawal is in flight: Escape and outside clicks are ignored until it settles (truth#20).
+  const guardedOpenChange = (next: boolean) => {
+    if (!next && busy !== null) return;
+    onOpenChange(next);
+  };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="l" className="max-w-[960px]" data-testid="approval-review">
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
+      <DialogContent
+        size="l"
+        busy={busy !== null}
+        className="max-w-[960px]"
+        data-testid="approval-review"
+      >
         <div className="flex items-start gap-3.5 border-b border-border-subtle px-6 pt-5 pb-5 pr-16">
           <Tile icon={header.icon} tone={header.tone} />
           <div className="flex min-w-0 flex-col gap-1">
@@ -933,7 +981,20 @@ export function ApprovalReviewDialog({
                         ? ` If nobody decides by ${formatTimeUTC(a.expiresAt)} the request expires and changes nothing.`
                         : ''}
                     </Line>
-                    {withdrawing && (
+                    {a.decideAt && (
+                      <Note tone="info" icon={Lock} title="Withdraw it in its own module">
+                        This request belongs to another module, which keeps its own request record.
+                        Open{' '}
+                        <a
+                          href={a.decideAt}
+                          className="text-text-brand underline-offset-4 hover:underline"
+                        >
+                          {a.decideAt}
+                        </a>{' '}
+                        to withdraw it — it cannot be withdrawn from the inbox.
+                      </Note>
+                    )}
+                    {withdrawing && !a.decideAt && (
                       <Field
                         label="Why are you withdrawing it?"
                         helper="Min. 5 characters · audit-logged"
@@ -947,7 +1008,7 @@ export function ApprovalReviewDialog({
                       </Field>
                     )}
                   </>
-                ) : a.yourRole === 'external' ? (
+                ) : opensInModule(a) ? (
                   <Note tone="info" icon={Lock} title="Decided in its own module">
                     This request belongs to another module with its own dual-control rules. Open{' '}
                     <a
@@ -1013,6 +1074,10 @@ export function ApprovalReviewDialog({
               </p>
               {a.status !== 'pending' ? (
                 <Button onClick={() => onOpenChange(false)}>Done</Button>
+              ) : a.yourRole === 'requester' && a.decideAt ? (
+                <Button asChild variant="secondary">
+                  <a href={a.decideAt}>Open in its module</a>
+                </Button>
               ) : a.yourRole === 'requester' ? (
                 withdrawing ? (
                   <>
@@ -1038,13 +1103,17 @@ export function ApprovalReviewDialog({
                     </Button>
                   </>
                 )
-              ) : a.yourRole === 'not_eligible' || a.yourRole === 'external' ? (
+              ) : a.yourRole === 'not_eligible' || opensInModule(a) ? (
                 <Button variant="secondary" onClick={() => onOpenChange(false)}>
                   Close
                 </Button>
               ) : (
                 <>
-                  <Button variant="secondary" onClick={() => onOpenChange(false)}>
+                  <Button
+                    variant="secondary"
+                    disabled={busy !== null}
+                    onClick={() => guardedOpenChange(false)}
+                  >
                     Cancel
                   </Button>
                   <Button

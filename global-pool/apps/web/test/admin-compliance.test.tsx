@@ -51,13 +51,13 @@ import {
   barHeights,
   capabilities,
   exclusionTone,
-  isoToLocal,
-  localToIso,
+  isoToUtcInput,
   niceCeil,
   num,
   pctOf,
   plural,
   requestNeeds,
+  utcInputToIso,
 } from '@/components/admin/compliance/format';
 import { GEO_VIEW_OPTIONS, GeoPage, GeoPageView } from '@/components/admin/compliance/geo-page';
 import { RgReportsPage, GroupedBars } from '@/components/admin/compliance/rg-reports-page';
@@ -434,7 +434,7 @@ const security = (over: Partial<SecurityResponse> = {}): SecurityResponse => ({
     { id: 'a1', name: 'K. Osei', email: 'k.osei@globalpool.example', roles: ['compliance'], mfa: 'active', locked: false, lastLoginAt: NOW },
     { id: 'a2', name: 'New Admin', email: 'new@globalpool.example', roles: ['support'], mfa: 'missing', locked: true, lastLoginAt: null },
   ],
-  controls: { canVerifyChain: true },
+  controls: { canVerifyChain: true, canSeePeople: true },
   ...over,
 });
 
@@ -452,7 +452,7 @@ const config = (over: Partial<SystemConfigResponse> = {}): SystemConfigResponse 
     informsOnly: 'Maintenance mode informs players. It does not stop a server route by itself.',
   },
   notices: { value: [], meta: { version: null, updatedBy: null, updatedAt: null } },
-  webComponent: { status: 'operational', note: null, meta: { version: null, updatedBy: null, updatedAt: null } },
+  webComponent: { status: 'operational', note: null, meta: { version: null, updatedBy: null, updatedAt: null }, neverSet: true, sourceLabel: 'Operator-reported · never set' },
   incidents: { active: [], recent: [] },
   featureFlags: [
     { key: 'games.enabled', label: 'Games', enabled: true, description: null, controlledBy: 'config', note: 'Kill switch for every game.', editable: true, pending: null },
@@ -617,16 +617,16 @@ describe('small formatters', () => {
     expect(num(1234567)).toBe('1,234,567');
     expect(num(0)).toBe('0');
   });
-  it('localToIso / isoToLocal round-trip a local date-time and refuse garbage', () => {
-    expect(localToIso('')).toBeNull();
-    expect(localToIso('   ')).toBeNull();
-    expect(localToIso('not a date')).toBeNull();
-    expect(isoToLocal(null)).toBe('');
-    expect(isoToLocal('nope')).toBe('');
-    const local = '2026-12-01T14:30';
-    const iso = localToIso(local);
-    expect(iso).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-    expect(isoToLocal(iso)).toBe(local);
+  it('utcInputToIso / isoToUtcInput round-trip a UTC date-time and refuse garbage (the console is UTC, never the browser zone)', () => {
+    expect(utcInputToIso('')).toBeNull();
+    expect(utcInputToIso('   ')).toBeNull();
+    expect(utcInputToIso('not a date')).toBeNull();
+    expect(isoToUtcInput(null)).toBe('');
+    expect(isoToUtcInput('nope')).toBe('');
+    const utc = '2026-12-01T14:30';
+    const iso = utcInputToIso(utc);
+    expect(iso).toBe('2026-12-01T14:30:00.000Z');
+    expect(isoToUtcInput(iso)).toBe(utc);
   });
 });
 
@@ -1215,7 +1215,7 @@ describe('S5 security', () => {
   it('Verify audit chain is offered with audit.read and replaced by an explanation without it', () => {
     const can = render(<SecurityPage />, { data: [[key, security()]] });
     expect(buttons(can)).toContain('Verify audit chain');
-    const cannot = render(<SecurityPage />, { data: [[key, security({ controls: { canVerifyChain: false } })]] });
+    const cannot = render(<SecurityPage />, { data: [[key, security({ controls: { canVerifyChain: false, canSeePeople: true } })]] });
     expect(buttons(cannot)).not.toContain('Verify audit chain');
     expect(text(cannot)).toMatch(/Your role cannot run the check \(needs audit\.read\)/);
   });
@@ -1288,7 +1288,7 @@ describe('S6 system configuration', () => {
   });
   it('banner messages and the web state: empty and populated', () => {
     expect(text(render(<ConfigPage />, { data: [[key, config()]] }))).toMatch(/No banner messages are set/);
-    const t = text(render(<ConfigPage />, { data: [[key, config({ notices: { value: [{ id: 'n1', kind: 'info', title: 'Planned status update', message: 'Nothing is paused.', startsAt: null, endsAt: null, showFrom: null, components: [] }], meta: { version: 2, updatedBy: 'K. Osei', updatedAt: NOW } }, webComponent: { status: 'degraded', note: 'Slow pages', meta: { version: 2, updatedBy: 'K. Osei', updatedAt: NOW } } })]] }));
+    const t = text(render(<ConfigPage />, { data: [[key, config({ notices: { value: [{ id: 'n1', kind: 'info', title: 'Planned status update', message: 'Nothing is paused.', startsAt: null, endsAt: null, showFrom: null, components: [] }], meta: { version: 2, updatedBy: 'K. Osei', updatedAt: NOW } }, webComponent: { status: 'degraded', note: 'Slow pages', meta: { version: 2, updatedBy: 'K. Osei', updatedAt: NOW }, neverSet: false, sourceLabel: 'Operator-reported by K. Osei' } })]] }));
     expect(t).toMatch(/Planned status update/);
     expect(t).toMatch(/Information/);
     expect(t).toMatch(/Web app on the status page: degraded · Slow pages/);

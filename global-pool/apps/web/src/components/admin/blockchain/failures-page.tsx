@@ -129,6 +129,7 @@ function FailureTable({
       rows={rows}
       rowKey={(r) => r.id}
       onRowClick={onOpen}
+      rowAction="none"
       density="comfortable"
       mobileCard={(r) => (
         <div className="flex flex-col gap-1.5">

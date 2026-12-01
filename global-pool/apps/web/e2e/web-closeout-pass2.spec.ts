@@ -285,7 +285,7 @@ test.describe('web close-out pass 2', () => {
     await expect(page.locator('[data-gate="geo-block"]')).toHaveCount(0);
   });
 
-  test('Q08 · Q13 · Support opens Global Pool → Refunds; unbuilt modules are “Soon”, not links', async ({
+  test('Q08 · Q13 · Support opens Global Pool → Refunds; the built wave-3 modules are links where the role can open them and “no access” where it cannot', async ({
     page,
   }) => {
     await adminSignIn(page, admin('r.duarte'));
@@ -297,13 +297,16 @@ test.describe('web close-out pass 2', () => {
     await expect(page.getByText(/No cancelled rounds|no manual refund/i).first()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
     const nav = page.getByRole('navigation', { name: 'Admin navigation' });
-    for (const label of [
-      'Game Management',
-      'Blockchain Management',
-      'Affiliate Management',
-      'Marketing',
-    ]) {
-      await expect(nav.getByLabel(`${label} — not in this build yet`)).toBeVisible();
+    // Game Management (games.read) and Blockchain Management (deposits.read) are built and open for Support: real links
+    for (const label of ['Game Management', 'Blockchain Management']) {
+      await expect(nav.getByRole('link', { name: new RegExp(label) })).toBeVisible();
+      await expect(nav.getByLabel(`${label} — not in this build yet`)).toHaveCount(0);
+      await expect(nav.getByLabel(`${label} — no access for your role`)).toHaveCount(0);
+    }
+    // Affiliate Management and Marketing are built too, but Support holds neither permission: locked, never "Soon"
+    for (const label of ['Affiliate Management', 'Marketing']) {
+      await expect(nav.getByLabel(`${label} — no access for your role`)).toBeVisible();
+      await expect(nav.getByLabel(`${label} — not in this build yet`)).toHaveCount(0);
       await expect(nav.getByRole('link', { name: new RegExp(label) })).toHaveCount(0);
     }
   });

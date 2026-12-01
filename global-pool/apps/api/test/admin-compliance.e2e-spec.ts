@@ -170,7 +170,13 @@ describe('RBAC', () => {
     await get(support, '/admin/compliance/cases').expect(403); // no aml.read
     await get(finance, '/admin/compliance/sanctions').expect(403);
     await get(marketing, '/admin/compliance/self-exclusions').expect(403); // no rg.read
-    await get(support, '/admin/compliance/self-exclusions').expect(200); // rg.read
+    // fx8 (security#3): the register names players, so it needs aml.read as well as rg.read — Support (rg.read only) is out
+    const denied = await get(support, '/admin/compliance/self-exclusions').expect(403);
+    expect(denied.body.error.details.missingPermissions).toEqual(['aml.read']);
+    await get(comp, '/admin/compliance/self-exclusions').expect(200);
+    await get(auditor, '/admin/compliance/self-exclusions').expect(200); // owner question: should the auditor read it?
+    await get(finance, '/admin/compliance/self-exclusions').expect(403);
+    await get(support, '/admin/compliance/rg-reports').expect(200); // aggregates stay on rg.read
     await get(support, '/admin/compliance/restricted-countries').expect(200); // kyc.read
     await get(finance, '/admin/compliance/restricted-countries').expect(403);
     await get(marketing, '/admin/system/security').expect(403); // no system.read
@@ -186,6 +192,35 @@ describe('RBAC', () => {
       select: { role: { select: { key: true } } },
     });
     expect(holders.map((h) => h.role.key).sort()).toEqual(['compliance', 'super_admin']);
+  });
+
+  it('fx8: aml.note / aml.screen are held by exactly the roles that hold aml.resolve (policy and routes agree)', async () => {
+    const holders = async (key: string) =>
+      (
+        await t.prisma.adminRolePermission.findMany({
+          where: { permission: { key } },
+          select: { role: { select: { key: true } } },
+        })
+      )
+        .map((h) => h.role.key)
+        .sort();
+    const resolvers = await holders('aml.resolve');
+    expect(resolvers).toEqual(['compliance', 'super_admin']);
+    expect(await holders('aml.note')).toEqual(resolvers);
+    expect(await holders('aml.screen')).toEqual(resolvers);
+    const perms = (await get(sup, '/admin/permissions').expect(200)).body as {
+      key: string;
+      policy: { requiresReason: boolean; requiresMfa: boolean; fourEyes: string };
+      policyNote: string | null;
+    }[];
+    const byKey = Object.fromEntries(perms.map((p) => [p.key, p]));
+    expect(byKey['aml.note']!.policy).toEqual({ requiresReason: true, requiresMfa: false, fourEyes: 'never' });
+    expect(byKey['aml.screen']!.policy).toEqual({ requiresReason: true, requiresMfa: true, fourEyes: 'never' });
+    expect(byKey['affiliates.release']!.policy).toEqual({ requiresReason: true, requiresMfa: true, fourEyes: 'never' });
+    // power#7: the matrix says what is TRUE — banner messages, web state and incidents are applied by ONE admin
+    expect(byKey['system.config.manage']!.policy).toEqual({ requiresReason: true, requiresMfa: true, fourEyes: 'flagged' });
+    expect(byKey['system.config.manage']!.policyNote).toMatch(/Banner messages, the web-component state and incidents are applied by one admin/);
+    expect(byKey['aml.resolve']!.policyNote).toBeNull();
   });
 });
 
@@ -270,9 +305,11 @@ describe('ADM-C3 · suspicious-transaction cases on top of AML alerts', () => {
     await get(comp, '/admin/compliance/cases/not-a-uuid').expect(400);
   });
 
-  it('case notes are append-only, need aml.resolve and keep the note text out of the audit row', async () => {
-    await post(auditor, `/admin/compliance/cases/${alertId}/notes`, { note: 'Auditor cannot write' }).expect(403);
+  it('case notes are append-only, need aml.note (the note IS the reason, ≥ 5 characters) and keep the note text out of the audit row', async () => {
+    const denied = await post(auditor, `/admin/compliance/cases/${alertId}/notes`, { note: 'Auditor cannot write' }).expect(403);
+    expect(denied.body.error.details.missingPermissions).toEqual(['aml.note']);
     await post(comp, `/admin/compliance/cases/${alertId}/notes`, { note: 'ab' }).expect(400);
+    await post(comp, `/admin/compliance/cases/${alertId}/notes`, { note: 'abcd' }).expect(400); // below the 5-character reason floor
     const secretText = `Called the player’s bank — ${uid()}`;
     const res = await post(comp, `/admin/compliance/cases/${alertId}/notes`, { note: secretText }).expect(201);
     expect(res.body).toMatchObject({ admin: 'K. Compliance', note: secretText });
@@ -336,9 +373,16 @@ describe('ADM-C4 · sanctions screening (DEMO list adapter, no live provider)', 
   });
 
   it('runs a screening: a DEMO-list hit needs review, anything else is "no match in DEMO list" — never "clear"', async () => {
-    await post(auditor, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Ines Velasco', reason: 'Routine check', idempotencyKey: idem() }).expect(403);
+    const noRun = await post(auditor, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Ines Velasco', reason: 'Routine check', mfaCode: '123456', idempotencyKey: idem() }).expect(403);
+    expect(noRun.body.error.details.missingPermissions).toEqual(['aml.screen']);
+    // fx8 (runner#2): a run is reason + a fresh authenticator code — no code, a wrong code, nothing is recorded
+    const screenings = () => t.prisma.sanctionsScreening.count();
+    const rowsBefore = await screenings();
+    await post(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Ines Velasco', reason: 'No code supplied', idempotencyKey: idem() }).expect(400);
+    await post(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Ines Velasco', reason: 'Wrong code supplied', mfaCode: '000000', idempotencyKey: idem() }).expect(401);
+    expect(await screenings()).toBe(rowsBefore);
     const key = idem();
-    const run = await post(comp, '/admin/compliance/sanctions/screenings', {
+    const run = await postMfa(comp, '/admin/compliance/sanctions/screenings', {
       subjectType: 'name',
       subject: 'Ines Velasco',
       player: `@${player.handle}`,
@@ -358,17 +402,18 @@ describe('ADM-C4 · sanctions screening (DEMO list adapter, no live provider)', 
     expect(run.body.screening.user).toContain(player.handle);
     expect(run.body.replayed).toBe(false);
     // idempotent replay; the same key for another subject conflicts
-    const again = await post(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Ines Velasco', reason: 'Routine rescreen of a new KYC name', idempotencyKey: key }).expect(201);
+    // a replay of an authorised key returns the stored result and never asks for a second code
+    const again = await post(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Ines Velasco', reason: 'Routine rescreen of a new KYC name', mfaCode: '000000', idempotencyKey: key }).expect(201);
     expect(again.body).toMatchObject({ replayed: true, screening: { id: hit.id } });
-    await post(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Someone Else', reason: 'Different subject', idempotencyKey: key }).expect(409);
+    await post(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Someone Else', reason: 'Different subject', mfaCode: '000000', idempotencyKey: key }).expect(409);
 
-    const clean = (await post(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Nova Kestrel Orbit', reason: 'Routine check', idempotencyKey: idem() }).expect(201)).body.screening;
+    const clean = (await postMfa(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Nova Kestrel Orbit', reason: 'Routine check', idempotencyKey: idem() }).expect(201)).body.screening;
     expect(clean).toMatchObject({ outcome: 'no_match_in_list', status: 'no_match', statusLabel: 'No match in DEMO list', providerLive: false });
     expect(clean.canDismiss).toBe(false);
-    const addr = (await post(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'address', subject: '0x000000000000000000000000000000000000dEaD', reason: 'Destination check', idempotencyKey: idem() }).expect(201)).body.screening;
+    const addr = (await postMfa(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'address', subject: '0x000000000000000000000000000000000000dEaD', reason: 'Destination check', idempotencyKey: idem() }).expect(201)).body.screening;
     expect(addr).toMatchObject({ outcome: 'potential_match', basis: 'Exact address', score: 100 });
-    await post(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'x', reason: 'too short', idempotencyKey: idem() }).expect(400);
-    await post(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Some Name', player: '@nobody_here', reason: 'Unknown player', idempotencyKey: idem() }).expect(400);
+    await postMfa(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'x', reason: 'too short', idempotencyKey: idem() }).expect(400);
+    await postMfa(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Some Name', player: '@nobody_here', reason: 'Unknown player', idempotencyKey: idem() }).expect(400);
     const audit = await t.prisma.auditLog.findFirstOrThrow({ where: { action: 'sanctions.screening.run', targetId: hit.id } });
     expect(audit.metadata).toMatchObject({ providerLive: false, provider: 'demo_list', outcome: 'potential_match' });
     expect(JSON.stringify(audit.metadata)).not.toContain('Velasco'); // the screened name stays out of the audit metadata
@@ -410,7 +455,7 @@ describe('ADM-C4 · sanctions screening (DEMO list adapter, no live provider)', 
 
   it('a dismissal needs only one admin, and a declined confirmation changes nothing', async () => {
     const mk = async () =>
-      (await post(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Demo Listed Person', reason: 'Routine check', idempotencyKey: idem() }).expect(201)).body.screening as { id: string };
+      (await postMfa(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Demo Listed Person', reason: 'Routine check', idempotencyKey: idem() }).expect(201)).body.screening as { id: string };
     const a = await mk();
     const dismissed = await postMfa(comp, `/admin/compliance/sanctions/${a.id}/dismiss`, { reason: 'Different date of birth and country' }).expect(200);
     expect(dismissed.body.screening).toMatchObject({ status: 'dismissed', decisionReason: 'Different date of birth and country' });
@@ -447,7 +492,14 @@ describe('ADM-C5 · restricted countries (four-eyes, takes effect on the server)
     await postMfa(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'ZZ', change: 'restrict' }).expect(400);
     await postMfa(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'NZL', change: 'restrict' }).expect(400);
     await postMfa(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'US', change: 'restrict' }).expect(409); // already restricted
-    await postMfa(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'NZ', change: 'permit' }).expect(409); // already permitted
+    await postMfa(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'NZ', change: 'permit', reasonCategory: 'Licence condition' }).expect(409); // already permitted
+    // fx8: an ISO-3166 code only; the category is an enum; removing a restriction needs a legal basis
+    await postMfa(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'XX', change: 'restrict' }).expect(400);
+    await postMfa(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'UK', change: 'restrict' }).expect(400); // GB is the ISO code
+    await postMfa(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'NZ', change: 'restrict', reasonCategory: 'Because I said so' }).expect(400);
+    await postMfa(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'US', change: 'permit' }).expect(400); // no category
+    await postMfa(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'US', change: 'permit', reasonCategory: 'Other' }).expect(400);
+    await postMfa(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'US', change: 'permit', reasonCategory: 'Correcting a mistake' }).expect(400);
     await post(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'NZ', change: 'restrict', mfaCode: '000000' }).expect(401);
     await postMfa(comp, '/admin/compliance/restricted-countries/changes', { ...base, countryCode: 'NZ', change: 'restrict', reason: 'no' }).expect(400);
     expect(await t.prisma.adminApproval.count({ where: { action: 'compliance.geo_rule.change', targetId: 'NZ', status: 'pending' } })).toBe(0);
@@ -514,9 +566,17 @@ describe('ADM-C5 · restricted countries (four-eyes, takes effect on the server)
 
   it('permit reverses it the same way; decline and withdraw change nothing; a lapsed request cannot be decided', async () => {
     const mk = async (as: Actor, change: 'restrict' | 'permit', code: string) =>
-      (await postMfa(as, '/admin/compliance/restricted-countries/changes', { countryCode: code, change, reason: 'Reviewing the licence conditions', idempotencyKey: idem() }).expect(201)).body.request as { id: string };
+      (await postMfa(as, '/admin/compliance/restricted-countries/changes', { countryCode: code, change, reason: 'Reviewing the licence conditions', ...(change === 'permit' ? { reasonCategory: 'Licence condition' } : {}), idempotencyKey: idem() }).expect(201)).body.request as { id: string };
     const permit = await mk(comp, 'permit', 'NZ');
-    await postMfa(comp2, `/admin/compliance/changes/${permit.id}/decision`, { decision: 'approve', reason: 'Licence now covers New Zealand' }).expect(200);
+    // fx8 (security#6): removing a restriction needs an approver with a DIFFERENT role than the proposer
+    const sameRole = await postMfa(comp2, `/admin/compliance/changes/${permit.id}/decision`, { decision: 'approve', reason: 'Same role approving a permit' }).expect(403);
+    expect(sameRole.body.error.details).toMatchObject({ reason: 'approval_blocked', requesterRoles: ['compliance'] });
+    expect(sameRole.body.error.message).toMatch(/different role/);
+    expect(await geoNow('NZ')).toBe(false); // nothing changed, and the one-time code was not consumed by the refusal
+    const row = (await get(comp2, '/admin/compliance/changes').expect(200)).body.items.find((i: { id: string }) => i.id === permit.id);
+    expect(row).toMatchObject({ status: 'pending', canDecide: false });
+    expect(row.cannotDecideBecause).toMatch(/different role/);
+    await postMfa(sup, `/admin/compliance/changes/${permit.id}/decision`, { decision: 'approve', reason: 'Licence now covers New Zealand' }).expect(200);
     expect(await geoNow('NZ')).toBe(true);
     // an explicit allow also overrides the default list
     const us = await mk(comp, 'permit', 'US');
@@ -737,20 +797,54 @@ describe('ADM-S5 · security', () => {
     expect(policies.idle.value).toMatch(/minutes/);
     expect(JSON.stringify(res)).not.toMatch(/passwordHash|refreshToken|argon2|secretEnc/);
     expect(res.admins.every((a: { mfa: string }) => a.mfa === 'active')).toBe(true);
-    expect(res.controls.canVerifyChain).toBe(true);
+    expect(res.controls).toEqual({ canVerifyChain: true, canSeePeople: true });
+    // truth#8: the policy texts say what the code enforces — exports ask for a reason, not a fresh code
+    expect(policies.reauth.detail).toMatch(/Exports ask for a written reason and are audited/);
+    expect(policies.reauth.detail).not.toMatch(/exports and configuration ask for a fresh code/i);
+    expect(policies.four_eyes.detail).toMatch(/banner messages, the web-app state and incidents are applied by one admin/i);
   });
 
-  it('the audit-chain check recomputes the hash chain, records its own result, and is audit.read only', async () => {
+  it('fx8 (security#4): the admin list and live sessions are served only to system.read; audit.read alone keeps the aggregates', async () => {
+    for (const who of [finance, comp]) {
+      const res = (await get(who, '/admin/system/security').expect(200)).body;
+      expect(res.admins).toEqual([]);
+      expect(res.sessions).toEqual([]);
+      expect(res.controls).toEqual({ canVerifyChain: false, canSeePeople: false });
+      expect(res.kpis.mfaCoverage.total).toBeGreaterThanOrEqual(7); // aggregates stay
+      expect(res.kpis.activeSessions).toBeGreaterThanOrEqual(1);
+      expect(JSON.stringify(res)).not.toMatch(/@globalpool\.test/); // no staff e-mail
+    }
+    const full = (await get(sup, '/admin/system/security').expect(200)).body;
+    expect(full.admins.length).toBeGreaterThanOrEqual(7);
+    expect(full.admins[0]).toHaveProperty('email');
+    expect(full.sessions.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('the audit-chain check recomputes the hash chain once per cool-down, records its own result, and needs audit.read + system.read', async () => {
     await post(support, '/admin/system/security/audit-chain/verify').expect(403);
     await post(marketing, '/admin/system/security/audit-chain/verify').expect(403);
+    // fx8 (power#9 / security#5): Finance and Compliance hold audit.read only — they read the last result but cannot trigger a run
+    const noRun = await post(finance, '/admin/system/security/audit-chain/verify').expect(403);
+    expect(noRun.body.error.details.missingPermissions).toEqual(['system.read']);
+    await post(comp, '/admin/system/security/audit-chain/verify').expect(403);
+    const runs = () => t.prisma.auditLog.count({ where: { action: 'audit.chain.verified' } });
     const res = (await post(auditor, '/admin/system/security/audit-chain/verify').expect(200)).body;
-    expect(res).toMatchObject({ ok: true, by: 'E. Auditor', firstBrokenSeq: null, problem: null });
+    expect(res).toMatchObject({ ok: true, firstBrokenSeq: null, problem: null });
     expect(res.checked).toBeGreaterThan(10);
     expect(res.headHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(res.computedAt).toEqual(expect.any(String));
+    expect(res.nextRunAt).toEqual(expect.any(String));
     const row = await t.prisma.auditLog.findFirstOrThrow({ where: { action: 'audit.chain.verified' }, orderBy: { seq: 'desc' } });
-    expect(row.metadata).toMatchObject({ ok: true, checked: res.checked });
+    expect(row.metadata).toMatchObject({ ok: true });
+    // inside the 5-minute window the SAME result comes back (cached, same computedAt, no new audit row, no recomputation)
+    const before = await runs();
+    const again = (await post(sup, '/admin/system/security/audit-chain/verify').expect(200)).body;
+    expect(again).toMatchObject({ cached: true, computedAt: res.computedAt, headHash: res.headHash, checked: res.checked });
+    const third = (await post(auditor, '/admin/system/security/audit-chain/verify').expect(200)).body;
+    expect(third).toMatchObject({ cached: true, computedAt: res.computedAt });
+    expect(await runs()).toBe(before);
     const view = (await get(auditor, '/admin/system/security').expect(200)).body;
-    expect(view.kpis.auditChain).toMatchObject({ ok: true, by: 'E. Auditor' });
+    expect(view.kpis.auditChain).toMatchObject({ ok: true });
     // and the whole chain (including that row) still verifies
     expect((await t.http().get('/admin/audit-logs/verify').set(bearer(auditor.token)).expect(200)).body.ok).toBe(true);
   });

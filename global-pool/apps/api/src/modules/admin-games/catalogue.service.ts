@@ -116,7 +116,7 @@ export class CatalogueService {
       if (query.status && r.state !== query.status) return false;
       if (q) {
         const hay =
-          `${r.title.name} ${r.title.provider} ${r.title.mechanic} ${r.title.slug} v${r.config?.version ?? ''}`.toLowerCase();
+          `${r.title.name} ${r.title.provider ?? ''} ${r.title.mechanic} ${r.title.slug} v${r.config?.version ?? ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -139,7 +139,7 @@ export class CatalogueService {
       pageSize: query.pageSize,
       total,
       totalPages: Math.max(1, Math.ceil(total / query.pageSize)),
-      note: 'Limits are changed in Configuration and need a second approver. House edge, RNG and paytables are certified and read-only here.',
+      note: 'Limits are changed in Configuration and need a second approver. House edge, RNG and paytables are the engine’s published rules and read-only here; no external certificate is on record.',
       currency: 'DEMO',
       controls: 'versioned-dual-approved',
       isDemo: true,
@@ -235,7 +235,10 @@ export class CatalogueService {
       health: {
         titles: rows.length,
         playable: engine.length,
+        /** Alias of `acceptingNewBets` kept for older clients — it counts titles that accept NEW bets, not "uptime". */
         operational: engine.filter((r) => r.state === 'live').length,
+        /** Playable titles that are not paused, in maintenance or disabled (fx8, truth#9: the old label said "Operational"). */
+        acceptingNewBets: engine.filter((r) => r.state === 'live').length,
         paused: count('paused'),
         maintenance: count('maintenance'),
         disabled: count('disabled'),
@@ -288,37 +291,43 @@ export class CatalogueService {
     };
   }
 
-  /** Honest engine checks from real data (no uptime or latency figures are invented). */
+  /**
+   * Honest engine checks from real data (no uptime or latency figures are invented). Each row says exactly what was checked
+   * (fx8, truth#9): the round-loop row reads "last round activity", not "running"; the settlement row names its two queries; the
+   * seed-pair row is a real query (a stored, well-formed commitment hash per ACTIVE pair), never a hard-coded "ok".
+   */
   private async engineHealth(now: Date) {
     const staleBefore = new Date(now.getTime() - 6 * 3_600_000);
-    const [chain, liveRound, lastRound, idleRounds, stuckCrash, activePairs] = await Promise.all([
-      this.prisma.crashChain.findFirst({ where: { active: true }, orderBy: { createdAt: 'desc' } }),
-      this.prisma.crashRound.findFirst({
-        where: { status: { not: 'crashed' } },
-        orderBy: { number: 'desc' },
-      }),
-      this.prisma.crashRound.findFirst({
-        orderBy: { number: 'desc' },
-        select: { updatedAt: true, number: true },
-      }),
-      this.prisma.gameResult.count({ where: { status: 'active', updatedAt: { lt: staleBefore } } }),
-      this.prisma.$queryRaw<{ n: number }[]>`
-        SELECT COUNT(*)::int AS n FROM crash_bets b JOIN crash_rounds r ON r.id = b.round_id
-        WHERE b.status = 'active' AND r.status = 'crashed'`,
-      this.prisma.gameSession.count({ where: { status: 'active' } }),
-    ]);
-    const loopRunning = Boolean(
-      lastRound && now.getTime() - lastRound.updatedAt.getTime() < 60_000,
-    );
+    const [chain, liveRound, lastRound, idleRounds, stuckCrash, activePairs, pairsWithoutHash] =
+      await Promise.all([
+        this.prisma.crashChain.findFirst({ where: { active: true }, orderBy: { createdAt: 'desc' } }),
+        this.prisma.crashRound.findFirst({
+          where: { status: { not: 'crashed' } },
+          orderBy: { number: 'desc' },
+        }),
+        this.prisma.crashRound.findFirst({
+          orderBy: { number: 'desc' },
+          select: { updatedAt: true, number: true },
+        }),
+        this.prisma.gameResult.count({ where: { status: 'active', updatedAt: { lt: staleBefore } } }),
+        this.prisma.$queryRaw<{ n: number }[]>`
+          SELECT COUNT(*)::int AS n FROM crash_bets b JOIN crash_rounds r ON r.id = b.round_id
+          WHERE b.status = 'active' AND r.status = 'crashed'`,
+        this.prisma.gameSession.count({ where: { status: 'active' } }),
+        this.prisma.$queryRaw<{ n: number }[]>`
+          SELECT COUNT(*)::int AS n FROM game_sessions
+          WHERE status = 'active' AND (server_seed_hash IS NULL OR server_seed_hash !~ '^[0-9a-f]{64}$')`,
+      ]);
+    const recent = Boolean(lastRound && now.getTime() - lastRound.updatedAt.getTime() < 60_000);
     const seedsLeft = chain ? chain.length - chain.nextIndex : null;
     return [
       {
         key: 'crash_loop',
-        label: 'Orbit Rush round loop',
-        tone: loopRunning ? 'ok' : 'neutral',
-        detail: loopRunning
-          ? `Running · round #${liveRound?.number ?? lastRound?.number}`
-          : 'Not running in this environment (rounds start when the loop is switched on)',
+        label: 'Orbit Rush round activity',
+        tone: recent ? 'ok' : 'neutral',
+        detail: recent
+          ? `Round #${liveRound?.number ?? lastRound?.number} · last round activity less than 60 s ago`
+          : 'No round activity in the last 60 s (the loop is off in this environment, or between rounds)',
       },
       {
         key: 'crash_chain',
@@ -335,14 +344,17 @@ export class CatalogueService {
         tone: stuckCrash[0]!.n === 0 && idleRounds === 0 ? 'ok' : 'warning',
         detail:
           stuckCrash[0]!.n === 0 && idleRounds === 0
-            ? 'No bet is waiting for settlement; no round has been idle for 6 h'
-            : `${stuckCrash[0]!.n} crash bet(s) unsettled after the crash · ${idleRounds} open round(s) idle for over 6 h`,
+            ? 'No Orbit Rush bet is unsettled after a crash and no stateful round has been idle for 6 h'
+            : `${stuckCrash[0]!.n} Orbit Rush bet(s) unsettled after the crash · ${idleRounds} stateful round(s) idle for over 6 h`,
       },
       {
         key: 'seed_pairs',
         label: 'Player seed pairs',
-        tone: 'ok',
-        detail: `${activePairs.toLocaleString('en-US')} active pairs, each committed (hash shown) before its first bet`,
+        tone: pairsWithoutHash[0]!.n === 0 ? 'ok' : 'warning',
+        detail:
+          pairsWithoutHash[0]!.n === 0
+            ? `${activePairs.toLocaleString('en-US')} active pairs, each with a stored commitment hash (whether every bet came after its commitment is checked in Statistics)`
+            : `${pairsWithoutHash[0]!.n} of ${activePairs.toLocaleString('en-US')} active pairs have no valid stored commitment hash`,
       },
     ];
   }

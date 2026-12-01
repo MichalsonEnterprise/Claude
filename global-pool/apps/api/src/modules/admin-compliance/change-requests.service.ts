@@ -15,6 +15,7 @@ import type { AuthAdmin, RequestMeta } from '../../common/request';
 import { addHours } from '../../common/time';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { approvalRef } from '../admin/four-eyes.service';
+import { expireLapsedApprovals, lockProposal } from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import { TotpService } from '../security/totp.service';
 
@@ -56,6 +57,12 @@ export interface ChangeActionDef {
   /** Audit action prefix: `<prefix>.requested|approved|declined|withdrawn`. */
   auditPrefix: string;
   describe(a: { targetId: string; payload: Payload; status: ChangeRequestStatus }): ChangeDescription;
+  /**
+   * An extra rule on WHO may APPROVE (declining is never blocked by it), e.g. "a different role than the requester". Return the
+   * refusal, or null. Evaluated in the request rows (`canDecide` / `cannotDecideBecause`) and again in `decide`, BEFORE a
+   * one-time authenticator code is consumed.
+   */
+  approvalBlock?(ctx: { payload: Payload; approver: AuthAdmin }): { message: string; details?: Record<string, unknown> } | null;
   /** Runs the approved change; may throw an AppError (the whole decision then rolls back and stays pending). */
   execute(ctx: ChangeExecution): Promise<{ effect: string; result?: Payload }>;
   /** Runs AFTER the decision transaction committed (e.g. drop an in-process cache). Never changes persisted state. */
@@ -139,6 +146,7 @@ export class ChangeRequestsService {
     else if (admin && requestedByMe) cannot = 'You requested this change, so you can’t approve it.';
     else if (admin && !admin.permissions.includes(def.permission))
       cannot = 'Your role does not hold the permission needed to decide this request.';
+    else if (admin) cannot = def.approvalBlock?.({ payload: p, approver: admin })?.message ?? null;
     const exec = p.execution && typeof p.execution === 'object' ? (p.execution as Payload) : null;
     const effect =
       status === 'pending'
@@ -261,20 +269,50 @@ export class ChangeRequestsService {
       return { request: this.toRow(replay, admin), replayed: true };
     }
     const now = new Date();
-    const existing = await this.prisma.adminApproval.findMany({
+    // Early, cheap refusal BEFORE a one-time authenticator code is consumed (re-checked under the lock below).
+    const early = await this.prisma.adminApproval.findMany({
       where: { action, targetType: def.targetType, targetId: input.targetId, status: 'pending' },
     });
-    const live = existing.find(
+    const liveEarly = early.find(
       (e) => payloadOf(e).dedupeKey === input.dedupeKey && this.expiryOf(e) > now,
     );
-    if (live)
+    if (liveEarly)
       throw new AppError('CONFLICT', 'An identical request is already waiting for a second admin', {
-        ref: approvalRef(live.id),
+        ref: approvalRef(liveEarly.id),
       });
     await this.verifyMfa(admin, input.mfaCode);
     const expiresAt = addHours(now, CHANGE_REQUEST_TTL_HOURS);
-    const created = await this.prisma.tx(async (tx) => {
-      for (const e of existing) if (this.expiryOf(e) <= now) await this.expire(tx, e);
+    const outcome = await this.prisma.tx(async (tx) => {
+      // fx8 (power#6): one open request per (action, target) was check-then-insert. Serialise proposals first, then look again.
+      await lockProposal(tx, action, def.targetType, input.targetId);
+      const replayed = await tx.adminApproval.findFirst({
+        where: {
+          action,
+          requestedByAdminId: admin.id,
+          payload: { path: ['idempotencyKey'], equals: input.idempotencyKey },
+        },
+        include: INCLUDE,
+      });
+      if (replayed) {
+        if (replayed.targetId !== input.targetId || payloadOf(replayed).dedupeKey !== input.dedupeKey)
+          throw new AppError('IDEMPOTENCY_CONFLICT', 'This idempotency key was used for a different request');
+        return { approval: replayed, replayed: true as const };
+      }
+      await expireLapsedApprovals(tx, this.audit, {
+        actions: [action],
+        now,
+        expiryOf: (e) => this.expiryOf(e),
+      });
+      const pending = await tx.adminApproval.findMany({
+        where: { action, targetType: def.targetType, targetId: input.targetId, status: 'pending' },
+      });
+      const live = pending.find(
+        (e) => payloadOf(e).dedupeKey === input.dedupeKey && this.expiryOf(e) > now,
+      );
+      if (live)
+        throw new AppError('CONFLICT', 'An identical request is already waiting for a second admin', {
+          ref: approvalRef(live.id),
+        });
       const approval = await tx.adminApproval.create({
         data: {
           action,
@@ -319,9 +357,9 @@ export class ChangeRequestsService {
         },
         tx,
       );
-      return approval;
+      return { approval, replayed: false as const };
     });
-    return { request: this.toRow(created, admin), replayed: false };
+    return { request: this.toRow(outcome.approval, admin), replayed: outcome.replayed };
   }
 
   // ── decide / withdraw ────────────────────────────────────────────────────────────────────────
@@ -347,6 +385,10 @@ export class ChangeRequestsService {
     if (this.expiryOf(approval) <= new Date()) {
       await this.prisma.tx((tx) => this.expire(tx, approval));
       throw new AppError('CONFLICT', 'This request expired — ask for a new one');
+    }
+    if (input.decision === 'approve') {
+      const block = def.approvalBlock?.({ payload: payloadOf(approval), approver: admin });
+      if (block) throw new AppError('FORBIDDEN', block.message, { reason: 'approval_blocked', ...block.details });
     }
     await this.verifyMfa(admin, input.mfaCode);
     const approve = input.decision === 'approve';

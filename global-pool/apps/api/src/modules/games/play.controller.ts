@@ -7,9 +7,11 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Req,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import type { Request } from 'express';
 import { z } from 'zod';
 import {
   blackjackActionSchema,
@@ -121,8 +123,8 @@ export class GamesPlayController {
   @Throttle(BET_THROTTLE)
   @PlayerAuth(GAMING_POLICY)
   @ApiOperation({ summary: 'Deal a Twenty-One hand (idempotent; stake in DEMO credits)' })
-  deal(@CurrentUser() user: AuthUser, @Body() body: StartBlackjackDto) {
-    return this.stateful.startBlackjack(user, body);
+  deal(@CurrentUser() user: AuthUser, @Body() body: StartBlackjackDto, @Req() req: Request) {
+    return this.stateful.startBlackjack(user, body, req);
   }
 
   @Post('twenty-one/hands/:id/action')
@@ -153,8 +155,8 @@ export class GamesPlayController {
   @ApiOperation({
     summary: 'Start a Vault Sweeper board (mines fixed by the seeds before the first pick)',
   })
-  startMines(@CurrentUser() user: AuthUser, @Body() body: StartMinesDto) {
-    return this.stateful.startMines(user, body);
+  startMines(@CurrentUser() user: AuthUser, @Body() body: StartMinesDto, @Req() req: Request) {
+    return this.stateful.startMines(user, body, req);
   }
 
   @Post('vault-sweeper/rounds/:id/reveal')
@@ -193,8 +195,8 @@ export class GamesPlayController {
   @Throttle(BET_THROTTLE)
   @PlayerAuth(GAMING_POLICY)
   @ApiOperation({ summary: 'Start a High Card run (card sequence fixed by the seeds)' })
-  startHilo(@CurrentUser() user: AuthUser, @Body() body: StartHiloDto) {
-    return this.stateful.startHilo(user, body);
+  startHilo(@CurrentUser() user: AuthUser, @Body() body: StartHiloDto, @Req() req: Request) {
+    return this.stateful.startHilo(user, body, req);
   }
 
   @Post('high-card/rounds/:id/action')
@@ -296,8 +298,8 @@ export class CrashController {
     summary:
       'Bet in the betting window (idempotent); optional auto cash-out 1.01×–1,000.00× runs server-side',
   })
-  placeBet(@CurrentUser() user: AuthUser, @Body() body: CrashBetDto) {
-    return this.crash.placeBet(user, body);
+  placeBet(@CurrentUser() user: AuthUser, @Body() body: CrashBetDto, @Req() req: Request) {
+    return this.crash.placeBet(user, body, req);
   }
 
   @Post('bets/:id/cashout')
@@ -366,8 +368,13 @@ export class GameSeedsBetsController {
     summary:
       'Instant bet (Pool Dice, Double Side, Pool Roulette, Skyline, Fortune Ring, Pool Keno, Pinfall) — idempotent, DEMO credits only',
   })
-  place(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @Body() body: PlaceBetDto) {
-    return this.bets.placeInstant(user, slug, body);
+  place(
+    @CurrentUser() user: AuthUser,
+    @Param('slug') slug: string,
+    @Body() body: PlaceBetDto,
+    @Req() req: Request,
+  ) {
+    return this.bets.placeInstant(user, slug, body, req);
   }
 
   @Get(':slug/bets')

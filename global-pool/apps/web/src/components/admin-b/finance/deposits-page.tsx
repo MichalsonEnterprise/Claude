@@ -484,6 +484,7 @@ export function DepositsPage() {
                   rowKey={(d) => d.id}
                   selectedKey={current?.id ?? null}
                   onRowClick={(d) => setSelected(d.id)}
+                  rowLabel={(d) => `Open deposit ${d.reference}`}
                   empty={
                     <EmptyState
                       type={

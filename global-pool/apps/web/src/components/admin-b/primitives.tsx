@@ -30,7 +30,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ApiRequestError } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 
-import { COMPLIANCE_NAV, FINANCE_NAV, POOL_NAV } from './nav';
+import { useAdminMe } from '@/lib/api/admin-b';
+
+import { COMPLIANCE_NAV, FINANCE_NAV, permittedNav, POOL_NAV } from './nav';
 
 // ── formatting ────────────────────────────────────────────────────────────────────────────────
 
@@ -60,7 +62,8 @@ export function humanMinutes(min: number | null | undefined): string {
 const MODULE_HREF: Record<string, string> = {
   Finance: '/admin/finance/deposits',
   'Global Pool': '/admin/pool',
-  Compliance: '/admin/compliance/kyc',
+  // the section index lands on the first page the role can open (a fixed /kyc link was a 403 for rg.read / aml.read roles)
+  Compliance: '/admin/compliance',
 };
 
 /** Page header in the admin-a shell style (breadcrumb + H3 + DEMO DATA + subtitle + actions). */
@@ -83,6 +86,13 @@ export function ModuleHeader({
   className?: string;
 }) {
   const sub = MODULE_SUBNAV[module];
+  // Compliance: only the tabs this role can open (a role with just `rg.read` must not be offered "KYC queue" — truth#23).
+  // Permissions unknown yet (first visit, or the lookup failed) → the full row; each page shows its own 403 state.
+  const me = useAdminMe();
+  const items =
+    sub && module === 'Compliance' && me.data
+      ? permittedNav(COMPLIANCE_NAV, me.data.permissions)
+      : sub?.items;
   return (
     <>
       <AdminPageHeader
@@ -105,8 +115,8 @@ export function ModuleHeader({
         description={description}
         actions={actions}
       />
-      {sub ? (
-        <SubNav items={sub.items} label={`${module} sections`} className={sub.className} />
+      {sub && items && items.length > 0 ? (
+        <SubNav items={items} label={`${module} sections`} className={sub.className} />
       ) : null}
     </>
   );
@@ -116,7 +126,7 @@ export function ModuleHeader({
  * Module sub-navigation under the page header: Global Pool always (Figma tabs); Finance and Compliance only below
  * 1280, where the admin sidebar (which lists their pages) is collapsed into the drawer.
  */
-const MODULE_SUBNAV: Record<string, { items: SubNavItem[]; className?: string }> = {
+const MODULE_SUBNAV: Record<string, { items: readonly SubNavItem[]; className?: string }> = {
   Finance: { items: FINANCE_NAV, className: 'laptop:hidden' },
   'Global Pool': { items: POOL_NAV },
   Compliance: { items: COMPLIANCE_NAV, className: 'laptop:hidden' },
@@ -135,7 +145,7 @@ export function SubNav({
   label,
   className,
 }: {
-  items: SubNavItem[];
+  items: readonly SubNavItem[];
   label: string;
   className?: string;
 }) {
@@ -421,8 +431,36 @@ export function MoneyText({
   );
 }
 
+/**
+ * Copy `value` to the clipboard. Never throws and never leaves an unhandled rejection: a non-secure context
+ * (`navigator.clipboard` undefined) or a refused permission resolves to `false`.
+ */
+export async function copyToClipboard(
+  value: string,
+  clipboard: Pick<Clipboard, 'writeText'> | undefined | null = typeof navigator === 'undefined'
+    ? undefined
+    : navigator.clipboard,
+): Promise<boolean> {
+  if (!clipboard || typeof clipboard.writeText !== 'function') return false;
+  try {
+    await clipboard.writeText(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Copy-able hash / address. 44 px target below 768 px; "Copied" is announced and the button's name changes while it shows. */
 export function CopyHash({ value, label }: { value: string; label?: string }) {
-  const [copied, setCopied] = React.useState(false);
+  const [state, setState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
+  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+  const noun = label ?? 'value';
   return (
     <span className="inline-flex items-center gap-1">
       <span className="font-mono text-mono-s text-text-secondary" title={value}>
@@ -430,21 +468,29 @@ export function CopyHash({ value, label }: { value: string; label?: string }) {
       </span>
       <button
         type="button"
-        aria-label={`Copy ${label ?? 'value'}`}
-        className="inline-flex size-8 items-center justify-center rounded-sm text-icon-muted hover:text-text-primary focus-visible:shadow-focus-ring"
+        aria-label={state === 'copied' ? `Copied ${noun}` : `Copy ${noun}`}
+        className="inline-flex size-8 items-center justify-center rounded-sm text-icon-muted outline-none hover:text-text-primary focus-visible:shadow-focus-ring max-tablet:size-11"
         onClick={() => {
-          void navigator.clipboard?.writeText(value).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
+          void copyToClipboard(value).then((ok) => {
+            setState(ok ? 'copied' : 'failed');
+            if (timer.current) clearTimeout(timer.current);
+            timer.current = setTimeout(() => setState('idle'), 1500);
           });
         }}
       >
-        {copied ? (
+        {state === 'copied' ? (
           <CircleCheck aria-hidden className="size-3.5 text-text-success" />
         ) : (
           <Copy aria-hidden className="size-3.5" />
         )}
       </button>
+      <span role="status" className="sr-only">
+        {state === 'copied'
+          ? 'Copied'
+          : state === 'failed'
+            ? 'Could not copy — select the text and copy it by hand'
+            : ''}
+      </span>
     </span>
   );
 }
@@ -524,7 +570,65 @@ export function QueryError({ error, onRetry }: { error: unknown; onRetry?: () =>
   );
 }
 
-/** Loading → error → content, the standard trio for every admin-b page. */
+/**
+ * "Could not refresh — showing data from HH:MM UTC" (truth#21). A BACKGROUND refetch that fails keeps the data TanStack
+ * Query already holds (v5 sets `isError` and keeps `data`): the page stays mounted — an open draft, reason, 2FA code or
+ * decision dialog is not thrown away — and says that what it shows is old. `role="status"` so it is announced.
+ */
+export function StaleBanner({
+  error,
+  updatedAt,
+  onRetry,
+  retrying,
+}: {
+  error: unknown;
+  /** `dataUpdatedAt` of the query (ms epoch). */
+  updatedAt?: number;
+  onRetry?: () => void;
+  retrying?: boolean;
+}) {
+  const status = error instanceof ApiRequestError ? error.status : 0;
+  const since =
+    updatedAt && updatedAt > 0
+      ? `showing data from ${formatTimeUTC(new Date(updatedAt).toISOString())}`
+      : 'showing the data already loaded';
+  const lead =
+    status === 403
+      ? 'Your role can’t refresh this page any more'
+      : status === 401
+        ? 'Your admin session has ended'
+        : 'Could not refresh';
+  // 401 / 403: asking again cannot succeed (same rule as QueryError).
+  const canRetry = Boolean(onRetry) && status !== 401 && status !== 403;
+  return (
+    <div
+      role="status"
+      data-testid="stale-banner"
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border-subtle bg-status-warning-tint px-4 py-3 text-body-s text-text-primary"
+    >
+      <AlertTriangle aria-hidden className="size-4 shrink-0 text-text-warning" />
+      <span className="min-w-0 flex-1">
+        {lead} — {since}.
+      </span>
+      {canRetry ? (
+        <Button
+          size="s"
+          variant="secondary"
+          className="max-tablet:min-h-11"
+          loading={retrying}
+          onClick={onRetry}
+        >
+          Retry
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Loading → error → content, the standard trio for every admin-b page. The full error panel is for the FIRST load only:
+ * once data exists a failed refetch keeps it on screen with a `StaleBanner` (children stay mounted).
+ */
 export function QueryView<T>({
   query,
   children,
@@ -536,14 +640,29 @@ export function QueryView<T>({
     isError: boolean;
     error: unknown;
     refetch: () => unknown;
+    /** ms epoch of the last successful fetch (TanStack `dataUpdatedAt`). */
+    dataUpdatedAt?: number;
+    isFetching?: boolean;
   };
   children: (data: T) => React.ReactNode;
   skeleton?: React.ReactNode;
 }) {
   if (query.isPending) return <>{skeleton ?? <PageSkeleton />}</>;
-  if (query.isError || query.data === undefined)
+  if (query.data === undefined)
     return <QueryError error={query.error} onRetry={() => void query.refetch()} />;
-  return <>{children(query.data)}</>;
+  return (
+    <>
+      {query.isError ? (
+        <StaleBanner
+          error={query.error}
+          updatedAt={query.dataUpdatedAt}
+          retrying={query.isFetching}
+          onRetry={() => void query.refetch()}
+        />
+      ) : null}
+      {children(query.data)}
+    </>
+  );
 }
 
 // ── data table (table ≥ tablet, stacked cards on phones) ─────────────────────────────────────
@@ -563,6 +682,41 @@ const HIDE: Record<NonNullable<Column<unknown>['hideBelow']>, string> = {
   desktop: 'hidden desktop:table-cell',
 };
 
+/**
+ * First cell of a clickable row: the cell's own content plus a button that covers it. The button is the keyboard / screen
+ * reader way to do what the mouse does on the row (the row's `onClick` still handles the click — a button's Enter / Space
+ * click bubbles to it, so there is exactly one handler). It is `pointer-events-none`: a mouse click reaches the content
+ * (links, copy buttons inside the cell keep working) and the row as before. Its name is "Open" + the cell's text.
+ */
+function RowOpenCell({
+  children,
+  selected,
+  label,
+}: {
+  children: React.ReactNode;
+  selected?: boolean;
+  label?: string;
+}) {
+  const id = React.useId();
+  const contentId = `${id}-cell`;
+  return (
+    <>
+      <button
+        type="button"
+        id={id}
+        data-row-action=""
+        aria-label={label ?? 'Open'}
+        aria-labelledby={label ? undefined : `${id} ${contentId}`}
+        aria-pressed={selected}
+        className="pointer-events-none absolute inset-0 rounded-xs outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
+      />
+      <div id={contentId} className="contents">
+        {children}
+      </div>
+    </>
+  );
+}
+
 export function DataTable<T>({
   columns,
   rows,
@@ -571,6 +725,8 @@ export function DataTable<T>({
   empty,
   mobileCard,
   onRowClick,
+  rowAction = 'button',
+  rowLabel,
   rowHref,
   selectedKey,
   footer,
@@ -584,7 +740,19 @@ export function DataTable<T>({
   empty?: React.ReactNode;
   /** Phone layout (< 768). */
   mobileCard?: (row: T) => React.ReactNode;
+  /**
+   * Opens the row. The whole row is clickable with the mouse, and — so that a keyboard or screen-reader user can do the
+   * same — the first cell carries a real <button> (see `rowAction`): Tab reaches it, Enter / Space open the row.
+   */
   onRowClick?: (row: T) => void;
+  /**
+   * `button` (default): a focusable button covers the first cell, named "Open <first-cell text>" (or `rowLabel`),
+   * `aria-pressed` follows `selectedKey` when the table has one. `none`: the rows already carry their own explicit
+   * per-row button (the chain tables' "Decode" / "Open details", the rounds table's "View") — no second tab stop.
+   */
+  rowAction?: 'button' | 'none';
+  /** Accessible name of the row button when the first cell's text is not enough ("Open sanctions screening SCR-12"). */
+  rowLabel?: (row: T) => string;
   rowHref?: (row: T) => string;
   selectedKey?: string | null;
   footer?: React.ReactNode;
@@ -657,6 +825,7 @@ export function DataTable<T>({
             {rows.map((r) => {
               const k = rowKey(r);
               const href = rowHref?.(r);
+              const action = onRowClick && !href && rowAction === 'button';
               return (
                 <tr
                   key={k}
@@ -675,6 +844,7 @@ export function DataTable<T>({
                         density === 'comfortable' && 'h-14',
                         c.align === 'right' && 'text-right tabular-nums',
                         c.hideBelow && HIDE[c.hideBelow],
+                        i === 0 && action && 'relative',
                         c.className,
                       )}
                     >
@@ -685,6 +855,13 @@ export function DataTable<T>({
                         >
                           {c.cell(r)}
                         </Link>
+                      ) : i === 0 && action ? (
+                        <RowOpenCell
+                          selected={selectedKey === undefined ? undefined : selectedKey === k}
+                          label={rowLabel?.(r)}
+                        >
+                          {c.cell(r)}
+                        </RowOpenCell>
                       ) : (
                         c.cell(r)
                       )}

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { Injectable } from '@nestjs/common';
+import type { Request } from 'express';
 import {
   blackjack,
   creditString,
@@ -78,6 +79,7 @@ export class StatefulGamesService {
       params: Record<string, unknown>;
     },
     init: (seed: SeedInput, stake: string) => StepResult,
+    request: Request,
   ) {
     const info = gameInfo(slug);
     const game = await this.seeds.gameRow(this.prisma, slug);
@@ -88,7 +90,12 @@ export class StatefulGamesService {
       async (tx) => {
         const now = this.clock.now();
         // adm-games: paused / maintenance / disabled / region-blocked titles refuse NEW rounds; limits in force apply to the stake.
-        await this.gameConfig.assertAcceptsNewBets(slug, user.country, undefined, tx);
+        await this.gameConfig.assertAcceptsNewBets(
+          slug,
+          { declaredCountry: user.country, request },
+          undefined,
+          tx,
+        );
         await this.gameConfig.assertStake(slug, stake, undefined, undefined, tx);
         await this.policy.lockPlayer(tx, user.id); // lock order: RG lock first (see GamesPolicyService)
         const pair = await this.seeds.lockActive(tx, user.id, game.id);
@@ -322,6 +329,7 @@ export class StatefulGamesService {
   startBlackjack(
     user: AuthUser,
     body: { stake: string; currency?: string; idempotencyKey: string },
+    request: Request,
   ) {
     return this.open(
       user,
@@ -332,6 +340,7 @@ export class StatefulGamesService {
         const s = blackjack.bjDeal(shoe, stake);
         return this.bjResult(s, '0');
       },
+      request,
     );
   }
 
@@ -380,6 +389,7 @@ export class StatefulGamesService {
   startMines(
     user: AuthUser,
     body: { stake: string; mines: number; currency?: string; idempotencyKey: string },
+    request: Request,
   ) {
     return this.open(
       user,
@@ -395,6 +405,7 @@ export class StatefulGamesService {
           totalStake: stake,
         };
       },
+      request,
     );
   }
 
@@ -431,18 +442,28 @@ export class StatefulGamesService {
 
   // ── High Card ─────────────────────────────────────────────────────────────────────────────────
 
-  startHilo(user: AuthUser, body: { stake: string; currency?: string; idempotencyKey: string }) {
-    return this.open(user, 'high-card', { ...body, params: {} }, (seed, stake) => {
-      const deck = new hilo.HiloDeck(seed);
-      const s: HiloStored = { ...hilo.hiloStart(deck), actions: [] };
-      return {
-        state: s as unknown as Record<string, unknown>,
-        extraStake: '0',
-        done: false,
-        payout: '0',
-        totalStake: stake,
-      };
-    });
+  startHilo(
+    user: AuthUser,
+    body: { stake: string; currency?: string; idempotencyKey: string },
+    request: Request,
+  ) {
+    return this.open(
+      user,
+      'high-card',
+      { ...body, params: {} },
+      (seed, stake) => {
+        const deck = new hilo.HiloDeck(seed);
+        const s: HiloStored = { ...hilo.hiloStart(deck), actions: [] };
+        return {
+          state: s as unknown as Record<string, unknown>,
+          extraStake: '0',
+          done: false,
+          payout: '0',
+          totalStake: stake,
+        };
+      },
+      request,
+    );
   }
 
   hiloAction(

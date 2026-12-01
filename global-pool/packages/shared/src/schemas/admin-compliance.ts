@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { isIsoCountryCode } from '../fair/config';
 import { totpCodeSchema } from './auth';
 import type { ChangeRequestRow } from './admin-changes';
 import { adminReasonSchema } from './admin-ops';
@@ -67,12 +68,15 @@ export const adminCasesQuerySchema = paginationQuerySchema.extend({
 });
 export type AdminCasesQuery = z.infer<typeof adminCasesQuerySchema>;
 
-/** A case note: appended to the case file, never edited or deleted. */
+/**
+ * A case note: appended to the case file, never edited or deleted. The note IS the written reason (`aml.note` = reason only), so
+ * it has the same floor as every admin reason: 5 characters.
+ */
 export const caseNoteSchema = z.object({
   note: z
     .string()
     .trim()
-    .min(3, { error: 'Write at least 3 characters' })
+    .min(5, { error: 'Write at least 5 characters' })
     .max(1000, { error: 'Keep the note under 1,000 characters' }),
 });
 export type CaseNoteInput = z.infer<typeof caseNoteSchema>;
@@ -180,6 +184,8 @@ export const sanctionsRunSchema = z.object({
   /** Optional: link the result to a player by @handle or GP- id. The screening never changes the player by itself. */
   player: z.string().trim().max(60).optional(),
   reason: adminReasonSchema,
+  /** fx8: a screening run is `aml.screen` = reason + a fresh authenticator code (policy and route now agree). */
+  mfaCode: totpCodeSchema,
   idempotencyKey: idempotencyKeySchema,
 });
 export type SanctionsRunInput = z.infer<typeof sanctionsRunSchema>;
@@ -294,19 +300,39 @@ export const GEO_REASON_CATEGORIES = [
   'Other',
 ] as const;
 
+/**
+ * Categories that may justify REMOVING a restriction ('permit'). A permit overrides even the platform default list, so only a
+ * documented legal basis counts; "Correcting a mistake" / "Other" / "New national rules" are not accepted for it.
+ * (Owner question: allow "Correcting a mistake" for a country that is NOT on the default list.)
+ */
+export const GEO_PERMIT_REASON_CATEGORIES = ['Licence condition', 'Legal advice'] as const;
+
 /** Propose a restricted-country change. Creates a four-eyes request; nothing changes by itself. */
-export const geoChangeRequestSchema = z.object({
-  countryCode: z
-    .string()
-    .trim()
-    .regex(/^[A-Za-z]{2}$/, { error: 'Enter a two-letter ISO country code (for example PT)' })
-    .transform((v) => v.toUpperCase()),
-  change: z.enum(['restrict', 'permit']),
-  reason: adminReasonSchema,
-  reasonCategory: z.string().trim().max(60).optional(),
-  mfaCode: totpCodeSchema,
-  idempotencyKey: idempotencyKeySchema,
-});
+export const geoChangeRequestSchema = z
+  .object({
+    countryCode: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z]{2}$/, { error: 'Enter a two-letter ISO country code (for example PT)' })
+      .transform((v) => v.toUpperCase())
+      .refine(isIsoCountryCode, { error: 'Not an ISO 3166-1 country code (for example PT)' }),
+    change: z.enum(['restrict', 'permit']),
+    reason: adminReasonSchema,
+    /** Optional for restrict; REQUIRED for permit (see GEO_PERMIT_REASON_CATEGORIES). Always one of GEO_REASON_CATEGORIES. */
+    reasonCategory: z.enum(GEO_REASON_CATEGORIES).optional(),
+    mfaCode: totpCodeSchema,
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .superRefine((v, ctx) => {
+    if (v.change !== 'permit') return;
+    if (!v.reasonCategory || !(GEO_PERMIT_REASON_CATEGORIES as readonly string[]).includes(v.reasonCategory)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['reasonCategory'],
+        message: `Removing a restriction needs a legal basis: choose ${GEO_PERMIT_REASON_CATEGORIES.join(' or ')}`,
+      });
+    }
+  });
 export type GeoChangeRequestInput = z.infer<typeof geoChangeRequestSchema>;
 
 export interface CountryRow {

@@ -8,6 +8,7 @@ import {
   PERMISSIONS,
   PERMISSION_LABEL,
   PERMISSION_POLICY,
+  PERMISSION_POLICY_NOTE,
   type AdminRole,
   type Permission,
 } from '@gp/shared/enums';
@@ -565,6 +566,8 @@ export class AdminConsoleService {
       label: PERMISSION_LABEL[key],
       group: key.split('.')[0]!,
       policy: PERMISSION_POLICY[key],
+      // fx8: where three flags are not the whole truth (system.config.manage: four-eyes for some changes only), say so here
+      policyNote: PERMISSION_POLICY_NOTE[key] ?? null,
     }));
   }
 

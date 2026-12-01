@@ -55,7 +55,7 @@ import {
 } from '@/lib/api/admin-compliance';
 import { ApiRequestError, newIdempotencyKey } from '@/lib/api/client';
 
-import { isoToLocal, localToIso } from '../compliance/format';
+import { isoToUtcInput, utcInputToIso } from '../compliance/format';
 import { FOUR_EYES_NOTICE, RequestList } from '../compliance/shared';
 import { SystemHeader } from './header';
 
@@ -116,8 +116,8 @@ function MaintenanceDialog({
     setActive(current?.active ?? true);
     setTitle(current?.title ?? '');
     setMessage(current?.message ?? '');
-    setStartsAt(isoToLocal(current?.startsAt));
-    setEndsAt(isoToLocal(current?.endsAt));
+    setStartsAt(isoToUtcInput(current?.startsAt));
+    setEndsAt(isoToUtcInput(current?.endsAt));
     setAffects(current?.affects ?? []);
     setIdem(newIdempotencyKey());
   }, [open, current]);
@@ -135,8 +135,8 @@ function MaintenanceDialog({
           active,
           title,
           message,
-          startsAt: localToIso(startsAt),
-          endsAt: localToIso(endsAt),
+          startsAt: utcInputToIso(startsAt),
+          endsAt: utcInputToIso(endsAt),
           affects,
         });
         if (!parsed.success) throw invalid('/admin/system/config/maintenance-requests', parsed.error.issues[0]?.message ?? 'Check the form.');
@@ -158,10 +158,10 @@ function MaintenanceDialog({
         <Textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} maxLength={600} />
       </Field>
       <div className="grid gap-3 tablet:grid-cols-2">
-        <Field label="Starts (your time zone)" helper="Optional.">
+        <Field label="Starts (UTC)" helper="Optional. Entered and shown in UTC, like every time in the console.">
           <Input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
         </Field>
-        <Field label="Ends (your time zone)" helper="Required while on — a real end time.">
+        <Field label="Ends (UTC)" helper="Required while on — a real end time, in UTC.">
           <Input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} />
         </Field>
       </div>
@@ -244,11 +244,11 @@ function NoticesDialog({
             </Field>
             {n.kind === 'scheduled_maintenance' ? (
               <div className="grid gap-2 tablet:grid-cols-2">
-                <Field label="Starts (your time zone)">
-                  <Input type="datetime-local" value={isoToLocal(n.startsAt)} onChange={(e) => update(i, { startsAt: localToIso(e.target.value) })} />
+                <Field label="Starts (UTC)">
+                  <Input type="datetime-local" value={isoToUtcInput(n.startsAt)} onChange={(e) => update(i, { startsAt: utcInputToIso(e.target.value) })} />
                 </Field>
-                <Field label="Ends (your time zone)">
-                  <Input type="datetime-local" value={isoToLocal(n.endsAt)} onChange={(e) => update(i, { endsAt: localToIso(e.target.value) })} />
+                <Field label="Ends (UTC)">
+                  <Input type="datetime-local" value={isoToUtcInput(n.endsAt)} onChange={(e) => update(i, { endsAt: utcInputToIso(e.target.value) })} />
                 </Field>
               </div>
             ) : null}

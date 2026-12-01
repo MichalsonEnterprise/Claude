@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { COMPONENT_KEYS, MAINTENANCE_SCOPES } from './status.types';
+import { COMPONENT_KEYS, MAINTENANCE_SCOPES, type MaintenanceScope } from './status.types';
 
 /**
  * Operational settings read by the public status endpoint (table `system_settings`). Each value is validated on read:
@@ -18,13 +18,25 @@ export type SettingKey = (typeof SETTING_KEYS)[keyof typeof SETTING_KEYS];
 
 const isoDate = z.iso.datetime({ offset: true });
 
+/**
+ * The scopes a stored maintenance value names. Anything that is not a current scope is DROPPED (not rejected): a value stored
+ * before `withdrawals` left the list must keep rendering, just without it — the platform never announces a withdrawal stop.
+ */
+const affectsSchema = z
+  .array(z.string())
+  .max(12)
+  .default([])
+  .transform((list): MaintenanceScope[] => [
+    ...new Set(list.filter((x): x is MaintenanceScope => (MAINTENANCE_SCOPES as readonly string[]).includes(x))),
+  ]);
+
 export const maintenanceSettingSchema = z.object({
   active: z.boolean(),
   title: z.string().trim().min(1).max(120),
   message: z.string().trim().min(1).max(600),
   startsAt: isoDate.nullable().default(null),
   endsAt: isoDate.nullable().default(null),
-  affects: z.array(z.enum(MAINTENANCE_SCOPES)).max(MAINTENANCE_SCOPES.length).default([]),
+  affects: affectsSchema,
 });
 export type MaintenanceSetting = z.infer<typeof maintenanceSettingSchema>;
 

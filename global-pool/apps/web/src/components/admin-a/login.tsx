@@ -31,6 +31,7 @@ import type { z } from 'zod';
 
 import { safeAdminNext } from '@/components/auth/safe-next';
 import { Logo } from '@/components/brand/logo';
+import { NeedsApiState, useApiAvailable } from '@/components/states/api-only';
 import { Button } from '@/components/ui/button';
 import { DemoBadge, DemoBar } from '@/components/ui/demo-badge';
 import { Field, Input } from '@/components/ui/input';
@@ -203,7 +204,7 @@ function PolicyPanel() {
   );
 }
 
-export function AdminLogin() {
+function AdminLoginForm() {
   const router = useRouter();
   const params = useSearchParams();
   const session = useAdminSession();
@@ -589,4 +590,24 @@ export function AdminLogin() {
       </main>
     </div>
   );
+}
+
+/**
+ * The sign-in page. The DEFAULT (mock-data) build has no API behind it: signing in is impossible and the health probe of
+ * the policy panel used to fire `GET <api>/health` → ERR_CONNECTION_REFUSED on every /admin route (runner#10). There the
+ * shared "needs the API" state replaces the form and NOTHING is mounted that could send a request. The API-data build is
+ * unchanged.
+ */
+export function AdminLogin() {
+  const api = useApiAvailable();
+  if (!api)
+    return (
+      <div className="flex min-h-dvh flex-col bg-bg-base">
+        <DemoBar />
+        <main id="main" className="flex flex-1 items-center justify-center px-4 py-10">
+          <NeedsApiState variant="page" title="Admin console" />
+        </main>
+      </div>
+    );
+  return <AdminLoginForm />;
 }

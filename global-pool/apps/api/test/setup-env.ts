@@ -12,7 +12,9 @@ Object.assign(process.env, {
   PRIVY_MOCK: 'true',
   JOBS_ENABLED: 'false',
   ROUND_AUTO_SCHEDULE: 'false',
-  BULLMQ_PREFIX: 'gp-test',
+  // runner#16: two suites on one Redis must not share a queue prefix — `BULLMQ_PREFIX=gp-<key>` (and `REDIS_URL`, which the env
+  // loader never overrides) win over this default; docs/DEV_CONVENTIONS.md
+  BULLMQ_PREFIX: process.env.BULLMQ_PREFIX ?? 'gp-test',
   THROTTLE_LIMIT: '100000',
   ADMIN_LOGIN_THROTTLE_LIMIT: '100000',
   DEV_TOKEN_THROTTLE_LIMIT: '100000',

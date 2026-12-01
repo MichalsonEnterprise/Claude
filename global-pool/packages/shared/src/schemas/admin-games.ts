@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { isIsoCountryCode } from '../fair/config';
 import { totpCodeSchema } from './auth';
 import { paginationQuerySchema } from './common';
 import { adminReasonSchema } from './admin-ops';
@@ -31,7 +32,12 @@ export const gameSettingsInputSchema = z.object({
   tableMax: stakeAmount.nullable(),
   enabled: z.boolean(),
   blockedRegions: z
-    .array(z.string().regex(/^[A-Z]{2}$/, { error: 'Use two-letter country codes such as PT' }))
+    .array(
+      z
+        .string()
+        .regex(/^[A-Z]{2}$/, { error: 'Use two-letter country codes such as PT' })
+        .refine(isIsoCountryCode, { error: 'Not an ISO 3166-1 country code (for example PT or DE)' }),
+    )
     .max(100),
 });
 export type GameSettingsInput = z.infer<typeof gameSettingsInputSchema>;

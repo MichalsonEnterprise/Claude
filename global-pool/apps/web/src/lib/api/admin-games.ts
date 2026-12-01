@@ -574,6 +574,7 @@ export const gamesKeys = {
   pfLogs: (q: Q) => [...root, 'pf', 'logs', q] as const,
   pfVrf: () => [...root, 'pf', 'vrf'] as const,
   request: (id: string) => [...root, 'request', id] as const,
+  requests: () => [...root, 'requests'] as const,
 };
 
 export const useCatalogue = (q: Q) =>
@@ -640,6 +641,29 @@ export const usePfLogs = (q: Partial<PfLogsQuery>) =>
   });
 export const usePfVrf = () =>
   useQuery({ queryKey: gamesKeys.pfVrf(), queryFn: () => admin<Vrf>('/admin/games/pf/vrf') });
+/** Open and recent configuration / status requests of the whole section (newest first). */
+export const useRequestList = () =>
+  useQuery({
+    queryKey: gamesKeys.requests(),
+    queryFn: () => admin<RequestView[]>('/admin/games/requests'),
+    refetchInterval: 30_000,
+  });
+
+/**
+ * Where "Review change requests" must open: the game that HAS the first pending request (`/admin/games/config?game=<slug>`
+ * for a limits request, the Game status page for a pause / maintenance request). Without a pending request — or while the
+ * list is not known — the Configuration page of the default game, as before.
+ */
+export function reviewRequestsHref(
+  requests: readonly Pick<RequestView, 'kind' | 'status' | 'game'>[] | undefined,
+): string {
+  const first = requests?.find((r) => r.status === 'pending');
+  if (!first) return '/admin/games/config';
+  return first.kind === 'status'
+    ? '/admin/games/status'
+    : `/admin/games/config?game=${encodeURIComponent(first.game.slug)}`;
+}
+
 export const useRequestDetail = (id: string | null) =>
   useQuery({
     queryKey: gamesKeys.request(id ?? ''),

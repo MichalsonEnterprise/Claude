@@ -41,6 +41,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
+import { toast } from '@/components/ui/sonner';
 import { ApiRequestError } from '@/lib/api/client';
 import { MQ, useMediaQuery } from '@/lib/hooks/use-media-query';
 import { cn } from '@/lib/utils';
@@ -61,6 +62,30 @@ const withoutMfa = z.object({
   reason: adminReasonSchema,
   mfaCode: z.string().optional(),
 });
+
+/** Which form field a failed request belongs to. Decided by the API error CODE / field — never by words in the message. */
+export function serverErrorTarget(err: unknown): 'mfaCode' | 'reason' | 'form' {
+  if (!(err instanceof ApiRequestError)) return 'form';
+  const field = err.details?.field;
+  const issuePaths = (err.issues ?? []).map((i) => i.path.join('.'));
+  if (
+    err.code === 'STEP_UP_REQUIRED' ||
+    err.code === 'STEP_UP_LOCKED' ||
+    err.code === 'UNAUTHENTICATED' ||
+    field === 'mfaCode' ||
+    issuePaths.includes('mfaCode')
+  )
+    return 'mfaCode';
+  if (err.code === 'VALIDATION_FAILED' && (field === 'reason' || issuePaths.includes('reason')))
+    return 'reason';
+  return 'form';
+}
+
+/** What a failed request says (the API message, plus the reference when there is one). */
+export function serverErrorMessage(err: unknown): string {
+  if (err instanceof ApiRequestError) return err.message;
+  return 'The request failed. Nothing was changed — try again.';
+}
 
 export function ReasonDialog({
   open,
@@ -101,6 +126,18 @@ export function ReasonDialog({
     mode: 'onSubmit',
   });
   const [serverError, setServerError] = React.useState<string | null>(null);
+  // Is the form still on screen? (closed by the parent, or unmounted, while the request was in flight)
+  const openRef = React.useRef(open);
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    openRef.current = open;
+  }, [open]);
+  React.useEffect(
+    () => () => {
+      mountedRef.current = false;
+    },
+    [],
+  );
 
   React.useEffect(() => {
     if (open) {
@@ -115,28 +152,30 @@ export function ReasonDialog({
       await onSubmit(values);
       onOpenChange(false);
     } catch (err) {
-      if (err instanceof ApiRequestError) {
-        if (
-          err.code === 'STEP_UP_REQUIRED' ||
-          err.code === 'UNAUTHENTICATED' ||
-          /code/i.test(err.message)
-        ) {
-          if (mfa) form.setError('mfaCode', { message: err.message });
-          else setServerError(err.message);
-        } else if (err.code === 'VALIDATION_FAILED' && err.details?.field === 'reason') {
-          form.setError('reason', { message: err.message });
-        } else {
-          setServerError(err.message);
-        }
-        if (mfa) form.setValue('mfaCode', '');
-      } else {
-        setServerError('The request failed. Nothing was changed — try again.');
+      if (!mountedRef.current || !openRef.current) {
+        // The form is gone (the parent closed it): there is nowhere to show the failure, so say it where it is seen.
+        toast({
+          type: 'error',
+          title: `${title} — not completed`,
+          description: `${serverErrorMessage(err)} Nothing was changed.`,
+        });
+        return;
       }
+      const target = serverErrorTarget(err);
+      if (target === 'mfaCode' && mfa) form.setError('mfaCode', { message: serverErrorMessage(err) });
+      else if (target === 'reason') form.setError('reason', { message: serverErrorMessage(err) });
+      else setServerError(serverErrorMessage(err));
+      if (mfa && err instanceof ApiRequestError) form.setValue('mfaCode', '');
     }
   });
 
   const errors = form.formState.errors;
   const busy = form.formState.isSubmitting;
+  // Escape / outside click / the close icon do nothing while the request is in flight (truth#20).
+  const guardedOpenChange = (next: boolean) => {
+    if (!next && busy) return;
+    onOpenChange(next);
+  };
   const formId = React.useId();
 
   const body = (
@@ -225,7 +264,7 @@ export function ReasonDialog({
     <>
       <Button
         variant="secondary"
-        onClick={() => onOpenChange(false)}
+        onClick={() => guardedOpenChange(false)}
         disabled={busy}
         className="max-tablet:flex-1"
       >
@@ -245,7 +284,7 @@ export function ReasonDialog({
 
   if (!isTablet) {
     return (
-      <Sheet open={open} onOpenChange={onOpenChange}>
+      <Sheet open={open} onOpenChange={guardedOpenChange}>
         <SheetContent side="bottom" className="max-h-[92dvh]">
           <SheetHeader>
             <SheetTitle>{title}</SheetTitle>
@@ -258,8 +297,8 @@ export function ReasonDialog({
     );
   }
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="m">
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
+      <DialogContent size="m" busy={busy}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}

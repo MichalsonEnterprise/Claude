@@ -309,7 +309,8 @@ describe('four-eyes restrictions (withdrawal hold needs a second admin)', () => 
 describe('requests owned by other modules (e.g. the pool circuit breaker)', () => {
   it('are listed with their decideAt link and can never be decided here', async () => {
     const requester = await createAdmin(t, 'super_admin');
-    const viewer = await createAdmin(t, 'super_admin');
+    // the circuit breaker is dual control by ROLE: a Compliance admin may decide a Super Admin's request, a second Super Admin may not
+    const viewer = await createAdmin(t, 'compliance');
     const row = await t.prisma.adminApproval.create({
       data: {
         action: 'pool.entries.pause',
@@ -334,6 +335,16 @@ describe('requests owned by other modules (e.g. the pool circuit breaker)', () =
       decideAt: '/admin/pool/policy',
       module: 'Global Pool',
     });
+    // fx8 (truth#19): the requester sees "You requested" and a non-eligible admin "Not your role" — not "Decide in its module"
+    const roleOf = async (who: Awaited<ReturnType<typeof createAdmin>>) => {
+      const tok = await adminLogin(t, who, -1);
+      const res = await t.http().get('/admin/approvals/inbox?view=open').set(bearer(tok)).expect(200);
+      return (res.body.items.find((i: { id: string }) => i.id === row.id) as { yourRole: string } | undefined)?.yourRole;
+    };
+    expect(await roleOf(requester)).toBe('requester');
+    expect(await roleOf(await createAdmin(t, 'super_admin'))).toBe('not_eligible'); // same single role as the requester
+    expect(await roleOf(await createAdmin(t, 'finance'))).toBe('external');
+    expect(await roleOf(await createAdmin(t, 'support'))).toBe('not_eligible'); // can read it (rounds.read) but holds none of the three decider roles
     const res = await t
       .http()
       .post(`/admin/approvals/${row.id}/approve`)

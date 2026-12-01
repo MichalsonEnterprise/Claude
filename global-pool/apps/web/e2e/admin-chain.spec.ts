@@ -71,11 +71,21 @@ test.describe('ADMIN › Blockchain management', () => {
       page.getByText(/never displayed, entered or exported here|never from this console/).first(),
     ).toBeVisible();
 
+    // the spec makes its own data (a freshly seeded database has DEMO deposits on bnb / ethereum only): one Arbitrum
+    // (the live network) DEMO deposit, so the Deposits filter has a row to show and the empty state is NOT on screen
+    const depositUser = psql(`select id from users order by created_at limit 1`);
+    const depositNumber = psql(
+      `insert into deposits (id, user_id, network, token_address, tx_hash, log_index, block_number, from_address, to_address, amount, amount_onchain, confirmations, required_confirmations, status, detected_at, credited_at, is_demo, created_at, updated_at) values (gen_random_uuid(), '${depositUser}', 'arbitrum', null, '0x${(rand() + rand() + rand() + rand() + rand() + rand() + rand() + rand()).slice(0, 64).padEnd(64, 'd')}', 0, 4200000, '0x${rand().padEnd(40, '1')}', '0x${rand().padEnd(40, '2')}', '25.000000', '25.000000000000000000', 12, 12, 'credited', now(), now(), true, now(), now()) returning number`,
+    ).split('\n')[0]!;
+
     await openSection(page, 'Transactions', 'Transaction monitoring');
     await expect(page.getByText(/KPIs count on-chain transfers only/)).toBeVisible();
     await expect(page.getByRole('searchbox', { name: 'Search transfers' })).toBeVisible();
     await page.getByRole('radio', { name: /^Deposits$/ }).click();
-    await expect(page.getByText(/transfers match/)).toBeVisible();
+    // unambiguous: the count line ("<n> transfers match · newest first"), never the empty-state heading "No transfers match"
+    await expect(page.getByText(/^\d[\d,]* transfers? match · newest first$/)).toBeVisible();
+    await expect(page.getByText('No transfers match')).toHaveCount(0);
+    await expect(page.getByRole('row', { name: new RegExp(`DP-${depositNumber}`) })).toBeVisible();
 
     await openSection(page, 'Events', 'Blockchain events');
     await expect(page.getByText(/not a separate indexer/)).toBeVisible();

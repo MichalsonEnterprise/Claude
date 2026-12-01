@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { newBetSlug } from './game-region.guard';
+import { newBetSlug, normalisePath } from './game-region.guard';
 import { resolveStatus } from './game-config.service';
 import { netOf, resultLabel } from './result-labels';
 import {
@@ -164,6 +164,29 @@ describe('new-bet routes (region edge check)', () => {
   });
 });
 
+describe('new-bet routes match the path as Express routes it (fx8 power#0)', () => {
+  it('normalises case, doubled slashes and trailing slashes', () => {
+    expect(normalisePath('/GAMES/Pool-Dice/Bets')).toBe('/games/pool-dice/bets');
+    expect(normalisePath('//games//pool-dice/bets//')).toBe('/games/pool-dice/bets');
+    expect(normalisePath('/')).toBe('/');
+  });
+
+  it('every spelling of a new-bet route resolves to its game; other routes stay null', () => {
+    for (const p of [
+      '/GAMES/pool-dice/bets',
+      '/Games/Pool-Dice/Bets',
+      '//games/pool-dice/bets',
+      '/games/pool-dice/bets/',
+      '/games//pool-dice/bets',
+    ])
+      expect(newBetSlug('POST', p), p).toBe('pool-dice');
+    expect(newBetSlug('POST', '/GAMES/Twenty-One/HANDS/')).toBe('twenty-one');
+    expect(newBetSlug('POST', '/Games/Vault-Sweeper/Rounds')).toBe('vault-sweeper');
+    expect(newBetSlug('POST', '/GAMES/orbit-rush/BETS/abc/cashout')).toBeNull();
+    expect(newBetSlug('GET', '/GAMES/pool-dice/bets')).toBeNull();
+  });
+});
+
 describe('result labels (a pure read of the stored outcome)', () => {
   const base = { stake: '10.00', payout: '20.00', status: 'settled' };
   it('names the result per game', () => {
@@ -295,6 +318,15 @@ describe('catalogue helpers', () => {
     mode: 'simulation',
     enabled: true,
   });
+  const rawOf = (slug: string, mode: string) => ({
+    slug,
+    name: slug,
+    category: 'originals',
+    mechanic: 'x',
+    edgeLabel: 'x',
+    mode,
+    enabled: true,
+  });
   const pool = toTitle({
     slug: 'global-pool',
     name: 'Global Pool',
@@ -313,8 +345,25 @@ describe('catalogue helpers', () => {
     expect(titleState(dice, false, 'live')).toBe('disabled');
     expect(titleState(slot, true, 'live')).toBe('catalogue_only');
     expect(titleState(pool, true, 'live')).toBe('managed_elsewhere');
-    expect(edgeDisplay(dice)).toEqual({ kind: 'edge', display: '1.00%' });
-    expect(edgeDisplay(slot).kind).toBe('label');
+    // fx8 (truth#13 / #14): Pool Dice truncates its multiplier → a RANGE (exact RTP 98.98–99.00 %), Twenty-One is an approximation,
+    // and a catalogue-only title has NO edge and NO provider (null — the web shows a dash), never a made-up value
+    expect(edgeDisplay(dice)).toMatchObject({ kind: 'approx', display: '1.00–1.02%' });
+    expect(edgeDisplay(slot)).toEqual({ kind: 'none', display: null, detail: null });
+    expect(edgeDisplay(toTitle({ ...rawOf('twenty-one', 'simulation'), category: 'table' }))).toMatchObject({
+      kind: 'approx',
+      display: '≈0.50%',
+    });
+    expect(edgeDisplay(toTitle({ ...rawOf('pinfall', 'simulation'), category: 'originals' }))).toMatchObject({
+      display: '0.98–1.02%',
+    });
+    expect(edgeDisplay(toTitle({ ...rawOf('skyline', 'simulation'), category: 'originals' }))).toEqual({
+      kind: 'edge',
+      display: '1.00%',
+      detail: null,
+    });
+    expect(dice.provider).toBe('Platform (in-house)');
+    expect(pool.provider).toBe('Platform (in-house)');
+    expect(slot.provider).toBeNull();
   });
 
   it('only Orbit Rush shows engine timing (read-only constants)', () => {
