@@ -1,4 +1,4 @@
-import { Controller, HttpCode, Injectable, Param, ParseIntPipe, Post } from '@nestjs/common';
+import { Controller, HttpCode, Injectable, Param, Post } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 import type { Round } from '@prisma/client';
 import { formatRoundNumber } from '@gp/shared/format';
@@ -10,6 +10,7 @@ import { AppConfig } from '../../config/app-config';
 import { AuditService } from '../audit/audit.service';
 import { PlayerAuth } from '../auth/guards';
 import { RandomnessService } from '../randomness/randomness.service';
+import { RoundNumberPipe } from './round-number.pipe';
 import { RoundLifecycleService } from './round-lifecycle.service';
 import { RoundsService } from './rounds.service';
 
@@ -109,7 +110,7 @@ export class DevRoundsController {
     summary:
       'DEMO only: close an open DEMO round now (freezes entries and thresholds, as at its close time)',
   })
-  close(@CurrentUser() user: AuthUser, @Param('number', ParseIntPipe) number: number) {
+  close(@CurrentUser() user: AuthUser, @Param('number', RoundNumberPipe) number: number) {
     return this.dev.advance(user, number, 'close');
   }
 
@@ -119,7 +120,7 @@ export class DevRoundsController {
     summary:
       'DEMO only: request randomness (mock VRF) for a closed DEMO round — or cancel it with refunds when thresholds are not met',
   })
-  draw(@CurrentUser() user: AuthUser, @Param('number', ParseIntPipe) number: number) {
+  draw(@CurrentUser() user: AuthUser, @Param('number', RoundNumberPipe) number: number) {
     return this.dev.advance(user, number, 'draw');
   }
 
@@ -129,7 +130,7 @@ export class DevRoundsController {
     summary:
       'DEMO only: settle a drawing DEMO round from its fulfilled mock VRF word (winners = selectWinners, prizes to Owed)',
   })
-  settle(@CurrentUser() user: AuthUser, @Param('number', ParseIntPipe) number: number) {
+  settle(@CurrentUser() user: AuthUser, @Param('number', RoundNumberPipe) number: number) {
     return this.dev.advance(user, number, 'settle');
   }
 }

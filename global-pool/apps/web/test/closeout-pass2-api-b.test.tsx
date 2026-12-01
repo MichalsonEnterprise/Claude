@@ -81,7 +81,7 @@ describe('Q18 /restricted/under-review with an AML withdrawals freeze', () => {
     const t = text(html);
     expect(t).not.toMatch(/withdrawals stay open/i);
     expect(t).not.toContain('No restrictions on your account');
-    expect(t).toContain('Withdrawals are on hold until the review ends');
+    expect(t).toContain('Withdrawals are on hold until the hold is lifted');
     expect(t).toMatch(/Paused during the review.*Withdrawals/);
     expect(t).toContain('FRZ-1A2B3C');
     // The first call to action is support; the withdraw button is shown as unavailable, never as a link.

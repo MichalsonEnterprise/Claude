@@ -297,25 +297,25 @@ describe('wave-2 windowed statements spell the UTC conversion out (verify3 money
       ['UTC', t.prisma],
       ['LA', la],
     ] as const) {
-      const settled = await q.settledBySlug(db as unknown as PrismaService, p.userId, { from, to });
+      const settled = await q.settledBySlug(db, p.userId, { from, to });
       expect(settled.map((r) => [r.slug, r.staked, r.returned]), `${label}: settledBySlug`).toEqual([
         ['pool-dice', '10.000000', '4.000000'],
       ]);
-      const placed = await q.settledBySlug(db as unknown as PrismaService, p.userId, {
+      const placed = await q.settledBySlug(db, p.userId, {
         from: new Date('2090-03-01T00:00:00.000Z'),
         to,
         placedFrom: new Date('2090-03-02T00:00:00.000Z'),
       });
       expect(placed.map((r) => r.staked), `${label}: placedFrom`).toEqual(['10.000000']);
       const latest = await q.latestSettled(
-        db as unknown as PrismaService,
+        db,
         p.userId,
         new Date('2090-03-02T00:00:00.000Z'),
         to,
         5,
       );
       expect(latest.map((r) => r.stake), `${label}: latestSettled`).toEqual(['10.000000']);
-      const weeks = await q.netByWeek(db as unknown as PrismaService, p.userId, to);
+      const weeks = await q.netByWeek(db, p.userId, to);
       // the two bets fall in ONE week (Mon 2090-02-27 … Sun 2090-03-05); all 17.00 staked, 4.00 returned
       expect(weeks.map((w) => [w.staked, w.returned]), `${label}: netByWeek`).toEqual([
         ['17.000000', '4.000000'],

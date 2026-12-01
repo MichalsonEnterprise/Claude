@@ -15,6 +15,7 @@ import {
   Search,
   ShieldAlert,
 } from 'lucide-react';
+import Link from 'next/link';
 import * as React from 'react';
 
 import { byWithdrawals, useWithdrawalsState } from '@/components/compliance/withdrawals-state';
@@ -374,7 +375,7 @@ export function HistoryTransactions() {
               label="Rewards · lifetime"
               value={s ? num(s.rewards.lifetime) : '—'}
               loading={summary.isPending}
-              caption="VIP, rakeback, cashback, tournaments"
+              caption="USDT ledger only · DEMO-credit rewards are listed on their own pages"
             />
             <Kpi
               label="Platform fees · lifetime"
@@ -825,6 +826,35 @@ function useClaimOwed() {
   return { claim, busy };
 }
 
+/** The one true sentence about what this page lists (verify3 truth#1) — exported so tests and docs quote the same words. */
+export const REWARDS_SCOPE_TEXT =
+  'This page lists USDT ledger rewards and refunds only (test USDT). Daily, VIP, rakeback, cashback, tournament and welcome-bonus rewards are DEMO credits with no cash value; they never touch your USDT balances and are listed on their own pages:';
+
+/** Where the DEMO-credit rewards really are (routes that exist: the Promotions hub and VIP → Rewards). */
+export const REWARDS_DEMO_PAGES = [
+  { label: 'Promotions', href: '/promotions' },
+  { label: 'VIP → Rewards', href: '/account/vip/rewards' },
+] as const;
+
+export function RewardsScopeNote() {
+  return (
+    <NoteBox icon={Info} tone="info">
+      <p data-testid="rewards-scope-note">
+        {REWARDS_SCOPE_TEXT}{' '}
+        {REWARDS_DEMO_PAGES.map((p, i) => (
+          <React.Fragment key={p.href}>
+            {i > 0 && ' and '}
+            <Link href={p.href} className="text-text-brand underline underline-offset-2">
+              {p.label}
+            </Link>
+          </React.Fragment>
+        ))}
+        .
+      </p>
+    </NoteBox>
+  );
+}
+
 export function HistoryRewards() {
   const exp = useExport(['reward']);
   const summary = useFinanceSummary();
@@ -839,10 +869,11 @@ export function HistoryRewards() {
     <FinancePage
       href={`${FIN_BASE}/rewards`}
       title="Rewards"
-      sub="What you earned, how it was paid and what is still waiting. Rewards never change odds, outcomes or your limits."
+      sub="Rewards recorded on your USDT ledger (test USDT) and what is still waiting. Rewards never change odds, outcomes or your limits."
       onExport={exp.open}
     >
       <div className="flex flex-col gap-6">
+        <RewardsScopeNote />
         {owed.data?.items.map((r) => (
           <Card key={r.uuid} padding="l" className="gap-4 border-border-gold">
             <div className="flex items-center gap-3">
@@ -863,36 +894,49 @@ export function HistoryRewards() {
               {r.isDemo && <DemoBadge size="xs" />}
             </div>
             <p className="text-caption text-text-secondary">
-              Not claimed? Owed rewards settle to Available automatically — you never lose them.
-              Claiming moves every owed amount (rewards, refunds, prizes) at once.
+              Owed amounts stay in Owed until you claim them. Claiming moves every owed amount
+              (rewards, refunds, prizes) to Available at once.
             </p>
           </Card>
         ))}
         <div className="grid grid-cols-1 gap-4 tablet:grid-cols-2">
           <Kpi
-            label="Earned · lifetime"
+            label="USDT ledger rewards · lifetime"
             value={s ? num(s.rewards.lifetime) : '—'}
             loading={summary.isPending}
-            caption={s && `${s.rewards.count} cash rewards`}
+            caption={s && `${s.rewards.count} USDT ledger ${s.rewards.count === 1 ? 'reward' : 'rewards'}`}
           />
           <Kpi
             label="Owed now"
             value={s ? num(s.rewards.owed) : '—'}
             loading={summary.isPending}
             tone="text-balance-owed"
-            caption={s && `${s.rewards.owedCount} waiting to settle`}
+            caption={s && `${s.rewards.owedCount} not yet moved to Available`}
           />
         </div>
         <TxList
           types={['reward', 'rakeback', 'cashback', 'referral_commission']}
           caption="Rewards"
-          emptyTitle="No rewards yet"
-          emptyText="VIP rewards, rakeback and cashback appear here. Terms apply to every promotion."
+          emptyTitle="No USDT ledger rewards"
+          emptyText="This list shows rewards recorded on your USDT ledger only. Daily, VIP, rakeback, cashback, tournament and welcome-bonus rewards are DEMO credits and are listed under Promotions and VIP → Rewards."
+          emptyAction={
+            <span className="flex flex-wrap items-center justify-center gap-2">
+              {REWARDS_DEMO_PAGES.map((p, i) => (
+                <LinkButton key={p.href} href={p.href} variant={i === 0 ? 'primary' : 'secondary'}>
+                  {p.label}
+                </LinkButton>
+              ))}
+            </span>
+          }
           onExport={exp.open}
         />
         <p className="text-caption text-text-tertiary">
-          Lifetime total counts cash rewards. Bonus funds must be wagered before they can be
-          withdrawn; Global Pool entries contribute 0%. Terms apply to every promotion.
+          The lifetime total counts rewards recorded on the USDT ledger only. DEMO-credit rewards
+          have no cash value and are never bought, withdrawn or converted.{' '}
+          <Link href="/promotions/terms" className="text-text-brand underline underline-offset-2">
+            Terms apply
+          </Link>{' '}
+          to every promotion.
         </p>
       </div>
       {exp.dialog}

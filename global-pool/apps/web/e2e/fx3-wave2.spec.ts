@@ -91,6 +91,13 @@ async function signIn(page: Page, p: Player) {
   );
 }
 
+/** The 18+ question has been answered in this browser (the cookie the gate writes after "Enter"). */
+async function ageConfirmedFor(page: Page) {
+  await page
+    .context()
+    .addCookies([{ name: 'gp_age_ok', value: `${Math.floor(Date.now() / 1000)}.PT`, url: BASE }]);
+}
+
 /** A guest context that has already answered the 18+ question, like a returning visitor. */
 async function guestContext(
   browser: Browser,
@@ -306,6 +313,9 @@ test.describe('public programme pages stay readable before onboarding (verify2 r
   }) => {
     const p = await devToken(request); // signed in, onboarding NOT done
     await signIn(page, p);
+    // verify3 privacy#0: such a member is asked the 18+ question like a guest (e2e/fx6-wave2.spec.ts); this test is about the
+    // programme pages themselves, so the question is answered up front
+    await ageConfirmedFor(page);
     for (const path of [
       '/vip',
       '/winners',
@@ -319,8 +329,7 @@ test.describe('public programme pages stay readable before onboarding (verify2 r
     ]) {
       await page.goto(path);
       await page.waitForLoadState('networkidle');
-      // verify3 privacy#0: no 18+ consent is recorded for this member yet, so the browser gate asks (like a guest) — the page
-      // is still not redirected away (information is open) and nothing waits behind the modal for the answer
+      // information is open: no redirect to /onboarding
       await expect(page, path).not.toHaveURL(/\/onboarding/);
       await expect(page.locator('main#main'), path).toBeVisible();
     }
@@ -331,8 +340,6 @@ test.describe('public programme pages stay readable before onboarding (verify2 r
     await page.goto('/leaderboard');
     await expect(page.getByTestId('standing-onboarding')).toContainText('Finish setting up your account');
     await expect(page.locator('aside [aria-busy="true"]')).toHaveCount(0);
-    // verify3 privacy#0: …and no 18+ consent is recorded for them yet, so the browser gate asks like it asks a guest
-    await expect(ageDialog(page)).toBeVisible();
     // …and the member data was NOT requested before onboarding (no 403 ONBOARDING_REQUIRED panel on /promotions)
     await page.goto('/promotions');
     await expect(page.getByTestId('promo-onboarding')).toContainText(

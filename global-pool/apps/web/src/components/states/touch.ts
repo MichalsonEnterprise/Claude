@@ -6,6 +6,3 @@
  */
 export const CHECKBOX_FIELD_TOUCH =
   'max-tablet:min-h-11 max-tablet:items-center max-tablet:[&_button]:mt-0 max-tablet:[&_label]:flex max-tablet:[&_label]:min-h-11 max-tablet:[&_label]:items-center';
-
-/** A standalone link on its own line (not inside a sentence): 44 px tall on a phone, compact from the tablet up. */
-export const STANDALONE_LINK_TOUCH = 'max-tablet:inline-flex max-tablet:min-h-11 max-tablet:items-center';

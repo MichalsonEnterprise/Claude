@@ -91,7 +91,7 @@ function tierPerk(t: VipTierDef): string {
 }
 
 /** Highest published weekly rate as a share of the credits staked (1 point per 1.00 credit): 8.00 per 1,000 pts = 0.80%. */
-const MAX_WEEKLY_PERCENT = VIP_TIERS.reduce(
+export const MAX_WEEKLY_PERCENT = VIP_TIERS.reduce(
   (best, t) => (t.weeklyPer1000 && money(t.weeklyPer1000).gt(best) ? money(t.weeklyPer1000) : best),
   money('0'),
 )
@@ -152,8 +152,8 @@ export function VipSection() {
             </span>
           }
           overline="VIP Club"
-          title={`Weekly reward up to ${MAX_WEEKLY_PERCENT}% back`}
-          body="Silver and above earn DEMO credits every week — the rate rises with your tier and is the same for everyone. DEMO credits have no cash value."
+          title={`Weekly reward up to ${MAX_WEEKLY_PERCENT}% of DEMO credits wagered`}
+          body="Silver and above earn DEMO credits every week on settled DEMO-credit game bets, not on Global Pool entries — the rate rises with your tier and is the same for everyone. DEMO credits have no cash value."
           actions={
             <Button variant="secondary" size="s" asChild>
               <Link href={ROUTES.vip}>

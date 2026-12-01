@@ -57,7 +57,10 @@ signOut(), openAuth(view?, { next }), getAccessToken() }`. `profile` is the API 
   6 digits work (`000000` simulates a wrong code). `nova.k@example.com`, Google, Apple and wallets sign in as the seeded
   DEMO player **@nova.k** (`did:privy:demo-nova-k`); any other email is a NEW player (deterministic DID) who must
   onboard. `getAccessToken()` exchanges the mock session for a real DEV token via `POST /auth/dev/token` (cached in
-  localStorage `gp.devMockToken`, so one browser = one API session). Session: localStorage `gp.devMockSession`.
+  localStorage `gp.devMockToken`, so one browser = one API session) — **only in an API-data build** (`NEXT_PUBLIC_DATA_SOURCE=api`): the default build has no API behind it, so `requestDevToken()` refuses locally, a
+  player-authenticated call fails without a request and the page logs no `ERR_CONNECTION_REFUSED` (verify3 runner#8; `e2e/default-build-smoke.spec.ts` asserts zero API requests for a signed-in mock member). Session: localStorage `gp.devMockSession`.
+- **The welcome offer card** (side panel `BrandPanel`, dialog `CompactOffer`) is shown only where promotions are available: `useWelcomeOfferAllowed()` = the location check answered "permitted" and no "I am under 18" answer in this
+  session (`welcomeOfferAllowed()`); a restricted-region / under-18 / not-yet-answered visitor sees the logo, trust points and 18+ footer, never the offer (sign-in routes themselves stay open — verify3 truth#9).
 - **Session layer** (mounted by `AuthProvider`, nothing to add in pages): registers the player token provider for
   `apiRequest()`, runs `POST /auth/session` once per login then `GET /me`, redirects members with
   `onboardingRequired` to `/onboarding?next=…` (exempt: `/onboarding`, `/restricted/*`, `/legal/*`, `/sign-*`, `/verify`,
@@ -164,8 +167,8 @@ pause is an open owner decision, R03). `regulatoryCopy()` (ERR-05) takes the sam
 **Every** other withdrawals / funds statement on these pages is composed from the same flag too (P5-COPY-a): the balance
 card's Available hint ("Usable for withdrawals now" ⇄ "Withdrawals are on hold", `availableHint()`), the region body
 ("Your account and funds are not affected." ⇄ "Your balance stays in your account, but withdrawals are on hold" — in
-`copyFor('region')` and in `regulatoryCopy('region' | 'licence')`), the self-excluded support card ("can also help you
-withdraw" ⇄ "can explain the hold on your withdrawals"), the decorative status card in the hero (never a mint "Withdraw …"
+`copyFor('region')` and in `regulatoryCopy('region' | 'licence')`), the self-excluded help card (since verify3 truth#2 it
+no longer promises a support team that "explains the hold" or "helps you withdraw": independent helplines + the DEMO note), the decorative status card in the hero (never a mint "Withdraw …"
 lookalike next to the disabled button), the shell's region banner (`<ShellOverride withdrawalsPaused>`: "Withdrawals are
 on hold" + Contact support instead of "withdraw funds"; the account dashboard's own restricted banner, `restrictedBannerBody()`,
 does the same), and the failed-status error (`AccountStatusError`, which cannot
@@ -193,6 +196,13 @@ for entries"), the dashboard KYC footnote, the KYC intro footnote, the close-acc
 withdrawals empty state. Unit: `test/closeout-pass6-web.test.tsx` (every gated route × guest / member without a hold /
 frozen member / unread status, plus the callers above); browser: `e2e/web-closeout-pass6.spec.ts` (API behind
 `TRUST_PROXY=true GEO_COUNTRY_HEADER=x-country`, the freeze shown through a stubbed `GET /auth/account-status`).
+
+**No support desk, no review queue, no response time (verify3 truth#2 / fx7).** `/contact` and `/support` say that in this DEMO build nobody reads the contact form and there is no
+live chat; every page that used to promise otherwise now says the same in the same words — `DEMO_SUPPORT_NOTE` / `DEMO_NO_REPLY_NOTE` (`components/info/demo-support.ts`: *"DEMO build: nobody reads the contact form, there is no live chat
+and no review queue — use the status and account pages."*). Removed: the home FAQ's "Live support 24/7 … first reply under 2 minutes", its `?chat=1` button and "usually under 4 hours" AML time; `restricted.tsx`'s "usually 2 business days",
+"appeal within 30 days", "usually finished within 48 hours", "Live chat usually answers in under 5 min · email within 24 h", "Chat with support" and the "keep their expiry date plus the review time" line (a welcome bonus that is not finished by
+its expiry time **still expires during a hold** — `WelcomeService.sweep()`). New copy must not reintroduce a response time, an appeal window, a staffed chat or a review SLA; the generic "Contact support" links that remain are an owner
+decision (relabel while no inbox is read, or keep) and are listed in the report. The unit guard is `test/fx7-wave2.test.tsx` (`SUPPORT_PROMISES`).
 
 QA: `/auth-preview?show=<state>` (dev / `NEXT_PUBLIC_STATE_PREVIEW=true` only) renders every dialog state with DEMO
 fixtures; `node scripts/auth-qa.mjs` screenshots them at 1440 / 390; e2e: `e2e/auth.spec.ts`.
@@ -409,7 +419,7 @@ Route `/` (`app/(app)/page.tsx`, dynamic): the server page parses the dev previe
 | H1 hero carousel + side promos + draw card    | `HeroSection` (`hero.tsx`, art in `art.tsx`)                             |
 | H2 Global Pool live                           | `PoolLiveSection` (`pool-live.tsx`, chart `pool-chart.tsx`)              |
 | H3 Originals / Table & live rails, categories | `GamesSection` (`games.tsx`)                                             |
-| H4 recent wins + live bets                    | `ActivitySection` (`activity.tsx`)                                       |
+| H4 recent wins + activity table               | `ActivitySection` (`activity.tsx`; real feeds in an API build, captioned typed fixtures otherwise — see below) |
 | H5 How it works · H6 networks · H8 security   | `info-sections.tsx`                                                      |
 | H7 Provably fair (real in-browser verifier)   | `FairnessSection` (`fairness.tsx`, algorithm `src/lib/fairness/dice.ts`) |
 | H9 VIP · H10 Affiliate calculator             | `programs.tsx`                                                           |
@@ -437,8 +447,15 @@ the page wider than the viewport.
   `useServerNow(serverNow, dataUpdatedAt)` — countdowns / “x s ago” derive from the snapshot's server clock, never a
   fake timer.
 - `source.ts`: `NEXT_PUBLIC_DATA_SOURCE=api` switches fetchers that have an API endpoint (`/pool/rounds/current`,
-  `/pool/rounds/:n/feed`, `/games`, `/compliance/region`); everything else stays on the mock (marked
+  `/pool/rounds/:n/feed`, `/games`, `/compliance/region`, and — for the activity strips — `/community/winners` and `/pool/rounds`); everything else stays on the mock (marked
   `api: not yet`). Default `mock` = `@gp/shared/demo` + homepage extras in `mock-home.ts` (all `isDemo: true`).
+
+**H4 activity (verify3 truth#3).** In an API build (`NEXT_PUBLIC_DATA_SOURCE=api`) the "Recent wins" strip and the table are the REAL public feeds, mapped by the pure functions in `lib/data/activity-feed.ts`:
+the strip and "Latest wins" ← `GET /community/winners` (settled Global Pool prizes and DEMO-credit game wins, last 7 days), "Big wins" ← the biggest Global Pool prizes of the last 30 days (`scope=pool&sort=win`), "Round history" ←
+`GET /pool/rounds?status=settled,cancelled`. A hidden player is `handle: null` → "Hidden player", a masked name has no `@`, a cancelled round has no player (a dash); every name is printed by `PlayerTag` through `components/pool/public-player.ts`
+(nothing prints `@${handle}` by hand); amounts carry their unit (`TokenAmount unit`: test USDT for Global Pool, "DEMO" for a game win). The caption says where the numbers come from and links the Winners Hall; there is no LiveDot and no
+"Live" wording. The default (mock) build renders the typed DEMO fixtures of `mock-home.ts` and says so: *"Example activity — typed DEMO fixtures, not real players or results."* Tests: `test/fx7-wave2.test.tsx` (mock build),
+`test/fx7-wave2-api.test.tsx` (API build, stubbed fetch). Still mock-only in an API build and not yet fixed: the 14-day pool chart (`poolHistoryQuery`), `networksQuery`, `verifierSampleQuery`, `drawRandomnessQuery`, `vipTiersQuery`.
 
 QA: `NEXT_PUBLIC_STATE_PREVIEW=true pnpm --filter @gp/web build && pnpm --filter @gp/web start`, then
 `pnpm --filter @gp/web visual:home` → `test-results/visual/home-<state>_<1440|390>.png` (fails on horizontal overflow
@@ -508,6 +525,10 @@ API wrappers + TanStack hooks: `src/lib/api/rg-history.ts` (`rgApi`, `historyApi
 | `history-common.tsx`    | `FinancePage`, `GamingPage`, `Kpi`, `TxTable` (≥1024), `TxCards` (<1024), `txStatus/txTitle/txAmount`, `txFeeLine` (an entry purchase's platform fee as its own line under the stake), `Pager` |
 | `export-dialog.tsx`     | `ExportDialog` (period, types, separator, hashes → `GET /history/transactions/export`; dialog ≥768, bottom sheet <768)     |
 | `ui.tsx`                | `IconTile`, `Meter`, `Chip`, `KV`, `Bullet`, `NoteBox`, `Columns`, `CardHead`, `SectionHead`                                |
+
+**History → Rewards (`/history/rewards`, verify3 truth#1).** The page lists USDT-ledger rewards and refunds only (test USDT — today the seeded DEMO "Owed opening balance"). Daily, VIP, rakeback, cashback, tournament and welcome-bonus rewards are
+DEMO credits that never touch the USDT ledger; `RewardsScopeNote` says so with links to *Promotions* (`/promotions`) and *VIP → Rewards* (`/account/vip/rewards`), the KPIs are labelled "USDT ledger rewards", the empty state is "No USDT ledger
+rewards", and "Terms apply" links `/promotions/terms`. It no longer says "cash rewards", "settle to Available automatically" or "bonus funds must be wagered before they can be withdrawn; Global Pool entries contribute 0%" (that belonged to the DEMO welcome bonus).
 
 The reality-check host only runs with `NEXT_PUBLIC_DATA_SOURCE=api`; play time counts on `/pool`, `/games`, `/casino`,
 `/originals` with real input in the last 90 s (idle tabs and browsing do not count). QA: `node scripts/rg-history-qa.mjs`;
@@ -965,7 +986,7 @@ stubbed states.
 
 ## Public player names — `components/pool/public-player.ts` (verify2 privacy#0)
 
-Every place that prints a player taken from a PUBLIC endpoint or a broadcast (Global Pool round / verify / history / prizes pages, the live feed and `pool:update`, the home lobby strips, Orbit Rush live bets)
+Every place that prints a player taken from a PUBLIC endpoint or a broadcast (Global Pool round / verify / history / prizes pages, the live feed and `pool:update`, the home lobby strips — `PlayerTag` in `home/primitives.tsx` and the "Recent wins" tiles of `home/activity.tsx` since verify3 truth#3 —, Orbit Rush live bets)
 goes through this one module; nothing prints `@${handle}` by hand. The API names a player only when they opted in to the public boards (API.md "Public identity"): `hidden: true` → **"Hidden player"**,
 no `@`, no link, a neutral avatar (`EyeOff`) and an empty CSV cell; a handle is `@nova.k`; a masked name (`n****k`, contains `*`) has no `@` and only its first letter as the avatar. "You" comes from the
 server's `mine` flag (`(you)` in the feed, "You" badge in the winners table, the highlighted Orbit Rush row) in addition to ids the page already knows (`entryIds`, `myBetId`); broadcast events carry no `mine`.

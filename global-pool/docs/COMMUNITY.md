@@ -71,6 +71,8 @@ internal `GP-xxxxx` id); an opted-in player is shown in their chosen style (mask
 entry code, sequence number and amount, not by name. Contract, `mine` flag and caching rules: API.md "Public identity". Seed-pair game rows of a
 hidden player no longer publish their session seed commitment (it would group their wins), and `isDemo` marks seeded fictional personas only
 (`users.is_demo` / a DEMO snapshot — never the handle) so the web can tag them on the Winners Hall and the Leaderboard.
+The homepage "Recent wins" strip and activity table are fed by `GET /community/winners` (and the round history, `GET /pool/rounds`) in an API build — the same rows and the same names as the Winners Hall (verify3 truth#3);
+only the default mock build shows typed fixtures, captioned "Example activity — typed DEMO fixtures, not real players or results".
 
 ## DEMO seed
 

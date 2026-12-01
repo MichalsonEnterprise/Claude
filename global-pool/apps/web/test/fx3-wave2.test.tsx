@@ -38,6 +38,8 @@ vi.mock('next/navigation', () => ({
 }));
 
 import { BrandPanel } from '@/components/auth/auth-ui';
+import { mockGeoDecision } from '@/components/compliance/use-geo';
+import { complianceKeys } from '@/lib/api/compliance';
 import { CompactOffer } from '@/components/auth/auth-dialog';
 import { WelcomeOfferCard } from '@/components/account/dashboard/sections';
 import { BREAK_CLOCK_NOTE, WELCOME_BREAK_NOTE } from '@/components/promotions/break-copy';
@@ -451,11 +453,18 @@ describe('/promotions/terms is the real, version-stamped terms of every active p
   });
 });
 
+/** verify3 truth#9: the auth surfaces show the offer only after the location check has answered "permitted". */
+const withPermittedGeo = (ui: React.ReactElement) => {
+  const qc = new QueryClient();
+  qc.setQueryData(complianceKeys.location(null), mockGeoDecision(null));
+  return renderToStaticMarkup(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+};
+
 describe('the four surfaces show the published DEMO welcome terms, never "100% up to 500 USDT"', () => {
   const f = welcomeOfferFacts();
   const surfaces: [string, string][] = [
-    ['sign-up / sign-in side panel', renderToStaticMarkup(<BrandPanel />)],
-    ['sign-in dialog compact offer', renderToStaticMarkup(<CompactOffer />)],
+    ['sign-up / sign-in side panel', withPermittedGeo(<BrandPanel />)],
+    ['sign-in dialog compact offer', withPermittedGeo(<CompactOffer />)],
     ['dashboard welcome card', renderToStaticMarkup(<WelcomeOfferCard demo />)],
   ];
   for (const [name, html] of surfaces) {

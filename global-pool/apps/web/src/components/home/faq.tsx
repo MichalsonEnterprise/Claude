@@ -3,6 +3,7 @@
 import { formatUSDT } from '@gp/shared/money';
 import { entryQuote } from '@gp/shared/fees';
 import {
+  Activity,
   ChevronDown,
   CircleHelp,
   Heart,
@@ -17,6 +18,7 @@ import { Accordion } from 'radix-ui';
 import * as React from 'react';
 
 import { byWithdrawals } from '@/components/compliance/withdrawals-state';
+import { DEMO_SUPPORT_NOTE } from '@/components/info/demo-support';
 import { AgeBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
@@ -35,7 +37,8 @@ interface Faq {
   a: React.ReactNode;
 }
 
-function useFaqs(): Faq[] {
+/** The question / answer list (exported for the copy tests: closed accordion items are not in the server markup). */
+export function useFaqs(): Faq[] {
   const example = entryQuote(35);
   const networks = useNetworks();
   const { withdrawals = 'open' } = useHomeView();
@@ -71,10 +74,11 @@ function useFaqs(): Faq[] {
       q: 'How long do withdrawals take, and what do they cost?',
       a: (
         <p>
-          Most withdrawals are sent within minutes. A first withdrawal to a new address or a flagged
-          case goes through a short AML review — usually under 4 hours. GLOBAL POOL charges no
-          withdrawal fee (0.00 USDT); you only pay the network fee, shown before you confirm.
-          Minimum withdrawal 20.00 USDT{enabled.length ? ` on ${enabled.join(', ')}` : ''}.
+          A first withdrawal to a new address or a flagged case goes through an AML review before it
+          is sent; the withdrawal tracker shows every step, and no review time is promised in this
+          DEMO build. GLOBAL POOL charges no withdrawal fee (0.00 USDT); you only pay the network
+          fee, shown before you confirm. Minimum withdrawal 20.00
+          USDT{enabled.length ? ` on ${enabled.join(', ')}` : ''}.
         </p>
       ),
     },
@@ -175,20 +179,26 @@ function SupportCards() {
           <MessageSquare aria-hidden className="size-5 text-icon-brand" />
         </span>
         <h3 className="mt-1 text-h5 text-text-primary">Still have a question?</h3>
-        <p className="flex items-start gap-2 text-body-s text-text-secondary">
-          <span className="flex-1">
-            Live support 24/7 in English and Portuguese. Average first reply under 2 minutes.
-          </span>
+        <p
+          className="flex items-start gap-2 text-body-s text-text-secondary"
+          data-testid="faq-support-note"
+        >
+          <span className="flex-1">{DEMO_SUPPORT_NOTE}</span>
           <DemoBadge size="s" />
         </p>
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <Button asChild>
-            <Link href={`${ROUTES.support}?chat=1`}>
-              <MessageSquare aria-hidden /> Chat with support
+            <Link href={ROUTES.support}>
+              <MessageSquare aria-hidden /> Help pages
             </Link>
           </Button>
           <Button variant="ghost" asChild>
-            <Link href="/support#contact">Email us</Link>
+            <Link href="/status">
+              <Activity aria-hidden /> Platform status
+            </Link>
+          </Button>
+          <Button variant="ghost" asChild>
+            <Link href="/contact">Contact form</Link>
           </Button>
         </div>
       </article>
@@ -260,7 +270,7 @@ function SeoBlock() {
             label: 'Support',
             value: 'support@globalpool.example',
             href: 'mailto:support@globalpool.example',
-            note: 'Live chat and tickets in the Help Centre',
+            note: 'DEMO build: nobody reads this address and there is no live chat',
             demo: true,
           },
           {

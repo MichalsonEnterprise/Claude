@@ -219,7 +219,7 @@ export function ContactForm({
             <Field
               id={`${idPrefix}-topic`}
               label="Topic"
-              helper="Choose a topic so we can route your message."
+              helper="Choose a topic. Stored with your message; nobody reads it in this DEMO build."
               error={formState.errors.topic?.message}
               disabled={sending}
             >
@@ -247,7 +247,7 @@ export function ContactForm({
         <Field
           id={`${idPrefix}-email`}
           label="Email"
-          helper="We only use it to answer your message. Signed in? Use your account email."
+          helper="Stored with your message; nobody reads it in this DEMO build. Signed in? Use your account email."
           error={formState.errors.email?.message}
           disabled={sending}
         >
@@ -256,7 +256,7 @@ export function ContactForm({
         <Field id={`${idPrefix}-account`} label="Account ID (optional)" helper="Find it under Account → Profile." error={formState.errors.accountRef?.message} disabled={sending}>
           <Input size="l" autoComplete="off" {...register('accountRef')} />
         </Field>
-        <Field id={`${idPrefix}-reference`} label="Reference (optional)" helper="A withdrawal, deposit or round number speeds things up, e.g. WD-20931." error={formState.errors.reference?.message} disabled={sending}>
+        <Field id={`${idPrefix}-reference`} label="Reference (optional)" helper="A withdrawal, deposit or round number, e.g. WD-20931. Stored with your message; nobody reads it in this DEMO build." error={formState.errors.reference?.message} disabled={sending}>
           <Input size="l" autoComplete="off" {...register('reference')} />
         </Field>
       </div>
@@ -282,7 +282,7 @@ export function ContactForm({
       </Field>
 
       <p className="text-caption text-text-tertiary">
-        We use these details only to answer your request. Read the{' '}
+        These details are stored with your message. Read the{' '}
         <Link href="/legal/privacy" className="text-text-brand hover:underline">Privacy policy</Link>. DEMO build: the
         message is stored, but nobody reads this inbox and no reply is sent.
       </p>

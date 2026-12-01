@@ -48,6 +48,7 @@ import {
 import { BANNER_COPY } from '@/components/legal/cookie-consent';
 import { LEGAL_DOC_KEYS, LEGAL_NAV, legalDoc } from '@/components/legal/legal-docs';
 import { CountriesBody, filterCountries, withdrawLine } from '@/components/legal/restricted-countries';
+import { PUBLIC_BOARDS_OFF_NOTE } from '@/components/community/format';
 import { FOOTER_COLUMNS } from '@/components/shell/footer-mega';
 import { connectionCopy, ConnectionBanner } from '@/components/status/connection-banner';
 import { NotFoundContent, ServerErrorContent } from '@/components/status/error-pages';
@@ -910,7 +911,15 @@ describe('Legal documents (PUB-16 / 17 / 19 / 20)', () => {
       text(renderToStaticMarkup(<div>{doc.sections.find((x) => x.id === id)!.body}</div>));
     const collect = bySection('collect');
     expect(collect).toContain('Referral clicks');
-    expect(collect).toMatch(/keyed hash of the network address and the browser/);
+    // verify3 privacy#2: the click key is the network address only (no User-Agent) — the policy says exactly that
+    expect(collect).toMatch(/keyed hash of the network address \(not the address itself\)/);
+    expect(collect).not.toMatch(/and the browser/);
+    expect(collect).toMatch(/one record per network address, code and day/);
+    // verify3 truth#11: the policy names who is recorded — a signed-out visitor OR a member who is still setting up an account
+    expect(collect).toMatch(/signed-out visitor, or a member who is still setting up an account/);
+    expect(collect).toMatch(/confirmed 18\+/);
+    // … and uses the exact wording of the privacy setting (community/format.ts), not an absolute claim
+    expect(collect).toContain(PUBLIC_BOARDS_OFF_NOTE);
     expect(collect).toMatch(/salted with the day and the code/);
     expect(collect).toContain('Referral sign-ups');
     expect(collect).toMatch(/no retention\s+period is set/);

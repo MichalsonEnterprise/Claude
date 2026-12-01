@@ -76,12 +76,15 @@ export function AccountRecoveryPage() {
     <PublicPage
       crumb="Account recovery"
       overline="Account recovery"
-      title="Lost your inbox, wallet or authenticator? You can still try to get back in."
+      title="Lost your inbox, wallet or authenticator? Here is what works in this build."
       intro={
         <p>
           GLOBAL POOL has no passwords: you sign in with an email code, a social account or a wallet, and withdrawals ask
-          for an authenticator code. Pick what you lost to see the exact steps. Recovery proves you are the verified owner
-          — it is deliberately not instant.
+          for an authenticator code. Pick what you lost to see the exact steps.{' '}
+          <strong className="text-text-primary" data-testid="recovery-demo-note">
+            DEMO build: nothing here reviews or completes a recovery request; the steps below that need only you —
+            another sign-in method, a backup code — are the only working ways back in.
+          </strong>
         </p>
       }
     >

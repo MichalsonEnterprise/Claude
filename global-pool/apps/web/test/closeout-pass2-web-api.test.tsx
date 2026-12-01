@@ -120,14 +120,43 @@ describe('mock-only member figures are never a real member’s own (R37b · Q02)
     const { mockPoolSnapshot } = await import('@/lib/data/mock-home');
     const scenario = types.DEFAULT_SCENARIO;
     const qc = new QueryClient();
-    // mock-only feeds (no API endpoint yet): the same fetchers the homepage uses in API mode
+    // verify3 truth#3: in API mode the strip and the table are the REAL public feeds (the Winners Hall). A player who opted in
+    // is named; the viewer is never tagged as "You" (the feed is public and carries no viewer flag).
+    const row = (id: string, name: string, hidden: boolean) => ({
+      id,
+      kind: 'game',
+      game: { slug: 'orbit-rush', name: 'Orbit Rush' },
+      player: { name, hidden },
+      amount: '24.00',
+      unit: 'DEMO',
+      at: '2026-11-27T10:00:00Z',
+      multiplier: '2.40',
+      stake: '10.00',
+      reference: 'D-1',
+      pool: null,
+      proof: { kind: 'commitment', label: 'x', href: null, verifiable: false, commitment: null, provider: null },
+      isDemo: false,
+    });
+    const winners = {
+      serverTime: '2026-11-27T10:00:00Z',
+      query: { scope: 'all', game: null, period: '7d', minPrize: '0', sort: 'newest' },
+      from: null,
+      total: 2,
+      page: 1,
+      pageSize: 12,
+      rows: [row('w1', '@nova.k', false), row('w2', 'Hidden player', true)],
+    };
+    stubApi({
+      '/community/winners?scope=all&period=7d&pageSize=12': winners,
+      '/community/winners?scope=all&period=7d&pageSize=10': winners,
+    });
     await Promise.all([
       qc.prefetchQuery(q.liveBetsQuery('latest', scenario)),
       qc.prefetchQuery(q.recentWinsQuery()),
-      qc.prefetchQuery(q.vipTiersQuery()),
+      qc.prefetchQuery(q.vipTiersQuery()), // still mock-only (no endpoint)
     ]);
     const snapshot = mockPoolSnapshot(scenario);
-    // the feed still holds the DEMO player's row — it must not be presented as this member's
+    // the public feed row of an opted-in player is listed — never as this member's own
     expect(
       qc
         .getQueryData<{ handle: string | null }[]>(q.queryKeys.liveBets('latest', scenario))
@@ -158,8 +187,9 @@ describe('mock-only member figures are never a real member’s own (R37b · Q02)
         </TooltipProvider>
       </QueryClientProvider>,
     );
-    expect(html).toContain('@nova.k'); // the public feed row is still listed …
-    expect(html).not.toMatch(/>You</); // … but never tagged as the viewer's
+    expect(html).toContain('@nova.k'); // the public feed row is still listed (through publicPlayerLabel) …
+    expect(html).toContain('Hidden player'); // … a hidden player stays hidden …
+    expect(html).not.toMatch(/>You</); // … and nobody is tagged as the viewer's
     expect(html).not.toContain('3.42 USDT claimable now');
     expect(html).toContain('5% of the house edge back'); // rakeback is live (promotions batch): a link, never a figure
     expect(html).not.toContain('You’re here');

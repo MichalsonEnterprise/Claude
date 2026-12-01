@@ -1,10 +1,15 @@
-import { formatHandle } from '@gp/shared/format';
 import { formatUSDT, type MoneyInput } from '@gp/shared/money';
 import { ArrowRight, EyeOff } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
 import { TokenMark } from '@/components/brand/chain-mark';
+import {
+  HIDDEN_PLAYER,
+  isHiddenPlayer,
+  publicPlayerInitials,
+  publicPlayerLabel,
+} from '@/components/pool/public-player';
 import { Avatar } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 
@@ -109,17 +114,22 @@ export function GoldText({ className, ...props }: React.ComponentProps<'span'>) 
   );
 }
 
-/** USDT token glyph + amount (no unit) — wins strip and live bets. */
+/**
+ * Amount with its unit: the USDT token glyph for test USDT (Global Pool prizes), the word DEMO after the number for DEMO credits
+ * (every game win — a play balance with no cash value, never a USDT amount).
+ */
 export function TokenAmount({
   value,
   className,
   tone = 'primary',
   size = 16,
+  unit = 'USDT',
 }: {
   value: MoneyInput;
   className?: string;
   tone?: 'primary' | 'gold' | 'success' | 'muted';
   size?: number;
+  unit?: 'USDT' | 'DEMO';
 }) {
   return (
     <span
@@ -131,11 +141,16 @@ export function TokenAmount({
         className,
       )}
     >
-      <TokenMark size={size} />
+      {unit === 'USDT' && <TokenMark size={size} />}
       <span>
         {formatUSDT(value, { symbol: false })}
-        <span className="sr-only"> USDT</span>
+        <span className="sr-only"> {unit === 'DEMO' ? 'DEMO credits' : 'USDT'}</span>
       </span>
+      {unit === 'DEMO' && (
+        <span aria-hidden className="text-caption font-medium text-text-tertiary">
+          DEMO
+        </span>
+      )}
     </span>
   );
 }
@@ -152,19 +167,37 @@ export function initialsOf(handle: string): string {
   return raw.toUpperCase();
 }
 
-/** Player cell: initials avatar + @handle, or the "Hidden" placeholder (player opted out of public feeds). */
+/**
+ * Player cell of a PUBLIC feed. The name always goes through the shared public-player helpers (verify2 privacy#0): a hidden player is
+ * "Hidden player" with a neutral avatar, a handle is printed `@handle`, a masked name (`n****k`) has no `@` — nothing prints
+ * `@${handle}` by hand. `none` = the row has no player at all (a cancelled round): a dash.
+ */
 export function PlayerTag({
   handle,
+  hidden,
+  none = false,
   size = 's',
   className,
   nameClassName,
 }: {
+  /** The BARE public name, or null when the player is not named. */
   handle: string | null;
+  hidden?: boolean;
+  none?: boolean;
   size?: 's' | 'm';
   className?: string;
   nameClassName?: string;
 }) {
-  if (!handle) {
+  if (none) {
+    return (
+      <span className={cn('inline-flex min-w-0 items-center text-text-tertiary', className)}>
+        <span aria-hidden>—</span>
+        <span className="sr-only">No winner</span>
+      </span>
+    );
+  }
+  const ref = { handle, hidden };
+  if (isHiddenPlayer(ref)) {
     return (
       <span className={cn('inline-flex min-w-0 items-center gap-2 text-text-tertiary', className)}>
         <span
@@ -176,14 +209,18 @@ export function PlayerTag({
         >
           <EyeOff className={size === 's' ? 'size-3.5' : 'size-4'} />
         </span>
-        <span className={nameClassName}>Hidden</span>
+        <span className={nameClassName}>{HIDDEN_PLAYER}</span>
       </span>
     );
   }
   return (
     <span className={cn('inline-flex min-w-0 items-center gap-2', className)}>
-      <Avatar initials={initialsOf(handle)} size={size === 's' ? 's' : 'm'} tone="brand" />
-      <span className={cn('truncate', nameClassName)}>{formatHandle(handle)}</span>
+      <Avatar
+        initials={publicPlayerInitials(ref)}
+        size={size === 's' ? 's' : 'm'}
+        tone="brand"
+      />
+      <span className={cn('truncate', nameClassName)}>{publicPlayerLabel(ref)}</span>
     </span>
   );
 }

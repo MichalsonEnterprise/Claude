@@ -274,8 +274,9 @@ describe('P5-COPY-a rendered restricted pages while withdrawals are frozen', () 
     );
     const heldText = pageText(held);
     expect(heldText).toContain('Need to talk to someone now?');
-    expect(heldText).toContain('explain the hold on your withdrawals');
-    expect(heldText).not.toMatch(/help you withdraw/i);
+    // verify3 truth#2: no support team that "explains the hold" — the page says plainly that nobody reads the contact form
+    expect(heldText).toContain('nobody reads the contact form');
+    expect(heldText).not.toMatch(/explain the hold|support team|help you withdraw/i);
     const open = pageText(
       render(
         <RestrictedView
@@ -285,7 +286,8 @@ describe('P5-COPY-a rendered restricted pages while withdrawals are frozen', () 
         />,
       ),
     );
-    expect(open).toContain('can also help you withdraw or close your account');
+    expect(open).toContain('nobody reads the contact form');
+    expect(open).not.toMatch(/support team|can also help you withdraw/i);
   });
 
   it('the region body keeps "funds are not affected" only while nothing holds withdrawals', () => {

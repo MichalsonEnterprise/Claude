@@ -48,6 +48,7 @@ import {
   ResponsibleFooter,
   SplitLayout,
   StepBar,
+  useWelcomeOfferAllowed,
 } from './auth-ui';
 import { maskEmail, useNow, formatUtcTime, formatCountdown } from './format';
 import { postSignInLanding } from './landing';
@@ -217,6 +218,9 @@ function Actions({ children, className }: { children: React.ReactNode; className
 /** Mobile / tablet: the brand panel collapses into a compact DEMO welcome-offer card (Figma AUTH-01 390). */
 export function CompactOffer() {
   const offer = welcomeOfferFacts();
+  // Not offered to a restricted-region or under-18 visitor (verify3 truth#9) — the dialog itself stays: sign-in is always open.
+  const allowed = useWelcomeOfferAllowed();
+  if (!allowed) return null;
   return (
     <div className="relative flex min-h-[106px] overflow-hidden rounded-lg border border-border-subtle bg-bg-secondary lg:hidden">
       <div className="relative z-10 flex max-w-[64%] flex-col gap-1 p-4">

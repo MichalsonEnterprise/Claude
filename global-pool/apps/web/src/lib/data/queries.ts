@@ -5,13 +5,16 @@
  * Mock fetchers resolve DEMO data (@gp/shared/demo + ./mock-home.ts). API fetchers call the endpoints listed
  * next to each query; where the API has no endpoint yet the query stays on the mock (`api: not yet`).
  */
+import type { WinnersView } from '@gp/shared/community';
 import { DEMO_BALANCES, DEMO_GAMES } from '@gp/shared/demo';
 import { add } from '@gp/shared/money';
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from '@/lib/api/client';
+import type { Page, PoolRoundView } from '@/lib/api/pool';
 import { publicEnv } from '@/lib/env';
 
+import { roundToLiveBet, winnerToLiveBet, winnerToRecentWin } from './activity-feed';
 import {
   mockDrawRandomness,
   mockEntriesFeed,
@@ -30,9 +33,11 @@ import type {
   FeedEntryView,
   GameView,
   HomeScenario,
+  LiveBet,
   LiveBetTab,
   MyEntriesView,
   PoolSnapshot,
+  RecentWin,
   RegionStatus,
   RoundView,
   ViewerBalance,
@@ -193,17 +198,49 @@ export const gamesQuery = () =>
     staleTime: 5 * 60_000,
   });
 
-// api: not yet (activity feeds) — mock only.
+/**
+ * The activity feeds (verify3 truth#3). In API mode they are the REAL public feeds — never a typed fixture dressed as live:
+ *  - recent wins strip and "Latest wins": GET /community/winners (settled Global Pool prizes + settled DEMO-credit game wins; a
+ *    player is named only when opted in, everyone else is "Hidden player");
+ *  - "Big wins": the biggest Global Pool prizes of the last 30 days (same endpoint, `scope=pool&sort=win`);
+ *  - "Round history": GET /pool/rounds (settled and cancelled rounds, first prize named only when opted in).
+ * In the default mock build they stay the typed DEMO fixtures, captioned as examples by the component.
+ */
+const WINNERS_PATH = '/community/winners';
+const LIVE_REFRESH_MS = 60_000;
+
 export const recentWinsQuery = () =>
   queryOptions({
     queryKey: queryKeys.recentWins(),
-    queryFn: () => mockResolve(mockRecentWins()),
+    queryFn: async (): Promise<RecentWin[]> =>
+      api
+        ? (await apiGet<WinnersView>(`${WINNERS_PATH}?scope=all&period=7d&pageSize=12`)).rows.map(
+            winnerToRecentWin,
+          )
+        : mockResolve(mockRecentWins()),
+    refetchInterval: api ? LIVE_REFRESH_MS : false,
   });
+
+async function fetchLiveBets(tab: LiveBetTab, scenario: HomeScenario): Promise<LiveBet[]> {
+  if (!api) return mockResolve(mockLiveBets(tab, scenario));
+  if (tab === 'rounds') {
+    const page = await apiGet<Page<PoolRoundView>>(
+      '/pool/rounds?pageSize=4&status=settled,cancelled',
+    );
+    return page.items.map(roundToLiveBet);
+  }
+  const path =
+    tab === 'big'
+      ? `${WINNERS_PATH}?scope=pool&sort=win&period=30d&pageSize=10`
+      : `${WINNERS_PATH}?scope=all&period=7d&pageSize=10`;
+  return (await apiGet<WinnersView>(path)).rows.map(winnerToLiveBet);
+}
 
 export const liveBetsQuery = (tab: LiveBetTab, scenario: HomeScenario) =>
   queryOptions({
     queryKey: queryKeys.liveBets(tab, scenario),
-    queryFn: () => mockResolve(mockLiveBets(tab, scenario)),
+    queryFn: () => fetchLiveBets(tab, scenario),
+    refetchInterval: api ? LIVE_REFRESH_MS : false,
   });
 
 // api: GET /config/chains exists but has no withdrawal-fee/health view yet — mock (shared chain config).

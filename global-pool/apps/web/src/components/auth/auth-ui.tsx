@@ -21,6 +21,8 @@ import { Dialog as DialogPrimitive } from 'radix-ui';
 import * as React from 'react';
 
 import { Logo } from '@/components/brand/logo';
+import { readUnderAge } from '@/components/compliance/storage';
+import { useGeoDecision } from '@/components/compliance/use-geo';
 import { CoinStack } from '@/components/home/art';
 import { welcomeOfferFacts } from '@/components/promotions/welcome-summary';
 import { AgeBadge } from '@/components/ui/badge';
@@ -652,27 +654,53 @@ export function ResponsibleFooter({ className }: { className?: string }) {
   );
 }
 
-/** AUTH-01…04 left panel: logo, DEMO welcome offer, art, trust points, 18+ / licence footer. */
+/**
+ * May the welcome offer be shown next to the sign-in / sign-up form? Those routes are always open (a visitor from a restricted
+ * region, or one who answered "under 18", must still be able to sign in and reach their money), but the promotion pages say
+ * "Promotions are not available in your region" to them — so the offer card is not shown here either (verify3 truth#9). It shows
+ * only once the location check has answered "permitted" (never while it is still loading or when it failed) and the visitor has not
+ * answered "I am under 18" in this browser session. Pure, so the rule is unit-tested.
+ */
+export function welcomeOfferAllowed(input: { permitted: boolean | null; underAge: boolean }): boolean {
+  return input.permitted === true && !input.underAge;
+}
+
+export function useWelcomeOfferAllowed(): boolean {
+  const geo = useGeoDecision({ enabled: true });
+  // sessionStorage is read after mount: the server-rendered markup and the first client render agree (no offer).
+  const [underAge, setUnderAge] = React.useState(false);
+  React.useEffect(() => {
+    setUnderAge(readUnderAge());
+  }, []);
+  return welcomeOfferAllowed({ permitted: geo.data ? geo.data.permitted : null, underAge });
+}
+
+/** AUTH-01…04 left panel: logo, DEMO welcome offer (only where promotions are available), art, trust points, 18+ / licence footer. */
 export function BrandPanel() {
   const offer = welcomeOfferFacts();
+  const showOffer = useWelcomeOfferAllowed();
   return (
     <>
       <div className="flex flex-col gap-3 px-10 pt-10">
         <Logo height={34} title="GLOBAL POOL" />
-        <p className="mt-5 flex items-center gap-2 text-overline font-semibold tracking-[0.08em] text-text-brand uppercase">
-          <Gift aria-hidden className="size-4" /> Welcome offer <DemoBadge size="s" />
-        </p>
-        <p className="text-h2 text-text-primary">{offer.headline}</p>
-        <p className="text-caption text-text-secondary">
-          {offer.optIn} · {offer.wagering} · {offer.days} · {offer.maxBet} · DEMO credits, no cash
-          value ·{' '}
-          <a href={offer.termsHref} className="text-text-brand underline underline-offset-2">
-            Terms apply
-          </a>
-        </p>
-        <p className="text-caption text-text-tertiary">
-          Counts toward wagering: {offer.contribution} · terms version {offer.version}
-        </p>
+        {showOffer && (
+          <div className="flex flex-col gap-3" data-testid="welcome-offer-card">
+            <p className="mt-5 flex items-center gap-2 text-overline font-semibold tracking-[0.08em] text-text-brand uppercase">
+              <Gift aria-hidden className="size-4" /> Welcome offer <DemoBadge size="s" />
+            </p>
+            <p className="text-h2 text-text-primary">{offer.headline}</p>
+            <p className="text-caption text-text-secondary">
+              {offer.optIn} · {offer.wagering} · {offer.days} · {offer.maxBet} · DEMO credits, no
+              cash value ·{' '}
+              <a href={offer.termsHref} className="text-text-brand underline underline-offset-2">
+                Terms apply
+              </a>
+            </p>
+            <p className="text-caption text-text-tertiary">
+              Counts toward wagering: {offer.contribution} · terms version {offer.version}
+            </p>
+          </div>
+        )}
       </div>
       <BrandArt className="mt-auto" />
       <div className="flex flex-col gap-5 border-t border-border-subtle px-10 pt-6 pb-8">

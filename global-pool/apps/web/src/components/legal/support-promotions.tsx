@@ -294,8 +294,8 @@ function promotionSections(): InfoSection[] {
                   `${t.from === t.to ? `#${t.from}` : `#${t.from}–${t.to}`} ${fmtAmt(t.prize)}${t.from === t.to ? '' : ' each'}`,
               )
               .join(' · ')}
-            . Prizes are credited once to your play balance right after settlement, with no
-            wagering.
+            . Prizes are credited to your play balance once the final standings are locked, with
+            no wagering; a prize held for a break, exclusion, hold or restricted region is claimed afterwards.
           </li>
           <li>
             <strong>Ties</strong> are decided in this order:

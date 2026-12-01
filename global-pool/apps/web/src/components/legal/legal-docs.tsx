@@ -20,6 +20,8 @@ import { PRIZES_PER_ROUND, ROUND_THRESHOLDS } from '@gp/shared/pool';
 import Link from 'next/link';
 import type * as React from 'react';
 
+import { PUBLIC_BOARDS_OFF_NOTE, PUBLIC_BOARDS_SURFACES } from '@/components/community/format';
+
 import { CookieSettingsButton } from './cookie-consent';
 import type { InfoLink, InfoSection } from './info-page';
 
@@ -398,9 +400,11 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
             <li>Activity: deposits, withdrawals, entries and limits in an append-only ledger.</li>
             <li>Contact form: the details you type; only a keyed hash of your network address is kept, to rate-limit abuse.</li>
             <li>
-              Referral clicks: when a signed-out visitor opens an invite link, one record per device, code and day holds a
-              keyed hash of the network address and the browser (not the address or the browser itself), kept for fraud
-              checks. It is salted with the day and the code, so two of your visits cannot be linked to each other.
+              Referral clicks: when a signed-out visitor, or a member who is still setting up an account, opens an invite
+              link in a browser that has confirmed 18+ (never for a signed-in member with a finished account, nor from a
+              restricted-region or under-18 visitor), one record per network address, code and day holds a keyed hash of the
+              network address (not the address itself), kept for fraud checks. It is salted with the day and the code, so two
+              of your visits cannot be linked to each other.
             </li>
             <li>
               Referral sign-ups: if you create an account with a referral code, we keep that code, the share channel and
@@ -410,8 +414,8 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
             </li>
             <li>
               Public boards: only if you switch on “Show me on public boards” (off by default, never pre-ticked), your
-              masked name or handle appears with your results on the Winners Hall, the leaderboards, the tournament table,
-              round and draw pages, live feeds and Orbit Rush bets. Switching it off applies on the next request.
+              masked name or handle appears with your results on {PUBLIC_BOARDS_SURFACES}. {PUBLIC_BOARDS_OFF_NOTE}{' '}
+              Switching it off applies on the next request.
             </li>
           </ul>
         ),
@@ -473,7 +477,9 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
         body: (
           <p>
             Records the law requires us to keep (the ledger, AML and audit records) are append-only and kept even after an
-            account is closed. A retention schedule for other data is not defined in this DEMO build.
+            account is closed. Promotion, VIP and referral ledgers are append-only as well: they cannot be deleted row by
+            row, so a live service would keep them and take your identity off the account record instead. A retention
+            schedule for other data is not defined in this DEMO build.
           </p>
         ),
       },
@@ -484,7 +490,12 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
           <ul>
             <li>See your data in your account and change notification preferences.</li>
             <li>Export your history from <Link href="/history" className={link}>History</Link> (CSV).</li>
-            <li>Ask support for a copy, a correction or deletion — except where records must be kept.</li>
+            <li>
+              Copy, correction or deletion. In this DEMO build nobody processes access or deletion requests. A live service
+              would answer them within the time the law requires, by anonymising your account record; promotion, VIP and
+              referral ledgers that must be kept stay without your identity. Records the law requires us to keep stay (see
+              section 7).
+            </li>
           </ul>
         ),
       },
@@ -622,7 +633,7 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
             <li>Your 18+ confirmation and country check, so the gate is not repeated on every page.</li>
             <li>Sidebar layout preference and dismissed notices — remembered on this device.</li>
             <li>An unsent withdrawal draft — kept in this tab only, cleared when you finish.</li>
-            <li>The referral code of an invite link you opened (<code className="font-mono text-mono-s">gp_ref</code>, 30 days) — written only for a signed-out visitor, or a member who is still setting up an account, and never for a signed-in member with a finished account or from a restricted-region or under-18 visitor. It lasts only until you sign up or remove it on the invite page; it is shown in the sign-up form, never applied silently.</li>
+            <li>The referral code of an invite link you opened (<code className="font-mono text-mono-s">gp_ref</code>, 30 days) — written only for a signed-out visitor, or a member who is still setting up an account, in a browser that has confirmed 18+, and never for a signed-in member with a finished account or from a restricted-region or under-18 visitor. It lasts only until you sign up or remove it on the invite page; it is shown in the sign-up form, never applied silently.</li>
             <li>Your cookie choice itself (<code className="font-mono text-mono-s">gp.cookieConsent</code>, on this device).</li>
           </ul>
         ),

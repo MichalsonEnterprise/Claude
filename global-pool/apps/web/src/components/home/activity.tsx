@@ -1,6 +1,7 @@
 'use client';
 
 import { Activity, Ban, ChevronLeft, ChevronRight, Clock, EyeOff } from 'lucide-react';
+import Link from 'next/link';
 import * as React from 'react';
 
 import {
@@ -10,6 +11,7 @@ import {
   isGameArtKey,
 } from '@/components/brand/game-art';
 import { GameTile } from '@/components/domain/game-tile';
+import { isHiddenPlayer, publicPlayerLabel } from '@/components/pool/public-player';
 import { IconButton } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import {
@@ -22,12 +24,43 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ROUTES } from '@/components/shell/nav-config';
+import { feedUnit } from '@/lib/data/activity-feed';
 import { useLiveBets, useRecentWins } from '@/lib/data/hooks';
+import { DATA_SOURCE } from '@/lib/data/source';
 import type { LiveBet, LiveBetTab, RecentWin } from '@/lib/data/types';
+import { publicEnv } from '@/lib/env';
 import { cn } from '@/lib/utils';
 
 import { useHomeView, viewerIsDemoPlayer } from './home-context';
-import { HomeSection, LiveDot, PlayerTag, TokenAmount } from './primitives';
+import { HomeSection, PlayerTag, TokenAmount } from './primitives';
+
+/**
+ * Where the numbers come from (verify3 truth#3). With the API (`NEXT_PUBLIC_DATA_SOURCE=api`) the strip and the table are the real
+ * public feeds (the Winners Hall and the round history). The default mock build renders typed DEMO FIXTURES: they are never called
+ * live, never carry a "Live" dot, and say so in plain words.
+ */
+const REAL_FEEDS = DATA_SOURCE === 'api';
+export const EXAMPLE_FEED_NOTE =
+  'Example activity — typed DEMO fixtures, not real players or results.';
+export const REAL_FEED_NOTE =
+  'Settled results from the Winners Hall. A player is named only if they opted in to the public boards; everyone else is “Hidden player”. Global Pool prizes are test USDT, game wins are DEMO credits with no cash value.';
+
+function FeedNote({ className }: { className?: string }) {
+  return (
+    <p className={cn('text-caption text-text-tertiary', className)} data-testid="activity-feed-note">
+      {REAL_FEEDS ? (
+        <>
+          {REAL_FEED_NOTE}{' '}
+          <Link href={ROUTES.winners} className="text-text-brand hover:underline">
+            Open the Winners Hall
+          </Link>
+        </>
+      ) : (
+        EXAMPLE_FEED_NOTE
+      )}
+    </p>
+  );
+}
 
 // ── recent wins strip (Strip/Recent Wins) ───────────────────────────────────────────────────────
 
@@ -35,6 +68,8 @@ type WinsFilter = 'all' | 'pool' | 'game';
 
 function WinItem({ win }: { win: RecentWin }) {
   if (!isGameArtKey(win.gameSlug)) return null;
+  const ref = { handle: win.handle, hidden: win.hidden };
+  const label = publicPlayerLabel(ref);
   return (
     <li className="flex w-[100px] shrink-0 snap-start flex-col gap-1.5">
       <GameTile
@@ -46,17 +81,16 @@ function WinItem({ win }: { win: RecentWin }) {
         players={null}
         demo={win.isDemo}
       />
-      <span className="flex min-w-0 items-center gap-1 text-caption text-text-secondary">
-        {win.handle ? (
-          <span className="truncate">@{win.handle}</span>
-        ) : (
-          <>
-            <EyeOff aria-hidden className="size-3.5 shrink-0" /> Hidden
-          </>
-        )}
+      <span
+        className="flex min-w-0 items-center gap-1 text-caption text-text-secondary"
+        title={label}
+      >
+        {isHiddenPlayer(ref) && <EyeOff aria-hidden className="size-3.5 shrink-0" />}
+        <span className="truncate">{label}</span>
       </span>
       <TokenAmount
         value={win.amount}
+        unit={feedUnit(win)}
         tone={win.kind === 'pool' ? 'gold' : 'success'}
         className="text-body-m"
         size={14}
@@ -76,7 +110,7 @@ function RecentWinsStrip() {
     <div className="flex flex-col gap-4 rounded-xl border border-border-subtle bg-surface-default p-4">
       <div className="flex flex-wrap items-center gap-3">
         <h2 id="activity-title" className="flex items-center gap-2.5 text-h5 text-text-primary">
-          <LiveDot /> Recent wins
+          Recent wins
         </h2>
         <Tabs value={filter} onValueChange={(v) => setFilter(v as WinsFilter)}>
           <TabsList variant="segmented" aria-label="Filter recent wins">
@@ -86,7 +120,7 @@ function RecentWinsStrip() {
           </TabsList>
         </Tabs>
         <div className="ml-auto flex items-center gap-2">
-          {wins.data?.some((w) => w.isDemo) && <DemoBadge size="m" />}
+          {(publicEnv.demoMode || wins.data?.some((w) => w.isDemo)) && <DemoBadge size="m" />}
           <IconButton
             variant="secondary"
             size="s"
@@ -107,19 +141,28 @@ function RecentWinsStrip() {
           </IconButton>
         </div>
       </div>
-      <ul
-        ref={track}
-        aria-label="Recent wins"
-        className="no-scrollbar relative flex snap-x snap-mandatory gap-2 overflow-x-auto"
-      >
-        {wins.data
-          ? items.map((w) => <WinItem key={w.id} win={w} />)
-          : Array.from({ length: 10 }, (_, i) => (
-              <li key={i}>
-                <Skeleton className="h-[180px] w-[100px] rounded-md" />
-              </li>
-            ))}
-      </ul>
+      <FeedNote />
+      {wins.data && items.length === 0 ? (
+        <p className="text-body-s text-text-secondary" data-testid="recent-wins-empty">
+          {REAL_FEEDS
+            ? 'No settled wins in this period yet. Wins appear here once a round settles or a DEMO game bet pays more than its stake.'
+            : 'No example wins for this filter.'}
+        </p>
+      ) : (
+        <ul
+          ref={track}
+          aria-label="Recent wins"
+          className="no-scrollbar relative flex snap-x snap-mandatory gap-2 overflow-x-auto"
+        >
+          {wins.data
+            ? items.map((w) => <WinItem key={w.id} win={w} />)
+            : Array.from({ length: 10 }, (_, i) => (
+                <li key={i}>
+                  <Skeleton className="h-[180px] w-[100px] rounded-md" />
+                </li>
+              ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -166,6 +209,7 @@ function ResultCell({ bet }: { bet: LiveBet }) {
   return (
     <TokenAmount
       value={r.amount}
+      unit={feedUnit(bet)}
       tone={r.win ? 'success' : 'muted'}
       className="text-body-l"
       size={16}
@@ -184,13 +228,13 @@ function LiveBetsTable() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Tabs value={tab} onValueChange={(v) => setTab(v as LiveBetTab)}>
           <TabsList variant="segmented" aria-label="Activity view">
-            <TabsTrigger value="latest">Latest entries</TabsTrigger>
+            <TabsTrigger value="latest">{REAL_FEEDS ? 'Latest wins' : 'Latest entries'}</TabsTrigger>
             <TabsTrigger value="big">Big wins</TabsTrigger>
             <TabsTrigger value="rounds">Round history</TabsTrigger>
           </TabsList>
         </Tabs>
         <div className="flex items-center gap-3">
-          {bets.data?.some((b) => b.isDemo) && <DemoBadge size="m" />}
+          {(publicEnv.demoMode || bets.data?.some((b) => b.isDemo)) && <DemoBadge size="m" />}
           <span className="text-caption text-text-tertiary" id="rows-label">
             Rows
           </span>
@@ -213,10 +257,16 @@ function LiveBetsTable() {
           <table className="w-full min-w-[760px] border-separate border-spacing-0 text-body-s">
             <caption className="sr-only">
               {tab === 'latest'
-                ? 'Latest settled bets and Global Pool entries'
+                ? REAL_FEEDS
+                  ? 'Latest settled wins'
+                  : 'Example latest bets and Global Pool entries (typed DEMO fixtures)'
                 : tab === 'big'
-                  ? 'Biggest recent wins'
-                  : 'Global Pool round history'}
+                  ? REAL_FEEDS
+                    ? 'Biggest Global Pool prizes of the last 30 days'
+                    : 'Example big wins (typed DEMO fixtures)'
+                  : REAL_FEEDS
+                    ? 'Global Pool round history'
+                    : 'Example round history (typed DEMO fixtures)'}
             </caption>
             <thead>
               <tr className="text-left text-caption text-text-tertiary">
@@ -258,6 +308,8 @@ function LiveBetsTable() {
                           <span className="flex items-center gap-2">
                             <PlayerTag
                               handle={b.handle}
+                              hidden={b.hidden}
+                              none={b.noPlayer}
                               nameClassName={b.handle ? 'text-text-secondary' : undefined}
                               className="text-body-s"
                             />
@@ -269,7 +321,11 @@ function LiveBetsTable() {
                           </span>
                         </td>
                         <td>
-                          <TokenAmount value={b.amount} className="text-body-l" />
+                          <TokenAmount
+                            value={b.amount}
+                            unit={feedUnit(b)}
+                            className="text-body-l"
+                          />
                         </td>
                         <td
                           className={cn(
@@ -302,11 +358,17 @@ function LiveBetsTable() {
             </tbody>
           </table>
         </div>
-        <p className="mt-3 flex items-center gap-2 px-4 text-caption text-text-tertiary">
-          <Activity aria-hidden className="size-4 text-icon-brand" />
-          {tab === 'rounds'
-            ? 'Settled and cancelled Global Pool rounds · cancelled rounds are refunded to Owed.'
-            : `Live · showing the latest ${data.length} settled bets and entries. Hidden = player opted out of public feeds.`}
+        <p className="mt-3 flex items-start gap-2 px-4 text-caption text-text-tertiary">
+          <Activity aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-brand" />
+          <span data-testid="activity-table-note">
+            {!REAL_FEEDS
+              ? EXAMPLE_FEED_NOTE
+              : tab === 'rounds'
+                ? 'The latest settled and cancelled Global Pool rounds · cancelled rounds are refunded to Owed.'
+                : tab === 'big'
+                  ? `The biggest Global Pool prizes of the last 30 days (test USDT, DEMO rounds). “Hidden player” = not named publicly.`
+                  : `The latest ${data.length} settled wins of the last 7 days. “Hidden player” = not named publicly.`}
+          </span>
         </p>
       </div>
     </div>

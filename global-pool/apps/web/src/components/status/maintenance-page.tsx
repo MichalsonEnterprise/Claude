@@ -27,7 +27,7 @@ export function withdrawalsRowCopy(paused: boolean, state: WithdrawalsState): st
   if (paused) return 'Withdrawals are paused during this window. Your balance is not changed.';
   return byWithdrawals(state, {
     open: 'Withdrawal requests are not paused by this notice.',
-    held: 'Withdrawals on your account are on hold for a separate reason — see your account status or contact support.',
+    held: 'Withdrawals on your account are on hold for a separate reason — see your account status. In this DEMO build nobody reads the contact form, so there is no one to write to.',
     unknown: 'Withdrawals are not paused by this notice. Sign in to see the status of your own account.',
   });
 }

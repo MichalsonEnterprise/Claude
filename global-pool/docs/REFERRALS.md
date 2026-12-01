@@ -75,7 +75,7 @@ Opening `/r/<code>` writes the 30-day `gp_ref` cookie and records one de-duplica
 is still onboarding (the onboarding form reads the cookie), in a location the check calls *permitted*, who has not answered "under 18" **and whose browser holds a valid 18+ confirmation** (`readAgeConfirmation()`; verify3 privacy#0 — the compliance gate treats a member who has not onboarded like a guest on this page, so the modal comes first and the invite landing is held until it is answered). Nothing is written, and no click is counted, for a signed-in member with a
 finished account (the page already says the code cannot be added to an existing account), a restricted-region visitor or an under-18 visitor; while the auth / profile / location check is still loading nothing is written
 either, and a failed location check stores nothing (the sign-up field still takes a typed code). The page tells the visitor what the click row holds ("a keyed hash of your network address and browser, kept for fraud
-checks", salted with the UTC day and the code) and that no retention period is set yet.
+checks", salted with the UTC day and the code) and that no retention period is set yet. *(fx7: the privacy policy, `legal-docs.tsx` §2, already says what fx5's privacy#2 change made true — "one record per network address, code and day … a keyed hash of the network address (not the address itself)", for "a signed-out visitor, or a member who is still setting up an account … in a browser that has confirmed 18+". The sentence on the invite landing page, `invite-landing.tsx` ~281-286, still says "per device … address and browser": it must be changed together with this paragraph — see the hand-off in the fx7 report.)*
 
 ## 4. Data model (additive migration `20261201120000_referrals`)
 
@@ -140,8 +140,8 @@ In this DEMO build a payout request is only **recorded**: the amount is reserved
 "Requested — recorded only", "In an open request" (the reserved amount), "no review queue is running" and gives **no response-time figure** (`REFERRAL_PROGRAM.reviewWithinHours` was removed). Players held by a
 fraud check "earn nothing, and in this DEMO build nothing clears the hold". When the owner builds the four-eyes review (`affiliates.payouts.approve`, reason + MFA + audit) and the clear / confirm action for held
 referrals, these places change with it: `PAYOUT_EXECUTION_DISABLED_DETAIL` (shared `terms.ts`, also the API's `notice`), `payouts.tsx` (header, note box, rules list, history detail, success dialog, toast),
-`affiliate-program.tsx` (payout cycle, "A request's life", fraud-rule term), `invited.tsx` (compliance strip), `format.ts` (`compositionSegments` label, `requirementDetail`), and the API strings
-`'You already have a payout request that is being reviewed'` (`referral-payouts.service.ts`, `referrals-common.ts`) which should then be true again.
+`affiliate-program.tsx` (payout cycle, "A request's life", fraud-rule term), `invited.tsx` (compliance strip) and `format.ts` (`compositionSegments` label). (`requirementDetail` no longer exists — it was deleted in 4a2ecdb.)
+The open-request API string is now *"You already have an open payout request — cancel it to file another"* (`referral-payouts.service.ts`, `referrals-common.ts`, changed in 4a2ecdb, no "being reviewed"): it stays true after a review is built and needs no change then.
 
 ## 9. Copy rules added by verify3 (fx6)
 

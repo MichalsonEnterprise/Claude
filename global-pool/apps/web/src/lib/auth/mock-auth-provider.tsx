@@ -3,8 +3,9 @@
 import { DEMO_USER } from '@gp/shared/demo';
 import * as React from 'react';
 
-import { authApi } from '@/lib/api/auth';
+import { authApi, type DevToken } from '@/lib/api/auth';
 import { ApiRequestError } from '@/lib/api/client';
+import { DATA_SOURCE } from '@/lib/data/source';
 
 import { AuthCoreContext } from './context';
 import {
@@ -110,6 +111,33 @@ function userFor(s: MockSession): AuthUser {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Exchanges the DEV MOCK session for a real API token (`POST /auth/dev/token`) — only when this build talks to an API.
+ * The default build (`NEXT_PUBLIC_DATA_SOURCE` unset = mock data) is served with NO API behind it, so there is nothing to
+ * exchange with: the call is refused HERE, before any request leaves the browser (verify3 runner#8: a signed-in mock member used
+ * to POST /auth/dev/token on every page and log ERR_CONNECTION_REFUSED). A player-authenticated request therefore fails
+ * locally with the usual "couldn't reach the sign-in service" error and never touches the network, exactly as it did once the
+ * exchange had failed. The API-data build still exchanges the token. Exported with its inputs so the rule is unit-tested.
+ */
+export async function requestDevToken(
+  s: { did: string; email: string | null; wallet: string | null },
+  apiAvailable: boolean = DATA_SOURCE === 'api',
+  exchange: typeof authApi.devToken = authApi.devToken,
+): Promise<DevToken> {
+  if (!apiAvailable) {
+    throw new AuthFlowError(
+      'network',
+      'Couldn’t reach the sign-in service: this build runs without an API.',
+    );
+  }
+  return exchange({
+    did: s.did,
+    ...(s.email ? { email: s.email } : {}),
+    ...(s.wallet ? { wallet: s.wallet } : {}),
+    ttlSeconds: 3600,
+  });
+}
+
 /** DEMO wallet used by the DEV MOCK connect flow (AUTH-09/10). Throwaway address, never funded. */
 export const MOCK_WALLET_ADDRESS = '0x12aB7c4E90d1F35b6A2c8E07d94F1b3A5c6D9f3C';
 
@@ -167,12 +195,7 @@ export function MockAuthProvider({ children }: { children: React.ReactNode }) {
     if (inflight.current) return inflight.current;
     inflight.current = (async () => {
       try {
-        const res = await authApi.devToken({
-          did: s.did,
-          ...(s.email ? { email: s.email } : {}),
-          ...(s.wallet ? { wallet: s.wallet } : {}),
-          ttlSeconds: 3600,
-        });
+        const res = await requestDevToken(s);
         token.current = {
           did: s.did,
           wallet: s.wallet,
@@ -182,6 +205,7 @@ export function MockAuthProvider({ children }: { children: React.ReactNode }) {
         writeToken(token.current);
         return res.token;
       } catch (err) {
+        if (err instanceof AuthFlowError) throw err;
         // API down / rate-limited / not in mock mode: fail the request instead of sending it unauthenticated
         // (a 401 would look like a revoked session and sign the player out).
         const status = err instanceof ApiRequestError ? ` (${err.status})` : '';

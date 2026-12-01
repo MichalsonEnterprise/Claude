@@ -67,11 +67,18 @@ export interface RecentWin {
   id: string;
   gameSlug: string;
   gameName: string;
-  /** null = player opted out of public feeds ("Hidden"). */
+  /**
+   * The BARE public name (`orbit_77` · masked `n****k`); null = the player is not publicly named ("Hidden player").
+   * Print it with `publicPlayerLabel()` — never `@${handle}`.
+   */
   handle: string | null;
+  /** The server said the player is hidden (the stable discriminator; fixtures leave it out and `handle: null` means hidden). */
+  hidden?: boolean;
   amount: string;
   /** Global Pool prize (gold) vs Originals payout. */
   kind: 'pool' | 'game';
+  /** Unit of `amount`: test USDT for a Global Pool prize, DEMO credits for a game win. Omitted = derived from `gameSlug`. */
+  unit?: 'USDT' | 'DEMO';
   isDemo: boolean;
 }
 
@@ -81,7 +88,11 @@ export interface LiveBet {
   id: string;
   gameSlug: string;
   gameName: string;
+  /** Bare public name; null = hidden (see `RecentWin.handle`). */
   handle: string | null;
+  hidden?: boolean;
+  /** The row has no player at all (a cancelled round has no winner): the cell shows a dash. */
+  noPlayer?: boolean;
   /** Stake / entry amount / pool (decimal string). */
   amount: string;
   /** e.g. "2.41×" or "Round #1,248 · 35 entries". */
@@ -90,6 +101,8 @@ export interface LiveBet {
   result:
     | { type: 'payout'; amount: string; win: boolean }
     | { type: 'status'; status: 'awaiting_draw' | 'settled' | 'cancelled'; label: string };
+  /** Unit of the amounts: test USDT for Global Pool rows, DEMO credits for game rows. Omitted = derived from `gameSlug`. */
+  unit?: 'USDT' | 'DEMO';
   isDemo: boolean;
 }
 

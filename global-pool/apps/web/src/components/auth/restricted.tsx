@@ -29,6 +29,7 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { regulatoryCopy } from '@/components/compliance/regulatory-copy';
+import { DEMO_NO_REPLY_NOTE, DEMO_SUPPORT_NOTE } from '@/components/info/demo-support';
 import { ShellOverride } from '@/components/shell/shell-overrides';
 import { ROUTES } from '@/components/shell/nav-config';
 import { AgeBadge, StatusBadge } from '@/components/ui/badge';
@@ -110,7 +111,7 @@ export function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCo
   const withdrawCan = (title: string, body: string): Item[] => (held ? [] : [{ title, body }]);
   /** "Paused": the withdrawals hold, when one applies. */
   const withdrawPaused = (
-    body = 'A compliance hold applies to withdrawals. Your balance stays in your account — support can explain what’s needed.',
+    body = 'A compliance hold applies to withdrawals. Your balance stays in your account; the case reference on this page identifies the hold.',
   ): Item[] => (held ? [{ title: 'Withdrawals', body }] : []);
   switch (variant) {
     case 'suspended':
@@ -128,7 +129,7 @@ export function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCo
             {held
               ? 'Your money is safe, but withdrawals are on hold too until the hold is lifted.'
               : 'Your money is safe and you can still take it out.'}{' '}
-            Support can tell you exactly which documents or answers we need.
+            {DEMO_SUPPORT_NOTE}
           </>
         ),
         meta: [
@@ -163,31 +164,33 @@ export function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCo
             title: 'Games and new Global Pool entries',
             body: 'Entries you already hold stay in their draw and settle normally.',
           },
-          { title: 'Promotions and VIP rewards', body: 'Rewards you already earned still settle.' },
+          {
+            title: 'Promotions and VIP rewards',
+            body: 'Claims are paused. Rewards are DEMO credits with no cash value; a welcome bonus that is not finished by its expiry time still expires during a hold.',
+          },
         ],
-        balNote:
-          'Owed amounts (refunds, prizes, rewards earned earlier) still settle to Available.',
+        balNote: 'Owed amounts (refunds, prizes, test-USDT ledger rewards) still settle to Available.',
         stepsTitle: 'What happens next',
         steps: [
           {
             state: 'now',
-            title: 'Contact support with your case reference',
-            body: 'We’ll explain the check and which documents work for you.',
+            title: 'Keep your case reference',
+            body: `It identifies this hold on your account status. ${DEMO_NO_REPLY_NOTE}`,
           },
           {
             state: 'next',
-            title: 'Compliance review — usually 2 business days',
-            body: 'We may ask one follow-up question by email (look for your anti-phishing code).',
+            title: 'No review time is promised',
+            body: 'This DEMO build runs no review queue. This page shows the status whenever it changes.',
           },
           {
             state: 'next',
             title: 'Restriction lifted',
-            body: 'Play, deposits and promotions switch back on; we confirm by email.',
+            body: 'Play, deposits and promotions switch back on, and this page then shows no restriction.',
           },
         ],
         stepsNote: {
           icon: Scale,
-          text: 'Disagree with this decision? You can appeal within 30 days — an independent reviewer who wasn’t involved will look at it.',
+          text: 'There is no appeal process in this DEMO build. A live service would publish how to appeal and how long you have.',
         },
         primary: { label: 'Contact support', href: '/support', icon: MessageCircle },
         secondary: {
@@ -205,14 +208,15 @@ export function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCo
         accent: 'bg-status-info',
         badge: { status: 'under_review', label: 'Under review' },
         overline: `Account review${review ? ` · Case ${review.reference}` : ''}`,
-        title: 'We’re reviewing your account',
+        title: 'A review hold is on your account',
         body: (
           <>
-            Some features are paused while our team completes a review
+            Some features are paused while a review hold applies
             {review ? ` (started ${formatUtcDateTime(review.since)})` : ''}.{' '}
             {s.paused.withdrawals
-              ? 'Withdrawals are on hold until the review ends — support can explain what’s needed.'
-              : 'You don’t need to do anything right now — withdrawals stay open.'}
+              ? 'Withdrawals are on hold until the hold is lifted.'
+              : 'You don’t need to do anything right now — withdrawals stay open.'}{' '}
+            {DEMO_SUPPORT_NOTE}
           </>
         ),
         meta: [
@@ -253,7 +257,7 @@ export function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCo
             : []),
           {
             title: 'Promotions',
-            body: 'Offers you already hold keep their expiry date plus the review time.',
+            body: 'A welcome bonus that is not finished by its expiry time still expires during a hold.',
           },
         ],
         // Deposits are only credited as usual while nothing blocks them; with a deposits block (or a suspension) the
@@ -265,18 +269,18 @@ export function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCo
         steps: [
           {
             state: 'done',
-            title: 'Automatic checks',
-            body: 'Identity, sanctions and device checks run first.',
+            title: 'Hold recorded',
+            body: 'The restriction is on your account with a case reference, shown above.',
           },
           {
             state: 'now',
-            title: 'An analyst reviews your account activity',
-            body: 'Usually finished within 48 hours.',
+            title: 'No review queue runs in this DEMO build',
+            body: 'Nothing here reviews your account activity, and no finishing time is promised.',
           },
           {
             state: 'next',
-            title: 'You get the decision by email and here',
-            body: 'If we need a document, we’ll ask once and explain why.',
+            title: 'You see the result here',
+            body: 'This page and your account status update when the restriction is lifted or changed.',
           },
         ],
         stepsNote: { icon: Mail, text: 'Real emails from us always show your anti-phishing code.' },
@@ -373,7 +377,7 @@ export function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCo
           },
         ],
         balNote: held
-          ? 'Anything owed to you (refunds, prizes) settles to Available. Withdrawals are on hold — support can explain what’s needed.'
+          ? 'Anything owed to you (refunds, prizes) settles to Available. Withdrawals are on hold; the case reference identifies the hold.'
           : 'Anything owed to you (refunds, prizes) settles to Available and can be withdrawn.',
         stepsTitle: 'When your break ends',
         // A cooling-off break (24 h / 7 d / 30 d) ends on its date; a self-exclusion never reopens by itself (API).
@@ -494,8 +498,8 @@ export function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCo
           },
           {
             state: 'next',
-            title: 'Moved: update your country of residence',
-            body: 'We’ll review your account and proof of address before anything changes.',
+            title: 'Moved: your country of residence',
+            body: 'This DEMO build runs no review queue, so a change of residence is not reviewed here.',
           },
           {
             state: 'next',
@@ -774,10 +778,8 @@ export function RestrictedView({
         {c.rg ? (
           <Card title="Need to talk to someone now?" icon={MessageCircle} tone="brand">
             <p className="text-body-s text-text-secondary">
-              Free, confidential help — available 24/7.{' '}
-              {status.paused.withdrawals
-                ? 'Our support team can explain the hold on your withdrawals and help you close your account; they can’t end your break early.'
-                : 'Our support team can also help you withdraw or close your account; they can’t end your break early.'}
+              Independent organisations offer free, confidential help, 24/7. Nobody — including
+              this site — can end your break early. {DEMO_SUPPORT_NOTE}
             </p>
             <ul className="flex flex-col gap-2 text-body-s text-text-secondary">
               <li>Gambling Therapy — gamblingtherapy.org</li>
@@ -786,7 +788,7 @@ export function RestrictedView({
             </ul>
             <div className="grid gap-2 tablet:grid-cols-2">
               <Button asChild variant="secondary" size="l" leadingIcon={<MessageCircle />}>
-                <Link href="/support">Chat with support</Link>
+                <Link href="/support">Help pages</Link>
               </Button>
               <Button asChild variant="ghost" size="l" leadingIcon={<ExternalLink />}>
                 <Link href={ROUTES.responsibleGaming}>Responsible gaming</Link>
@@ -794,19 +796,16 @@ export function RestrictedView({
             </div>
           </Card>
         ) : (
-          <Card title="Questions? We’re here to help" icon={MessageCircle} tone="brand">
+          <Card title="Questions about this status?" icon={MessageCircle} tone="brand">
             <p className="text-body-s text-text-secondary">
               {c.helpRef ? (
                 <>
-                  Mention case <span className="font-mono text-text-primary">{c.helpRef}</span> so
-                  we can help faster.{' '}
+                  Your case reference is{' '}
+                  <span className="font-mono text-text-primary">{c.helpRef}</span>.{' '}
                 </>
               ) : null}
-              Support can explain your account status — we never ask you to change your location or
-              share your seed phrase.
-            </p>
-            <p className="text-caption text-text-tertiary">
-              Live chat usually answers in under 5 min · email within 24 h
+              {DEMO_SUPPORT_NOTE} We never ask you to change your location or share your seed
+              phrase.
             </p>
             <div className="grid gap-2 tablet:grid-cols-2">
               <Button asChild variant="secondary" size="l" leadingIcon={<MessageCircle />}>

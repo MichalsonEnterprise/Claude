@@ -301,8 +301,8 @@ with the API (`NEXT_PUBLIC_DATA_SOURCE=api`) it renders its children unchanged.
 | --- | --- | --- |
 | `page` (default) | pages that are entirely live: `/promotions/tournament`, `/winners`, `/leaderboard`, `/r/<code>`, `/status`, `/maintenance`, `/account/vip/**`, `/account/referrals/**` | the page title (H1) + a card: *"This page shows live DEMO data from the GLOBAL POOL API. This preview build runs without it, so there is nothing to show here."* with **Open the full DEMO environment** (the hosted app) and **API documentation** (the hosted Swagger), and links to the pages that do work in this build (Lobby, Games, How it works, Provably fair, Responsible gaming) |
 | `page` + `guests="static"` | pages with a public, static guest view (the published terms): `/promotions`, `/promotions/{daily,rakeback,welcome}`, `/vip`, `/affiliates` | guests keep their static content (their live hooks are disabled without a session, so nothing is sent); only a signed-in mock member — whose own data lives in the API — gets the state |
-| `panel` | the live panel of a mostly static page: `/legal/restricted-countries` (the live country list under the written policy) | the static text stays; only the panel is replaced (*"This panel shows live DEMO data …"*) |
-| not wrapped | static pages: `/about`, `/official-channels`, `/promotions/terms` | unchanged; `/security` and `/networks` keep their static content, their live status panel is the hand-off below |
+| `panel` | the live panel of a mostly static page: `/legal/restricted-countries` (the live country list under the written policy), `/security` (platform status + contract facts, `security-center.tsx`) and `/networks` (network status, `networks.tsx`) — wrapped in 4a2ecdb | the static text stays; only the panel is replaced (*"This panel shows live DEMO data …"*) |
+| not wrapped | static pages: `/about`, `/official-channels`, `/promotions/terms` | unchanged |
 
 The two links are the hosted DEMO environment of `docs/DEPLOY.md` (`https://global-pool.vercel.app`, API docs
 `https://api-production-bf1f910a.up.railway.app/docs`) — constants `HOSTED_DEMO_URL` / `HOSTED_API_DOCS_URL`; when the page is itself served from the
@@ -312,7 +312,9 @@ hosted API (then none of this state is ever seen there) is an **owner decision**
 **Smoke check** (`e2e/default-build-smoke.spec.ts`, skipped unless `E2E_DEFAULT_BUILD=1`): build without `NEXT_PUBLIC_DATA_SOURCE`, serve it with **no API**,
 then every wave-2 route must answer **200**, log **no console error**, send **no failed request** and **no wave-2 request** (`/promotions`, `/vip`,
 `/referrals`, `/community`, `/public`), and show no "You seem to be offline"; live pages show `data-testid="needs-api"`; a signed-in mock member of a
-live page gets the state and sends nothing.
+live page gets the state and sends **no request to the API origin at all** (verify3 runner#8: the DEV MOCK auth provider used to exchange its DID through
+`POST /auth/dev/token` on every page and log `ERR_CONNECTION_REFUSED`; `requestDevToken()` in `lib/auth/mock-auth-provider.tsx` now refuses the exchange locally
+when `NEXT_PUBLIC_DATA_SOURCE` is not `api`, so a player-authenticated call fails without touching the network; the API-data build still exchanges the token).
 
 ```bash
 NEXT_DIST_DIR=.next-smoke pnpm --filter @gp/web build        # no NEXT_PUBLIC_DATA_SOURCE

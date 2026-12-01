@@ -64,6 +64,8 @@ function watch(page: Page) {
   const consoleErrors: string[] = [];
   const failed: string[] = [];
   const wave2: string[] = [];
+  /** EVERY request that went to the API origin (there is no API behind this build: the right number is zero). */
+  const apiRequests: string[] = [];
   page.on('console', (m) => {
     if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 300));
   });
@@ -72,13 +74,14 @@ function watch(page: Page) {
     if (r.url().startsWith(API_ORIGIN)) failed.push(`${r.method()} ${r.url()}`);
   });
   page.on('request', (r) => {
+    if (r.url().startsWith(API_ORIGIN)) apiRequests.push(`${r.method()} ${r.url()}`);
     if (
       r.url().startsWith(API_ORIGIN) &&
       WAVE2_API.test(new URL(r.url()).pathname + new URL(r.url()).search)
     )
       wave2.push(`${r.method()} ${r.url()}`);
   });
-  return { consoleErrors, failed, wave2 };
+  return { consoleErrors, failed, wave2, apiRequests };
 }
 
 async function ageConfirmed(page: Page) {
@@ -187,7 +190,7 @@ test.describe('default build, no API: every wave-2 route answers, honestly', () 
     });
   }
 
-  test('a signed-in mock member of a live page gets the state and sends no wave-2 request', async ({
+  test('a signed-in mock member of a live page gets the state and sends NO request to the API at all (runner#8: no POST /auth/dev/token)', async ({
     page,
   }) => {
     await page.addInitScript(() => {
@@ -208,6 +211,10 @@ test.describe('default build, no API: every wave-2 route answers, honestly', () 
       await page.waitForLoadState('networkidle');
       await expect(page.getByTestId('needs-api'), path).toBeVisible();
       expect(w.wave2, `${path} wave-2 requests`).toEqual([]);
+      // The mock auth provider used to exchange its DID through POST /auth/dev/token on every page and log
+      // ERR_CONNECTION_REFUSED: with no API in this build it now sends nothing (the API-data build still exchanges).
+      expect(w.apiRequests, `${path} requests to the API origin`).toEqual([]);
+      expect(w.failed, `${path} failed requests`).toEqual([]);
       page.removeAllListeners('request');
       page.removeAllListeners('console');
       page.removeAllListeners('pageerror');
