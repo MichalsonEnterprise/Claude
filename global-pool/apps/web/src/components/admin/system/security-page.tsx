@@ -183,7 +183,7 @@ export function SecurityBody({ d }: { d: SecurityResponse }) {
             d.controls.canSeePeople ? (
               <EmptyState type="no-data" title="No active sessions" description="Admins appear here while they are signed in." className="py-10" />
             ) : (
-              <EmptyState type="no-data" title="Not shown to your role" description="Live sessions (device, address) are served only to roles with system.read. Your own role has the counts above." className="py-10" />
+              <EmptyState type="no-data" title="Not shown to your role" description="Live sessions (device, address) are served only to roles that hold system.config.manage (Compliance, Super Admin). Your own role has the counts above." className="py-10" />
             )
           }
           mobileCard={(s) => (
@@ -203,7 +203,14 @@ export function SecurityBody({ d }: { d: SecurityResponse }) {
           columns={failedCols}
           rows={d.failedLogins}
           rowKey={(f) => `${f.at}-${f.who}-${f.kind}`}
-          empty={<EmptyState type="no-data" title="No failed sign-ins" description="Nothing was recorded in the last 7 days." className="py-10" />}
+          empty={
+            d.controls.canSeePeople ? (
+              <EmptyState type="no-data" title="No failed sign-ins" description="Nothing was recorded in the last 7 days." className="py-10" />
+            ) : (
+              // the rows (which account, from which address) are served with the people lists: an empty table here would read as "none"
+              <EmptyState type="no-data" title="Not shown to your role" description="The rows of the failed sign-in log (account, address) are served only to roles that hold system.config.manage. Your own role has the count above." className="py-10" />
+            )
+          }
           mobileCard={(f) => (
             <div className="flex flex-col gap-0.5">
               <Pill tone={KIND_TONE[f.kind]}>{f.label}</Pill>
@@ -214,7 +221,7 @@ export function SecurityBody({ d }: { d: SecurityResponse }) {
       </Panel>
       <Panel flush title="Admins and authenticators" icon={KeyRound} description="Every admin must have an active authenticator to sign in." demo>
         {d.controls.canSeePeople ? null : (
-          <EmptyState type="no-data" title="Not shown to your role" description="The admin list (e-mail, roles, authenticator state) is served only to roles with system.read." className="py-10" />
+          <EmptyState type="no-data" title="Not shown to your role" description="The admin list (e-mail, roles, authenticator state) is served only to roles that hold system.config.manage (Compliance, Super Admin)." className="py-10" />
         )}
         <DataTable
           caption="Admins"

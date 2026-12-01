@@ -134,7 +134,9 @@ export function Histogram({
       </div>
       <figcaption className="sr-only">{label}</figcaption>
       {/* The chart is a picture (role=img): its 20 bin counts live here as a table for screen readers and keyboard users. */}
-      <table className="sr-only" data-testid="histogram-table">
+      {/* the clipped wrapper matters: a bare `.sr-only` table is as wide as its content and widens the page (verify2 truth#16 gotcha) */}
+      <div className="sr-only">
+      <table data-testid="histogram-table">
         <caption>{label} — one row per bin</caption>
         <thead>
           <tr>
@@ -153,6 +155,7 @@ export function Histogram({
           ))}
         </tbody>
       </table>
+      </div>
     </figure>
   );
 }

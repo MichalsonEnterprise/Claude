@@ -395,6 +395,8 @@ describe('truth#16 — scroll regions and the chart twin', () => {
     }));
     const out = html(<Histogram bins={bins} expected="10" label="Roll distribution" />);
     expect(out).toContain('data-testid="histogram-table"');
+    // inside a clipped `.sr-only` box: a bare sr-only <table> is as wide as its content and widened the page at 390 px
+    expect(out).toMatch(/<div class="sr-only">\s*<table data-testid="histogram-table"/);
     expect(out.match(/<tr>/g)?.length).toBe(21); // header + 20 bins
     expect(out).toMatch(/<th scope="col">From<\/th><th scope="col">To<\/th><th scope="col">Rolls<\/th>/);
     expect(out).toMatch(/<td>95\.00<\/td><td>99\.99<\/td><td>20<\/td>/);

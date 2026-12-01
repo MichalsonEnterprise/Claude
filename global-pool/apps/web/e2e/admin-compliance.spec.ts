@@ -86,8 +86,10 @@ test.describe('ADMIN › Compliance and System', () => {
     await page.getByRole('button', { name: 'Add note', exact: true }).click();
     await expect(page.getByText(note)).toBeVisible();
     // escalate (reason + 2FA through the existing resolve endpoint)
-    await page.getByRole('button', { name: 'Escalate', exact: true }).first().click();
-    await confirmDialog(page, osei, 'E2E: escalating to the MLRO after review', 'Escalate');
+    // "Escalate" is only a status mark (no MLRO queue, nobody notified): the button and the dialog say so (verify2 truth#3)
+    await page.getByRole('button', { name: 'Mark as escalated', exact: true }).first().click();
+    await expect(page.getByRole('dialog').getByText(/no MLRO queue exists and nobody is notified/)).toBeVisible();
+    await confirmDialog(page, osei, 'E2E: marking as escalated after review', 'Mark as escalated');
     await page.getByRole('radio', { name: /Escalated/ }).click();
     await expect(page.getByRole('row').filter({ hasText: /AML-/ }).first()).toBeVisible();
     // no case control freezes or releases anything
@@ -161,14 +163,25 @@ test.describe('ADMIN › Compliance and System', () => {
     const body = await page.locator('main').innerText();
     expect(body).not.toMatch(/dev-only|change-me|BEGIN PRIVATE/i);
 
-    // ADM-S5 · Security — Compliance holds audit.read but not system.read: the people lists (admins, live sessions) are not
-    // served to it (fx8) and the panels say so instead of "No active sessions"; the chain check is not offered either
+    // ADM-S5 · Security — Compliance holds system.config.manage (fx12 security#7): the people lists (admins, live sessions) ARE
+    // served to it; the chain check (audit.read + system.read) is not offered
     await visit(page, '/admin/system/security', 'Security', 's5-security', async () => {
       await expect(page.getByText('Not configured').first()).toBeVisible();
-      await expect(page.getByText('Not shown to your role').filter({ visible: true }).first()).toBeVisible();
-      await expect(page.getByText('No active sessions')).toHaveCount(0);
+      await expect(page.getByText('This session').filter({ visible: true }).first()).toBeVisible();
+      await expect(page.getByText('Not shown to your role')).toHaveCount(0);
     });
     await expect(page.getByRole('button', { name: 'Verify audit chain' })).toHaveCount(0);
+    // the Read-only external auditor holds system.read + audit.read but not system.config.manage: counts only, and the panels
+    // say so instead of "No active sessions" / "No failed sign-ins" (verify2 truth#7 wording follows the API rule)
+    const rctx = await browser.newContext({ viewport: { width: 1440, height: 1024 } });
+    const ro = await rctx.newPage();
+    await adminSignIn(ro, admin('e.lindqvist'));
+    await ro.goto('/admin/system/security');
+    await expect(ro.getByRole('heading', { name: 'Security', level: 1 })).toBeVisible();
+    await expect(ro.getByText('Not shown to your role').filter({ visible: true }).first()).toBeVisible();
+    await expect(ro.getByText('No active sessions')).toHaveCount(0);
+    await expect(ro.getByText('No failed sign-ins')).toHaveCount(0);
+    await rctx.close();
     // the Super Admin (system.read + audit.read) sees the sessions and runs the read-only chain check
     const sctx = await browser.newContext({ viewport: { width: 1440, height: 1024 } });
     const sa = await sctx.newPage();

@@ -433,6 +433,8 @@ test.describe('ADMIN › fx13 UI fixes', () => {
     await expect(page.getByLabel('Maximum bet', { exact: true })).toBeVisible();
     const max = page.getByLabel('Maximum bet', { exact: true });
     const before = await max.inputValue();
+    // idempotent across runs: alternate between two valid maximums so the other admin's change is always a real change
+    const nextMax = before === '500.00' ? '400.00' : '500.00';
     await page.getByLabel('Minimum bet', { exact: true }).fill('0.20');
 
     // another admin gets a newer version into force meanwhile (propose + approve through the API)
@@ -441,7 +443,7 @@ test.describe('ADMIN › fx13 UI fixes', () => {
     const cfg = await call(request, ta, 'GET', `/admin/games/config/${slug}`);
     const inForce = cfg.body.inForce as { settings: Record<string, unknown>; version: number };
     const proposed = await call(request, ta, 'POST', `/admin/games/config/${slug}/changes`, {
-      settings: { ...inForce.settings, maxBet: '500.00' },
+      settings: { ...inForce.settings, maxBet: nextMax },
       baseVersion: inForce.version,
       reason: 'E2E fx13: a newer version while another admin edits',
       mfaCode: await adminCode(osei),
@@ -468,8 +470,80 @@ test.describe('ADMIN › fx13 UI fixes', () => {
     await expect(banner).toHaveCount(0);
     // my change survives, the other admin's change is NOT reverted
     await expect(page.getByLabel('Minimum bet', { exact: true })).toHaveValue('0.20');
-    expect(await max.inputValue()).toBe('500.00');
-    expect(before).not.toBe('500.00');
+    expect(await max.inputValue()).toBe(nextMax);
+    expect(before).not.toBe(nextMax);
+    await context.close();
+  });
+
+  test('keyboard only · a decision dialog (approve a game-limit request: Tab, arrows, typing, Enter) and the stale banner’s Retry', async ({
+    browser,
+    request,
+  }) => {
+    test.setTimeout(420_000);
+    const iyer = admin('s.iyer');
+    const osei = admin('k.osei');
+    // the Super Admin proposes a limit change for Pinfall through the API; Compliance decides it with the keyboard only
+    const slug = 'pinfall';
+    const ta = await adminToken(request, iyer);
+    const cfg = await call(request, ta, 'GET', `/admin/games/config/${slug}`);
+    const inForce = cfg.body.inForce as { settings: Record<string, unknown>; version: number };
+    const nextMax = String(inForce.settings.maxBet) === '300.00' ? '250.00' : '300.00';
+    const proposed = await call(request, ta, 'POST', `/admin/games/config/${slug}/changes`, {
+      settings: { ...inForce.settings, maxBet: nextMax },
+      baseVersion: inForce.version,
+      reason: 'E2E fx13: a request for the keyboard-only decision',
+      mfaCode: await adminCode(iyer),
+    });
+    // a request left open by an earlier (interrupted) run is decided instead of proposing a second one
+    const open = proposed.status === 409 && (proposed.body.error as { details?: { reason?: string } } | undefined)?.details?.reason === 'OPEN_REQUEST';
+    expect(open ? 201 : proposed.status, JSON.stringify(proposed.body)).toBe(201);
+
+    const { context, page } = await signedIn(browser, osei);
+    await page.goto(`/admin/games/config?game=${slug}`);
+    await expect(page.getByText('Awaiting 2nd approver').first()).toBeVisible();
+    await page.locator('h1').first().focus();
+    expect(await tabToText(page, /^Approve/)).toBe(true);
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    type Kind = 'textarea' | 'code' | 'confirm';
+    const tabUntil = async (kind: Kind) => {
+      for (let i = 0; i < 25; i++) {
+        await page.keyboard.press('Tab');
+        const hit = await page.evaluate((k) => {
+          const el = document.activeElement as HTMLElement | null;
+          if (k === 'textarea') return el?.tagName === 'TEXTAREA';
+          if (k === 'code') return el?.tagName === 'INPUT' && el.getAttribute('autocomplete') === 'one-time-code';
+          return /Approve and apply/.test(el?.textContent ?? '');
+        }, kind);
+        if (hit) return true;
+      }
+      return false;
+    };
+    // (this dialog offers no reason categories; the category walk is the test above)
+    // the reason and the code are typed
+    expect(await tabUntil('textarea')).toBe(true);
+    await page.keyboard.type('E2E fx13: decided with the keyboard only');
+    expect(await tabUntil('code')).toBe(true);
+    await page.keyboard.type(await adminCode(osei));
+    expect(await tabUntil('confirm')).toBe(true);
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeHidden({ timeout: 30_000 });
+    await expect(page.getByText('No open change request')).toBeVisible();
+
+    // the stale banner: a failed refresh keeps the data; Retry is reached and used with the keyboard
+    await page.goto('/admin/games/rounds');
+    await expect(page.getByText('Live feed')).toBeVisible();
+    const matcher = (url: URL) => url.href.startsWith(API) && url.pathname.endsWith('/admin/games/rounds');
+    await page.route(matcher, (route) => route.fulfill({ status: 500, headers: json, body: JSON.stringify({ error: { code: 'INTERNAL', message: 'boom', statusCode: 500 } }) }));
+    await expect(page.getByTestId('stale-banner')).toBeVisible({ timeout: 15_000 });
+    await page.unroute(matcher);
+    await page.locator('h1').first().focus();
+    expect(await tabToText(page, /^Retry$/)).toBe(true);
+    await expect(page.locator(':focus')).toHaveText('Retry');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('stale-banner')).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByText('Live feed')).toBeVisible();
     await context.close();
   });
 

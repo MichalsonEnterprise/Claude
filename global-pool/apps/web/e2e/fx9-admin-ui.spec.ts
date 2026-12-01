@@ -399,7 +399,8 @@ test.describe('ADMIN › fx9 UI fixes', () => {
       // a different admin (Super Admin) sees the module request in the inbox with its link into the module
       const iyer = await signedIn(browser, admin('s.iyer'));
       await iyer.page.goto('/admin/approvals?view=open');
-      const row = iyer.page.getByRole('row').filter({ hasText: 'pool-dice' }).first();
+      // the inbox prints the game's NAME, not its slug (verify2 runner#4); the link still points at the slug
+      const row = iyer.page.getByRole('row').filter({ hasText: /Change game configuration · Pool Dice/ }).first();
       await expect(row).toBeVisible();
       await expect(row.getByRole('link', { name: 'Decide in its module' })).toHaveAttribute('href', /\/admin\/games\/config\?game=pool-dice/);
       await iyer.context.close();

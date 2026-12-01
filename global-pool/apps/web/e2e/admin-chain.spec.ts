@@ -377,7 +377,9 @@ test.describe('ADMIN › Blockchain management', () => {
     await support.goto('/admin/blockchain/addresses');
     const disabled = support.getByRole('button', { name: 'Export address book' });
     await expect(disabled).toBeDisabled();
-    await expect(disabled).toHaveAttribute('title', /reports\.export/);
+    // the reason is VISIBLE text beside the button (a title is not readable by keyboard or touch users), wired by aria-describedby
+    await expect(support.getByText('Needs the “Export reports” permission.')).toBeVisible();
+    await expect(disabled).toHaveAttribute('aria-describedby', /.+/);
     await ctx.close();
   });
 
@@ -393,7 +395,8 @@ test.describe('ADMIN › Blockchain management', () => {
     );
     await page.goto('/admin/blockchain/events');
     await expect(page.getByText(/offline|connection|reach/i).first()).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+    // the page's own panel offers Try again (the admin shell banner has one too: scope to the page content)
+    await expect(page.locator('#main').getByRole('button', { name: 'Try again' })).toBeVisible();
     await expect(page.getByText('No contract events recorded')).toHaveCount(0);
   });
 });
