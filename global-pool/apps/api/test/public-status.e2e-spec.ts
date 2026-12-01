@@ -74,6 +74,9 @@ beforeAll(async () => {
   settings = t.app.get(SystemSettingsService);
   await resetSettings();
   await prisma.contactMessage.deleteMany({});
+  // Isolation: earlier specs on a reused test database leave open VRF requests behind, and the status reads the OLDEST open
+  // one. Park them in a terminal state (test database only — the guard requires the `_test` suffix) so this file starts clean.
+  await prisma.randomnessRequest.updateMany({ where: { status: 'requested' }, data: { status: 'timed_out' } });
 });
 afterAll(async () => {
   await resetSettings();

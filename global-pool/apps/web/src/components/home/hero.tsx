@@ -601,7 +601,7 @@ function PromoRow() {
       <PromoCard
         className="bg-[linear-gradient(100deg,var(--color-violet-950)_0%,var(--color-violet-950)_35%,var(--color-violet-700)_100%)]"
         overline={<span className="text-text-secondary">VIP Club</span>}
-        title="Weekly reward up to 0.5%"
+        title="Weekly DEMO credit rewards from Silver"
         link={<ArrowLink href={ROUTES.vip}>See VIP tiers</ArrowLink>}
         art={<CrownArt className="absolute top-5 right-2 w-[112px]" />}
       />

@@ -2,17 +2,16 @@
 
 import { formatCount } from '@gp/shared/format';
 import { PLATFORM_FEE_PER_ENTRY } from '@gp/shared/fees';
-import { formatUSDT, mul, percentOf } from '@gp/shared/money';
+import { formatUSDT, money, mul, percentOf } from '@gp/shared/money';
+import { RAKEBACK } from '@gp/shared/promotions';
+import { VIP_LEVEL_COUNT, VIP_TIERS, type VipTierDef } from '@gp/shared/vip';
 import { ArrowRight, Crown, Info } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
-import { Skeleton } from '@/components/ui/skeleton';
 import { ROUTES } from '@/components/shell/nav-config';
-import { useVipTiers } from '@/lib/data/hooks';
-import type { VipTierView } from '@/lib/data/types';
 import { cn } from '@/lib/utils';
 
 import { AffiliateArt, ChipStackArt, CrownArt } from './art';
@@ -58,7 +57,7 @@ function PromoBlock({
 
 // ── H9 VIP ──────────────────────────────────────────────────────────────────────────────────────
 
-const TIER_STYLE: Record<VipTierView['tier'], { bar: string; text: string; pill: string }> = {
+const TIER_STYLE: Record<VipTierDef['tier'], { bar: string; text: string; pill: string }> = {
   bronze: {
     bar: 'bg-tier-bronze',
     text: 'text-vip-bronze',
@@ -82,7 +81,22 @@ const TIER_STYLE: Record<VipTierView['tier'], { bar: string; text: string; pill:
   },
 };
 
-function TierCard({ t, current }: { t: VipTierView; current: boolean }) {
+/** What a tier pays, from the PUBLISHED terms (the same typed config the API and the VIP page use). */
+function tierPerk(t: VipTierDef): string {
+  if (!t.weeklyPer1000) return 'Level-up rewards in DEMO credits';
+  const weekly = `Weekly ${t.weeklyPer1000} DEMO credits per 1,000 pts`;
+  return t.monthlyPer1000 ? `${weekly} · monthly ${t.monthlyPer1000}` : weekly;
+}
+
+/** Highest published weekly rate as a share of the credits staked (1 point per 1.00 credit): 8.00 per 1,000 pts = 0.80%. */
+const MAX_WEEKLY_PERCENT = VIP_TIERS.reduce(
+  (best, t) => (t.weeklyPer1000 && money(t.weeklyPer1000).gt(best) ? money(t.weeklyPer1000) : best),
+  money('0'),
+)
+  .div(10)
+  .toFixed(2);
+
+function TierCard({ t, index, current }: { t: VipTierDef; index: number; current: boolean }) {
   const st = TIER_STYLE[t.tier];
   return (
     <li
@@ -105,10 +119,10 @@ function TierCard({ t, current }: { t: VipTierView; current: boolean }) {
           <Crown aria-hidden className="size-3.5" />
           {t.name}
         </span>
-        <span className="ml-auto text-caption text-text-tertiary">Tier {t.index}</span>
+        <span className="ml-auto text-caption text-text-tertiary">Tier {index}</span>
       </div>
       <p className="mt-1 text-label-l text-text-primary">From {formatCount(t.minPoints)} pts</p>
-      <p className="text-caption text-text-secondary">{t.perk}</p>
+      <p className="text-caption text-text-secondary">{tierPerk(t)}</p>
       {current && <p className="text-caption text-text-gold">You’re here · 12,840 pts</p>}
     </li>
   );
@@ -116,7 +130,6 @@ function TierCard({ t, current }: { t: VipTierView; current: boolean }) {
 
 export function VipSection() {
   const { restricted, viewer } = useHomeView();
-  const tiers = useVipTiers();
   if (restricted) return null;
   return (
     <HomeSection id="vip">
@@ -137,8 +150,8 @@ export function VipSection() {
             </span>
           }
           overline="VIP Club"
-          title="Weekly reward up to 0.5% of entries"
-          body="Paid weekly in USDT. Your rate depends on your tier — see the full table on the VIP page."
+          title={`Weekly reward up to ${MAX_WEEKLY_PERCENT}% back`}
+          body="Silver and above earn DEMO credits every week — the rate rises with your tier and is the same for everyone. DEMO credits have no cash value."
           actions={
             <Button variant="secondary" size="s" asChild>
               <Link href={ROUTES.vip}>
@@ -154,8 +167,8 @@ export function VipSection() {
             </span>
           }
           overline="Level-up rewards"
-          title="29 levels, a reward at each one"
-          body="Every level-up pays a one-off USDT reward to Available — no wagering. Rakeback: 5% of house edge back, claim any time."
+          title={`${VIP_LEVEL_COUNT} levels, a reward at each level-up`}
+          body={`Every level-up grants a one-off DEMO credit reward — no wagering, no expiry. Rakeback: ${RAKEBACK.sharePercent}% of the house edge back, claim any time.`}
           actions={
             <>
               <Button variant="secondary" size="s" asChild>
@@ -167,24 +180,19 @@ export function VipSection() {
         />
       </div>
       <ul className="no-scrollbar relative -mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 tablet:mx-0 tablet:grid tablet:gap-4 tablet:overflow-visible tablet:px-0 tablet:grid-cols-3 laptop:grid-cols-5">
-        {tiers.data
-          ? tiers.data.map((t) => (
-              <TierCard
-                key={t.tier}
-                t={t}
-                current={viewerIsDemoPlayer(viewer) && t.tier === 'gold'}
-              />
-            ))
-          : Array.from({ length: 5 }, (_, i) => (
-              <li key={i} className="w-[64%] shrink-0 tablet:w-auto">
-                <Skeleton className="h-36 rounded-xl" />
-              </li>
-            ))}
+        {VIP_TIERS.map((t, i) => (
+          <TierCard
+            key={t.tier}
+            t={t}
+            index={i + 1}
+            current={viewerIsDemoPlayer(viewer) && t.tier === 'gold'}
+          />
+        ))}
       </ul>
       <p className="flex items-start gap-2 text-caption text-text-secondary">
         <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
-        VIP status never changes odds or outcomes. Weekly and level-up rewards are paid in USDT to
-        Available, with key terms shown before you claim. Terms apply · 18+
+        VIP status never changes odds or outcomes. Rewards are DEMO credits with no cash value and are
+        never withdrawable, with key terms shown before you claim. Terms apply · 18+
       </p>
     </HomeSection>
   );
