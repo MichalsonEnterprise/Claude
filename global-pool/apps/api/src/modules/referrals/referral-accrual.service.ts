@@ -22,6 +22,8 @@ interface Candidate {
   entries: number;
   fees: string;
   is_demo: boolean;
+  /** Admin state of the referrer (ADM-A1): active | suspended (under_review affiliates are not candidates at all). */
+  admin_status: string;
 }
 
 /**
@@ -62,14 +64,17 @@ export class ReferralAccrualService {
       SELECT r.id::text AS referral_id, r.referrer_user_id::text AS referrer_user_id, r.referred_user_id::text AS referred_user_id,
              f.round_id::text AS round_id, rd.number AS round_number,
              COALESCE(rd.settled_at, rd.closed_at, ${utcNow}) AS settled_at,
-             SUM(f.entry_count)::int AS entries, SUM(f.amount)::text AS fees, r.is_demo
+             SUM(f.entry_count)::int AS entries, SUM(f.amount)::text AS fees, r.is_demo,
+             COALESCE(s.status, 'active') AS admin_status
         FROM referrals r
+        LEFT JOIN affiliate_admin_states s ON s.user_id = r.referrer_user_id
         JOIN fee_ledger f ON f.user_id = r.referred_user_id AND f.round_id IS NOT NULL AND f.kind = 'platform_entry_fee'
          AND f.created_at >= r.qualified_at AND f.created_at < r.created_at + interval '12 months'
         JOIN rounds rd ON rd.id = f.round_id AND rd.status::text = 'settled'
        WHERE r.status = 'active' AND r.qualified_at IS NOT NULL ${filter}
+         AND COALESCE(s.status, 'active') <> 'under_review'
          AND NOT EXISTS (SELECT 1 FROM referral_commissions c WHERE c.referral_id = r.id AND c.round_id = f.round_id)
-       GROUP BY r.id, r.referrer_user_id, r.referred_user_id, f.round_id, rd.number, rd.settled_at, rd.closed_at, r.is_demo
+       GROUP BY r.id, r.referrer_user_id, r.referred_user_id, f.round_id, rd.number, rd.settled_at, rd.closed_at, r.is_demo, s.status
        ORDER BY rd.number ASC
        LIMIT ${limit}`);
     const exclusions = new Map<string, ExclusionWindow[]>();
@@ -84,7 +89,11 @@ export class ReferralAccrualService {
         });
         exclusions.set(c.referrer_user_id, windows);
       }
-      const excluded = wasExcludedAt(windows, c.settled_at);
+      const onBreak = wasExcludedAt(windows, c.settled_at);
+      // a SUSPENDED affiliate (admin decision, ADM-A1) accrues nothing: the row says why (append-only, never edited)
+      const suspended = c.admin_status === 'suspended';
+      const excluded = onBreak || suspended;
+      const skipReason = onBreak ? 'referrer_on_break' : 'affiliate_suspended';
       const amount = excluded ? '0' : commissionFor(c.fees);
       const inserted = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
         INSERT INTO referral_commissions
@@ -92,7 +101,7 @@ export class ReferralAccrualService {
            amount, status, skip_reason, round_settled_at, is_demo, created_at)
         VALUES (gen_random_uuid(), ${c.referral_id}::uuid, ${c.referrer_user_id}::uuid, ${c.referred_user_id}::uuid,
                 ${c.round_id}::uuid, ${c.round_number}, ${c.entries}, ${c.fees}::numeric, ${REFERRAL_PROGRAM.rateBps},
-                ${amount}::numeric, ${excluded ? 'skipped' : 'accrued'}, ${excluded ? 'referrer_on_break' : null},
+                ${amount}::numeric, ${excluded ? 'skipped' : 'accrued'}, ${excluded ? skipReason : null},
                 ${utcTs(c.settled_at)}, ${c.is_demo}, ${utcNow})
         ON CONFLICT (referral_id, round_id) DO NOTHING
         RETURNING id::text AS id`);

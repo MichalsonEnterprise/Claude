@@ -109,7 +109,16 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
     icon: Gamepad2,
     href: '/admin/games',
     anyOf: ['games.read'],
-    planned: true,
+    // adm-games (ADM-G1…G7); the same sections as the page tabs (components/admin/games/nav.ts)
+    children: [
+      { label: 'Games list', href: '/admin/games', anyOf: ['games.read'] },
+      { label: 'Configuration', href: '/admin/games/config', anyOf: ['games.read'] },
+      { label: 'Game status', href: '/admin/games/status', anyOf: ['games.read'] },
+      { label: 'Statistics', href: '/admin/games/stats', anyOf: ['games.read'] },
+      { label: 'Round management', href: '/admin/games/rounds', anyOf: ['games.read'] },
+      { label: 'Game history', href: '/admin/games/history', anyOf: ['games.read'] },
+      { label: 'Provably fair logs', href: '/admin/games/pf-logs', anyOf: ['games.read'] },
+    ],
   },
   {
     key: 'pool',
@@ -138,14 +147,24 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
     icon: Blocks,
     href: '/admin/blockchain',
     anyOf: ['system.read', 'deposits.read'],
-    planned: true,
+    // adm-chain (ADM-B1…B8)
+    children: [
+      { label: 'Supported networks', href: '/admin/blockchain/networks', anyOf: ['system.read', 'deposits.read'] },
+      { label: 'Smart contracts', href: '/admin/blockchain/contracts', anyOf: ['system.read', 'deposits.read'] },
+      { label: 'Contract addresses', href: '/admin/blockchain/addresses', anyOf: ['system.read', 'deposits.read'] },
+      { label: 'Transaction monitoring', href: '/admin/blockchain/transactions', anyOf: ['system.read', 'deposits.read'] },
+      { label: 'Blockchain events', href: '/admin/blockchain/events', anyOf: ['system.read', 'deposits.read'] },
+      { label: 'Network health', href: '/admin/blockchain/health', anyOf: ['system.read', 'deposits.read'] },
+      { label: 'Failed transactions', href: '/admin/blockchain/failed', anyOf: ['system.read', 'deposits.read'] },
+      { label: 'Gas statistics', href: '/admin/blockchain/gas', anyOf: ['system.read', 'deposits.read'] },
+    ],
   },
   {
     key: 'compliance',
     label: 'Compliance',
     icon: ShieldCheck,
     href: '/admin/compliance',
-    anyOf: ['kyc.read', 'aml.read'],
+    anyOf: ['kyc.read', 'aml.read', 'rg.read'],
     countKey: 'kycPending',
     owner: 'admin-b',
     // admin-b (ADM-C1, ADM-C2)
@@ -162,6 +181,16 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
         anyOf: ['aml.read'],
         countKey: 'amlOpen',
       },
+      // adm-compliance (ADM-C3…C7)
+      { label: 'Suspicious transactions', href: '/admin/compliance/cases', anyOf: ['aml.read'] },
+      { label: 'Sanctions screening', href: '/admin/compliance/sanctions', anyOf: ['aml.read'] },
+      {
+        label: 'Restricted countries',
+        href: '/admin/compliance/restricted-countries',
+        anyOf: ['aml.read', 'kyc.read', 'compliance.geo_rules.manage'],
+      },
+      { label: 'Self-exclusion', href: '/admin/compliance/self-exclusion', anyOf: ['rg.read'] },
+      { label: 'RG reports', href: '/admin/compliance/rg-reports', anyOf: ['rg.read'] },
     ],
   },
   {
@@ -170,7 +199,14 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
     icon: BadgePercent,
     href: '/admin/affiliates',
     anyOf: ['affiliates.read'],
-    planned: true,
+    // adm-growth (ADM-A1…A5)
+    children: [
+      { label: 'Affiliates', href: '/admin/affiliates', anyOf: ['affiliates.read'] },
+      { label: 'Referral statistics', href: '/admin/affiliates/statistics', anyOf: ['affiliates.read'] },
+      { label: 'Commissions', href: '/admin/affiliates/commissions', anyOf: ['affiliates.read'] },
+      { label: 'Payouts', href: '/admin/affiliates/payouts', anyOf: ['affiliates.read'] },
+      { label: 'Fraud detection', href: '/admin/affiliates/fraud', anyOf: ['affiliates.read'] },
+    ],
   },
   {
     key: 'marketing',
@@ -178,19 +214,31 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
     icon: Megaphone,
     href: '/admin/marketing',
     anyOf: ['marketing.promotions.read'],
-    planned: true,
+    // adm-growth (ADM-M1…M6)
+    children: [
+      { label: 'Banners', href: '/admin/marketing/banners', anyOf: ['marketing.promotions.read'] },
+      { label: 'Promotions', href: '/admin/marketing/promotions', anyOf: ['marketing.promotions.read'] },
+      { label: 'Announcements', href: '/admin/marketing/announcements', anyOf: ['marketing.promotions.read'] },
+      { label: 'Notifications', href: '/admin/marketing/notifications', anyOf: ['marketing.promotions.read'] },
+      { label: 'Referral campaigns', href: '/admin/marketing/referral-campaigns', anyOf: ['marketing.promotions.read'] },
+      { label: 'CMS', href: '/admin/marketing/cms', anyOf: ['marketing.promotions.read'] },
+    ],
   },
   {
     key: 'system',
     label: 'System',
     icon: Settings,
     href: '/admin/audit',
-    anyOf: ['system.read', 'audit.read'],
+    anyOf: ['system.read', 'audit.read', 'system.config.manage'],
     owner: 'admin-a',
     children: [
       { label: 'Admin roles', href: '/admin/roles', anyOf: ['system.read'] },
       { label: 'Permissions', href: '/admin/permissions', anyOf: ['system.read'] },
       { label: 'Audit logs', href: '/admin/audit', anyOf: ['audit.read'] },
+      // adm-compliance (ADM-S4…S6)
+      { label: 'API settings', href: '/admin/system/api-settings', anyOf: ['system.read', 'system.config.manage'] },
+      { label: 'Security', href: '/admin/system/security', anyOf: ['system.read', 'audit.read'] },
+      { label: 'System configuration', href: '/admin/system/config', anyOf: ['system.read', 'system.config.manage'] },
     ],
   },
 ];

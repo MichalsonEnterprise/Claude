@@ -36,6 +36,18 @@ const MODULE_OF: Record<string, string> = {
   user: 'Users',
   admin_role: 'System',
   feature_flag: 'Global Pool',
+  game_config: 'Games',
+  game_status: 'Games',
+  chain_config: 'Blockchain',
+  chain_withdrawal: 'Blockchain',
+  // adm-compliance
+  geo_rule: 'Compliance',
+  sanctions_screening: 'Compliance',
+  system_setting: 'System',
+  system_flag: 'System',
+  api_setting: 'System',
+  // adm-growth
+  referral_payout: 'Affiliates',
 };
 
 /**
@@ -46,6 +58,20 @@ const MODULE_OF: Record<string, string> = {
 const EXTERNAL_ACTION_LABEL: Record<string, string> = {
   'pool.entries.pause': 'Pause new pool entries (circuit breaker)',
   'pool.entries.resume': 'Resume new pool entries (circuit breaker)',
+  // adm-games: decided at /admin/games/requests/:id/decision (payload.decideAt)
+  'games.config.change': 'Change game configuration',
+  'games.status.change': 'Change game status (pause / resume / maintenance)',
+  'chain.address.change': 'Change a chain address (configuration proposal)',
+  'chain.broadcast.retry': 'Retry broadcast of a stuck withdrawal',
+  // adm-compliance: decided at the page named in payload.decideAt
+  'compliance.geo_rule.change': 'Change a restricted country',
+  'compliance.sanctions.confirm': 'Confirm a sanctions screening match',
+  'system.maintenance.change': 'Change maintenance mode',
+  'system.flag.change': 'Change an operational feature flag',
+  'system.api_setting.change': 'Change an API setting (decision recorded)',
+  // adm-growth: decided at /admin/affiliates/payouts (payload.decideAt); approval only marks the request approved
+  'affiliates.payout.approve': 'Approve an affiliate payout request (execution disabled)',
+  'affiliates.payout.reject': 'Reject an affiliate payout request',
 };
 const isOwnAction = (action: string) => action in FOUR_EYES_ACTION_PERMISSION;
 
@@ -60,12 +86,23 @@ const VIEW_PERMISSION_BY_ACTION: Record<string, Permission> = {
   'admin.role.permissions.change': 'system.read',
   'pool.entries.pause': 'rounds.read',
   'pool.entries.resume': 'rounds.read',
+  'chain.address.change': 'deposits.read',
+  'chain.broadcast.retry': 'deposits.read',
+  'compliance.geo_rule.change': 'aml.read',
+  'compliance.sanctions.confirm': 'aml.read',
+  'system.maintenance.change': 'system.config.manage',
+  'system.flag.change': 'system.config.manage',
+  'system.api_setting.change': 'system.config.manage',
+  'affiliates.payout.approve': 'affiliates.read',
+  'affiliates.payout.reject': 'affiliates.read',
 };
 const VIEW_PERMISSION_BY_TARGET: Record<string, Permission> = {
   withdrawal: 'withdrawals.read',
   user: 'users.read',
   admin_role: 'system.read',
   feature_flag: 'rounds.read',
+  game_config: 'games.read',
+  game_status: 'games.read',
 };
 export function approvalViewPermission(a: { action: string; targetType: string }): Permission {
   return (

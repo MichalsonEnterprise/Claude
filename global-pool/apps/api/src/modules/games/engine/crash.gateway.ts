@@ -16,6 +16,7 @@ import type { Namespace, Socket } from 'socket.io';
 
 import { AppError } from '../../../common/errors';
 import type { AuthUser } from '../../../common/request';
+import { GameConfigService } from '../../admin-games/game-config.service';
 import { GeoService } from '../../compliance/geo.service';
 import { RestrictionsService } from '../../compliance/restrictions.service';
 import { PlayerIdentityService } from '../../auth/player-identity.service';
@@ -46,6 +47,7 @@ export class CrashGateway implements OnGatewayInit, OnGatewayConnection, OnModul
     private readonly identity: PlayerIdentityService,
     private readonly restrictions: RestrictionsService,
     private readonly geo: GeoService,
+    private readonly gameConfig: GameConfigService,
   ) {}
 
   afterInit(): void {
@@ -165,6 +167,8 @@ export class CrashGateway implements OnGatewayInit, OnGatewayConnection, OnModul
         },
       } as unknown as Request;
       await this.geo.assertPermitted(shim, user.country);
+      // adm-games: regions an admin switched off for this title (request location; the declared country is checked in placeBet)
+      await this.gameConfig.assertRequestRegion('orbit-rush', shim);
     }
   }
 

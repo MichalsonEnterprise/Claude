@@ -20,6 +20,7 @@ import { AppConfig } from '../../../config/app-config';
 import { PrismaService, type Tx } from '../../../infra/prisma/prisma.service';
 import { utcTs } from '../../../infra/prisma/utc';
 import { REDIS } from '../../../infra/redis/redis.module';
+import { GameConfigService } from '../../admin-games/game-config.service';
 import { PreferencesService } from '../../community/preferences.service';
 import { HIDDEN_ORBIT, orbitIdentity, type OrbitIdentity } from '../../community/public-identity';
 import { IdempotencyService } from '../../idempotency/idempotency.service';
@@ -104,6 +105,7 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
     private readonly clock: GameClock,
     @Inject(REDIS) private readonly redis: Redis,
     private readonly prefs: PreferencesService,
+    private readonly gameConfig: GameConfigService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -387,6 +389,9 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
       { scope: 'games.crash.bet', ownerId: user.id, key: body.idempotencyKey, request: body },
       async (tx) => {
         const now = this.clock.now();
+        // adm-games: paused / maintenance / disabled / region-blocked titles refuse NEW bets; limits in force apply to the stake.
+        await this.gameConfig.assertAcceptsNewBets(SLUG, user.country, undefined, tx);
+        await this.gameConfig.assertStake(SLUG, stake, undefined, undefined, tx);
         await this.policy.lockPlayer(tx, user.id); // lock order: RG lock first (see GamesPolicyService)
         const live = await this.lockLive(tx);
         if (!live || live.status !== 'betting' || now >= live.startedAt) {

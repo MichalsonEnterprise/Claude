@@ -11,6 +11,11 @@ import { loggerParams } from './infra/logging';
 import { PrismaModule } from './infra/prisma/prisma.module';
 import { QueuesModule } from './infra/queues/queues.module';
 import { RedisModule } from './infra/redis/redis.module';
+import { AdminChainModule } from './modules/admin-chain/admin-chain.module';
+import { AdminComplianceModule } from './modules/admin-compliance/admin-compliance.module';
+import { AdminGamesModule } from './modules/admin-games/admin-games.module';
+import { AdminGrowthModule } from './modules/admin-growth/admin-growth.module';
+import { AdminSystemModule } from './modules/admin-system/admin-system.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { AdminOpsModule } from './modules/admin-ops/admin-ops.module';
 import { AffiliatesModule } from './modules/affiliates/affiliates.module';
@@ -23,6 +28,7 @@ import { ComplianceModule } from './modules/compliance/compliance.module';
 import { DepositsModule } from './modules/deposits/deposits.module';
 import { EmailModule } from './modules/email/email.module';
 import { FeatureFlagsModule } from './modules/feature-flags/feature-flags.module';
+import { GameConfigModule } from './modules/admin-games/game-config.module';
 import { GamesModule } from './modules/games/games.module';
 import { HealthModule } from './modules/health/health.module';
 import { HistoryModule } from './modules/history/history.module';
@@ -78,6 +84,7 @@ import { WithdrawalsModule } from './modules/withdrawals/withdrawals.module';
     KycModule,
     AmlModule,
     SecurityModule,
+    GameConfigModule,
     AuthModule,
     RandomnessModule,
     OnchainRoundsModule,
@@ -97,6 +104,11 @@ import { WithdrawalsModule } from './modules/withdrawals/withdrawals.module';
     HistoryModule,
     AdminModule,
     AdminOpsModule,
+    AdminGamesModule,
+    AdminChainModule,
+    AdminComplianceModule,
+    AdminSystemModule,
+    AdminGrowthModule,
     PlatformModule,
     PublicStatusModule,
     HealthModule,

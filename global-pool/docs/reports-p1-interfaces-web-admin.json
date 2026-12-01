@@ -1,0 +1,329 @@
+[
+ {
+  "key": "adm-games",
+  "report": "ADM-G1..G7 (Admin > Game Management) are built as real screens wired to a new API module, and every check I ran passes. Figma MCP was available and used (create_session + get_screenshot, 1440px frames only; I did not capture the 1280 frames).\n\nWHAT WAS BUILT\n- Shared: `packages/shared/src/fair/config.ts` (GameSettings, engine bounds, validate/diff/describe, stake check against settings) and `schemas/admin-games.ts`.\n- Prisma migration `20261203090000_admin_games`: three append-only tables (`game_config_versions`, `game_config_activations`, `game_status_events`) with Postgres triggers. It also makes `games.configure` a four-eyes-always permission and gives the Compliance role `games.read` + `games.configure`.\n- API `apps/api/src/modules/admin-games`: catalogue, config + requests (propose / decide / withdraw), status, stats, rounds + flags, history, PF logs + verify + VRF, and exports.\n- Enforcement is server-side inside the bet transaction (`GameConfigService`): 503 `GAME_DISABLED|GAME_PAUSED|GAME_MAINTENANCE`, 451 region, 400 `BET_BELOW_MIN|BET_ABOVE_MAX`. Instant bets, stateful rounds (Twenty-One, Vault Sweeper, High Card) and Orbit Rush (REST and socket) all call it. `GET /games/:slug` now returns the limits in force, `configVersion` and `availability`.\n- Web: seven routes under `/admin/games/*` (`components/admin/games/*`, `lib/api/admin-games.ts`). The `games` nav group is no longer \"planned\". Docs updated additively: GAMES.md section 7.1, API.md, WEB_COMPONENTS.md.\n\nHARD LIMITS HELD\n- No admin function chooses, edits, re-rolls or biases a result, seed, crash point, card, winner or payout. None changes house edge, paytable or timing. None settles a round by hand or edits a bet.\n- Those paths answer 404 (API e2e); the web unit tests assert only six write routes exist.\n- Unrevealed server seeds are never selected or returned (the API e2e checks the active seed is absent from every response).\n- Admin config is limited to stake limits within engine bounds, enabled/disabled, extra blocked regions, and pause / resume / maintenance window (at most 24 h).\n- Every change is an immutable version created by one admin and applied only when a different admin approves with reason + MFA. Audit is hash-chained, effective at approval, and past bets keep their `rules_version`.\n- DEMO credits only, labelled \"DEMO credits - no cash value\". `REAL_MONEY_ENABLED` is untouched and guarded by a test.\n\nVERIFIED (see `verified`)\nShared 260/260. API typecheck + lint clean, unit 239/239, e2e 472/472 on a freshly created `_test` DB. Web typecheck + lint clean, tests 1610/1610. Production builds with and without `NEXT_PUBLIC_DATA_SOURCE=api` both exit 0. Playwright `admin-games.spec.ts` passes 4/4 against my stack. Screenshots at 1440 and 390 of all 7 screens plus the interactive states were compared with Figma, and the defects found were fixed.\n\nPARTIAL / NOT BUILT (honest list)\n- G1: no \"Rows per page\" selector (fixed 12), no density toggle. Export CSV exports the catalogue list only.\n- G2: no server-side drafts or \"Save draft\" (\"Discard draft\" is local). No round-timing or payout-cap editing; those are certified-engine values, so the rows are shown locked. Bounds equal the engine limits, so a version can only narrow. Rules-text version is not an editable setting.\n- G3: shows real engine checks (Orbit Rush loop and seed chain, settlement, player seed pairs), not Figma's invented uptime / p95. Only `games.configure` holders can raise a pause / resume / maintenance request. Support can read but not request.\n- G5: monitoring plus an audited \"flag for Compliance review\". Retry-settlement and rule-refund do not exist in the engine and were not invented.\n- G6/G7: no \"Saved views\" and no \"player verified\" counter (the app does not track one). G7 shows an API re-derivation sample instead.\n- Not captured: 1280 and 768 widths, and Figma 1280 frames. Verified only at 1440 and 390 (no horizontal overflow on any screen). The config comparison table scrolls inside its panel on phones.\n\nDEVIATIONS FROM FIGMA (labelled in UI / docs)\n- USDT is shown as DEMO credits.\n- Fabricated figures, incident and version numbers (v14, CR-0418, MW-118), \"licence schedule\" bounds and the \"Production\" environment pill are not replicated.\n- References are GC-0001 / GS-0001.\n- The Global Pool row keeps its \"0.05 USDT fee / entry\" label, because it is a pool-contract fact and the title is managed in Global Pool Management.\n\nNOTES\n- I updated one obsolete assertion in another module's test (`apps/web/test/closeout-pass2-web.test.tsx`): the planned-modules list is now `['affiliates','marketing']`, and the Games routes are asserted as built palette destinations.\n- Lint fixes in my own API e2e spec: removed three `any` types. Two spec assertions were made order-independent and one SQL uuid cast fixed (details under `verified`).\n- chain.e2e-spec (Anvil re-org) failed on my first, stale `_test` DB and passes 13/13 on a fresh DB, so that was stale-data pollution rather than a code change.\n\nCLEANUP DONE\n- Killed my API (16669) and web (22050).\n- Removed `.next-adm-games` and `.dev/dist-adm-games`.\n- Dropped `globalpool_admgames`, `globalpool_admgames_test` and my temporary scratch DBs.\n- Removed my `.next-adm-games/types` line from `apps/web/tsconfig.json`.\n- Restored `apps/web/next-env.d.ts` with `git checkout`.\n- Removed `apps/web/test-results/e2e-admgames`.\n- Screenshots remain under `apps/web/test-results/visual/adm-games/` (32 files; git-ignored).\n- I did not commit anything or touch `docs/dev-ledger.json`.\n\nLEARNINGS WORTH SAVING (from this session)\n- A test-DB name must end in `_test`.\n- A reused API `_test` DB accumulates rows that break global-audit assertions, and Anvil re-org tests count stale deposits. Recreate it before a full run.\n- `sr-only` inside an `overflow-x-auto` table escapes the scroll container and widens the page; give that th/td `relative`.\n- Tailwind `disabled:` class variants match \"disabled\" in HTML regexes; match `\\sdisabled=\"\"` instead.\n- Playwright test callbacks must destructure their first argument.\n- Token breakpoints are tablet 768, laptop 1280, desktop 1440.",
+  "implemented": [
+   {
+    "id": "ADM-G1 Games List",
+    "status": "IMPLEMENTED",
+    "note": "`/admin/games`. 33-title catalogue with live state (live/paused/maintenance/disabled/catalogue-only/managed elsewhere), certified edge, limits in force, 24 h players, config version with the pending request ref, and status caption. KPIs, search, category chips, status filter, pagination, row menu, CSV export of the list. Not built: rows-per-page selector and density toggle. Verified: web unit state matrix, Playwright screenshots 1440/390 vs Figma (table overflow fixed), and e2e."
+   },
+   {
+    "id": "ADM-G2 Game Configuration (versioned, dual-approved)",
+    "status": "IMPLEMENTED",
+    "note": "`/admin/games/config?game=`. Current vs proposed vs engine bounds with live validation, version history, compare, and the open request card: approve / reject with reason + fresh 2FA, withdraw for the requester, self-approval refused (403). Certified maths and Compliance availability are read-only. Verified: API e2e (RBAC, bounds, flow with replay, STALE_BASE/NO_CHANGE/OPEN_REQUEST, reject/withdraw/expiry, append-only triggers, audit chain, roulette per-spot and per-spin limits, region/disabled), Playwright e2e (out-of-bounds blocked, propose, requester cannot approve, Compliance approves, next over-limit bet refused with BET_ABOVE_MAX), screenshots of editor, pending (requester and approver) and approve dialog. Not built: server drafts, timing/payout-cap editing (certified by design), editable rules-text version."
+   },
+   {
+    "id": "ADM-G3 Game Status",
+    "status": "IMPLEMENTED",
+    "note": "`/admin/games/status`. Health from real engine checks, one card per title with pause / resume / maintenance-window requests (four-eyes, reason + 2FA), request cards with approve / reject, windows, allowed vs not-available lists. Verified: Playwright e2e (Compliance requests pause, Super Admin approves, bets get 503 GAME_PAUSED, resume approved, bets accepted again; the already-placed bet is untouched), API e2e incl. an in-flight Vault Sweeper round and Orbit Rush, screenshots. The request button is disabled for roles without `games.configure` (Support)."
+   },
+   {
+    "id": "ADM-G4 Game Statistics",
+    "status": "IMPLEMENTED",
+    "note": "`/admin/games/stats`. Wagered, GGR, realised vs certified edge via z-test on exact decimal sums, Pool Dice roll histogram (chi-square), Orbit Rush crash distribution, per-title table, honest 'not enough data' / 'not compared' states, CSV export. Decimal maths only (decimal.js, no JS floats for money). Verified: API unit + e2e, web unit state matrix, screenshots 1440/390."
+   },
+   {
+    "id": "ADM-G5 Round Management (monitor + permitted controls)",
+    "status": "IMPLEMENTED",
+    "note": "`/admin/games/rounds`. Monitor only: open rounds, live Orbit Rush multiplier curve (public data, never the crash point), seed commitment hash, audited 'flag for Compliance review' (changes nothing), pause via Game status. Retry-settlement and rule-refund are not built because they do not exist in the engine. Verified: API e2e (no crash point exposed; flags are audit-only), unit, screenshots."
+   },
+   {
+    "id": "ADM-G6 Game History",
+    "status": "IMPLEMENTED",
+    "note": "`/admin/games/history`. Append-only record of instant, stateful and crash bets with search, game / time / status / min-stake / win-loss filters, signed net, proof column, bet panel with ledger entries and API re-derivation (only for revealed seeds), audited CSV export. Not built: Saved views, density toggle, 'player verified' record. Verified: API e2e (LIKE-escaping fixed), unit, Playwright e2e (row opens the bet panel, no unrevealed seed), screenshots."
+   },
+   {
+    "id": "ADM-G7 Provably Fair Logs",
+    "status": "IMPLEMENTED",
+    "note": "`/admin/games/pf-logs`. Commit / rotation / reveal log (seed pairs and Orbit Rush rounds), searchable by bet / user / round, KPIs incl. a 50-bet API re-derivation sample, verify-by-reference tool (revealed seeds only), Global Pool VRF panel (read-only, cannot request randomness), proofs export. `server_seed_enc` is never selected. Verified: API e2e (active seed absent from every response), unit, Playwright e2e (sealed labels, VRF read-only), screenshots incl. verify result."
+   }
+  ],
+  "verified": [
+   "pnpm --filter @gp/shared test: 15 files, 260 tests pass (incl. 14 new tests in test/fair/config.test.ts).",
+   "pnpm --filter @gp/api typecheck: passes. pnpm --filter @gp/api lint: clean after removing three `any` types in my e2e spec.",
+   "pnpm --filter @gp/api test (unit + e2e) on a freshly created globalpool_admgames_test: unit 37 files / 239 tests pass; e2e 45 files / 472 tests pass, incl. admin-games.e2e-spec (15 tests) plus the pre-existing games, admin-console, admin-ops, openapi, db-guards, security-closeout and promotions suites. Two of my e2e assertions were made order-independent: the append-only DELETE on game_status_events is asserted after a status row exists, and the global commit-before-bet audit is cross-checked against an independent SQL count. One SQL uuid cast was fixed.",
+   "Dev DB migration applied and `prisma migrate diff` showed no drift; append-only triggers asserted by the API e2e.",
+   "pnpm --filter @gp/web typecheck and lint: clean. pnpm --filter @gp/web test: 52 files, 1610 tests pass (46 are the new test/admin-games.test.tsx: pure helpers, nav vs ADMIN_NAV, state matrix per page, guards against outcome controls / raw hex / USDT / extra write routes).",
+   "Production builds under flock, both exit 0 with all 7 /admin/games routes: with NEXT_PUBLIC_DATA_SOURCE=api (NEXT_DIST_DIR=.next-adm-games) and with the default data source.",
+   "Playwright e2e/admin-games.spec.ts against my stack (web 3141, API 4241, DB globalpool_admgames): 4/4 pass in about 1.3 min. (1) Seven screens walk with no outcome controls and no horizontal overflow at 1440 and 390; history opens a bet, PF shows sealed labels. (2) Out-of-bounds value blocked; Super Admin proposes and cannot approve; Compliance approves with reason + 2FA; the limit binds the next bet (400 BET_ABOVE_MAX, bet at the limit 201); the audit row is added. (3) Compliance requests a pause and the Super Admin approves; bets get 503 GAME_PAUSED; resume is approved and bets are accepted again. (4) Support can read but not propose or request; Marketing gets a 403 state without retry.",
+   "Screenshots at 1440 and 390 of all 7 screens plus editor-invalid, editor-ready, pending-requester, pending-approver, approve-dialog, after-reject, status-request-dialog, history-detail and pf-verify, saved in apps/web/test-results/visual/adm-games/. Compared with Figma 1440 frames. Fixed: games-list table overflow (sr-only escaping the scroll container, column widths), 'Bets (24 h)' wrap, redundant not-available strip, 'no previous period vs previous period' KPI text, blank Compare select. Final overflow check: none on any page.",
+   "Cleanup verified: my processes stopped, build dirs removed, scratch DBs dropped, tsconfig line removed, next-env.d.ts restored. git status shows only intended files plus adm-chain's."
+  ],
+  "failing": [],
+  "decisions": [
+   "`games.configure` is now policy REASON_MFA_4EYES (was reason + MFA). Compliance gets `games.read` + `games.configure`; `games.read` for Support / Read-only is unchanged. Confirm the role split.",
+   "Configuration bounds equal the certified engine limits (`gameSettingsBounds`), so admins can only narrow limits, switch a title off in more regions, or pause. The Figma 'licence schedule' bounds and round-timing / payout-cap edits are not offered, because the HARD LIMITS forbid changing engine maths and timing.",
+   "Request references are GC-0001 (config) / GS-0001 (status); requests expire after 24 h; a maintenance window is at most 24 h; one open request per game.",
+   "A new version applies at approval to bets placed afterwards. Bets and rounds already accepted keep their terms and `rules_version`; a pause never cancels or alters a bet.",
+   "Region enforcement is two-layered: a global HTTP guard on the new-bet routes uses the request country, and the service layer uses the declared country. Admin blocked regions only add to Compliance's rules.",
+   "Amounts are DEMO credits, not Figma's USDT. The Global Pool row keeps its USDT pool-fee label because the pool is managed separately.",
+   "Figma's fabricated numbers, incident / version ids and 'licence schedule' bounds are not replicated; the status page uses real engine checks.",
+   "Only `games.configure` holders (Super Admin, Compliance) can raise status requests; Support cannot. Decide whether Support should be able to propose a pause.",
+   "The rules-text version is not an editable setting (fixed engine value; each bet keeps its `rules_version`). Decide whether an admin-editable rules-text version is wanted.",
+   "Orbit Rush crash chain, VRF and PF views are read-only. The only round-level actions are an audited flag and a pause via Game status. Retry-settlement / rule-refund would need a rule-defined engine path first; owner decision.",
+   "I edited a shared test (`apps/web/test/closeout-pass2-web.test.tsx`) because the Games group is no longer 'planned'. The planned list is now ['affiliates','marketing'], which also matches adm-chain's built Blockchain group."
+  ],
+  "next": [
+   "Optional polish not built: server-side drafts + Save draft (G2), rows-per-page selector and density toggle (G1/G6), Saved views (G6), a 'player verified' record (G7).",
+   "Compare the Figma 1280 frames and capture the screens at 1280 / 768 (only 1440 and 390 were captured; tables scroll inside their panels below desktop).",
+   "Run the orchestrator's merged-tree verification: the web e2e needs fresh TOTP steps (about 1.3 min) and an API whose admins match E2E_ADMINS_FILE; the API e2e needs a freshly created `_test` DB.",
+   "Update docs/dev-ledger.json from this report (I did not touch it).",
+   "If wanted, add a cross-link from the four-eyes inbox row to /admin/games/config; the inbox already lists 'Games' requests with decideAt."
+  ]
+ },
+ {
+  "key": "adm-chain",
+  "report": "Key adm-chain: the eight admin Blockchain screens (ADM-B1 to B8) are built as real screens against a new API module, with API, web and e2e tests on top. The only open failures are 2 tests in test/chain.e2e-spec.ts that were already failing and that I did not touch.\n\n**Scope**\n- API: new module `apps/api/src/modules/admin-chain/` with `/admin/blockchain/*` endpoints. It is registered additively in `app.module.ts`. The four-eyes inbox labels for `chain_config` and `chain_withdrawal` are added in `four-eyes.service.ts`.\n- Shared: `packages/shared/src/schemas/admin-chain.ts`, exported from `schemas/index.ts`.\n- Web: eight pages under `apps/web/src/components/admin/blockchain/`, routes at `/admin/blockchain/{networks,contracts,addresses,transactions,events,health,failed,gas}`, hooks in `lib/api/admin-chain.ts`, and the sidebar group opened in `nav-config.ts`.\n- Docs: new \"Admin Blockchain\" sections in `docs/API.md` and `docs/WEB_COMPONENTS.md`.\n- No Prisma migration was needed, so the reserved prefix `20261203100000_admin_chain` is unused.\n\n**Behaviour**\n- Only Arbitrum Sepolia is live; the other four networks show \"Coming soon\".\n- RPC state comes from the public-status probe. Chain-derived values say which block they were read at, or that they are mirrored from the platform's own rows.\n- GlobalPoolRounds shows as not deployed when no address is configured, with an UNAUDITED badge. ABI and version come from `@gp/contracts`, VRF v2.5 settings are read-only, and every \"can do\" row is checked against the real ABI.\n- Addresses are read-only and public only. Signer entries show the address derived from the key slot, never a key.\n- A \"Propose change\" request needs a reason, a fresh 2FA code and a second admin of a different role. Approving only records the decision, so the status reads \"waiting for the configuration rollout (nothing changed yet)\".\n- A retry of a stuck withdrawal only runs the existing broadcaster, after the same four-eyes approval. There is no manual payout or transfer.\n- Gas cost is gas used × the signed fee cap, labelled as an upper bound, and is never converted to USDT.\n\n**Bug found and fixed during this run**\n- The B8 gas page returned a 500 because an average fee such as 0.0933… exceeded 6 decimals. I added `averageUsdt` and `sumUsdt` with unit tests, and it now returns 0.093333.\n- Playwright showed the retry-request dialog wiping the reason and 2FA code on every parent re-render. The dialog's `categories` prop was an inline array, and ReasonDialog resets its form whenever that prop changes identity. It is now a module-level constant, with a source-guard unit test.\n- My admin-chain e2e fixtures (fake deposits, withdrawals, round operations) polluted the shared test DB. They are now deleted in `afterAll`, children first; withdrawals that already have append-only status events cannot be deleted and stay.\n\n**Figma:** I did not call the Figma MCP. I compared against the spec JSON and `pending/adm-bc/b1.js` to `b8.js`, and the layout, headers, copy and actions match except for the deviations below.\n\n**Deviations from the Figma mock**\n- The mock shows five live chains and USDT figures. The real build has Arbitrum Sepolia only, with test-USDT and ETH-denominated gas.\n- Not built because nothing real backs them: the \"Multisig queue\", \"Paid by treasury\", the \"Indexer head / block time\" tile, \"Open explorer list\", and \"Post incident update\" (published in the status tooling).\n- The B5 export is \"Export this page (CSV)\", not all events.\n- Touch targets: all of my buttons are at least 44 px at 390. Three shared pieces remain below that: breadcrumb links (20 px high), `CopyHash` (32 px) and `SearchInput` (38 px). They meet the 24 px WCAG minimum, but I left them alone because other agents own them.\n\n**Pre-existing failures**\n- `test/chain.e2e-spec.ts` (\"a deposit re-orged out of the chain is never credited…\" and \"a transaction re-included in another block…\") fails with `reorged` 3 and 4 where 1 is expected. It fails the same way when run alone, and I did not modify that file or the watcher code.\n- `admin-games.e2e-spec.ts` failed in my first full e2e run and passed in the last. `lint` and `typecheck` were also clean in the final run. That is another agent's work in progress.\n\n**Cleanup:** my processes are stopped (web, API, Anvil devnet), the build and dist directories are removed, scratch DBs `globalpool_admchain` and `globalpool_admchain_test` are dropped, and `tsconfig.json` and `next-env.d.ts` show no diff. Nothing was committed.",
+  "implemented": [
+   {
+    "id": "ADM-B1",
+    "status": "IMPLEMENTED (verified)",
+    "note": "Supported networks: Arbitrum Sepolia live with RPC pill, head block and probe age; BNB, Polygon, Ethereum and Solana shown as Coming soon with no fake measurements. Limits and flags come from shared config and the REAL_MONEY_ENABLED=false note is shown. Address change requests appear as four-eyes cards. Config history links to the audit log. 1440 and 390 screenshots checked, no horizontal overflow."
+   },
+   {
+    "id": "ADM-B2",
+    "status": "IMPLEMENTED (verified)",
+    "note": "Smart contracts: GlobalPoolRounds card with UNAUDITED badge and 'not deployed' when no address; chain-read values at a stated block; ABI sha256 and 57/16/28 counts from @gp/contracts; VRF v2.5 settings read-only with configured vs on-chain match; a can/cannot table checked against the ABI (does_not_exist rows for setWinner and upgrade); circuit-breaker request links to the policy page. A live read against an Anvil devnet was verified."
+   },
+   {
+    "id": "ADM-B3",
+    "status": "IMPLEMENTED (verified)",
+    "note": "Contract addresses: read-only address book (EIP-55, public only; signer addresses derived, no keys), on-chain verification with ETH and test-USDT balances, CSV export, and a propose-change flow (reason, MFA, second admin of a different role). Approval only records the decision. Proposal collisions, same-address and private-key input are rejected; audit chain verified; Playwright happy path plus invalid-input checks pass."
+   },
+   {
+    "id": "ADM-B4",
+    "status": "IMPLEMENTED (verified)",
+    "note": "Transaction monitoring: deposits, withdrawal transfers and round operations merged newest-first, with type and status filters, search by hash, address, DP- or WD- reference, a detail drawer (timeline, signed-tx outbox, explorer link or 'no public explorer'), and DEMO rows labelled and excluded from KPIs. Read-only, no send or reverse control. Verified in unit, API e2e and Playwright."
+   },
+   {
+    "id": "ADM-B5",
+    "status": "IMPLEMENTED (verified)",
+    "note": "Blockchain events: decoded stream with category filters and counts, a decode drawer, watcher head and lag, one-provider honesty note, re-org counter, and a new CSV export of the current page (public data only, formula-safe cells). Says plainly it is not an independent indexer."
+   },
+   {
+    "id": "ADM-B6",
+    "status": "IMPLEMENTED (verified)",
+    "note": "Network health: RPC status from the public-status service, head block, latency, send-to-mined time from recorded receipts, per-network table, platform components, signer nonces with no keys, a 60-minute throughput chart, incidents, and a link to the public status page. Degraded and no-RPC states are covered in tests."
+   },
+   {
+    "id": "ADM-B7",
+    "status": "IMPLEMENTED (verified)",
+    "note": "Failed transactions: needs-attention, system-handled and retry-request views, SLA KPIs, a detail drawer stating that funds stay in the ledger, and a retry request that goes ONLY through the existing withdrawal broadcaster after four-eyes approval. Same amount and destination, nothing editable. Verified end to end in Playwright and the API e2e on an Anvil devnet."
+   },
+   {
+    "id": "ADM-B8",
+    "status": "IMPLEMENTED (verified)",
+    "note": "Gas statistics: gas used per operation and per round step, VRF draws, fee upper bound (gas used x signed fee cap, never converted to USDT), players' network fees from the withdrawal ledger, a daily chart and period filters. A 500 on non-terminating averages was found and fixed (averageUsdt and sumUsdt, tested)."
+   }
+  ],
+  "verified": [
+   "pnpm --filter @gp/shared build && pnpm --filter @gp/shared test: 15 files, 260 tests passed",
+   "pnpm --filter @gp/api typecheck: clean. pnpm --filter @gp/api lint: clean in the final run",
+   "pnpm --filter @gp/api test:unit: 37 files, 239 tests passed (admin-chain: chain-catalog.spec 7 + chain-view.spec 20)",
+   "pnpm --filter @gp/api test:e2e on globalpool_admchain_test: 44 of 45 files, 470 of 472 tests passed. The only failures are the 2 pre-existing chain.e2e-spec.ts re-org tests, which also fail when run alone",
+   "API e2e test/admin-chain.e2e-spec.ts: 22 of 22 passed, re-run after the final teardown change. Includes RBAC, honest no-RPC states, B1 to B8, the proposal/decision/expiry/withdraw flows, 'must not exist' 404s, ledger untouched, and the Anvil-gated live part with a real broadcaster retry",
+   "pnpm --filter @gp/web typecheck and lint: clean",
+   "pnpm --filter @gp/web test: 52 files, 1611 tests passed. test/admin-chain.test.tsx has 75 tests (helpers, CSV, nav and routes resolve, 8-screen loading/500/403/offline/populated/empty/no-RPC/degraded matrix, dialog source guard)",
+   "Flock'd production builds both succeeded: NEXT_PUBLIC_DATA_SOURCE=api (NEXT_DIST_DIR=.next-adm-chain) and default (NEXT_DIST_DIR=.next-adm-chain-mock). All 8 routes appear in the route list",
+   "Playwright e2e/admin-chain.spec.ts against my own stack (web 3142, API 4242): 4 of 4 passed (walk all 8 screens + propose + compliance approval; stuck-withdrawal retry through a second approver and the broadcaster; support read-only, marketing no-access, no overflow at 390; connection-lost state)",
+   "Screenshots at 1440 and 390 of all 8 screens plus drawers and dialogs, 26 PNGs in apps/web/test-results/visual/adm-chain/. No horizontal overflow on any screen. Touch-target audit at 390: all of my buttons are 44 px or more",
+   "Own API instance ran on 4242 against the scratch DB with a local Anvil devnet; chain-derived reads, address verification and the broadcaster retry were exercised live"
+  ],
+  "failing": [
+   "apps/api test/chain.e2e-spec.ts: 'a deposit re-orged out of the chain is never credited and its Pending is reversed' (expects reorged 1, gets 3) and 'a transaction re-included in another block is followed and credited once' (expects 1, gets 4). Pre-existing: fails when run alone, and I did not modify that file or the deposit watcher.",
+   "Not mine, seen earlier in the run: test/admin-games.e2e-spec.ts failed once and lint/typecheck errors appeared in admin-games files (another agent's work in progress). All were clean in my final runs.",
+   "Below 44 px at 390 and left alone: shared admin-b `CopyHash` (32 px), `SearchInput` (38 px) and the breadcrumb links (20 px). They meet the 24 px WCAG minimum."
+  ],
+  "decisions": [
+   "Gas cost is only an upper bound: chain_transactions stores gas_used and max_fee_per_gas but not the receipt's effectiveGasPrice. Storing it would make B8 exact but needs a schema change; owner decision.",
+   "Address-change approval only records a decision; the actual change lands by editing deployment config (env) and releasing. Owner decision whether to automate the rollout. Today the card shows 'waiting for the configuration rollout' until the env holds the new address, then 'applied'.",
+   "Thresholds I chose: a withdrawal counts as stuck after 10 minutes, the failure SLA target is 4 h, a change request lapses after 24 h, and dual control means a different person AND a different role among Super Admin, Finance and Compliance. Owner should confirm.",
+   "Whether BNB, Polygon, Ethereum and Solana ever become live (MVP is Arbitrum Sepolia only), and whether a status-incident publishing tool belongs in this section or in the status tooling.",
+   "Whether to raise the touch targets of the shared CopyHash, SearchInput and breadcrumb components to 44 px on mobile (they are admin-b and shared-component owners' code).",
+   "Who fixes the pre-existing chain.e2e-spec re-org failures."
+  ],
+  "next": [
+   "Orchestrator: record these ledger IDs as IMPLEMENTED (verified) in dev-ledger.json (I did not edit it).",
+   "Optional follow-up: store effectiveGasPrice on chain_transactions receipts so B8 can show exact native cost instead of an upper bound.",
+   "Optional follow-up: automate or document the configuration-rollout step after an approved address change.",
+   "Add a regression test in the ReasonDialog owner's code so an unstable `categories` prop identity cannot reset the form (I fixed my own call site and added a source guard in test/admin-chain.test.tsx).",
+   "Investigate the 2 pre-existing chain.e2e-spec re-org failures.",
+   "Re-run the screenshots and Figma comparison if the shared KpiTile, DataTable or SubNav components change."
+  ]
+ },
+ {
+  "key": "adm-compliance",
+  "report": "adm-compliance is finished: C3, C4, C5, C6, C7, S4, S5 and S6 are real screens wired to the API, with no stubs and no invented data. Everything is DEMO/testnet; REAL_MONEY_ENABLED stays false and nothing here can change it.\n\nWhat was built:\n- C3 Suspicious transactions: cases on top of the existing AML alerts. Rule-based flags, a tipping-off warning, append-only case notes, and escalate/close/dismiss via the existing resolve endpoint (reason + 2FA). A case never freezes an account or moves funds.\n- C4 Sanctions screening: a provider interface with a DEMO list adapter. The page shows \"No live provider connected\", and a no-match result is worded \"No match in DEMO list\", never \"clean\". Dismiss needs reason + 2FA. Confirming a match is a four-eyes request that freezes nothing by itself.\n- C5 Restricted countries: add/remove is a four-eyes change with reason + 2FA + audit. After approval the server enforces it (checked in e2e). No evasion hints.\n- C6 Self-exclusion: view plus regulator CSV export only. There is no endpoint or UI hook that ends, shortens or edits an exclusion; those routes answer 404 in e2e.\n- C7 RG reports: aggregates and CSV with no player rows. The page states which indicators are not measured in this build.\n- S4 API settings: read-only, secrets masked and never returned. Non-secret values can be proposed via four-eyes.\n- S5 Security: MFA coverage, sessions, failed-login log, policies, admins, and a read-only audit-chain verify button.\n- S6 System configuration: maintenance mode and feature flags as four-eyes requests; banner messages and web state with reason + 2FA; incidents; REAL_MONEY_ENABLED shown read-only with no control.\n\nUnskippable audit (round-2 finding privacy#3): SystemSettingsService.put() and PlatformIncidentsService are the only writers of system_settings and platform_incidents. They write the hash-chained audit row in the same transaction, ignore any caller audit hook, validate the admin id and require a non-empty reason. Deferred constraint triggers in migration 20261203110000_admin_compliance_system refuse a commit without a matching audit row. A static scan in the e2e spec fails if any other module writes those tables, and the public-status specs pass.\n\nFixes made this session:\n- The public status page kept a 5 s cache after operator changes. Every S6 write now drops it, with a regression e2e test.\n- Long request histories are capped with a \"Show N earlier requests\" button.\n- An active cooling-off break is toned calmer than an active self-exclusion.\n- The S5 KPI label that was truncated at 1440 is shortened.\n- The e2e spec was made repeatable: it seeds its own DEMO AML alert and resets a leftover maintenance setting.\n- The admin-b nav unit test now expects the five new Compliance tabs.\n\nFigma: I compared C3–C7 and S4–S6 at 1440 against the design frames (file QHF8iRUMFgGMcEn3bD25jl). Layout and structure match. Figma content with no backing in this build is deliberately absent: STR/MLRO filing and evidence packs, four named real sanctions lists, register-sync and re-registration blocks, markers of harm and interventions, and the \"anonymising proxy\" copy. Mobile (390) was checked on my own screenshots only.\n\nHonest limits:\n- On the very last full `pnpm --filter @gp/api test` run, 547 of 548 e2e tests passed. The one failure is admin-growth.e2e-spec.ts (A4 payouts), another agent's in-progress work, not mine.\n- I did not repeat that full API run after the cache fix; I re-ran my two e2e files (68 tests pass) plus API typecheck and lint.\n- On the dev server the first admin login after a cold compile can fail (hydration race). Runs against the production build were clean.\n- Running two heavy chains at once got my dev web server OOM-killed, so I ran the final e2e against a production build.\n\nCleanup done: my API and web processes stopped by PID, .next-adm-compliance and .dev/dist-adm-compliance removed, both scratch databases dropped, the tsconfig include line removed and next-env.d.ts restored. Nothing is committed.",
+  "implemented": [
+   {
+    "id": "ADM-C3",
+    "status": "IMPLEMENTED",
+    "note": "Cases on AML alerts: rule flags, append-only notes, escalate/close/dismiss with reason + 2FA via the existing resolve flow, tipping-off alert, no freeze/hold/release. Verified by unit, API e2e and Playwright. Not built from Figma: STR/MLRO filing and evidence pack."
+   },
+   {
+    "id": "ADM-C4",
+    "status": "IMPLEMENTED",
+    "note": "Provider interface plus DEMO list adapter; shows 'No live provider connected'; 'No match in DEMO list' is never worded as clean; dismiss with reason + 2FA; confirm is a four-eyes request that freezes nothing. Verified. Not built: live provider, the four named real lists from Figma."
+   },
+   {
+    "id": "ADM-C5",
+    "status": "IMPLEMENTED",
+    "note": "Four-eyes restrict/permit with reason + 2FA + audit; the server enforces the rule after approval (proved in API e2e and Playwright); no bypass hints. Long request history capped in the UI."
+   },
+   {
+    "id": "ADM-C6",
+    "status": "IMPLEMENTED",
+    "note": "View plus regulator CSV export only; no endpoint or UI hook can end, shorten or edit an exclusion (404 in e2e); export needs rg.read + audit.read and the @handle option is never pre-checked. No national register import (stated on the page)."
+   },
+   {
+    "id": "ADM-C7",
+    "status": "IMPLEMENTED",
+    "note": "Aggregated RG indicators, accessible CSS charts, CSV export with no player rows, explicit 'not measured in this build' list (markers of harm, interventions and regulator submissions are not measured)."
+   },
+   {
+    "id": "ADM-S4",
+    "status": "IMPLEMENTED",
+    "note": "Read-only; secrets masked and never returned; four-eyes proposals for non-secret values only. Approval records the decision and shows rollout waiting/applied; it does not hot-reload the running configuration. There are no webhooks or API keys in this build (stated)."
+   },
+   {
+    "id": "ADM-S5",
+    "status": "IMPLEMENTED",
+    "note": "Sessions, MFA coverage, failed-login log, policies, admins, audit-chain verify button (needs audit.read; read-only; its result is audited). The IP allowlist and FIDO policies are shown honestly as 'Not configured'; no enforcement or session-revoke control exists."
+   },
+   {
+    "id": "ADM-S6",
+    "status": "IMPLEMENTED",
+    "note": "REAL_MONEY_ENABLED read-only; maintenance mode and feature flags as four-eyes; banners, web state and incidents with reason + 2FA; unskippable audit by service plus deferred DB trigger, proved by the public-status e2e (28 tests) and admin-compliance e2e. Every S6 write now drops the public status cache."
+   }
+  ],
+  "verified": [
+   "pnpm --filter @gp/shared test: 16 files, 289 tests passed.",
+   "pnpm --filter @gp/api typecheck: exit 0. pnpm --filter @gp/api lint: exit 0 (after fixing an unused constant and console.log in prisma/seed-adm-compliance.ts).",
+   "pnpm --filter @gp/api test with DATABASE_URL_TEST=postgresql://postgres@127.0.0.1:5432/globalpool_admcomp_test?schema=public: unit 42 files / 293 tests passed. e2e 47 of 48 files, 547 of 548 tests passed; the one failure is the other agent's admin-growth.e2e-spec.ts.",
+   "pnpm --filter @gp/api exec vitest run --config vitest.e2e.config.mts test/admin-compliance.e2e-spec.ts test/public-status.e2e-spec.ts (after the cache-drop fix and new regression test): 2 files, 68 tests passed (40 compliance/system, 28 public-status).",
+   "pnpm --filter @gp/web typecheck: exit 0. pnpm --filter @gp/web lint: exit 0. pnpm --filter @gp/web test: 54 files, 1810 tests passed (includes test/admin-compliance.test.tsx with 127 tests: pure helpers, nav and route resolution, four-eyes card, loading/500/403/offline/429 matrix for all 8 screens, populated/empty/read-only states, forbidden-control guards).",
+   "flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-adm-compliance pnpm --filter @gp/web build: exit 0; same with NEXT_PUBLIC_DATA_SOURCE=api NEXT_PUBLIC_API_URL=http://localhost:4243: exit 0. All eight routes are in the output.",
+   "Playwright, apps/web/e2e/admin-compliance.spec.ts, against the final production build (API data source) and the live API on 4243, with E2E_BASE_URL=http://localhost:3143 E2E_API_URL=http://localhost:4243 and the scratch database: 4 passed (happy-path walk, restricted-country four-eyes with server enforcement, maintenance mode with public status, blocked states for Marketing and Support).",
+   "Screenshots at 1440 and 390 of all eight screens in apps/web/test-results/visual/adm-compliance/ (c3-cases, c4-sanctions, c5-countries, c6-exclusions, c7-rg-reports, s4-api-settings, s5-security, s6-config), plus c5-approved-1440 and s6-after-1440. Figma frames for C3–C7 and S4–S6 were fetched and compared at 1440."
+  ],
+  "failing": [
+   "admin-growth.e2e-spec.ts 'A4 payouts … propose → a different admin confirms' fails in the shared tree (expected '[]' to contain 'affiliates.payout.approve'). It belongs to the adm-growth agent and I did not touch it.",
+   "I did not repeat the full pnpm --filter @gp/api test after the final API change (public status cache invalidation). Only my two e2e files, API typecheck and lint were re-run afterwards.",
+   "During the session a different agent's nav change briefly failed two closeout-pass2-web tests (affiliates/marketing 'planned'); they passed in the final full web run."
+  ],
+  "decisions": [
+   "Four-eyes for geo rules, sanctions confirmation, maintenance, flags and API settings reuses one generic ChangeRequestsService. Approvals are decided only at the module endpoints; the generic /admin/approvals approve endpoint refuses these with 400.",
+   "New permission system.config.manage (reason + MFA + four-eyes), granted to Super Admin and Compliance only. S4 and S6 are visible with system.read or system.config.manage; S5 needs system.read or audit.read; Verify audit chain and the RG/regulator exports need audit.read.",
+   "Approving an API-setting proposal records the decision only; the response shows rollout waiting or applied versus the running configuration. Secrets are never listed or proposable.",
+   "A sanctions result of 'No match in DEMO list' is never worded as clear, and confirming a match is a four-eyes request that does not freeze anything. Freezing stays in the existing restriction flow.",
+   "The Figma 'Anonymising proxy detected' copy and the STR/MLRO filing flows were deliberately not built (no VPN/geo-bypass hints; no regulator filing integration in this build).",
+   "Every S6 write drops the few-second public-status cache so the status page reflects operator changes at once.",
+   "e2e fixtures: the walk seeds its own DEMO aml_alert, and the maintenance test deletes a leftover status.maintenance row using session_replication_role=replica on the scratch DB only, because the audit trigger blocks a plain delete. The app itself can never write without an audit row.",
+   "Knowledge for the main session (learned this session, not from memory): the Figma file is QHF8iRUMFgGMcEn3bD25jl with frames C3 86:116072, C4 182:80815, C5 182:81717, C6 184:80848, C7 184:81751, S4 66:52353, S5 80:65828, S6 80:66459. Running two heavy chains at once (API e2e plus web vitest or eslint) can get the dev web server OOM-killed."
+  ],
+  "next": [
+   "Owner decision: which live sanctions provider and list sources to connect, and whether STR/MLRO filing from the Figma frames is in scope.",
+   "Owner decision: should approved API-setting proposals hot-reload the running configuration, or stay deployment-configuration only (current behaviour)?",
+   "Owner decision: build enforcement for an admin IP allowlist, FIDO keys and session revocation (S5 currently shows them as 'Not configured'), and confirm that system.config.manage belongs to Compliance as well as Super Admin.",
+   "Owner decision: whether a national self-exclusion register import and the RG intervention and markers-of-harm workflows are wanted. Until then they stay stated as 'not measured' rather than invented.",
+   "adm-growth owner: fix the failing admin-growth.e2e-spec.ts A4 payouts test before the merged-tree verification.",
+   "Wave-4 verifier: re-run the full API e2e suite on the merged tree and the 1280 and 768 breakpoints; my screenshots cover 1440 and 390."
+  ]
+ },
+ {
+  "key": "adm-growth",
+  "report": "adm-growth (web 3144, API 4244, migration 20261203120000_admin_growth) is built and verified: Affiliates ADM-A1..A5 and Marketing ADM-M1..M6 are real screens wired to real API endpoints.\n\n**What exists**\n- API module `apps/api/src/modules/admin-growth/**` with 8 additive tables and DB guard triggers.\n- Shared contracts in `@gp/shared`: `schemas/admin-growth.ts` and `schemas/marketing.ts`. The compliance role gained `affiliates.read` and `affiliates.manage`.\n- 11 web screens plus the item workspace: `apps/web/src/components/admin/{affiliates,marketing}`, `lib/api/admin-growth.ts`, routes under `app/admin/(console)/{affiliates,marketing}`. The sidebar groups Affiliate Management and Marketing are live (no longer \"Soon\").\n- Tests: 21 API unit, 36 growth e2e, 289 shared, 72 web unit and a 5-test Playwright spec.\n- Docs appended: `docs/API.md`, `docs/WEB_COMPONENTS.md`, `docs/REFERRALS.md` section 10.\n\n**How each rule is met**\n- **A1:** approve, hold or suspend an affiliate needs a written reason. It writes a state row, an append-only event and a hash-chained audit row. A suspended affiliate books `skipped` accrual rows; an affiliate under review accrues nothing until approved. No amount is ever edited.\n- **A3:** commissions are a read-only recomputation of the append-only accrual ledger. A stored amount that differs from the recomputed one is flagged, never edited.\n- **A4 payouts:**\n  - One admin proposes with a reason and a fresh 2FA code; a different admin confirms with their own reason and code.\n  - The proposer cannot confirm their own proposal.\n  - Approval only sets the request to `approved`. Execution is disabled while REAL_MONEY_ENABLED=false, and the UI says \"Approved — and nothing was paid\". There is no route that marks a request `paid`.\n- **A5 fraud:** the database opens one review case per fraud flag. Admins can note, keep on hold, escalate, dismiss or confirm. Confirm needs a fresh 2FA code; a blocking rule can never be dismissed.\n- **M1..M6 workflow:**\n  - Items are versioned drafts. A second admin with the compliance review permission approves with a checklist, a reason and 2FA. A DB trigger stops the author approving their own work.\n  - Promotion key terms (amount, wagering, expiry, eligibility) come from the chosen programme and cannot be typed. A banner or page must show an approved promotion's terms, a \"Terms apply\" link and the 18+ badge.\n  - Copy such as \"risk-free\" or \"guaranteed\" is a blocking finding. A live older version stays live while a newer one is in review.\n- **Notifications:** only players with a recorded marketing opt-in who are not self-excluded, cooling off, in a restricted region or suspended receive them. A send is one-time and idempotent, and in-app only.\n- **Never exposed:** no balance, wagering, ranking, prize, odds or result editing anywhere; the source guards in `test/admin-growth.test.tsx` and the API e2e check this.\n\n**Bugs found and fixed during verification**\n- **deltaPct float:** `deltaPct` refused fractional DEMO amounts (\"Refusing JS number 21.6 as money\"), so `GET /admin/affiliates/overview` returned 400 once last month had data. Fixed; regression test added.\n- **Marketing consent NULL:** a missing stored channel preference gave a NULL consent value that dropped accounts from the audience arithmetic. Fixed with COALESCE; regression test added.\n- **Funnel step order:** the funnel could show more first entries than KYC-verified players. First-entry steps now require a verified player.\n- **Commission delta:** it compared month-to-date against a full previous month. It is now like-for-like (same elapsed time).\n- **Changes-requested count:** the summary missed a live item whose newer version was sent back.\n- **Workflow strip:** it showed a sent-back v2 as approved and live. It now follows the latest version.\n- **Duplicate \"UTC\":** timestamps rendered \"UTC UTC\" in several places.\n\n**Scratch-stack data:** I populated the scratch DB through the real admin API for the screenshots and e2e (12 affiliates, a payout approved by two admins, fraud cases, marketing items across all six kinds, 274 marketing opt-ins). It has since been deleted.\n\n**Figma:** the Figma MCP was available and used (reference PNGs of A1..A5 and M1..M6 plus the M2/M6 review states). The final screenshots at 1440 and 390 are in `apps/web/test-results/visual/adm-growth/` (26 files).\n\n**Cleanup:** my processes, `.next-adm-growth*`, `.dev/dist-adm-growth`, both scratch DBs, the credentials copy and my tsconfig lines are removed, and `next-env.d.ts` is reverted. No git commit. One tsconfig include line (`.next-adm-compliance/types/**/*.ts`) belongs to another agent and was left; until they remove it `tsc` in `apps/web` reports TS6053 for the missing directory.",
+  "implemented": [
+   {
+    "id": "ADM-A1",
+    "status": "IMPLEMENTED",
+    "note": "Roster, KPIs, status filter, plan and rules, approve/hold/suspend with a reason, status history, CSV export (reason, audit). Tested at API, unit and Playwright level."
+   },
+   {
+    "id": "ADM-A2",
+    "status": "IMPLEMENTED",
+    "note": "Referral statistics with funnel, channels, daily chart and the excluded-from-commission list. The funnel is a subset chain by construction."
+   },
+   {
+    "id": "ADM-A3",
+    "status": "IMPLEMENTED",
+    "note": "Read-only commissions from the accrual ledger, with per-row recomputation. No edit route or control exists."
+   },
+   {
+    "id": "ADM-A4",
+    "status": "IMPLEMENTED",
+    "note": "Payouts: proposal then a different admin's decision, each with reason and fresh 2FA. Approval only marks the request approved; execution is disabled and the UI says so. Verified end to end: proposal, second-admin approval, DB status 'approved', no 'paid' row."
+   },
+   {
+    "id": "ADM-A5",
+    "status": "IMPLEMENTED",
+    "note": "Fraud cases opened by a DB trigger. Note, hold, escalate, dismiss (review severity only) and confirm (2FA) with reasons. The rule catalogue is read-only."
+   },
+   {
+    "id": "ADM-M1",
+    "status": "IMPLEMENTED",
+    "note": "Banners with a linked approved promotion, visible terms, 18+ badge and Terms link, schedule and viewer-aware public read."
+   },
+   {
+    "id": "ADM-M2",
+    "status": "IMPLEMENTED",
+    "note": "Promotions with programme-derived key terms, review queue, versions and changes-requested state. Terms cannot be typed."
+   },
+   {
+    "id": "ADM-M3",
+    "status": "IMPLEMENTED",
+    "note": "Announcements as service notices, with in-app delivery to every active account and the schedule shown. Embedded edit and preview workspace."
+   },
+   {
+    "id": "ADM-M4",
+    "status": "IMPLEMENTED",
+    "note": "Notifications reach opted-in players only, with exclusions, an opt-in report and counts without player rows. One-time idempotent send, in-app only."
+   },
+   {
+    "id": "ADM-M5",
+    "status": "IMPLEMENTED",
+    "note": "Referral campaigns as a tracked window and copy around the standard programme. Real funnel stats. A campaign adds no reward."
+   },
+   {
+    "id": "ADM-M6",
+    "status": "IMPLEMENTED",
+    "note": "CMS pages with a compliance review step, linked-promotion terms token, responsible-gaming link token and translations (a missing translation is a warning)."
+   }
+  ],
+  "verified": [
+   "pnpm --filter @gp/shared test: 16 files, 289 tests pass",
+   "apps/api: tsc --noEmit, eslint ., and unit vitest (42 files, 293 tests, including 21 admin-growth) all pass",
+   "apps/api full e2e on own DB globalpool_admgrowth_test: 48 files, 551 tests pass (admin-growth 16 + admin-growth-marketing 20, run in isolation 36/36)",
+   "apps/web: eslint . clean; vitest full 54 files, 1810 tests pass (admin-growth.test.tsx 72); tsc clean for all my code (see failing for the other agent's stale tsconfig include)",
+   "Production builds under flock: NEXT_PUBLIC_DATA_SOURCE=api with NEXT_PUBLIC_API_URL=http://localhost:4244, and the default build, both exit 0",
+   "Playwright e2e apps/web/e2e/admin-growth.spec.ts on web 3144 + API 4244: 5/5 pass (payout four-eyes happy path, fraud/pre-check/Marketing read-only/Support no-access blocked states, 390px no horizontal scroll on 12 pages, promotion draft to compliance approval, risk-free copy blocked)",
+   "Screenshots at 1440 and 390 for all 11 screens plus M2 changes-requested and M6 review compared with Figma references; overflow check 0 on every page; defects fixed and re-shot",
+   "Figma MCP was available and used: create_session on QHF8iRUMFgGMcEn3bD25jl and get_screenshot references",
+   "REAL_MONEY_ENABLED stayed false: /health reports realMoneyEnabled false, no 'paid' payout row exists, and the API e2e asserts the DB refuses a paid transition"
+  ],
+  "failing": [
+   "apps/web `tsc --noEmit` currently errors with TS6053 on `.next-adm-compliance/types/validator.ts`. This is another agent's stale include line in apps/web/tsconfig.json; it was clean for my code before that agent's cleanup, and I did not touch their line.",
+   "apps/web/next-env.d.ts is reverted, but another agent's build can rewrite it again until they finish."
+  ],
+  "decisions": [
+   "USDT to DEMO credits everywhere: the Figma frames show USDT amounts; every amount here is DEMO credits ('DEMO credits - no cash value') and never touches the USDT ledger, wallets, pool or fee ledgers.",
+   "Single flat commission plan (20% of the platform fee, 12 months). No revenue share, CPA, hybrid, tiers, partner invitation or KYB, because the programme has no such mechanisms. Owner decision needed if those are wanted.",
+   "Payouts are listed per request, not as a monthly batch (Figma shows a batch). Approval only marks a request approved; execution stays disabled. A real execution path needs an explicit owner decision and the real-money guard.",
+   "Fraud rules are shown read-only. Editing rules or thresholds is an engineering change, not an admin setting.",
+   "Promotion terms are derived from the programme (programmeKeyTerms); there is no free-typed bonus amount, wagering or expiry. Is a richer promotion builder wanted?",
+   "Marketing delivery is in-app only and one-time per campaign; email and push are not connected and the screens say so.",
+   "Player-facing referral copy is NOT changed by me (it lives in the referrals module): terms.ts, payouts.tsx, affiliate-program.tsx and invited.tsx still say 'no review is running' and 'nothing clears the hold', now outdated. Owner or referrals-agent decision needed to update it; the list is in docs/REFERRALS.md section 10.",
+   "Compliance role now holds affiliates.read and affiliates.manage (additive), so Compliance can review fraud cases. Confirm this matches the intended RBAC matrix.",
+   "The Marketing admin cannot decide payouts (they hold read and manage only); Finance and Super Admin hold the payout permission."
+  ],
+  "next": [
+   "Update the stale player-facing referral copy listed in docs/REFERRALS.md section 10 (the referrals module owner, with its tests).",
+   "Orchestrator: apps/api/prisma/seed.ts now uses `skipDuplicates: true` on the permissions createMany. A fresh-DB seed failed on a duplicate `system.config.manage` inserted by the adm-compliance migration. This is a shared file; please review and keep.",
+   "Orchestrator: apps/web/test/closeout-pass2-web.test.tsx (Q13) now expects no planned admin modules, since Affiliate Management and Marketing are built. A shared test; please review and keep.",
+   "Wave 4 / the integrator: remove the stale `.next-adm-compliance/types/**/*.ts` line from apps/web/tsconfig.json once that agent finishes, so `tsc` is clean again; the `apps/web/next-env.d.ts` revert may need repeating.",
+   "Optional: add an audit-chain verification row and dev-ledger entries for the new tables; I did not touch docs/dev-ledger.json.",
+   "Memory-worthy facts learned (from this session's code and tests, not from stored memory): adm-growth owns ports 3144/4244 and migration 20261203120000_admin_growth; marketing items are named by programme (e.g. 'PR-0002 · Welcome offer'), not by headline; each admin TOTP step is accepted once, so e2e uses admin helpers that pick the next unused step."
+  ]
+ }
+]

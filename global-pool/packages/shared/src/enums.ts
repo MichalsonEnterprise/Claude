@@ -356,6 +356,8 @@ export const Permission = {
   AUDIT_READ: 'audit.read',
   ADMINS_MANAGE: 'admins.manage',
   FEATURE_FLAGS_MANAGE: 'system.feature_flags.manage',
+  /** adm-compliance: maintenance mode, status banners, incidents, API-setting proposals (reason + MFA; some need a second admin). */
+  SYSTEM_CONFIG_MANAGE: 'system.config.manage',
   SYSTEM_READ: 'system.read',
 } as const;
 export type Permission = ValuesOf<typeof Permission>;
@@ -400,7 +402,8 @@ export const PERMISSION_POLICY: Readonly<Record<Permission, PermissionPolicy>> =
   'rounds.read': NONE,
   'rounds.schedule': REASON_MFA,
   'games.read': NONE,
-  'games.configure': REASON_MFA,
+  // adm-games: every change is a new immutable version applied only after a SECOND admin approves it (reason + MFA each)
+  'games.configure': REASON_MFA_4EYES,
   'marketing.promotions.read': NONE,
   'marketing.promotions.manage': REASON,
   'marketing.promotions.review': REASON,
@@ -414,6 +417,8 @@ export const PERMISSION_POLICY: Readonly<Record<Permission, PermissionPolicy>> =
   'audit.read': NONE,
   'admins.manage': REASON_MFA_4EYES,
   'system.feature_flags.manage': REASON_MFA_4EYES,
+  // adm-compliance: every use needs reason + MFA; maintenance mode and API-setting proposals also need a SECOND admin
+  'system.config.manage': REASON_MFA_4EYES,
   'system.read': NONE,
 };
 
@@ -453,8 +458,16 @@ export const ROLE_PERMISSIONS: Readonly<Record<AdminRole, readonly Permission[]>
     'withdrawals.approve',
     'withdrawals.reject',
     'rounds.read',
+    // adm-compliance: Compliance is the second approver of maintenance mode / API-setting changes (dual control with Super Admin)
+    'system.config.manage',
+    // adm-games: Compliance is the second approver of game configuration / status changes (dual control with Super Admin)
+    'games.read',
+    'games.configure',
     'marketing.promotions.read',
     'marketing.promotions.review',
+    // adm-growth: Compliance reviews referral fraud cases (ADM-A5) and sees the affiliate screens; it does not approve payouts
+    'affiliates.read',
+    'affiliates.manage',
     'audit.read',
   ],
   support: [
@@ -638,5 +651,6 @@ export const PERMISSION_LABEL: Readonly<Record<Permission, string>> = {
   'audit.read': 'View audit log',
   'admins.manage': 'Manage admins & roles',
   'system.feature_flags.manage': 'Manage feature flags',
+  'system.config.manage': 'Manage system configuration',
   'system.read': 'View system settings',
 };

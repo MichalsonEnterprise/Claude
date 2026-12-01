@@ -20,6 +20,7 @@ import { AppError } from '../../../common/errors';
 import type { AuthUser } from '../../../common/request';
 import { toJson } from '../../../common/money';
 import { PrismaService, type Tx } from '../../../infra/prisma/prisma.service';
+import { GameConfigService } from '../../admin-games/game-config.service';
 import { ResponsibleGamingService } from '../../compliance/responsible-gaming.service';
 import { IdempotencyService } from '../../idempotency/idempotency.service';
 import { BetsService } from './bets.service';
@@ -62,6 +63,7 @@ export class StatefulGamesService {
     private readonly bets: BetsService,
     private readonly rg: ResponsibleGamingService,
     private readonly clock: GameClock,
+    private readonly gameConfig: GameConfigService,
   ) {}
 
   // ── generic round plumbing ────────────────────────────────────────────────────────────────────
@@ -85,6 +87,9 @@ export class StatefulGamesService {
       { scope: `games.round:${slug}`, ownerId: user.id, key: input.idempotencyKey, request: input },
       async (tx) => {
         const now = this.clock.now();
+        // adm-games: paused / maintenance / disabled / region-blocked titles refuse NEW rounds; limits in force apply to the stake.
+        await this.gameConfig.assertAcceptsNewBets(slug, user.country, undefined, tx);
+        await this.gameConfig.assertStake(slug, stake, undefined, undefined, tx);
         await this.policy.lockPlayer(tx, user.id); // lock order: RG lock first (see GamesPolicyService)
         const pair = await this.seeds.lockActive(tx, user.id, game.id);
         const open = await tx.gameResult.findFirst({

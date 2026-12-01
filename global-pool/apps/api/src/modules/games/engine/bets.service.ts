@@ -23,11 +23,21 @@ import { AppError, notFound } from '../../../common/errors';
 import type { AuthUser } from '../../../common/request';
 import { toJson } from '../../../common/money';
 import { PrismaService } from '../../../infra/prisma/prisma.service';
+import { GameConfigService } from '../../admin-games/game-config.service';
 import { IdempotencyService } from '../../idempotency/idempotency.service';
 import { CreditsService } from './credits.service';
 import { DEMO, GameClock, assertDemoOnly, credits, fairToAppError, gameInfo, refOf, rules } from './games-common';
 import { GamesPolicyService } from './policy.service';
 import { SeedsService } from './seeds.service';
+
+/** Roulette: the amount of every spot (the per-spot limits apply to each one, the table maximum to their sum). */
+function rouletteSpots(slug: string, params: unknown): string[] | undefined {
+  if (slug !== 'pool-roulette') return undefined;
+  const bets = (params as { bets?: { amount?: unknown }[] } | null)?.bets;
+  return Array.isArray(bets)
+    ? bets.map((b) => (typeof b?.amount === 'string' ? b.amount : '0'))
+    : undefined;
+}
 
 type BetRow = GameResult & { session: GameSession & { game: Pick<Game, 'slug' | 'name'> } };
 type HistoryFilters = Pick<GameBetsQuery, 'from' | 'to' | 'result' | 'pick' | 'outcome' | 'search'>;
@@ -42,6 +52,7 @@ export class BetsService {
     private readonly seeds: SeedsService,
     private readonly policy: GamesPolicyService,
     private readonly clock: GameClock,
+    private readonly gameConfig: GameConfigService,
   ) {}
 
   /** POST /games/:slug/bets — settles in the same DB transaction (stake out, payout in, one nonce). */
@@ -62,10 +73,14 @@ export class BetsService {
       { scope: `games.bet:${slug}`, ownerId: user.id, key: body.idempotencyKey, request: body },
       async (tx) => {
         const now = this.clock.now();
+        // adm-games: a paused / maintenance / disabled / region-blocked title refuses NEW bets (nothing is booked).
+        await this.gameConfig.assertAcceptsNewBets(slug, user.country, undefined, tx);
         await this.policy.lockPlayer(tx, user.id); // lock order: RG lock first (see GamesPolicyService)
         const pair = await this.seeds.lockActive(tx, user.id, game.id);
         const seed = await this.seeds.takeNonce(tx, pair);
         const result = rules(() => playInstant(info.slug, seed, body.params, body.stake));
+        // adm-games: the stake limits in force (an approved admin version can only narrow the engine's limits).
+        await this.gameConfig.assertStake(slug, result.stake, rouletteSpots(slug, body.params), undefined, tx);
         await this.policy.assertCanPlay(tx, user.id, result.stake, now);
         const betId = randomUUID();
         await this.credits.debit(tx, user.id, result.stake, { gameSlug: slug, betId });

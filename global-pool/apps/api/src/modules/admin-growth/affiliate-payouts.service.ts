@@ -1,0 +1,532 @@
+import { Injectable } from '@nestjs/common';
+import type { AdminApproval } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import {
+  PAYOUT_EXECUTION_DISABLED,
+  REFERRAL_PROGRAM,
+  kycAtLeast,
+  type KycLevelKey,
+  type PayoutStatus,
+} from '@gp/shared/referrals';
+import type {
+  PayoutProposal,
+  PayoutProposalDecision,
+} from '@gp/shared/schemas';
+
+import { AppError, notFound } from '../../common/errors';
+import type { AuthAdmin, RequestMeta } from '../../common/request';
+import { addHours } from '../../common/time';
+import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
+import { AdminSecurityService } from '../admin/admin-security.service';
+import { approvalRef } from '../admin/four-eyes.service';
+import { AuditService } from '../audit/audit.service';
+import { credits } from './growth-common';
+
+export const PAYOUT_APPROVE_ACTION = 'affiliates.payout.approve';
+export const PAYOUT_REJECT_ACTION = 'affiliates.payout.reject';
+const ACTIONS = [PAYOUT_APPROVE_ACTION, PAYOUT_REJECT_ACTION];
+export const PAYOUT_PROPOSAL_TTL_HOURS = 24;
+const PERMISSION = 'affiliates.payouts.approve' as const;
+
+type Dtext = { toString(): string } | null;
+const PEOPLE = {
+  requestedBy: {
+    select: { id: true, name: true, title: true, roles: { select: { role: { select: { key: true } } } } },
+  },
+  decidedBy: { select: { id: true, name: true, title: true } },
+} as const;
+type ApprovalWithPeople = AdminApproval & {
+  requestedBy: { id: string; name: string; title: string | null; roles: { role: { key: string } }[] };
+  decidedBy: { id: string; name: string; title: string | null } | null;
+};
+const payloadOf = (a: AdminApproval): Record<string, unknown> =>
+  a.payload && typeof a.payload === 'object' && !Array.isArray(a.payload) ? a.payload : {};
+
+export interface Precheck {
+  key: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+interface PayoutRow {
+  id: string;
+  reference: string;
+  user_id: string;
+  amount: Dtext;
+  status: string;
+  kyc_at_request: string;
+  created_at: Date;
+  decided_at: Date | null;
+  reason: string | null;
+  is_demo: boolean;
+  handle: string | null;
+  public_id: string;
+  kyc_now: string | null;
+  aff_status: string;
+  open_cases: number;
+  excluded: boolean;
+  suspended: boolean;
+}
+
+const PAYOUT_SELECT = Prisma.sql`
+  SELECT p.id::text AS id, p.reference, p.user_id::text AS user_id, p.amount, p.status, p.kyc_level_at_request AS kyc_at_request,
+         p.created_at, p.decided_at, p.reason, p.is_demo, u.handle, u.public_id, pr.kyc_level::text AS kyc_now,
+         COALESCE(s.status, 'active') AS aff_status,
+         (SELECT count(*)::int FROM referral_fraud_flags f JOIN affiliate_fraud_cases fc ON fc.flag_id = f.id
+           WHERE f.referrer_user_id = p.user_id AND fc.status IN ('open', 'monitoring', 'escalated')) AS open_cases,
+         EXISTS (SELECT 1 FROM responsible_gaming_self_exclusions x WHERE x.user_id = p.user_id AND x.starts_at <= (now() AT TIME ZONE 'UTC')
+                   AND (x.ends_at IS NULL OR x.ends_at > (now() AT TIME ZONE 'UTC')
+                        OR (x.duration IN ('6m', '1y', '5y') AND x.reopened_at IS NULL))) AS excluded,
+         EXISTS (SELECT 1 FROM user_restrictions r WHERE r.user_id = p.user_id AND r.lifted_at IS NULL AND r.type = 'account_suspended') AS suspended
+    FROM referral_payout_requests p
+    JOIN users u ON u.id = p.user_id
+    LEFT JOIN user_profiles pr ON pr.user_id = p.user_id
+    LEFT JOIN affiliate_admin_states s ON s.user_id = p.user_id`;
+
+/** The checks an APPROVAL needs (a rejection needs none). Evaluated again inside the confirming transaction. */
+export function prechecks(r: Pick<PayoutRow, 'status' | 'aff_status' | 'kyc_now' | 'open_cases' | 'excluded' | 'suspended'>): Precheck[] {
+  const kyc = (r.kyc_now ?? 'none') as KycLevelKey;
+  return [
+    { key: 'open', label: 'Request is open', ok: r.status === 'requested', detail: r.status === 'requested' ? 'requested' : r.status },
+    {
+      key: 'affiliate',
+      label: 'Affiliate active',
+      ok: r.aff_status === 'active',
+      detail: r.aff_status === 'active' ? 'active' : r.aff_status.replace('_', ' '),
+    },
+    {
+      key: 'kyc',
+      label: `KYC ${REFERRAL_PROGRAM.minKycToPayout.replace('level_', 'level ')}`,
+      ok: kycAtLeast(kyc, REFERRAL_PROGRAM.minKycToPayout),
+      detail: kyc.replace('_', ' '),
+    },
+    {
+      key: 'cases',
+      label: 'No open fraud case',
+      ok: r.open_cases === 0,
+      detail: r.open_cases === 0 ? 'none' : `${r.open_cases} open`,
+    },
+    {
+      key: 'rg',
+      label: 'Not self-excluded or cooling off',
+      ok: !r.excluded,
+      detail: r.excluded ? 'excluded' : 'clear',
+    },
+    {
+      key: 'account',
+      label: 'Account not suspended',
+      ok: !r.suspended,
+      detail: r.suspended ? 'suspended' : 'clear',
+    },
+  ];
+}
+
+/**
+ * ADM-A4 Payouts. A payout request (player side) is a record that reserves DEMO credits of commission. An admin with
+ * `affiliates.payouts.approve` PROPOSES a decision (approve or reject) with a written reason and a fresh authenticator code;
+ * a SECOND, DIFFERENT admin with the same permission confirms or declines the proposal with their own reason and code.
+ * Only the confirmed decision moves the request (requested → approved | rejected; the database allows nothing else).
+ * APPROVAL ONLY MARKS THE REQUEST APPROVED: nothing is transferred, credited or converted — execution is disabled while
+ * REAL_MONEY_ENABLED=false and there is no route that marks a request paid or edits an amount. A proposal nobody decides
+ * expires and changes nothing.
+ */
+@Injectable()
+export class AffiliatePayoutsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly security: AdminSecurityService,
+    private readonly audit: AuditService,
+  ) {}
+
+  // ── reads ────────────────────────────────────────────────────────────────────────────────────
+
+  async list(admin: AuthAdmin, query: { status?: PayoutStatus; page: number; pageSize: number }, now = new Date()) {
+    await this.prisma.tx((tx) => this.expireStale(tx, now));
+    const where = query.status ? Prisma.sql`WHERE p.status = ${query.status}` : Prisma.empty;
+    const [rows, total, kpi] = await Promise.all([
+      this.prisma.$queryRaw<PayoutRow[]>(Prisma.sql`
+        ${PAYOUT_SELECT} ${where}
+        ORDER BY (CASE p.status WHEN 'requested' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END), p.created_at DESC
+        LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}`),
+      this.prisma.$queryRaw<{ n: number }[]>(Prisma.sql`SELECT count(*)::int AS n FROM referral_payout_requests p ${where}`),
+      this.prisma.$queryRaw<
+        { requested_n: number; requested_amt: Dtext; approved_n: number; approved_amt: Dtext; rejected_n: number; decided_at: Date | null }[]
+      >(Prisma.sql`
+        SELECT count(*) FILTER (WHERE status = 'requested')::int AS requested_n,
+               COALESCE(sum(amount) FILTER (WHERE status = 'requested'), 0) AS requested_amt,
+               count(*) FILTER (WHERE status = 'approved')::int AS approved_n,
+               COALESCE(sum(amount) FILTER (WHERE status = 'approved'), 0) AS approved_amt,
+               count(*) FILTER (WHERE status = 'rejected' AND decided_at >= ((now() AT TIME ZONE 'UTC') - interval '30 days'))::int AS rejected_n,
+               max(decided_at) AS decided_at
+          FROM referral_payout_requests`),
+    ]);
+    const ids = rows.map((r) => r.id);
+    const approvals: ApprovalWithPeople[] = ids.length
+      ? await this.prisma.adminApproval.findMany({
+          where: { action: { in: ACTIONS }, targetId: { in: ids } },
+          include: PEOPLE,
+          orderBy: { createdAt: 'desc' },
+        })
+      : [];
+    const byTarget = new Map<string, ApprovalWithPeople[]>();
+    for (const a of approvals) byTarget.set(a.targetId, [...(byTarget.get(a.targetId) ?? []), a]);
+    const [pendingCount, eligible] = await Promise.all([
+      this.prisma.adminApproval.count({ where: { status: 'pending', action: { in: ACTIONS } } }),
+      this.eligibleApprovers(),
+    ]);
+    const held = await this.prisma.$queryRaw<{ n: number; amt: Dtext }[]>(Prisma.sql`
+      SELECT count(*)::int AS n, COALESCE(sum(p.amount), 0) AS amt
+        FROM referral_payout_requests p
+        LEFT JOIN affiliate_admin_states s ON s.user_id = p.user_id
+       WHERE p.status = 'requested'
+         AND (COALESCE(s.status, 'active') <> 'active'
+              OR EXISTS (SELECT 1 FROM referral_fraud_flags f JOIN affiliate_fraud_cases fc ON fc.flag_id = f.id
+                          WHERE f.referrer_user_id = p.user_id AND fc.status IN ('open', 'monitoring', 'escalated')))`);
+    const k = kpi[0]!;
+    return {
+      currency: 'DEMO' as const,
+      label: 'DEMO credits · no cash value',
+      generatedAt: now.toISOString(),
+      executionDisabled: true,
+      executionNote: `${PAYOUT_EXECUTION_DISABLED} Approval only marks a request approved; nothing is transferred, credited or converted.`,
+      kpis: {
+        toDecide: { count: k.requested_n, amount: credits(k.requested_amt) },
+        approved: { count: k.approved_n, amount: credits(k.approved_amt) },
+        awaitingSecond: pendingCount,
+        onHold: { count: held[0]!.n, amount: credits(held[0]!.amt) },
+        rejected30: k.rejected_n,
+        lastDecisionAt: k.decided_at?.toISOString() ?? null,
+      },
+      eligibleApprovers: eligible,
+      rules: [
+        `Minimum request ${REFERRAL_PROGRAM.minimumPayout} DEMO credits and KYC ${REFERRAL_PROGRAM.minKycToPayout.replace('level_', 'level ')} are enforced when the player asks.`,
+        'Two different admins decide every request, each with a written reason and a fresh authenticator code.',
+        'An open fraud case, a suspended or under-review affiliate, a self-exclusion or a suspended account blocks an approval; a rejection is always possible.',
+        'Approval only marks the request approved. Execution is disabled in this DEMO build and there is no route that pays out.',
+      ],
+      total: total[0]?.n ?? 0,
+      page: query.page,
+      pageSize: query.pageSize,
+      items: rows.map((r) => {
+        const list = byTarget.get(r.id) ?? [];
+        const pending = list.find((a) => a.status === 'pending' && !this.lapsed(a, now));
+        const checks = prechecks(r);
+        return {
+          id: r.id,
+          reference: r.reference,
+          amount: credits(r.amount),
+          status: r.status as PayoutStatus,
+          requestedAt: r.created_at.toISOString(),
+          decidedAt: r.decided_at?.toISOString() ?? null,
+          kycAtRequest: r.kyc_at_request,
+          affiliate: { userId: r.user_id, handle: r.handle, publicId: r.public_id, status: r.aff_status },
+          prechecks: checks,
+          canApprove: checks.every((c) => c.ok),
+          isDemo: r.is_demo,
+          proposal: pending ? this.view(pending, admin, now) : null,
+          history: list
+            .filter((a) => a.id !== pending?.id)
+            .slice(0, 4)
+            .map((a) => this.view(a, admin, now)),
+        };
+      }),
+    };
+  }
+
+  private lapsed(a: AdminApproval, now: Date) {
+    const v = payloadOf(a).expiresAt;
+    return a.status === 'pending' && typeof v === 'string' && new Date(v) <= now;
+  }
+
+  private view(a: ApprovalWithPeople, admin: AuthAdmin, now: Date) {
+    const p = payloadOf(a);
+    const lapsed = this.lapsed(a, now);
+    const isRequester = a.requestedByAdminId === admin.id;
+    const canDecide = !isRequester && admin.permissions.includes(PERMISSION);
+    return {
+      approvalId: a.id,
+      approvalRef: approvalRef(a.id),
+      decision: (a.action === PAYOUT_APPROVE_ACTION ? 'approve' : 'reject'),
+      status: (lapsed ? 'expired' : a.status),
+      reason: a.requestReason,
+      reasonCategory: typeof p.reasonCategory === 'string' ? p.reasonCategory : null,
+      requestedBy: { id: a.requestedBy.id, name: a.requestedBy.name, title: a.requestedBy.title },
+      requestedAt: a.createdAt.toISOString(),
+      expiresAt: typeof p.expiresAt === 'string' ? p.expiresAt : null,
+      decidedBy: a.decidedBy,
+      decisionReason: a.decisionReason,
+      decidedAt: a.decidedAt?.toISOString() ?? null,
+      yourRole: (a.status !== 'pending' || lapsed
+        ? 'decided'
+        : isRequester
+          ? 'requester'
+          : canDecide
+            ? 'can_decide'
+            : 'not_eligible'),
+    };
+  }
+
+  async eligibleApprovers() {
+    return this.prisma.adminUser.findMany({
+      where: {
+        status: 'active',
+        roles: { some: { role: { permissions: { some: { permission: { key: PERMISSION } } } } } },
+      },
+      select: { id: true, name: true, title: true },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  /** Lazy expiry of this module's proposals (a proposal nobody decides changes nothing). */
+  async expireStale(tx: Tx, now = new Date()): Promise<void> {
+    const pending = await tx.adminApproval.findMany({ where: { status: 'pending', action: { in: ACTIONS } } });
+    for (const a of pending) {
+      if (!this.lapsed(a, now)) continue;
+      const res = await tx.adminApproval.updateMany({ where: { id: a.id, status: 'pending' }, data: { status: 'expired' } });
+      if (res.count !== 1) continue;
+      await this.audit.record(
+        {
+          actorType: 'system',
+          action: 'approval.expired',
+          targetType: a.targetType,
+          targetId: a.targetId,
+          metadata: { approvalId: a.id, ref: approvalRef(a.id), requestedAction: a.action, expired: true },
+        },
+        tx,
+      );
+    }
+  }
+
+  // ── proposals ────────────────────────────────────────────────────────────────────────────────
+
+  async propose(admin: AuthAdmin, payoutId: string, input: PayoutProposal, meta: RequestMeta) {
+    const [row] = await this.prisma.$queryRaw<PayoutRow[]>(Prisma.sql`${PAYOUT_SELECT} WHERE p.id = ${payoutId}::uuid`);
+    if (!row) throw notFound('Payout request');
+    if (row.status !== 'requested') {
+      throw new AppError('CONFLICT', `${row.reference} is already ${row.status}`, { status: row.status });
+    }
+    if (input.decision === 'approve') this.assertApprovable(row);
+    // an open proposal is refused BEFORE a code is consumed (the same check runs again inside the transaction for races)
+    const open = await this.prisma.adminApproval.findFirst({
+      where: { status: 'pending', action: { in: ACTIONS }, targetType: 'referral_payout', targetId: payoutId },
+    });
+    if (open && !this.lapsed(open, new Date())) {
+      throw new AppError('CONFLICT', 'A proposal for this request already waits for a second admin', {
+        approvalId: open.id,
+        ref: approvalRef(open.id),
+      });
+    }
+    await this.security.assertSensitive(admin, PERMISSION, { reason: input.reason, mfaCode: input.mfaCode });
+    const now = new Date();
+    const expiresAt = addHours(now, PAYOUT_PROPOSAL_TTL_HOURS);
+    return this.prisma.tx(async (tx) => {
+      await this.expireStale(tx, now);
+      const open = await tx.adminApproval.findFirst({
+        where: { status: 'pending', action: { in: ACTIONS }, targetType: 'referral_payout', targetId: payoutId },
+      });
+      if (open) {
+        throw new AppError('CONFLICT', 'A proposal for this request already waits for a second admin', {
+          approvalId: open.id,
+          ref: approvalRef(open.id),
+        });
+      }
+      const approval = await tx.adminApproval.create({
+        data: {
+          action: input.decision === 'approve' ? PAYOUT_APPROVE_ACTION : PAYOUT_REJECT_ACTION,
+          targetType: 'referral_payout',
+          targetId: payoutId,
+          requestedByAdminId: admin.id,
+          requestReason: input.reason,
+          payload: {
+            decision: input.decision,
+            reference: row.reference,
+            amount: credits(row.amount),
+            userId: row.user_id,
+            handle: row.handle,
+            reasonCategory: input.reasonCategory ?? null,
+            expiresAt: expiresAt.toISOString(),
+            decideAt: '/admin/affiliates/payouts',
+            executes: false,
+          },
+        },
+      });
+      const entry = await this.audit.record(
+        {
+          actorType: 'admin',
+          actorId: admin.id,
+          actorLabel: admin.name,
+          action: 'affiliates.payout.proposed',
+          targetType: 'referral_payout',
+          targetId: payoutId,
+          reason: input.reason,
+          outcome: 'pending_approval',
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          requestId: meta.requestId,
+          metadata: {
+            approvalId: approval.id,
+            approvalRef: approvalRef(approval.id),
+            decision: input.decision,
+            reference: row.reference,
+            amount: credits(row.amount),
+            reasonCategory: input.reasonCategory ?? null,
+          },
+        },
+        tx,
+      );
+      return {
+        status: 'pending_approval' as const,
+        approvalId: approval.id,
+        approvalRef: approvalRef(approval.id),
+        expiresAt: expiresAt.toISOString(),
+        auditSeq: entry.seq,
+        note: 'Nothing changes until a second admin confirms. The request stays as it is.',
+      };
+    });
+  }
+
+  private assertApprovable(row: PayoutRow) {
+    const failed = prechecks(row).filter((c) => !c.ok);
+    if (failed.length > 0) {
+      throw new AppError('CONFLICT', `${row.reference} cannot be approved: ${failed.map((f) => f.label.toLowerCase()).join(', ')}`, {
+        reason: 'PRECHECK_FAILED',
+        failed: failed.map((f) => f.key),
+      });
+    }
+  }
+
+  async decide(admin: AuthAdmin, approvalId: string, input: PayoutProposalDecision, meta: RequestMeta) {
+    if (!admin.permissions.includes(PERMISSION)) {
+      throw new AppError('FORBIDDEN', 'Your role does not allow this action', { missingPermissions: [PERMISSION] });
+    }
+    await this.prisma.tx((tx) => this.expireStale(tx));
+    const approval = await this.loadOwn(approvalId);
+    if (approval.status === 'expired') throw new AppError('CONFLICT', 'This proposal expired — nothing was changed', { status: 'expired' });
+    if (approval.status !== 'pending') throw new AppError('CONFLICT', `This proposal is already ${approval.status}`, { status: approval.status });
+    if (approval.requestedByAdminId === admin.id) {
+      throw new AppError('FORBIDDEN', 'Four-eyes rule: a different admin must decide this proposal', { reason: 'self_approval' });
+    }
+    await this.security.assertSensitive(admin, PERMISSION, { reason: input.reason, mfaCode: input.mfaCode });
+    const p = payloadOf(approval);
+    const proposed = (approval.action === PAYOUT_APPROVE_ACTION ? 'approve' : 'reject');
+    const now = new Date();
+    return this.prisma.tx(async (tx) => {
+      const claimed = await tx.adminApproval.updateMany({
+        where: { id: approval.id, status: 'pending' },
+        data: {
+          status: input.decision === 'approve' ? 'approved' : 'rejected',
+          decidedByAdminId: admin.id,
+          decisionReason: input.reason,
+          decidedAt: now,
+        },
+      });
+      if (claimed.count !== 1) throw new AppError('CONFLICT', 'This proposal was already decided');
+      let applied: Record<string, unknown> = { applied: false };
+      if (input.decision === 'approve') {
+        // lock the request, re-check everything, then move it (the database allows requested → approved | rejected only)
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM referral_payout_requests WHERE id = ${approval.targetId}::uuid FOR UPDATE`);
+        const [row] = await tx.$queryRaw<PayoutRow[]>(Prisma.sql`${PAYOUT_SELECT} WHERE p.id = ${approval.targetId}::uuid`);
+        if (!row) throw notFound('Payout request');
+        if (row.status !== 'requested') {
+          throw new AppError('CONFLICT', `${row.reference} is already ${row.status}`, { status: row.status });
+        }
+        if (proposed === 'approve') this.assertApprovable(row);
+        const playerReason =
+          proposed === 'approve'
+            ? 'Approved — execution is disabled in this DEMO build'
+            : typeof p.reasonCategory === 'string' && p.reasonCategory
+              ? p.reasonCategory
+              : 'Declined after review';
+        await tx.referralPayoutRequest.update({
+          where: { id: row.id },
+          data: {
+            status: proposed === 'approve' ? 'approved' : 'rejected',
+            decidedAt: now,
+            decidedByAdminId: admin.id,
+            reason: playerReason,
+          },
+        });
+        applied = { applied: true, requestStatus: proposed === 'approve' ? 'approved' : 'rejected', reference: row.reference, executed: false };
+      }
+      const entry = await this.audit.record(
+        {
+          actorType: 'admin',
+          actorId: admin.id,
+          actorLabel: admin.name,
+          action:
+            input.decision === 'approve'
+              ? proposed === 'approve'
+                ? 'affiliates.payout.approved'
+                : 'affiliates.payout.rejected'
+              : 'affiliates.payout.proposal_declined',
+          targetType: 'referral_payout',
+          targetId: approval.targetId,
+          reason: input.reason,
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          requestId: meta.requestId,
+          metadata: {
+            approvalId: approval.id,
+            approvalRef: approvalRef(approval.id),
+            proposedBy: approval.requestedByAdminId,
+            proposedReason: approval.requestReason,
+            proposed,
+            fourEyes: true,
+            ...applied,
+          },
+        },
+        tx,
+      );
+      return {
+        decision: input.decision,
+        proposed,
+        approvalId: approval.id,
+        approvalRef: approvalRef(approval.id),
+        ...applied,
+        auditSeq: entry.seq,
+        note:
+          input.decision === 'approve' && proposed === 'approve'
+            ? `Marked approved. ${PAYOUT_EXECUTION_DISABLED} Nothing was paid.`
+            : input.decision === 'approve'
+              ? 'The request was rejected. The reserved amount is released.'
+              : 'The proposal was declined. The request stays requested.',
+      };
+    });
+  }
+
+  async withdraw(admin: AuthAdmin, approvalId: string, reason: string, meta: RequestMeta) {
+    const a = await this.loadOwn(approvalId);
+    if (a.requestedByAdminId !== admin.id) throw new AppError('FORBIDDEN', 'Only the proposer can withdraw a proposal');
+    return this.prisma.tx(async (tx) => {
+      const claimed = await tx.adminApproval.updateMany({
+        where: { id: a.id, status: 'pending' },
+        data: { status: 'cancelled', decidedByAdminId: admin.id, decisionReason: reason, decidedAt: new Date() },
+      });
+      if (claimed.count !== 1) throw new AppError('CONFLICT', 'This proposal is no longer pending');
+      const entry = await this.audit.record(
+        {
+          actorType: 'admin',
+          actorId: admin.id,
+          actorLabel: admin.name,
+          action: 'affiliates.payout.proposal_withdrawn',
+          targetType: a.targetType,
+          targetId: a.targetId,
+          reason,
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          requestId: meta.requestId,
+          metadata: { approvalId: a.id, approvalRef: approvalRef(a.id), requestedAction: a.action },
+        },
+        tx,
+      );
+      return { status: 'cancelled' as const, approvalId: a.id, approvalRef: approvalRef(a.id), auditSeq: entry.seq };
+    });
+  }
+
+  private async loadOwn(id: string): Promise<ApprovalWithPeople> {
+    const a: ApprovalWithPeople | null = await this.prisma.adminApproval.findUnique({ where: { id }, include: PEOPLE });
+    if (!a || !ACTIONS.includes(a.action)) throw notFound('Payout proposal');
+    return a;
+  }
+}

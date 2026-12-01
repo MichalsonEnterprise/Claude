@@ -4,27 +4,42 @@ import type { Game, GameCategory } from '@prisma/client';
 
 import { notFound } from '../../common/errors';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import {
+  GameConfigService,
+  type EffectiveGameConfig,
+  type GameStatusView,
+} from '../admin-games/game-config.service';
+
+type Effective = { config: EffectiveGameConfig; status: GameStatusView };
 
 /** Game catalogue (DB). Games are NON-MONETARY simulations until separately approved (mode = simulation). */
 @Injectable()
 export class GamesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly gameConfig: GameConfigService,
+  ) {}
 
   async list(category?: GameCategory) {
     const rows = await this.prisma.game.findMany({
       where: { enabled: true, ...(category ? { category } : {}) },
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
     });
-    return rows.map((g) => this.view(g));
+    const effective = await this.gameConfig.all(rows.map((g) => g.slug));
+    return rows.map((g) => this.view(g, effective.get(g.slug)));
   }
 
   async bySlug(slug: string) {
     const game = await this.prisma.game.findUnique({ where: { slug } });
     if (!game || !game.enabled) throw notFound('Game');
-    return this.view(game);
+    const [config, status] = await Promise.all([
+      this.gameConfig.effective(slug),
+      this.gameConfig.status(slug),
+    ]);
+    return this.view(game, { config, status });
   }
 
-  view(g: Game) {
+  view(g: Game, effective?: Effective) {
     return {
       id: g.id,
       slug: g.slug,
@@ -39,14 +54,16 @@ export class GamesService {
       mode: g.mode,
       realMoney: false,
       isDemo: g.isDemo,
-      play: this.play(g),
+      play: this.play(g, effective),
     };
   }
 
   /** Playable engine games: published limits, edge and rules (DEMO credits, no cash value). */
-  private play(g: Game) {
+  private play(g: Game, effective?: Effective) {
     const info = fairGame(g.slug);
     if (!info || g.mode !== 'simulation') return { playable: false as const };
+    // Limits in force: the engine's published ones unless an approved admin version narrowed them (ADM-G2).
+    const settings = effective?.config.settings;
     return {
       playable: true as const,
       kind: info.kind,
@@ -54,10 +71,19 @@ export class GamesService {
       currency: DEMO_CREDITS_CURRENCY,
       creditsLabel: DEMO_CREDITS_LABEL,
       fee: GAME_BET_FEE,
-      minBet: info.minBet,
-      maxBet: info.maxBet,
-      tableMax: info.tableMax ?? null,
+      minBet: settings?.minBet ?? info.minBet,
+      maxBet: settings?.maxBet ?? info.maxBet,
+      tableMax: settings ? settings.tableMax : (info.tableMax ?? null),
       maxPayout: info.maxPayout ?? null,
+      configVersion: effective?.config.version ?? 0,
+      // Operational state of the title (paused / maintenance never touch a bet that was already accepted).
+      availability: effective
+        ? {
+            state: effective.status.state,
+            until: effective.status.until,
+            message: effective.status.publicMessage,
+          }
+        : { state: 'live' as const, until: null, message: null },
       houseEdgePercent: info.houseEdgePercent,
       rtpPercent: info.rtpPercent,
       rulesVersion: info.rulesVersion,

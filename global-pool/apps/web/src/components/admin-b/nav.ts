@@ -30,4 +30,10 @@ export const POOL_NAV: SubNavItem[] = [
 export const COMPLIANCE_NAV: SubNavItem[] = [
   { href: '/admin/compliance/kyc', label: 'KYC queue', prefix: true },
   { href: '/admin/compliance/aml', label: 'AML alerts' },
+  // adm-compliance (ADM-C3…C7)
+  { href: '/admin/compliance/cases', label: 'Suspicious transactions' },
+  { href: '/admin/compliance/sanctions', label: 'Sanctions screening' },
+  { href: '/admin/compliance/restricted-countries', label: 'Restricted countries' },
+  { href: '/admin/compliance/self-exclusion', label: 'Self-exclusion' },
+  { href: '/admin/compliance/rg-reports', label: 'RG reports' },
 ];

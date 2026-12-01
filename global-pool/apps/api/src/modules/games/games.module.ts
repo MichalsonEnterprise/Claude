@@ -41,6 +41,6 @@ import { CrashController, GameSeedsBetsController, GamesPlayController } from '.
     CrashEngineService,
     CrashGateway,
   ],
-  exports: [GamesService, CreditsService, CrashEngineService, GameClock],
+  exports: [GamesService, CreditsService, CrashEngineService, GameClock, BetsService],
 })
 export class GamesModule {}

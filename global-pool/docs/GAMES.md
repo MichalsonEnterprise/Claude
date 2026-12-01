@@ -204,6 +204,62 @@ open rounds, limits) · `GET /admin/games/bets?game=&userId=` · `GET /admin/gam
 never shows its crash point). Responses carry `controls: 'none'`. There is no endpoint to set, edit, re-roll or bias an
 outcome, change odds per player, or adjust DEMO balances (e2e asserts such paths are `404`).
 
+### 7.1 Game Management console (ADM-G1…G7, key `adm-games`)
+
+Seven real screens under `/admin/games/*` (web: `src/components/admin/games/*`; API: `src/modules/admin-games`, controller
+`admin/games`; contracts in `@gp/shared/schemas` → `admin-games.ts` and `@gp/shared/fair` → `config.ts`):
+
+| Screen | Route | What it does |
+| ------ | ----- | ------------ |
+| G1 Games list | `/admin/games` | the 33-title catalogue (11 engine titles + catalogue-only ones; Global Pool is shown but managed in Global Pool Management) with live status, certified house edge, limits in force, 24 h players, config version and status; filters, search, CSV export of the list |
+| G2 Configuration | `/admin/games/config?game=` | current vs proposed limits checked against the engine bounds, immutable version history, the open four-eyes request with approve / reject / withdraw, certified maths shown read-only |
+| G3 Game status | `/admin/games/status` | catalogue health from real engine checks (Orbit Rush loop and seed chain, settlement, player seed pairs), one card per title, pause / resume / maintenance-window requests (four-eyes) |
+| G4 Statistics | `/admin/games/stats` | wagered, GGR, realised vs certified edge (z-test on exact sums), Pool Dice roll histogram (χ²), Orbit Rush crash distribution, per-title table, CSV export |
+| G5 Round management | `/admin/games/rounds` | monitor only: open rounds, the live Orbit Rush multiplier curve (public data — never the crash point), the seed COMMIT (hash), an audited "flag for Compliance" note |
+| G6 Game history | `/admin/games/history` | append-only record of every bet (instant, stateful, crash) with filters, the bet's proof and an API re-derivation; CSV export |
+| G7 Provably fair logs | `/admin/games/pf-logs` | seed commitments, rotations, reveals and round commit / reveal events; a re-derivation sample; a verify-by-reference tool; the Global Pool VRF requests (read-only) |
+
+**What an admin can change — and nothing else.** Per engine title: minimum and maximum bet (per spot for roulette, plus a
+table maximum), offered / not offered, extra blocked regions (on top of Compliance's rules, never fewer), a status
+(pause new bets, resume, a maintenance window ≤ 24 h). The rules text / `rules_version` is NOT an editable setting in this build (it is the
+engine's own certified value; every bet keeps the `rules_version` it was placed under, and the screens show the config version in force at
+bet time). Values are
+bounded by the engine's hard limits (`gameSettingsBounds` = the certified rules), so a version can only narrow. There is
+**no** admin function that chooses, edits, re-rolls or biases an outcome, seed, crash point, card, winner or payout, that
+changes a house edge, paytable or timing, that settles a round by hand, or that edits a settled bet; those paths answer
+`404` (covered by `test/admin-games.e2e-spec.ts`). Unrevealed server seeds are never selected (`server_seed_enc` is never
+read by the module) and never returned.
+
+**Versioning and four-eyes.** Every change is a new immutable row (`game_config_versions`, append-only trigger); who and
+when it became effective is an append-only activation (`game_config_activations`); status changes are append-only
+`game_status_events`. Lifecycle lives in `admin_approvals` (pending / approved / rejected / cancelled / expired, 24 h TTL),
+so the same request appears in the four-eyes inbox (modules "Games"). Proposing needs `games.configure` + reason + MFA; a
+DIFFERENT admin with `games.configure` approves with their own reason + MFA (self-approval is `403 self_approval`); one open
+request per game; a stale base version is `409 STALE_BASE`; an unchanged request is `400 NO_CHANGE`. Approval activates the
+version in the same transaction as the audit entry (`games.config.requested|applied|rejected`, `games.status.*`,
+`games.request.withdrawn`, `approval.expired`, `games.round.flagged`, `games.exported`; hash-chained). The effective configuration is the
+highest activation whose `effective_from` has passed. It applies to bets placed after approval; a bet already accepted
+and a round in progress keep the terms (and `rules_version`) they were placed under — a pause never cancels, alters or
+re-runs a bet.
+
+**Enforcement is server-side, inside the bet transaction.** `GameConfigService.assertAcceptsNewBets` / `assertStake`
+run in `BetsService.place`, the Twenty-One / Vault Sweeper / High Card open paths and the Orbit Rush bet (REST and
+socket). Refusals are typed: `503 SERVICE_UNAVAILABLE` with `details.reason` `GAME_DISABLED | GAME_PAUSED |
+GAME_MAINTENANCE` (+ `until`), `451 GEO_RESTRICTED` (`GAME_REGION_BLOCKED`), `400` with `details.reason`
+`BET_BELOW_MIN | BET_ABOVE_MAX`, `limit`, `source: 'game_config'`, `configVersion`. A global edge guard (`GameRegionGuard`)
+checks the request country for the new-bet routes; the service layer checks the declared country. `GET /games/:slug`
+returns the limits in force, the `configVersion` and an `availability` object for the player UI.
+
+**RBAC.** `games.configure` is now policy `REASON_MFA_4EYES` (was reason + MFA), and the Compliance role gains
+`games.read` + `games.configure` (migration `20261203090000_admin_games`; the shared matrix is the source). Status and
+history screens need `games.read`; exports need `games.read` + `reports.export` (+ reason, watermark, hash, audit entry).
+
+**Deviations from Figma (all labelled in the UI).** Amounts are DEMO credits with no cash value, not USDT; the frames'
+fabricated figures, incident numbers, version numbers (v14 / CR-0418) and "licence schedule" bounds are not replicated
+(bounds are the engine's own limits, references are `GC-0001` / `GS-0001`); the Status page shows real engine checks, not
+invented uptime / p95; G7 has no "player verified" counter (the app does not track one) and instead shows a re-derivation
+sample made by the API.
+
 ## 8. Data model (additive migration `20261128190000_games_engine`)
 
 `demo_credit_accounts`, `demo_credit_entries`; `game_sessions.server_seed_enc` (+ partial unique index: one active pair

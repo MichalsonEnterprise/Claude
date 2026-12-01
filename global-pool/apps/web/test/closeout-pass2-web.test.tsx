@@ -268,17 +268,19 @@ describe('admin modules that are not built (Q13)', () => {
       );
       expect(Boolean(g.planned), g.key).toBe(!built);
     }
-    expect(ADMIN_NAV.filter((g) => g.planned).map((g) => g.key)).toEqual([
-      'games',
-      'blockchain',
-      'affiliates',
-      'marketing',
-    ]);
+    // Games (adm-games), Blockchain (adm-chain), Affiliates and Marketing (adm-growth) are built; a module that is not built yet
+    // stays "Soon" (planned) — none is left in the current build.
+    expect(ADMIN_NAV.filter((g) => g.planned).map((g) => g.key)).toEqual([]);
   });
   it('planned modules are not offered as command-palette destinations', () => {
     const hrefs = adminDestinations().map((d) => d.href);
-    for (const h of ['/admin/games', '/admin/blockchain', '/admin/affiliates', '/admin/marketing'])
-      expect(hrefs).not.toContain(h);
+    // a module that is marked planned is never a destination (none is planned now); the built Affiliates and Marketing screens are
+    for (const g of ADMIN_NAV.filter((x) => x.planned))
+      for (const h of [g.href, ...(g.children ?? []).map((c) => c.href)]) expect(hrefs).not.toContain(h);
+    for (const h of ['/admin/affiliates/payouts', '/admin/marketing/promotions']) expect(hrefs).toContain(h);
+    // the built Games screens are destinations, each one resolving to a real page
+    for (const h of ['/admin/games', '/admin/games/config', '/admin/games/pf-logs'])
+      expect(hrefs).toContain(h);
     expect(hrefs.every((h) => resolves(h, { exact: true }))).toBe(true);
   });
 });

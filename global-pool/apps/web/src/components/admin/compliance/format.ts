@@ -1,0 +1,143 @@
+import type {
+  ChangeRequestRow,
+  ChangeRequestStatus,
+  CountryRow,
+  ExclusionRow,
+  RgWeekBucket,
+  ScreeningRow,
+} from '@gp/shared/schemas';
+
+import type { Tone } from '@/components/admin-b/primitives';
+
+/** Pure helpers of the Compliance and System screens (unit-tested in test/admin-compliance.test.tsx). */
+
+export const REQUEST_STATUS_LABEL: Record<ChangeRequestStatus, string> = {
+  pending: 'Awaiting second admin',
+  approved: 'Approved',
+  rejected: 'Declined',
+  cancelled: 'Withdrawn',
+  expired: 'Lapsed',
+};
+export const REQUEST_STATUS_TONE: Record<ChangeRequestStatus, Tone> = {
+  pending: 'warning',
+  approved: 'success',
+  rejected: 'danger',
+  cancelled: 'neutral',
+  expired: 'neutral',
+};
+
+/** One-line summary of what a request still needs (shown in lists). */
+export function requestNeeds(r: Pick<ChangeRequestRow, 'status' | 'requestedBy' | 'requestedByMe' | 'canDecide'>): string {
+  if (r.status !== 'pending') return REQUEST_STATUS_LABEL[r.status];
+  if (r.canDecide) return 'Waiting for you — a different admin from the requester';
+  if (r.requestedByMe) return 'You requested this — a different admin must approve';
+  return `Requested by ${r.requestedBy} — waiting for a different admin`;
+}
+
+export const SCREENING_STATUS_TONE: Record<ScreeningRow['status'], Tone> = {
+  no_match: 'neutral',
+  needs_review: 'warning',
+  confirmed: 'danger',
+  dismissed: 'success',
+};
+
+export const EXCLUSION_STATUS_TONE: Record<ExclusionRow['status'], Tone> = {
+  active: 'danger',
+  ended: 'neutral',
+  awaiting_reopen_request: 'warning',
+  cooling_down: 'warning',
+  ready_to_reopen: 'info',
+  reopened: 'success',
+};
+
+/** A cooling-off break is a pause the player chose, not an exclusion: its active state is shown calmer (info) than an active self-exclusion. */
+export function exclusionTone(r: Pick<ExclusionRow, 'kind' | 'status'>): Tone {
+  return r.kind === 'cooling_off' && r.status === 'active' ? 'info' : EXCLUSION_STATUS_TONE[r.status];
+}
+
+export interface Capability {
+  key: 'play' | 'signup' | 'deposits' | 'withdrawals';
+  label: string;
+  allowed: boolean;
+  note: string;
+}
+
+/** What a country's status means for a player there (mirrors the server rule; withdrawals are always available). */
+export function capabilities(status: CountryRow['status']): Capability[] {
+  const open = status === 'permitted';
+  return [
+    { key: 'play', label: 'Play & entries', allowed: open, note: open ? 'Allowed' : 'Blocked' },
+    { key: 'signup', label: 'Sign-in', allowed: true, note: 'Always' },
+    { key: 'deposits', label: 'New deposits', allowed: open, note: open ? 'Allowed' : 'Blocked' },
+    { key: 'withdrawals', label: 'Withdrawals', allowed: true, note: 'Always' },
+  ];
+}
+
+export const ORIGIN_LABEL: Record<CountryRow['origin'], string> = {
+  rule: 'Admin rule',
+  default: 'Platform default list',
+  default_overridden: 'Default list, explicitly permitted',
+  none: 'No rule',
+};
+
+/** Hours since an ISO time, as a short label ("just now", "5 h", "3 d"). */
+export function ageLabel(iso: string, now = Date.now()): string {
+  const h = Math.floor((now - new Date(iso).getTime()) / 3_600_000);
+  if (h < 1) return 'just now';
+  if (h < 48) return `${h} h`;
+  return `${Math.floor(h / 24)} d`;
+}
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+}
+
+/** Axis for one chart: the top is a "quarter-friendly" value (4, 8, 12, 20, 40 …) so the four tick steps are whole numbers. */
+export function barHeights(weeks: RgWeekBucket[], keys: string[]): { max: number; ticks: number[] } {
+  const max = Math.max(0, ...weeks.flatMap((w) => keys.map((k) => w.values[k] ?? 0)));
+  const top = niceCeil(max);
+  return { max: top, ticks: [0, 1, 2, 3, 4].map((i) => (top / 4) * i) };
+}
+
+/** Smallest of 4, 8, 12, 20, 40, 80, 120, 200 … that is ≥ n (every one divides into four whole steps). */
+export function niceCeil(n: number): number {
+  for (let p = 1; p <= 1e12; p *= 10) {
+    for (const f of [4, 8, 12, 20]) if (f * p >= n) return f * p;
+  }
+  return n;
+}
+
+export const pctOf = (value: number, max: number): number =>
+  value <= 0 || max <= 0 ? 0 : Math.max(2, Math.round((value / max) * 100));
+
+/** "1.28 M"-free: a plain thousands-separated integer. */
+export const num = (n: number): string => n.toLocaleString('en-US');
+
+/** Download the CSV the server returned (never re-generated client-side). */
+export function downloadCsv(result: { csv: string; contentType: string; fileName: string }): void {
+  const blob = new Blob([result.csv], { type: result.contentType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = result.fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** Local datetime-local value ("2026-12-01T10:30") → ISO UTC string, or null when empty / invalid. */
+export function localToIso(v: string): string | null {
+  if (!v.trim()) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/** ISO → datetime-local value in the browser's zone ("" for null). */
+export function isoToLocal(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}

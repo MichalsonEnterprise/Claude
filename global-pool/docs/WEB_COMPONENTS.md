@@ -996,3 +996,96 @@ goes through this one module; nothing prints `@${handle}` by hand. The API names
 no `@`, no link, a neutral avatar (`EyeOff`) and an empty CSV cell; a handle is `@nova.k`; a masked name (`n****k`, contains `*`) has no `@` and only its first letter as the avatar. "You" comes from the
 server's `mine` flag (`(you)` in the feed, "You" badge in the winners table, the highlighted Orbit Rush row) in addition to ids the page already knows (`entryIds`, `myBetId`); broadcast events carry no `mine`.
 Unit tests: `test/public-identity.test.tsx`; e2e: `e2e/pool.spec.ts`, `e2e/games-crash.spec.ts`.
+
+## Admin Blockchain (key adm-chain, ADM-B1…B8) — `src/components/admin/blockchain/*`, routes `/admin/blockchain/{networks,contracts,addresses,transactions,events,health,failed,gas}`
+
+Eight read-mostly screens over the `/admin/blockchain/*` API (docs/API.md "Admin back-office: Blockchain"); hooks in `lib/api/admin-chain.ts`
+(query keys `['admin','chain',…]`, so sign-out drops them). The sidebar group is open (`BLOCKCHAIN_NAV`, any of `system.read` / `deposits.read`).
+
+| Piece | Notes |
+|---|---|
+| `primitives.tsx` | `ChainHeader` (admin page header + the section `SubNav`), `RpcLine`/`RpcPill`/`SourceNote` (every chain-derived value says where it was read — RPC block + age — or that it is MIRRORED from the platform's rows), `ExplorerLink` (external; "no public explorer" on a local devnet), `DetailSheet` (right drawer ≥ 768, bottom sheet on phones), `SrHeader` (screen-reader header cell inside a scrolling table — `.sr-only` alone escapes the scroll container and widens the page), `LiveToggle`, `useNow` |
+| `format.ts` | pure, unit-tested helpers: `groupDigits` (digit strings, never floats), `ageLabel`, `durationLabel`, `plural`, `signedAmount`, `shortHex`, label/tone maps |
+| `change-requests.tsx` | four-eyes cards for address-change and broadcast-retry requests (`ChangeRequestCard`), `ProposeAddressDialog` / `RetryRequestDialog` (reason + fresh 2FA via admin-b `ReasonDialog`; a second admin of a different role decides — approving an address change only RECORDS the decision, the address changes through the deployment configuration) |
+| `networks-page` · `contracts-page` · `addresses-page` · `transactions-page` · `events-page` · `health-page` · `failures-page` · `gas-page` | B1 … B8 |
+
+Hard rules the screens keep (and `test/admin-chain.test.tsx` guards): no control moves funds, edits a result/winner/odds or shows a signer key; addresses are public-only and read-only
+(a "Propose change" request, never an edit); a retry goes through the existing withdrawal broadcaster only; gas costs are an upper bound (gas used × signed fee cap) and never converted to USDT.
+Unit tests: `test/admin-chain.test.tsx` (helpers, CSV, nav + routes, loading / 500 / 403 / offline / populated / empty / no-RPC / degraded matrix for all eight screens);
+e2e: `e2e/admin-chain.spec.ts`; screenshots (1440 / 390): `test-results/visual/adm-chain/`.
+
+## Admin Game Management (key adm-games, ADM-G1…G7) — `src/components/admin/games/*`, routes `/admin/games` · `/config` · `/status` · `/stats` · `/rounds` · `/history` · `/pf-logs`
+
+Seven screens over the `/admin/games/*` API (docs/API.md "Admin back-office: Game Management", docs/GAMES.md §7.1); hooks in
+`lib/api/admin-games.ts` (query keys rooted at `['admin','games',…]` so a sign-out clears them). The `games` group in `ADMIN_NAV` is no longer
+`planned`: it lists the seven screens, access = `games.read`. Every screen has skeleton / error + retry (403 without retry) / empty / populated
+states, DEMO labels ("DEMO credits — no cash value"; Figma's USDT is not used) and the "Outcomes cannot be changed by admins" note.
+
+| Piece | Use |
+| ----- | --- |
+| `GamesTabs`, `GamesHeader`, `GameThumb`, `StatePill`, `OutcomesNote`, `NotAvailableStrip` | the section frame shared by the seven pages (tab bar shows the pending-request count) |
+| `ApprovalSteps`, `RequestStatusPill`, `RequestFacts`, `ReasonQuote`, `DecideDialog`, `WithdrawDialog` | the four-eyes request card: requester → withdraw; another `games.configure` admin → approve / reject with reason + fresh 2FA (`ReasonDialog`) |
+| `ConfigurationPage` (+ `compareRows`, `boundsText`, `parseRegions`) | current vs proposed vs engine bounds, live validation, `Propose change` editor (limits, enabled, regions) — no odds, edge, seed, payout or timing control exists |
+| `StatusPageView` (+ `cardAction`, `utcInputToIso`) | per-title pause / resume / maintenance-window requests |
+| `StatsPageView`, `RoundsPageView`, `HistoryPageView`, `PfPageView`, `charts.tsx` (`Sparkline`, `Histogram`, `MultiplierCurve`) | read-only monitoring; the live crash curve is public data, sealed seeds are labelled "Sealed", only revealed seeds are shown and copyable |
+| `ExportButton` (`export-dialog.tsx`) | reason + `reports.export`; the file carries a watermark and SHA-256 |
+
+Unit tests: `test/admin-games.test.tsx` (pure helpers, nav vs `ADMIN_NAV`, state matrix per page, guards: no outcome controls, no raw hex, no
+USDT label, only the six documented write routes). e2e: `e2e/admin-games.spec.ts`; screenshots (1440 / 390): `test-results/visual/adm-games/`.
+
+## Admin Compliance + System (key adm-compliance, ADM-C3…C7 and ADM-S4…S6) — `src/components/admin/{compliance,system}/*`, routes `/admin/compliance/{cases,sanctions,restricted-countries,self-exclusion,rg-reports}` · `/admin/system/{api-settings,security,config}`
+
+Eight screens over `/admin/compliance/*` and `/admin/system/*` (docs/API.md "Admin back-office: Compliance and System"); hooks and query keys in
+`lib/api/admin-compliance.ts` (keys rooted at `['admin','adm-compliance',…]` so signing out clears them). The Compliance sidebar group lists C3…C7 (access
+adds `rg.read`), the System group lists API settings / Security / System configuration (access adds `system.config.manage`); the System tab row
+(`system/header.tsx`, `visibleSystemNav`) shows only the tabs the signed-in role can open. Every screen has skeleton / error + retry (403 without
+retry, offline, rate-limited) / empty / populated / read-only-role states and DEMO labels. Money is never a JS number (digit strings via `MoneyText`).
+
+| Piece | Use |
+| ----- | --- |
+| `compliance/shared.tsx` — `ChangeRequestCard`, `RequestList`, `RequestStatusPill`, `ExportDialog`, `FOUR_EYES_NOTICE` | the one four-eyes request card for geo rules, sanctions confirmations, maintenance, flags and API settings: from → to, reason, effect in plain words, Approve / Decline for a DIFFERENT admin (own reason + fresh 2FA), Withdraw for the requester; the export dialog never pre-checks "include @handles" |
+| `compliance/format.ts` | pure helpers (`requestNeeds`, `capabilities`, `ageLabel`, `plural`, `niceCeil` / `barHeights` / `pctOf` for the chart axis, `localToIso` / `isoToLocal`, `downloadCsv`) — unit-tested |
+| `CasesPage`, `CaseDetailView` (C3) | cases on the AML alerts: rule-based flags, risk meter, case notes (append-only), escalate / close / dismiss via the existing resolve endpoint; the tipping-off alert is always shown; no freeze or release control exists |
+| `SanctionsPage` (C4) | provider status alert ("No live provider connected"), the DEMO list cards, run-a-screening dialog, dismiss and confirm-request (four-eyes); a "no match in DEMO list" result is never worded as cleared |
+| `GeoPage`, `GeoPageView` (C5) | restricted-country table (status, origin, players, pending reference), propose restrict / permit (reason + 2FA, four-eyes), what restricted players can and cannot do, how the region is decided — no evasion hints |
+| `ExclusionsPage` (C6) | self-exclusions and cooling-off: view + regulator export only; a "Cool-down ends … cannot be shortened" line; no end / shorten / lift / edit control or hook exists |
+| `RgReportsPage`, `GroupedBars` (C7) | aggregated RG indicators with CSS bar charts (`role="img"` with the numbers in its label), "not measured in this build" list, CSV export without PII |
+| `ApiSettingsPage`, `ApiSettingsBody` (S4) | read-only settings, masked secrets, no webhooks / keys in this build, four-eyes proposals for non-secret values only |
+| `SecurityPage`, `SecurityBody`, `ChainCheckView` (S5) | MFA coverage, sessions, failed-login log, policy ("not configured" where nothing is enforced), admins, the audit-chain check (Verify needs `audit.read`; it only reads) |
+| `ConfigPage`, `ConfigBody` (S6) | `REAL_MONEY_ENABLED` read-only, maintenance mode and flags as four-eyes requests, banner messages and the web state (reason + 2FA), incidents with a public timeline, change history |
+
+Dialog props that are lists (`categories`) are module-level constants — an inline literal would reset the form and wipe the typed reason + 2FA code on
+every parent render. Unit tests: `test/admin-compliance.test.tsx` (pure helpers, nav vs `ADMIN_NAV`, request card, the loading / 500 / 403 / offline / 429
+matrix per screen, populated and empty states, read-only roles, guards: no forbidden buttons, no raw hex, no browser storage, no hook that could end an
+exclusion or change real money). e2e: `e2e/admin-compliance.spec.ts`; screenshots (1440 / 390): `test-results/visual/adm-compliance/`.
+
+## Admin Affiliates + Marketing (key adm-growth, ADM-A1…A5 and ADM-M1…M6) — `src/components/admin/{affiliates,marketing}/*`, routes `/admin/affiliates` · `/statistics` · `/commissions` · `/payouts` · `/fraud` and `/admin/marketing/{banners,promotions,announcements,notifications,referral-campaigns,cms}` · `/items/new` · `/items/[id]`
+
+Eleven screens over `/admin/affiliates/*` and `/admin/marketing/*` (docs/API.md "Admin back-office: Affiliates and Marketing"); hooks, view types and query keys in
+`lib/api/admin-growth.ts` (`growthKeys`, rooted at `['admin','growth',…]` so sign-out clears them). The sidebar groups "Affiliate Management" and "Marketing" are live
+(`admin-a/nav-config.ts`, children from `affiliates/nav.ts` / `marketing/nav.ts`; the section tab rows mirror them). Every screen has skeleton / error + retry (403 without
+retry, offline) / empty / populated / read-only-role states and DEMO labels; amounts are DEMO credits shown as digit strings ("DEMO credits · no cash value"), never USDT,
+never a JS number. No screen has a control that edits a balance, a wagering requirement, a ranking or a prize, pays out, or messages a chosen player.
+
+| Piece | Use |
+| ----- | --- |
+| `affiliates/shared.tsx` — `AffiliatesHeader`, `SectionTabs` (live badges), `GrowthKpi`, `Sparkline`, `AffiliateStatusPill`, `CaseStatusPill`, `PersonCell`, `DemoCreditsNote`, `NotAvailableStrip`, `ExportButton` | page header + tabs, KPI tile with delta / sparkline, status pills, the watermarked CSV export dialog (reason, audit) |
+| `affiliates/format.ts` | `credits`, `count`, `dt` (already ends in "UTC"), `deltaText`, `windowText`, `ago`, `monthShort` — pure, digit strings |
+| `AffiliatesPage`, `StatusActionDialog` (A1) | roster with search / status chips, hold or suspend or approve with a written reason (no 2FA: it changes accrual, never an amount), status history |
+| `StatsPage`, `DailyChart` (A2) | click → sign-up → KYC → first-entry funnel, channels, daily bars (`role="img"` with the numbers), what is excluded from commission |
+| `CommissionsPage` (A3) | read-only month ledger, "fees × 20%, rounded down", accrual drill-down with a per-row recomputation (a mismatch is flagged, never edited) |
+| `PayoutsPage`, `DecisionPanel` (A4) | requests with pre-checks; propose approve / reject (reason + 2FA) → a DIFFERENT admin confirms / declines; the proposer sees "You proposed this" and a Withdraw button only; "Execution disabled" tile and "Approved — and nothing was paid" |
+| `FraudPage`, `CaseDetail` (A5) | cases with rule, risk and effect; note / keep hold / escalate / dismiss (review-severity only; the button is disabled with a reason for blocking rules) / confirm (2FA); rules are listed read-only |
+| `marketing/shared.tsx` — `MarketingHeader`, `MarketingTabs`, `NewItemButton` (authors only), `ItemStatePill`, `ReviewPill`, `StepFlow` (follows the LATEST version), `ChecksList`, `FindingsList` | the workflow vocabulary: draft → in review → approved → scheduled → live; a live older version stays in force while a newer one is in review |
+| `marketing/lists.tsx` — `ItemsTable` (`compact` beside a side panel), `StateChips`, `CountStrip` | list per kind with derived state, review pill and key-terms summary |
+| `marketing/forms.tsx` — `fieldsFor`, `defaultContent`, `validateContent`, `ContentForm` | one form definition per kind; the compliance trio (18+ badge, "Terms apply" link, terms path) starts visible; promotions have NO amount / wagering / expiry fields (derived from the programme) |
+| `marketing/previews.tsx` — `BannerPreview`, `PromotionPreview`, `AnnouncementPreview`, `NotificationPreview`, `ReferralPreview`, `CmsPreview`, `KeyTermsTable` | what the player will see, rendered from the unsaved edits; a hidden "Terms apply" or 18+ badge is shown as a red warning |
+| `ItemWorkspace`, `CreateItem`, `NoItemSelected` (`workspace.tsx`, `item-pages.tsx`) | create / edit / submit / retire; version diff; comments; audit trail; the review panel (checklist, approve = reason + 2FA, request changes = reason). The author sees why they cannot review; Approve stays disabled while a blocking finding is open |
+| `BannersPage`, `PromotionsPage` (+ `ReviewQueue`), `AnnouncementsPage`, `NotificationsPage` (+ `AudienceBreakdownPanel`), `ReferralCampaignsPage`, `CmsPage` (+ `PageTree`) | M1…M6; notifications show counts only (no player rows), the exclusions and the opt-in report |
+
+Dialog props that are lists are module-level constants (an inline literal would reset the typed reason + 2FA code on every render). Unit tests: `test/admin-growth.test.tsx`
+(helpers, nav vs `ADMIN_NAV`, the loading / 500 / 403 / offline matrix per screen, populated and empty states, four-eyes and read-only roles, review states, guards: no forbidden
+control, no raw hex, no browser storage, no float arithmetic on money). e2e: `e2e/admin-growth.spec.ts`; screenshots (1440 / 390): `test-results/visual/adm-growth/`.
+Deviations from the frames (all deliberate honesty decisions): USDT → DEMO credits; one flat commission plan (no revenue share / CPA / hybrid, no partner invitation, no
+KYB); payouts are listed per request, not as a batch, and approval only marks a request approved; promotion terms come from the programme (no free-typed bonus amounts); a
+notification send is one-time and in-app only; fraud rules are shown read-only (an engineering change, not an admin setting).

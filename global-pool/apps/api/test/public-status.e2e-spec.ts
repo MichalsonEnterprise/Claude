@@ -2,7 +2,9 @@
  * PUB-26 / ERR-06 / PUB-20 / PUB-15 — public status, restricted countries and contact form, over HTTP:
  * - `GET /public/status`: component table from real state (controls, VRF requests, settings, incidents), banners with
  *   priority, no write route;
- * - `SystemSettingsService.put()`: compare-and-set version, mandatory audit hook inside the same transaction;
+ * - `SystemSettingsService.put()`: compare-and-set version, the SERVICE writes the hash-chained audit row inside the same
+ *   transaction (no caller hook), real admin id + written reason required, and a deferred DB trigger refuses a settings /
+ *   incident row that changed without its audit row (round-2 finding privacy#3);
  * - `GET /public/restricted-countries` from `geo_rules` + the default list (an `allowed` rule wins);
  * - `POST /public/contact`: validation, idempotency, per-email / per-IP windows, HTTP throttle, no raw IP stored.
  */
@@ -11,9 +13,10 @@ import type { AddressInfo } from 'node:net';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppModule } from '../src/app.module';
+import { AuditService } from '../src/modules/audit/audit.service';
 import { configureApp } from '../src/app.setup';
 import { AppConfig } from '../src/config/app-config';
 import { parseEnv } from '../src/config/env';
@@ -21,17 +24,73 @@ import { parseEnv } from '../src/config/env';
 import { PrismaService } from '../src/infra/prisma/prisma.service';
 import { GeoService } from '../src/modules/compliance/geo.service';
 import { FeatureFlagsService } from '../src/modules/feature-flags/feature-flags.service';
+import { PlatformIncidentsService } from '../src/modules/public-status/platform-incidents.service';
 import { PublicStatusService } from '../src/modules/public-status/public-status.service';
 import { SETTING_KEYS } from '../src/modules/public-status/settings.schemas';
 import type { PublicStatus } from '../src/modules/public-status/status.types';
 import { SystemSettingsService } from '../src/modules/public-status/system-settings.service';
-import { createTestApp, openRound, uid, type TestApp } from './helpers';
+import { createAdmin, createTestApp, openRound, uid, type TestApp } from './helpers';
 
 let t: TestApp;
 let prisma: PrismaService;
 let settings: SystemSettingsService;
+/** A real admin id: `put()` refuses free text as `updatedBy`. */
+let adminId: string;
 
-const noAudit = () => Promise.resolve();
+/**
+ * Test fixtures that must write the tables directly (an invalid stored value, seeded incidents) still satisfy the
+ * invariant the database enforces at COMMIT: the row change and its audit row share ONE transaction.
+ */
+async function withAudit<T>(
+  target: { type: 'system_setting' | 'platform_incident'; id: string; action: string; version?: number },
+  fn: (tx: Parameters<Parameters<PrismaService['tx']>[0]>[0]) => Promise<T>,
+): Promise<T> {
+  return prisma.tx(async (tx) => {
+    const out = await fn(tx);
+    await t.app.get(AuditService).record(
+      {
+        actorType: 'admin',
+        actorId: adminId,
+        action: target.action,
+        targetType: target.type,
+        targetId: target.id,
+        reason: 'e2e fixture',
+        metadata: { version: target.version ?? 1 },
+      },
+      tx,
+    );
+    return out;
+  });
+}
+
+/** Seed incidents (one audit row per incident, same transaction). */
+async function seedIncidents(rows: Parameters<PrismaService['platformIncident']['create']>[0]['data'][]) {
+  for (const data of rows) {
+    await prisma.tx(async (tx) => {
+      const row = await tx.platformIncident.create({ data });
+      await t.app.get(AuditService).record(
+        {
+          actorType: 'admin',
+          actorId: adminId,
+          action: 'platform.incident.created',
+          targetType: 'platform_incident',
+          targetId: row.id,
+          reason: 'e2e fixture',
+        },
+        tx,
+      );
+    });
+  }
+}
+
+async function wipeIncidents() {
+  const rows = await prisma.platformIncident.findMany({ select: { id: true } });
+  for (const r of rows) {
+    await withAudit({ type: 'platform_incident', id: r.id, action: 'platform.incident.removed' }, (tx) =>
+      tx.platformIncident.delete({ where: { id: r.id } }),
+    );
+  }
+}
 
 /** A full app with chosen env overrides (`undefined` removes a variable, e.g. the public RPC URL of .env). */
 async function appWith(env: Record<string, string | undefined>): Promise<TestApp> {
@@ -52,9 +111,15 @@ async function appWith(env: Record<string, string | undefined>): Promise<TestApp
 }
 
 async function resetSettings() {
-  await prisma.systemSetting.deleteMany({
+  const rows = await prisma.systemSetting.findMany({
     where: { key: { in: Object.values(SETTING_KEYS) } },
+    select: { key: true },
   });
+  for (const r of rows) {
+    await withAudit({ type: 'system_setting', id: r.key, action: 'system.setting.removed' }, (tx) =>
+      tx.systemSetting.delete({ where: { key: r.key } }),
+    );
+  }
   t.app.get(PublicStatusService).invalidate();
 }
 
@@ -72,6 +137,7 @@ beforeAll(async () => {
   t = await appWith({ ARBITRUM_SEPOLIA_RPC_URL: undefined });
   prisma = t.prisma;
   settings = t.app.get(SystemSettingsService);
+  adminId = (await createAdmin(t, 'super_admin', 'Status Admin')).id;
   await resetSettings();
   await prisma.contactMessage.deleteMany({});
   // Isolation: earlier specs on a reused test database leave open VRF requests behind, and the status reads the OLDEST open
@@ -80,6 +146,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await resetSettings();
+  await wipeIncidents();
   await prisma.contactMessage.deleteMany({});
   await t?.close();
 });
@@ -87,7 +154,7 @@ afterAll(async () => {
 describe('GET /public/status', () => {
   beforeEach(async () => {
     await resetSettings();
-    await prisma.platformIncident.deleteMany({});
+    await wipeIncidents();
     await prisma.featureFlag.deleteMany({
       where: { key: { in: ['pool.entries.enabled', 'deposits.enabled'] } },
     });
@@ -167,7 +234,6 @@ describe('GET /public/status', () => {
   });
 
   it('reads the maintenance setting: flag, affected scopes, real window; an expired window is not active', async () => {
-    const hook: string[] = [];
     await settings.put({
       key: SETTING_KEYS.maintenance,
       value: {
@@ -178,15 +244,16 @@ describe('GET /public/status', () => {
         endsAt: new Date(Date.now() + 25 * 60_000).toISOString(),
         affects: ['games', 'deposits'],
       },
-      updatedBy: 'qa-admin',
+      updatedBy: adminId,
       reason: 'e2e maintenance window',
       expectedVersion: null,
-      audit: (_tx, c) => {
-        hook.push(`${c.key}@${c.after.version}`);
-        return Promise.resolve();
-      },
     });
-    expect(hook).toEqual(['status.maintenance@1']);
+    const written = await prisma.auditLog.findMany({
+      where: { action: 'system.setting.updated', targetId: SETTING_KEYS.maintenance, actorId: adminId },
+      orderBy: { seq: 'desc' },
+      take: 1,
+    });
+    expect(written[0]?.metadata).toMatchObject({ key: 'status.maintenance', version: 1 });
     const body = await status();
     expect(body.status).toBe('maintenance');
     expect(body.maintenance).toMatchObject({ active: true, title: 'We are upgrading', affects: ['games', 'deposits'], version: 1 });
@@ -207,10 +274,9 @@ describe('GET /public/status', () => {
         endsAt: new Date(Date.now() - 60_000).toISOString(),
         affects: ['games'],
       },
-      updatedBy: 'qa-admin',
+      updatedBy: adminId,
       reason: 'window over',
       expectedVersion: 1,
-      audit: noAudit,
     });
     const over = await status();
     expect(over.maintenance?.active).toBe(false);
@@ -246,10 +312,9 @@ describe('GET /public/status', () => {
           },
         ],
       },
-      updatedBy: 'qa-admin',
+      updatedBy: adminId,
       reason: 'e2e notice',
       expectedVersion: null,
-      audit: noAudit,
     });
     const body = await status();
     expect(body.banners.map((b) => b.id)).toEqual(['notice:an-1']);
@@ -258,9 +323,11 @@ describe('GET /public/status', () => {
   });
 
   it('ignores a stored value that no longer matches its schema instead of half-trusting it', async () => {
-    await prisma.systemSetting.create({
-      data: { key: SETTING_KEYS.maintenance, value: { active: 'yes please' }, version: 1, updatedBy: 'x' },
-    });
+    await withAudit({ type: 'system_setting', id: SETTING_KEYS.maintenance, action: 'system.setting.updated', version: 1 }, (tx) =>
+      tx.systemSetting.create({
+        data: { key: SETTING_KEYS.maintenance, value: { active: 'yes please' }, version: 1, updatedBy: adminId },
+      }),
+    );
     const body = await status();
     expect(body.maintenance).toBeNull();
     expect(body.status).toBe('operational');
@@ -268,8 +335,7 @@ describe('GET /public/status', () => {
 
   it('lists active incidents and the recent resolved ones from the incident store', async () => {
     const started = new Date(Date.now() - 3_600_000);
-    await prisma.platformIncident.createMany({
-      data: [
+    await seedIncidents([
         {
           title: 'Delayed deposits',
           summary: 'Deposits are credited late.',
@@ -298,8 +364,7 @@ describe('GET /public/status', () => {
           startedAt: new Date(Date.now() - 50 * 86_400_000),
           resolvedAt: new Date(Date.now() - 49 * 86_400_000),
         },
-      ],
-    });
+    ]);
     const body = await status();
     expect(body.incidents.active).toHaveLength(1);
     expect(body.incidents.active[0]).toMatchObject({
@@ -419,7 +484,7 @@ describe('GET /public/status — chain RPC lag (ERR-06 degraded chain)', () => {
   });
 });
 
-describe('SystemSettingsService.put — version compare-and-set + mandatory audit hook', () => {
+describe('SystemSettingsService.put — unskippable audit (round-2 finding privacy#3)', () => {
   const value = (title: string) => ({
     active: false,
     title,
@@ -428,80 +493,179 @@ describe('SystemSettingsService.put — version compare-and-set + mandatory audi
     endsAt: null,
     affects: [] as never[],
   });
+  const auditRows = (key: string) =>
+    prisma.auditLog.findMany({
+      where: { action: 'system.setting.updated', targetType: 'system_setting', targetId: key },
+      orderBy: { seq: 'asc' },
+    });
 
   beforeEach(resetSettings);
 
-  it('bumps the version, records updatedBy and runs the audit hook inside the same transaction', async () => {
-    let inTx: unknown;
+  it('bumps the version, records the admin and writes the hash-chained audit row ITSELF in the same transaction', async () => {
+    const before = (await auditRows(SETTING_KEYS.maintenance)).length;
     const first = await settings.put({
       key: SETTING_KEYS.maintenance,
       value: value('v1'),
-      updatedBy: 'admin-1',
-      reason: 'create',
+      updatedBy: adminId,
+      reason: 'create the setting',
       expectedVersion: null,
-      audit: (tx, c) => {
-        inTx = tx;
-        expect(c.before).toBeNull();
-        expect(c.after.version).toBe(1);
-        return Promise.resolve();
-      },
+      meta: { ip: '203.0.113.7', requestId: 'req-put-1' },
+      context: { approvalId: 'AR-TEST' },
     });
-    expect(first).toMatchObject({ version: 1, updatedBy: 'admin-1' });
-    expect(inTx).toBeDefined();
-    expect(inTx).not.toBe(prisma);
-
+    expect(first).toMatchObject({ version: 1, updatedBy: adminId });
     const second = await settings.put({
       key: SETTING_KEYS.maintenance,
       value: value('v2'),
-      updatedBy: 'admin-2',
-      reason: 'edit',
+      updatedBy: adminId,
+      reason: 'edit the setting',
       expectedVersion: 1,
-      audit: (_tx, c) => {
-        expect(c.before).toMatchObject({ version: 1 });
-        expect((c.before!.value as { title: string }).title).toBe('v1');
+    });
+    expect(second).toMatchObject({ version: 2, updatedBy: adminId });
+    expect((await settings.get(SETTING_KEYS.maintenance))?.value.title).toBe('v2');
+
+    const rows = (await auditRows(SETTING_KEYS.maintenance)).slice(before);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      actorType: 'admin',
+      actorId: adminId,
+      actorLabel: 'Status Admin',
+      reason: 'create the setting',
+      ip: '203.0.113.7',
+      requestId: 'req-put-1',
+    });
+    expect(rows[0]!.metadata).toMatchObject({ version: 1, before: null, context: { approvalId: 'AR-TEST' } });
+    expect(rows[1]!.metadata).toMatchObject({ version: 2, before: { version: 1 }, after: { version: 2 } });
+    // the rows are part of the verifiable hash chain
+    const chain = await t.app.get(AuditService).verify();
+    expect(chain.ok).toBe(true);
+  });
+
+  it('ignores any caller-supplied audit hook: a no-op hook cannot stand in for the audit row', async () => {
+    const before = (await auditRows(SETTING_KEYS.maintenance)).length;
+    let hookCalled = false;
+    await settings.put({
+      key: SETTING_KEYS.maintenance,
+      value: value('hooked'),
+      updatedBy: adminId,
+      reason: 'a hook is passed anyway',
+      expectedVersion: null,
+      audit: () => {
+        hookCalled = true;
         return Promise.resolve();
       },
-    });
-    expect(second).toMatchObject({ version: 2, updatedBy: 'admin-2' });
-    expect((await settings.get(SETTING_KEYS.maintenance))?.value.title).toBe('v2');
+    } as never);
+    expect(hookCalled).toBe(false);
+    expect((await auditRows(SETTING_KEYS.maintenance)).length).toBe(before + 1);
   });
 
-  it('refuses a stale expected version (CONFLICT) and changes nothing', async () => {
-    await settings.put({ key: SETTING_KEYS.maintenance, value: value('v1'), updatedBy: 'a', reason: 'r', expectedVersion: null, audit: noAudit });
+  it('refuses a stale expected version (CONFLICT) and changes nothing, audit row included', async () => {
+    await settings.put({ key: SETTING_KEYS.maintenance, value: value('v1'), updatedBy: adminId, reason: 'first write', expectedVersion: null });
+    const rows = (await auditRows(SETTING_KEYS.maintenance)).length;
     await expect(
-      settings.put({ key: SETTING_KEYS.maintenance, value: value('stale'), updatedBy: 'b', reason: 'r', expectedVersion: 5, audit: noAudit }),
+      settings.put({ key: SETTING_KEYS.maintenance, value: value('stale'), updatedBy: adminId, reason: 'stale write', expectedVersion: 5 }),
     ).rejects.toMatchObject({ code: 'CONFLICT' });
     await expect(
-      settings.put({ key: SETTING_KEYS.maintenance, value: value('again'), updatedBy: 'b', reason: 'r', expectedVersion: null, audit: noAudit }),
+      settings.put({ key: SETTING_KEYS.maintenance, value: value('again'), updatedBy: adminId, reason: 'again write', expectedVersion: null }),
     ).rejects.toMatchObject({ code: 'CONFLICT' });
     expect((await settings.get(SETTING_KEYS.maintenance))?.value.title).toBe('v1');
+    expect((await auditRows(SETTING_KEYS.maintenance)).length).toBe(rows);
   });
 
-  it('rolls the write back when the audit hook fails — a setting never changes without its audit row', async () => {
-    await expect(
-      settings.put({
-        key: SETTING_KEYS.maintenance,
-        value: value('unaudited'),
-        updatedBy: 'a',
-        reason: 'r',
-        expectedVersion: null,
-        audit: () => Promise.reject(new Error('audit down')),
-      }),
-    ).rejects.toThrow('audit down');
+  it('rolls the write back when the audit row cannot be written — a setting never changes without it', async () => {
+    const audit = t.app.get(AuditService);
+    const spy = vi.spyOn(audit, 'record').mockRejectedValueOnce(new Error('audit down'));
+    try {
+      await expect(
+        settings.put({ key: SETTING_KEYS.maintenance, value: value('unaudited'), updatedBy: adminId, reason: 'audit is down', expectedVersion: null }),
+      ).rejects.toThrow('audit down');
+    } finally {
+      spy.mockRestore();
+    }
     expect(await settings.get(SETTING_KEYS.maintenance)).toBeNull();
   });
 
-  it('refuses a missing audit hook, a missing reason and an invalid value', async () => {
+  it('refuses free-text / unknown / disabled actors, a missing reason and an invalid value', async () => {
+    const base = { key: SETTING_KEYS.maintenance, value: value('x'), expectedVersion: null } as const;
+    await expect(settings.put({ ...base, updatedBy: 'qa-admin', reason: 'free text actor' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(settings.put({ ...base, updatedBy: 'system', reason: 'a system label' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     await expect(
-      settings.put({ key: SETTING_KEYS.maintenance, value: value('x'), updatedBy: 'a', reason: 'r', expectedVersion: null, audit: undefined as never }),
-    ).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
+      settings.put({ ...base, updatedBy: '00000000-0000-4000-8000-000000000000', reason: 'no such admin' }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const disabled = await createAdmin(t, 'super_admin', 'Disabled Admin');
+    await prisma.adminUser.update({ where: { id: disabled.id }, data: { status: 'disabled' } });
+    await expect(settings.put({ ...base, updatedBy: disabled.id, reason: 'disabled admin' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(settings.put({ ...base, updatedBy: adminId, reason: '' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(settings.put({ ...base, updatedBy: adminId, reason: '  ' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(settings.put({ ...base, updatedBy: adminId, reason: 'r' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     await expect(
-      settings.put({ key: SETTING_KEYS.maintenance, value: value('x'), updatedBy: 'a', reason: '  ', expectedVersion: null, audit: noAudit }),
-    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-    await expect(
-      settings.put({ key: SETTING_KEYS.maintenance, value: { ...value('x'), title: '' }, updatedBy: 'a', reason: 'r', expectedVersion: null, audit: noAudit }),
+      settings.put({ ...base, value: { ...value('x'), title: '' }, updatedBy: adminId, reason: 'invalid value' }),
     ).rejects.toBeDefined();
     expect(await settings.get(SETTING_KEYS.maintenance)).toBeNull();
+  });
+
+  it('the database itself refuses a settings row that changed without a matching audit row (deferred constraint trigger)', async () => {
+    // raw writes, no audit row: the COMMIT fails
+    await expect(
+      prisma.systemSetting.create({ data: { key: SETTING_KEYS.maintenance, value: value('sneaky'), version: 1, updatedBy: adminId } }),
+    ).rejects.toThrow(/without a matching audit row/);
+    expect(await prisma.systemSetting.count({ where: { key: SETTING_KEYS.maintenance } })).toBe(0);
+
+    await settings.put({ key: SETTING_KEYS.maintenance, value: value('v1'), updatedBy: adminId, reason: 'legit first write', expectedVersion: null });
+    await expect(
+      prisma.systemSetting.update({ where: { key: SETTING_KEYS.maintenance }, data: { value: value('sneaky-update') } }),
+    ).rejects.toThrow(/without a matching audit row/);
+    await expect(prisma.systemSetting.delete({ where: { key: SETTING_KEYS.maintenance } })).rejects.toThrow(/without a matching audit row/);
+    expect((await settings.get(SETTING_KEYS.maintenance))?.value.title).toBe('v1');
+
+    // an audit row of ANOTHER transaction (or for another key / version) does not count
+    await expect(
+      prisma.tx(async (tx) => {
+        await t.app.get(AuditService).record(
+          { actorType: 'admin', actorId: adminId, action: 'system.setting.updated', targetType: 'system_setting', targetId: 'status.notices', reason: 'wrong key', metadata: { version: 2 } },
+          tx,
+        );
+        await tx.systemSetting.update({ where: { key: SETTING_KEYS.maintenance }, data: { value: value('wrong-key'), version: 2 } });
+      }),
+    ).rejects.toThrow(/without a matching audit row/);
+    expect((await settings.get(SETTING_KEYS.maintenance))?.version).toBe(1);
+  });
+
+  it('platform incidents are audited the same way: the service writes the row, the database refuses an unaudited change', async () => {
+    const incidents = t.app.get(PlatformIncidentsService);
+    const made = await incidents.create({
+      adminId,
+      reason: 'Deposits are delayed',
+      title: 'Delayed deposits',
+      summary: 'Some deposits are credited late.',
+      status: 'investigating',
+      impact: 'minor',
+      components: ['deposits'],
+      message: 'We are looking into it.',
+    });
+    expect(made.number).toBeGreaterThan(0);
+    const updated = await incidents.update(made.id, { adminId, reason: 'Found the cause', status: 'monitoring', message: 'A fix is rolling out.' });
+    expect(updated.status).toBe('monitoring');
+    const resolved = await incidents.resolve(made.id, { adminId, reason: 'Fix confirmed', message: 'Resolved.' });
+    expect(resolved).toMatchObject({ status: 'resolved' });
+    expect(resolved.resolvedAt).not.toBeNull();
+    await expect(incidents.update(made.id, { adminId, reason: 'Too late', status: 'monitoring', message: 'x' })).rejects.toMatchObject({ code: 'CONFLICT' });
+    const actions = (
+      await prisma.auditLog.findMany({ where: { targetType: 'platform_incident', targetId: made.id }, orderBy: { seq: 'asc' } })
+    ).map((r) => r.action);
+    expect(actions).toEqual(['platform.incident.created', 'platform.incident.updated', 'platform.incident.resolved']);
+    // free-text actor / empty reason refused
+    await expect(
+      incidents.create({ adminId: 'ops', reason: 'free text', title: 'x1y', summary: 'x1y', status: 'investigating', impact: 'none', components: [], message: 'x1y' }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    // a raw unaudited write fails at COMMIT
+    await expect(
+      prisma.platformIncident.create({
+        data: { title: 'sneaky', summary: 'sneaky', status: 'investigating', impact: 'none', components: [], startedAt: new Date() },
+      }),
+    ).rejects.toThrow(/without a matching audit row/);
+    await expect(prisma.platformIncident.update({ where: { id: made.id }, data: { title: 'edited silently' } })).rejects.toThrow(
+      /without a matching audit row/,
+    );
   });
 });
 

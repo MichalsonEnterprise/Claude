@@ -1,0 +1,325 @@
+import { Injectable } from '@nestjs/common';
+import {
+  checkStakeAgainstSettings,
+  defaultGameSettings,
+  fairGame,
+  normalizeGameSettings,
+  type GameSettings,
+} from '@gp/shared/fair';
+import type { Request } from 'express';
+
+import { AppError } from '../../common/errors';
+import { PrismaService, type Db } from '../../infra/prisma/prisma.service';
+import { GeoService } from '../compliance/geo.service';
+
+export type GameStatusState = 'live' | 'paused' | 'maintenance';
+
+/** The configuration in force for one game. version 0 = the engine's published defaults (no admin version approved yet). */
+export interface EffectiveGameConfig {
+  slug: string;
+  version: number;
+  /** Change-request reference of the version in force ("GC-0418"), null for the defaults. */
+  ref: string | null;
+  settings: GameSettings;
+  effectiveFrom: string | null;
+  versionId: string | null;
+}
+
+export interface GameStatusView {
+  state: GameStatusState;
+  /** Since when the state holds (null = always, the default). */
+  since: string | null;
+  /** A maintenance window's end. */
+  until: string | null;
+  ref: string | null;
+  publicMessage: string | null;
+  /** The next scheduled maintenance window, if any. */
+  upcoming: {
+    startsAt: string;
+    endsAt: string | null;
+    ref: string;
+    publicMessage: string | null;
+  } | null;
+}
+
+export const configRef = (n: number) => `GC-${String(n).padStart(4, '0')}`;
+export const statusRef = (n: number) => `GS-${String(n).padStart(4, '0')}`;
+
+const CACHE_MS = 2_000;
+
+/** How a status event reads at an instant: the latest event that is still in effect (a finished window falls back). */
+export function resolveStatus(
+  events: readonly {
+    state: string;
+    startsAt: Date;
+    endsAt: Date | null;
+    refNumber: number;
+    publicMessage: string | null;
+    createdAt: Date;
+  }[],
+  now: Date,
+): GameStatusView {
+  const sorted = [...events].sort(
+    (a, b) =>
+      b.startsAt.getTime() - a.startsAt.getTime() || b.createdAt.getTime() - a.createdAt.getTime(),
+  );
+  const upcomingEvent = [...sorted]
+    .filter((e) => e.state === 'maintenance' && e.startsAt > now)
+    .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())[0];
+  const upcoming = upcomingEvent
+    ? {
+        startsAt: upcomingEvent.startsAt.toISOString(),
+        endsAt: upcomingEvent.endsAt?.toISOString() ?? null,
+        ref: statusRef(upcomingEvent.refNumber),
+        publicMessage: upcomingEvent.publicMessage,
+      }
+    : null;
+  for (const e of sorted) {
+    if (e.startsAt > now) continue;
+    if (e.state === 'maintenance' && e.endsAt && e.endsAt <= now) continue; // window over → previous state
+    if (e.state === 'live') {
+      return {
+        state: 'live',
+        since: e.startsAt.toISOString(),
+        until: null,
+        ref: statusRef(e.refNumber),
+        publicMessage: null,
+        upcoming,
+      };
+    }
+    return {
+      state: e.state === 'maintenance' ? 'maintenance' : 'paused',
+      since: e.startsAt.toISOString(),
+      until: e.endsAt?.toISOString() ?? null,
+      ref: statusRef(e.refNumber),
+      publicMessage: e.publicMessage,
+      upcoming,
+    };
+  }
+  return { state: 'live', since: null, until: null, ref: null, publicMessage: null, upcoming };
+}
+
+/**
+ * The configuration and status in force for every game (ADM-G2 / ADM-G3). READ side only: versions and status events are
+ * written by `GameConfigAdminService` after a second admin approved them. The games engine asks this service before it
+ * accepts a NEW bet:
+ *   · the title must be enabled and not paused / in maintenance (bets and rounds already accepted are never touched);
+ *   · the stake must sit inside the configured limits (which can only narrow the engine's published limits);
+ *   · the player's region (declared country, and the request location at the HTTP edge) must not be switched off.
+ * Nothing here reads or changes a seed, an odds value or an outcome.
+ */
+@Injectable()
+export class GameConfigService {
+  private cache = new Map<
+    string,
+    { at: number; config: EffectiveGameConfig; status: GameStatusView }
+  >();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly geo: GeoService,
+  ) {}
+
+  /** Drop the short cache so an approval applies at once on this instance. */
+  invalidate(slug?: string): void {
+    if (slug) this.cache.delete(slug);
+    else this.cache.clear();
+  }
+
+  async effective(slug: string, now?: Date, db: Db = this.prisma): Promise<EffectiveGameConfig> {
+    return (await this.load(slug, now, db)).config;
+  }
+
+  async status(slug: string, now?: Date, db: Db = this.prisma): Promise<GameStatusView> {
+    return (await this.load(slug, now, db)).status;
+  }
+
+  /** Every game at once (lists): one query per table. */
+  async all(requested: readonly string[], now: Date = new Date(), db: Db = this.prisma) {
+    // catalogue-only titles and the pool have no engine rules, hence no configuration or status of their own
+    const slugs = requested.filter((s) => fairGame(s) !== null);
+    const [activations, events] = await Promise.all([
+      db.gameConfigActivation.findMany({
+        where: { gameSlug: { in: [...slugs] }, effectiveFrom: { lte: now } },
+        orderBy: { version: 'desc' },
+      }),
+      db.gameStatusEvent.findMany({
+        where: { gameSlug: { in: [...slugs] } },
+        orderBy: { startsAt: 'desc' },
+      }),
+    ]);
+    const latest = new Map<string, (typeof activations)[number]>();
+    for (const a of activations) if (!latest.has(a.gameSlug)) latest.set(a.gameSlug, a);
+    const versions = latest.size
+      ? await db.gameConfigVersion.findMany({
+          where: { id: { in: [...latest.values()].map((a) => a.versionId) } },
+        })
+      : [];
+    const byId = new Map(versions.map((v) => [v.id, v]));
+    const out = new Map<string, { config: EffectiveGameConfig; status: GameStatusView }>();
+    for (const slug of slugs) {
+      const act = latest.get(slug);
+      const ver = act ? byId.get(act.versionId) : undefined;
+      out.set(slug, {
+        config: this.toConfig(slug, act, ver),
+        status: resolveStatus(
+          events.filter((e) => e.gameSlug === slug),
+          now,
+        ),
+      });
+    }
+    return out;
+  }
+
+  /** `now` omitted = real time (the short cache applies); an explicit instant always reads the database. */
+  private async load(slug: string, at: Date | undefined, db: Db) {
+    const now = at ?? new Date();
+    const hit = at ? undefined : this.cache.get(slug);
+    if (hit && Date.now() - hit.at < CACHE_MS) return hit;
+    const activation = await db.gameConfigActivation.findFirst({
+      where: { gameSlug: slug, effectiveFrom: { lte: now } },
+      orderBy: { version: 'desc' },
+    });
+    const version = activation
+      ? await db.gameConfigVersion.findUnique({ where: { id: activation.versionId } })
+      : null;
+    const events = await db.gameStatusEvent.findMany({
+      where: { gameSlug: slug },
+      orderBy: { startsAt: 'desc' },
+      take: 50,
+    });
+    const value = {
+      at: Date.now(),
+      config: this.toConfig(slug, activation ?? undefined, version ?? undefined),
+      status: resolveStatus(events, now),
+    };
+    if (!at) this.cache.set(slug, value);
+    return value;
+  }
+
+  private toConfig(
+    slug: string,
+    activation?: { effectiveFrom: Date; version: number; versionId: string },
+    version?: { settings: unknown; refNumber: number },
+  ): EffectiveGameConfig {
+    if (!activation || !version) {
+      return {
+        slug,
+        version: 0,
+        ref: null,
+        settings: defaultGameSettings(slug),
+        effectiveFrom: null,
+        versionId: null,
+      };
+    }
+    return {
+      slug,
+      version: activation.version,
+      ref: configRef(version.refNumber),
+      settings: normalizeGameSettings(version.settings as GameSettings),
+      effectiveFrom: activation.effectiveFrom.toISOString(),
+      versionId: activation.versionId,
+    };
+  }
+
+  /**
+   * Gate for a NEW bet / round (call it inside the bet transaction, after the idempotency lookup, so a replay of an
+   * accepted bet is never refused). Throws a refusal that nothing was booked for.
+   */
+  async assertAcceptsNewBets(
+    slug: string,
+    declaredCountry: string | null,
+    now?: Date,
+    db: Db = this.prisma,
+  ): Promise<void> {
+    if (!fairGame(slug)) return; // catalogue-only titles never reach the engine
+    const { config, status } = await this.load(slug, now, db);
+    const name = fairGame(slug)!.name;
+    if (!config.settings.enabled) {
+      throw new AppError('SERVICE_UNAVAILABLE', `${name} is not available right now`, {
+        flag: `games.${slug}.disabled`,
+        reason: 'GAME_DISABLED',
+        game: slug,
+      });
+    }
+    if (status.state === 'paused') {
+      throw new AppError(
+        'SERVICE_UNAVAILABLE',
+        `${name} is paused for new bets right now. Rounds already in progress can be finished.`,
+        {
+          flag: `games.${slug}.paused`,
+          reason: 'GAME_PAUSED',
+          game: slug,
+          since: status.since,
+          ref: status.ref,
+          publicMessage: status.publicMessage,
+        },
+      );
+    }
+    if (status.state === 'maintenance') {
+      throw new AppError(
+        'SERVICE_UNAVAILABLE',
+        `${name} is in maintenance${status.until ? ` until ${status.until.slice(11, 16)} UTC` : ''}. Your balance is not affected.`,
+        {
+          flag: `games.${slug}.maintenance`,
+          reason: 'GAME_MAINTENANCE',
+          game: slug,
+          until: status.until,
+          ref: status.ref,
+          publicMessage: status.publicMessage,
+        },
+      );
+    }
+    if (declaredCountry) this.assertRegion(slug, config.settings, declaredCountry);
+  }
+
+  /** The request location (CDN country header) against the title's switched-off regions — the HTTP edge calls this. */
+  async assertRequestRegion(slug: string, req: Request, now?: Date): Promise<void> {
+    if (!fairGame(slug)) return;
+    const { config } = await this.load(slug, now, this.prisma);
+    if (config.settings.blockedRegions.length === 0) return;
+    const { country } = this.geo.requestCountry(req);
+    if (country) this.assertRegion(slug, config.settings, country);
+  }
+
+  private assertRegion(slug: string, settings: GameSettings, country: string): void {
+    if (settings.blockedRegions.includes(country.toUpperCase())) {
+      throw new AppError(
+        'GEO_RESTRICTED',
+        `${fairGame(slug)?.name ?? 'This game'} is not available in your region`,
+        { reason: 'GAME_REGION_BLOCKED', game: slug, country: country.toUpperCase() },
+      );
+    }
+  }
+
+  /**
+   * The configured stake limits (inside the engine's published ones). Same refusal shape as the engine's own limit
+   * errors (`400 BAD_REQUEST`, `details.reason = BET_BELOW_MIN | BET_ABOVE_MAX`), plus the limit and version.
+   */
+  async assertStake(
+    slug: string,
+    stake: string,
+    spots?: readonly string[],
+    now?: Date,
+    db: Db = this.prisma,
+  ): Promise<void> {
+    if (!fairGame(slug)) return;
+    const { config } = await this.load(slug, now, db);
+    const res = checkStakeAgainstSettings(config.settings, stake, spots);
+    if (res.ok) return;
+    const below = res.reason === 'BET_BELOW_MIN';
+    throw new AppError(
+      'BAD_REQUEST',
+      below
+        ? `Stake is below the minimum of ${res.limit}`
+        : `Stake is above the maximum of ${res.limit}`,
+      {
+        reason: res.reason,
+        limit: res.limit,
+        source: 'game_config',
+        configVersion: config.version,
+        currency: 'DEMO',
+      },
+    );
+  }
+}

@@ -30,7 +30,16 @@ describe('admin-b navigation', () => {
       '/admin/finance/reports',
     ]);
     expect(POOL_NAV).toHaveLength(10);
-    expect(COMPLIANCE_NAV.map((n) => n.label)).toEqual(['KYC queue', 'AML alerts']);
+    // C1–C2 (admin-b) first, then C3–C7 added by adm-compliance (key adm-compliance) after them
+    expect(COMPLIANCE_NAV.map((n) => n.label)).toEqual([
+      'KYC queue',
+      'AML alerts',
+      'Suspicious transactions',
+      'Sanctions screening',
+      'Restricted countries',
+      'Self-exclusion',
+      'RG reports',
+    ]);
   });
 
   it('registers its pages in the admin sidebar groups (additively)', () => {

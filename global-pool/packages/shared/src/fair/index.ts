@@ -6,6 +6,7 @@
  * Published formulas, house edges and limits: docs/GAMES.md. Test vectors: `vectors.json`.
  */
 export * from './catalogue';
+export * from './config';
 export * from './credits';
 export * from './games';
 export * from './play';

@@ -2194,3 +2194,300 @@ model CommunityPreference {
   @@index([showOnPublicBoards])
   @@map("community_preferences")
 }
+
+// ─── Admin games (ADM-G1…G7) ────────────────────────────────────────────────────────────────────────────────
+
+/// One game configuration VERSION: stake limits, enabled flag and switched-off regions. Immutable (UPDATE / DELETE /
+/// TRUNCATE are rejected by triggers): a change is a new row created by ONE admin; it applies only once a second,
+/// different admin approves it (the request / decision lives in `admin_approvals`, `approvalId`) and an activation row
+/// is appended. Nothing here can touch odds, house edge, paytables, seeds, outcomes or payouts. Rejected, withdrawn and
+/// expired versions stay (the history is append-only). No relation to the player-facing tables or to any ledger.
+model GameConfigVersion {
+  id                 String   @id @default(uuid()) @db.Uuid
+  gameSlug           String   @map("game_slug")
+  /// 1, 2, 3 … per game (0 = the published defaults, which have no row).
+  version            Int
+  /// Public change-request reference (GC-0418).
+  refNumber          Int      @unique @default(autoincrement()) @map("ref_number")
+  /// The version this one was derived from (0 = published defaults).
+  baseVersion        Int      @map("base_version")
+  /// The complete settings after the change: { minBet, maxBet, tableMax, enabled, blockedRegions }.
+  settings           Json
+  /// [{ field, from, to }] against `baseVersion`.
+  changes            Json
+  reason             String
+  reasonCategory     String?  @map("reason_category")
+  requestedByAdminId String   @map("requested_by_admin_id") @db.Uuid
+  requestedByName    String   @map("requested_by_name")
+  /// admin_approvals.id — the four-eyes request that carries this version's lifecycle.
+  approvalId         String   @unique @map("approval_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  @@unique([gameSlug, version])
+  @@index([gameSlug, createdAt])
+  @@map("game_config_versions")
+}
+
+/// A version coming into force (appended in the approval transaction). The version in force for a game is the highest
+/// activated version whose `effectiveFrom` has passed. Bets already accepted keep the terms they were placed under.
+model GameConfigActivation {
+  id                String   @id @default(uuid()) @db.Uuid
+  versionId         String   @unique @map("version_id") @db.Uuid
+  gameSlug          String   @map("game_slug")
+  version           Int
+  effectiveFrom     DateTime @map("effective_from")
+  approvedByAdminId String   @map("approved_by_admin_id") @db.Uuid
+  approvedByName    String   @map("approved_by_name")
+  decisionReason    String   @map("decision_reason")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([gameSlug, version])
+  @@map("game_config_activations")
+}
+
+/// An approved status change of a game: pause NEW bets, resume, or a maintenance window. Append-only: the status in
+/// force is the latest event whose `startsAt` has passed (a maintenance window ends at `endsAt`). Bets already
+/// accepted are never cancelled, altered or re-run by a status change.
+model GameStatusEvent {
+  id                 String    @id @default(uuid()) @db.Uuid
+  gameSlug           String    @map("game_slug")
+  /// live | paused | maintenance
+  state              String
+  startsAt           DateTime  @map("starts_at")
+  endsAt             DateTime? @map("ends_at")
+  /// Public reference (GS-0093).
+  refNumber          Int       @unique @default(autoincrement()) @map("ref_number")
+  /// Plain text shown to players while paused / in maintenance.
+  publicMessage      String?   @map("public_message")
+  reason             String
+  requestedByAdminId String    @map("requested_by_admin_id") @db.Uuid
+  requestedByName    String    @map("requested_by_name")
+  approvedByAdminId  String    @map("approved_by_admin_id") @db.Uuid
+  approvedByName     String    @map("approved_by_name")
+  approvalId         String    @unique @map("approval_id") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  @@index([gameSlug, startsAt])
+  @@map("game_status_events")
+}
+
+// ─── Admin Compliance & System (key adm-compliance: ADM-C3…C7, ADM-S4…S6) ────────────────────────────────────
+
+/// A case note on an AML alert (ADM-C3). Append-only (Postgres trigger): notes are never edited or deleted, they only
+/// add to the case file. A note changes nothing about the alert, the player or any balance.
+model AmlCaseNote {
+  id        String   @id @default(uuid()) @db.Uuid
+  /// aml_alerts.id (no FK on purpose: the alert row is owned by the AML module).
+  alertId   String   @map("alert_id") @db.Uuid
+  adminId   String   @map("admin_id") @db.Uuid
+  adminName String   @map("admin_name")
+  note      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([alertId, createdAt])
+  @@map("aml_case_notes")
+}
+
+/// One sanctions screening run (ADM-C4). The provider is an interface; no live sanctions provider is connected in this
+/// build, so every row records `provider = demo_list` and `providerLive = false`. "No match" only ever means "not
+/// found in the DEMO list" — never a clean screening by a real provider.
+model SanctionsScreening {
+  id                 String    @id @default(uuid()) @db.Uuid
+  /// Public reference SCR-n.
+  number             Int       @unique @default(autoincrement())
+  /// name | address
+  subjectType        String    @map("subject_type")
+  /// What was screened (a name as typed, or an address) — shown masked outside the detail view.
+  subjectValue       String    @map("subject_value")
+  /// Optional link to a player (users.id); the screening never changes the player by itself.
+  userId             String?   @map("user_id") @db.Uuid
+  userLabel          String?   @map("user_label")
+  provider           String
+  providerLive       Boolean   @default(false) @map("provider_live")
+  listName           String?   @map("list_name")
+  listVersion        String?   @map("list_version")
+  matchedEntry       String?   @map("matched_entry")
+  basis              String?
+  /// 0–100 similarity (null when nothing matched).
+  score              Int?
+  /// no_match_in_list | potential_match
+  outcome            String
+  /// no_match | needs_review | confirmed | dismissed
+  status             String
+  decisionReason     String?   @map("decision_reason")
+  decidedByAdminId   String?   @map("decided_by_admin_id") @db.Uuid
+  decidedAt          DateTime? @map("decided_at")
+  requestedByAdminId String    @map("requested_by_admin_id") @db.Uuid
+  requestedByName    String    @map("requested_by_name")
+  idempotencyKey     String    @unique @map("idempotency_key")
+  isDemo             Boolean   @default(true) @map("is_demo")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@index([userId])
+  @@map("sanctions_screenings")
+}
+
+// ─── Admin growth: Affiliates (ADM-A1…A5) and Marketing (ADM-M1…M6) — additive (migration 20261203120000_admin_growth) ──────
+
+/// Admin state of an affiliate (the owner of a referral code). No row = active. An under-review affiliate's commission waits
+/// (nothing accrues until an admin approves); a suspended affiliate accrues nothing (a `skipped` row records why). Changed
+/// only with a written reason, in the same transaction as its `affiliate_admin_events` row and its hash-chained audit row.
+model AffiliateAdminState {
+  userId           String    @id @map("user_id") @db.Uuid
+  /// active | under_review | suspended
+  status           String    @default("active")
+  reason           String?
+  decidedByAdminId String?   @map("decided_by_admin_id") @db.Uuid
+  decidedByName    String?   @map("decided_by_name")
+  decidedAt        DateTime? @map("decided_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@map("affiliate_admin_states")
+}
+
+/// Append-only history of affiliate status changes.
+model AffiliateAdminEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  fromStatus String   @map("from_status")
+  toStatus   String   @map("to_status")
+  reason     String
+  adminId    String   @map("admin_id") @db.Uuid
+  adminName  String   @map("admin_name")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@map("affiliate_admin_events")
+}
+
+/// A review case per referral fraud flag (opened by a database trigger when the rule fires). The flag is the evidence and is
+/// never edited; the case carries the review: status, decision, notes. Deciding never changes a player balance or game result.
+model AffiliateFraudCase {
+  id               String    @id @default(uuid()) @db.Uuid
+  number           Int       @unique @default(autoincrement())
+  flagId           String    @unique @map("flag_id") @db.Uuid
+  /// open | monitoring | escalated | dismissed | confirmed
+  status           String    @default("open")
+  decidedByAdminId String?   @map("decided_by_admin_id") @db.Uuid
+  decidedByName    String?   @map("decided_by_name")
+  decisionReason   String?   @map("decision_reason")
+  decidedAt        DateTime? @map("decided_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  notes AffiliateFraudNote[]
+
+  @@index([status, createdAt])
+  @@map("affiliate_fraud_cases")
+}
+
+/// Append-only case notes and decisions.
+model AffiliateFraudNote {
+  id        String   @id @default(uuid()) @db.Uuid
+  caseId    String   @map("case_id") @db.Uuid
+  adminId   String?  @map("admin_id") @db.Uuid
+  adminName String   @map("admin_name")
+  /// note | decision | system
+  kind      String   @default("note")
+  body      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  fraudCase AffiliateFraudCase @relation(fields: [caseId], references: [id])
+
+  @@index([caseId, createdAt])
+  @@map("affiliate_fraud_notes")
+}
+
+/// A marketing item (banner, promotion, announcement, notification campaign, referral campaign, CMS page). The item is the
+/// identity (BN-0001, PR-0002 …); the content lives in immutable versions. `liveVersion` is the approved version in force
+/// (its schedule decides scheduled / live / ended); `latestVersion` the newest draft / submitted one.
+model MarketingItem {
+  id               String    @id @default(uuid()) @db.Uuid
+  /// banner | promotion | announcement | notification | referral_campaign | cms_page
+  kind             String
+  /// Per-kind number from `marketing_<kind>_seq`; the reference is prefix + number (BN-0001).
+  number           Int
+  createdByAdminId String    @map("created_by_admin_id") @db.Uuid
+  createdByName    String    @map("created_by_name")
+  latestVersion    Int       @default(1) @map("latest_version")
+  liveVersion      Int?      @map("live_version")
+  retiredAt        DateTime? @map("retired_at")
+  retiredByAdminId String?   @map("retired_by_admin_id") @db.Uuid
+  retiredByName    String?   @map("retired_by_name")
+  retiredReason    String?   @map("retired_reason")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  versions MarketingVersion[]
+
+  @@unique([kind, number])
+  @@index([kind, updatedAt])
+  @@map("marketing_items")
+}
+
+/// One version of an item. `content` is validated per kind by the API; a version that is no longer a draft can never be
+/// edited (database guard), the author can never approve their own version (database guard) and status only moves forward:
+/// draft → in_review → approved | changes_requested, approved → superseded.
+model MarketingVersion {
+  id               String    @id @default(uuid()) @db.Uuid
+  itemId           String    @map("item_id") @db.Uuid
+  version          Int
+  /// draft | in_review | changes_requested | approved | superseded
+  status           String    @default("draft")
+  content          Json
+  changeNote       String    @map("change_note")
+  authorAdminId    String    @map("author_admin_id") @db.Uuid
+  authorName       String    @map("author_name")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  submittedAt      DateTime? @map("submitted_at")
+  submitNote       String?   @map("submit_note")
+  decidedAt        DateTime? @map("decided_at")
+  decidedByAdminId String?   @map("decided_by_admin_id") @db.Uuid
+  decidedByName    String?   @map("decided_by_name")
+  decisionReason   String?   @map("decision_reason")
+  checklist        Json?
+  /// The automated check report stored at submit / decision time.
+  findings         Json?
+  /// Schedule of the content (denormalised for the phase queries).
+  startsAt         DateTime? @map("starts_at")
+  endsAt           DateTime? @map("ends_at")
+
+  item MarketingItem @relation(fields: [itemId], references: [id])
+
+  @@unique([itemId, version])
+  @@index([status, startsAt])
+  @@map("marketing_versions")
+}
+
+/// Append-only reviewer / author comments on a version.
+model MarketingComment {
+  id        String   @id @default(uuid()) @db.Uuid
+  itemId    String   @map("item_id") @db.Uuid
+  version   Int
+  body      String
+  adminId   String   @map("admin_id") @db.Uuid
+  adminName String   @map("admin_name")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([itemId, createdAt])
+  @@map("marketing_comments")
+}
+
+/// One delivery of a notification campaign version to a consenting player (append-only; unique per version + player + channel,
+/// so a campaign can never reach a player twice).
+model MarketingDispatch {
+  id             String   @id @default(uuid()) @db.Uuid
+  itemId         String   @map("item_id") @db.Uuid
+  version        Int
+  userId         String   @map("user_id") @db.Uuid
+  channel        String
+  notificationId String?  @map("notification_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([itemId, version, userId, channel])
+  @@index([itemId, version])
+  @@map("marketing_dispatches")
+}

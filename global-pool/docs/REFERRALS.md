@@ -149,3 +149,22 @@ The open-request API string is now *"You already have an open payout request —
   rejects UPDATE / DELETE); there is no correction route. The same applies to the VIP terms: no "30 days' notice" — *"Terms are versioned; the version in force is printed with the terms."*
 - **Amounts are never floats in the web either**: sign tests on money strings use `isPositive()` (`money(x).gt(0)`, `components/referrals/format.ts`), never `Number(x) > 0`.
 
+
+## 10. Admin Affiliates review (adm-growth) — what exists now, and the player copy that must follow
+
+The admin console now has the review this document anticipated in section 8 (`docs/API.md` → "Admin back-office: Affiliates and Marketing"):
+
+- **Payout requests** are listed in Admin › Affiliate Management › Payouts. One admin with `affiliates.payouts.approve` PROPOSES approve / reject (reason + fresh
+  2FA), a DIFFERENT admin confirms or declines (own reason + fresh 2FA). Approval only sets `referral_payout_requests.status = 'approved'`; **execution is still
+  disabled** (REAL_MONEY_ENABLED=false) — nothing is paid, credited or converted and no route marks a request `paid`. The player sees only the neutral reason
+  category, never the admin's note.
+- **Fraud flags** each open a review case (database trigger). Admins can note, keep a referral on hold, escalate, dismiss (review-severity rules only) or confirm
+  (fresh 2FA; voids the referral). A blocking rule (self-referral, shared wallet) can never be dismissed.
+- **Affiliate status**: an admin can hold an affiliate for review or suspend them (reason, audit). The accrual job then skips the affiliate (`skipped` rows with
+  `affiliate_suspended`; an affiliate under review accrues nothing until approved, then catches up). No amount, balance or ledger row is ever edited.
+
+Player-facing copy that is now out of date and is **not changed by adm-growth** (it lives in the referrals module, which adm-growth does not own, and the strings are
+asserted by referral tests): `PAYOUT_EXECUTION_DISABLED_DETAIL` / the "no review queue is running" sentence (`packages/shared/src/referrals/terms.ts`),
+`components/referrals/payouts.tsx` (header: "no review is running"), `affiliate-program.tsx` ("Approved, rejected or paid — not available in this DEMO build (no
+review runs)"; the payout-cycle body) and `invited.tsx` ("in this DEMO build nothing clears the hold"). They should say that an admin review exists in the DEMO
+console, that an approved request is only marked approved, and that a hold can be released or confirmed by an admin — while still saying nothing is paid.
