@@ -77,6 +77,9 @@ describe('runner#2: a round number beyond the Int column is "no such round", nev
     `/pool/rounds/${n}`,
     `/pool/rounds/${n}/verify`,
     `/pool/rounds/${n}/feed`,
+    `/pool/rounds/${n}/chain`,
+    `/pool/rounds/${n}/manifest`,
+    `/pool/rounds/${n}/payouts`,
     `/games/orbit-rush/rounds/${n}`,
     `/games/orbit-rush/rounds/${n}/verify`,
   ];

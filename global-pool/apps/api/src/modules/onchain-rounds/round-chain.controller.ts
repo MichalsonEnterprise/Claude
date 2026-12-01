@@ -1,10 +1,11 @@
-import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
+import { Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 
 import { CurrentUser, type AuthUser } from '../../common/request';
 import { createZodDto } from '../../common/zod';
 import { PlayerAuth } from '../auth/guards';
+import { RoundNumberPipe } from '../pool/round-number.pipe';
 import { RoundMirrorService } from './round-mirror.service';
 
 class ManifestQueryDto extends createZodDto(
@@ -25,7 +26,7 @@ export class RoundChainController {
     summary:
       'On-chain mirror status: contract, steps (open / commit / draw / settle) with tx links, rules hash and roots',
   })
-  status(@Param('number', ParseIntPipe) number: number) {
+  status(@Param('number', RoundNumberPipe) number: number) {
     return this.mirror.status(number);
   }
 
@@ -33,7 +34,7 @@ export class RoundChainController {
   @ApiOperation({
     summary: 'Committed entry leaves in index order (anyone can rebuild the on-chain entries root)',
   })
-  manifest(@Param('number', ParseIntPipe) number: number, @Query() query: ManifestQueryDto) {
+  manifest(@Param('number', RoundNumberPipe) number: number, @Query() query: ManifestQueryDto) {
     return this.mirror.manifest(number, query.page, query.pageSize);
   }
 
@@ -41,7 +42,7 @@ export class RoundChainController {
   @ApiOperation({
     summary: 'Payout leaves + Merkle proofs (check each with verifyPayout on-chain)',
   })
-  payouts(@Param('number', ParseIntPipe) number: number) {
+  payouts(@Param('number', RoundNumberPipe) number: number) {
     return this.mirror.payouts(number);
   }
 
@@ -51,7 +52,7 @@ export class RoundChainController {
     summary:
       'Your entry receipts: index, entry id, secret salt, commitment and Merkle proof (verifyEntry on-chain)',
   })
-  myProofs(@CurrentUser() user: AuthUser, @Param('number', ParseIntPipe) number: number) {
+  myProofs(@CurrentUser() user: AuthUser, @Param('number', RoundNumberPipe) number: number) {
     return this.mirror.myProofs(user.id, number);
   }
 }

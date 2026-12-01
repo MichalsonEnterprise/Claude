@@ -268,13 +268,13 @@ export class AdminController {
   @RequirePermissions('rounds.read')
   @ApiOperation({ summary: 'Rounds (read-only — results come only from verifiable randomness)' })
   roundList(@Query() query: PaginationDto) {
-    return this.rounds.history(query);
+    return this.rounds.staffHistory(query);
   }
 
   @Get('rounds/:number')
   @RequirePermissions('rounds.read')
   async round(@Param('number', ParseIntPipe) number: number) {
-    return this.rounds.view(await this.rounds.byNumber(number));
+    return this.rounds.staffView(await this.rounds.byNumber(number));
   }
 
   @Get('aml/alerts')

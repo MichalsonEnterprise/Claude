@@ -180,11 +180,6 @@ export class RoundsService {
     );
   }
 
-  /** @deprecated The admin consoles (another owner) still call this name: use `staffHistory`, then delete this alias. */
-  history(query: PaginationQuery, filters: { statuses?: RoundStatus[]; number?: number } = {}) {
-    return this.staffHistory(query, filters);
-  }
-
   /** The PUBLIC round view: winners are named only when they opted in; the viewer's own rows carry `mine`. */
   async publicView(round: RoundWith, viewer: RoundViewer) {
     const names = await this.winnerNames(round.winners ?? [], viewer);
@@ -369,11 +364,6 @@ export class RoundsService {
    */
   staffView(round: RoundWith) {
     return this.renderRound(round, this.staffWinners(round));
-  }
-
-  /** @deprecated The admin consoles (another owner) still call this name: use `staffView`, then delete this alias. */
-  view(round: RoundWith) {
-    return this.staffView(round);
   }
 
   /**

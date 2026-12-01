@@ -185,7 +185,7 @@ describe('privacy#4: the public round views can never print a handle', () => {
     const round = await rounds.byNumber(NUMBER);
     const staff = rounds.staffView(round);
     expect(staff.winners[0]).toMatchObject({ handle: hidden.handle });
-    expect(JSON.stringify(rounds.view(round))).toContain(hidden.handle); // deprecated alias (admin consoles)
+    expect(JSON.stringify(rounds.staffView(round))).toContain(hidden.handle); // the staff view names the account
     const history = await rounds.staffHistory({ page: 1, pageSize: 5 }, { number: NUMBER });
     expect(JSON.stringify(history)).toContain(hidden.handle);
     // and no public HTTP route returns it

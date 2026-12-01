@@ -105,7 +105,7 @@ export class AdminPoolService {
         : Promise.resolve(0),
       this.prisma.randomnessRequest.findFirst({ orderBy: { requestedAt: 'desc' } }),
     ]);
-    const view = round ? this.rounds.view(round) : null;
+    const view = round ? this.rounds.staffView(round) : null;
     const previous = round
       ? await this.prisma.round.findFirst({
           where: { number: { lt: round.number }, status: 'settled' },
@@ -212,7 +212,7 @@ export class AdminPoolService {
     const escrow = perRound.reduce((a, r) => a.plus(m(r.ledger)), money(0));
     let running = money(0);
     return {
-      round: round ? this.rounds.view(round) : null,
+      round: round ? this.rounds.staffView(round) : null,
       escrow: toUSDTString(escrow),
       poolAccountsTotal: usdt(byType.pool),
       owedPrizes: usdt(owed._sum.amount),
@@ -271,7 +271,7 @@ export class AdminPoolService {
     ]);
     const total = current.entriesCount || 1;
     return {
-      round: this.rounds.view(current),
+      round: this.rounds.staffView(current),
       serverNow: now.toISOString(),
       feed: feed.map((f) => ({ ...f, handle: atHandle(f.handle) })),
       topParticipants: top.map((t) => ({
@@ -476,7 +476,7 @@ export class AdminPoolService {
   /** P6 prize distribution + P8 settlement status for one round. */
   async prizes(number: number) {
     const round = await this.rounds.byNumber(number);
-    const view = this.rounds.view(round);
+    const view = this.rounds.staffView(round);
     const claims = await this.prisma.prizeClaim.findMany({
       where: { winner: { roundId: round.id } },
       include: { winner: { select: { rank: true } } },
