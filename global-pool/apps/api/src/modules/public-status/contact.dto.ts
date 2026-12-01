@@ -25,7 +25,7 @@ const optionalText = (max: number) =>
 
 /** Same rules as `apps/web/src/lib/api/public-status.ts` (`contactSchema`) — keep the two in step. */
 export const contactMessageSchema = z.object({
-  topic: z.enum(CONTACT_TOPICS, { error: 'Choose a topic so we can route your message' }),
+  topic: z.enum(CONTACT_TOPICS, { error: 'Choose a topic' }),
   name: optionalText(80),
   email: z
     .string()

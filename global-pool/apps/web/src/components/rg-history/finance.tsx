@@ -990,7 +990,7 @@ export function HistoryRefunds() {
               />
               <RefundStep
                 title="Move to Available"
-                sub="Claim now, or it settles automatically — nothing is ever lost"
+                sub="Claim to move it to Available — an owed refund stays recorded in your ledger"
               />
             </ol>
             <div className="flex flex-wrap items-center gap-3">

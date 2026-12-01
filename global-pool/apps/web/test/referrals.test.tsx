@@ -1197,9 +1197,9 @@ describe('verify2 · invite landing: honest privacy line, no stray period, what 
       { valid: true, code: 'NOVAK27', inviterMasked: '@no•••ova', inviterInitials: 'NO' },
     ],
   });
-  it('says exactly what is stored: a keyed hash of the network address and browser, kept for fraud checks', () => {
-    expect(html).toContain('keyed hash of your network address and browser, kept for fraud checks');
-    expect(html).toContain('per device, per code and day');
+  it('says exactly what is stored: a keyed hash of the network address, kept for fraud checks', () => {
+    expect(html).toContain('keyed hash of your network address, kept for fraud checks');
+    expect(html).toContain('per network address, per code and day');
     expect(html).not.toMatch(/without personal data/i);
   });
   it('discloses what the inviter can see about the people they invite', () => {

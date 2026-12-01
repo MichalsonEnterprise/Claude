@@ -1,0 +1,462 @@
+{
+ "first": [
+  {
+   "key": "fx5",
+   "report": "fx5 is finished: 13 findings fixed or partly fixed, 1 owner decision on VIP accrual, and 1 evaluated and deliberately left unchanged (money#5). I reproduced each defect first and confirmed each new test fails before its fix and passes after. The last full API e2e run on my own _test database passed 43 of 43 files, 435 tests. Shared and API typecheck, lint and unit tests are green.\n\nFixed, with the evidence:\n- money#0: every game transaction (instant bets, Twenty-One / Vault Sweeper / High Card open and each step, Orbit Rush bets) now takes the player's RG advisory lock first, before the Orbit Rush round row or seed pair and the account row, via `GamesPolicyService.lockPlayer`. `assertCanPlay` and `assertCanAddStake` take it themselves. Before the fix, 5 parallel 10.00 bets on 5 games with limit 15.00 were all accepted. Now the pre-seeded losing bets accept exactly one (3 runs), and a Twenty-One double racing another game's bet is held to the limit. A parallel stress of bets, daily / rakeback / VIP claims and a credit reset has no 5xx, and the games, grant-lock-order and promotions-settlement specs pass.\n- money#1: `VipPointsService` now creates weekly and monthly rewards only when the batch was not full. A backlog larger than one batch no longer under-pays the boundary period. The batch size is a test seam (`batchSize`).\n- money#4 and runner#2: the cashback week (claim and the older-weeks cursor) must be a real Monday between `2025-01-06` and `2099-12-28` and not later than the current week, else 400. Public round numbers go through a new `RoundNumberPipe`: not a whole number gives 400, outside 1..2147483647 gives 404. Confirmed over real HTTP: round 99999999999999999999 gave 500 and now gives 404 on rounds, verify, feed and the Orbit Rush routes, and `?number=` gives 400. Cashback week 9999-12-27 gave 500 and now gives 400.\n- money#7: `settleDue` catches failures per tournament and returns `failed`. The processor runs the welcome sweep in a `finally`, so a failing settle never skips it. An injected-failure test covers it.\n- money#8: new migration `20261202110000_payouts_completed_set_once` makes `payouts_completed_at` set-once in the DB guard. `docs/VIP.md` now says the point sync runs on page reads and the job, not on a claim.\n- runner#1: `OptionalPlayerGuard` is read-only. It verifies the token and SELECTs the user and session. An unknown, closed, suspended or signed-out account is anonymous. Over HTTP, a never-seen DID leaves users and sessions unchanged on all 6 viewer-aware GETs, and the owner's `mine` still works. The Orbit Rush socket handshake still uses the full `authenticate()` because that socket is also the bet channel (`crash:bet`, `crash:cashout`); I left it unchanged.\n- privacy#1 API half: switching the public setting OFF to ON without an explicit style now starts masked, in both `PreferencesService.set` and the promotions alias. An explicit style wins, ON to ON keeps the style, and the audit row is unchanged.\n- privacy#2: the click key is now (code, address hash, day), with no User-Agent. A request GeoService treats as restricted records nothing and answers `{ counted: false }`. Over HTTP, 4 User-Agents from one address count once, and a restricted-country request records nothing. The throttle is untouched. Two old tests encoded the User-Agent behaviour and I changed them to the new rule (the same address with a different User-Agent is not counted again).\n- privacy#4: `RoundsService` has `publicView`, `publicHistory`, `recentWinners` and `verification` with a required viewer (the type no longer allows `undefined`), a separate `staffView` / `staffHistory`, and `poolSummary` for the socket snapshot. A new static unit spec fails if a public module calls the staff view. I kept `view` and `history` as deprecated one-argument aliases of the staff view so the admin modules, which are not mine, still compile.\n- privacy#6 API half: `GET /promotions/tournament` sends `Cache-Control: public, no-cache` and keeps its ETag. I checked the header over HTTP.\n- money#6 hardening: after the 434-test baseline was green, I made the windowed raw SQL explicit with `utcTs` / `utcNow` in the promotions (bets-query, payout, tournament), VIP (points, materialize, vip.service) and referrals (accrual, clicks, overview) statements. A new test runs the bet queries under a Los Angeles session with no UTC pin and gets the same rows as under UTC. It fails on the unhardened code.\n\nDocs updated: `VIP.md`, `GAMES.md`, `PROMOTIONS.md` (API sections), `COMMUNITY.md`, `API.md` and `REFERRALS.md`. In `REFERRALS.md` the web-landing sentence at about line 74 still says \"address and browser\", because the web copy still does; both must change together.\n\nOne flake: in the second full e2e run, `admin-console.e2e-spec.ts` failed once with a 401 in `adminLogin` using `totp(secret, -1)`, a TOTP time-step boundary. It passed on two reruns and in the final full run. I did not touch that code.\n\nCleanup is done: `.dev/dist-fx5`, both scratch databases, Redis db 9 and `/tmp/gp-fx5` are gone, and I stopped my API. I did not touch the shared demo credential files or the two web files that show as modified.",
+   "findings": [
+    {
+     "id": "money#0",
+     "status": "fixed",
+     "note": "Verified. RG advisory lock is the first lock of every game tx (lockPlayer; assertCanPlay and assertCanAddStake take it too). test/games-loss-limit.e2e-spec.ts: five parallel 10.00 bets on five games under a 15.00 limit accept exactly one (3 runs, deterministic losing seed pairs); Twenty-One double vs another game's bet held to the limit (3 runs); policy blocks on the RG lock; stress with promotions claims has no 5xx. 7 of 10 tests failed on the old code. games, grant-lock-order, promotions-settlement and the full suite pass."
+    },
+    {
+     "id": "money#1",
+     "status": "fixed",
+     "note": "Verified. Weekly and monthly rewards are materialised only when the sync batch was not full. Two vip.e2e tests (backlog of 12 bets with batch 5, and exactly one full batch) fail on the old code and pass now."
+    },
+    {
+     "id": "money#2",
+     "status": "owner-decision",
+     "note": "docs/VIP.md section 1 now says what the code does (bets settled during a suspension or gaming hold earn full points after the restriction lifts; only self-exclusion windows zero a bet) and lists owner question VIP-1. The 'point sync runs on claim' sentence (money#8) is corrected: it runs on page reads and the job. Behaviour unchanged."
+    },
+    {
+     "id": "money#4",
+     "status": "fixed",
+     "note": "Verified. Shared schema window 2025-01-06..2099-12-28 plus a service check against the current week, 400 for both claim and older cursor. Confirmed over HTTP (9999-12-27 gave 500, now 400). Tests: input-ranges.e2e-spec and shared promotions.test."
+    },
+    {
+     "id": "runner#2",
+     "status": "partial",
+     "note": "Public Global Pool and Orbit Rush round routes (rounds/:n, verify, feed, ?number=) now answer 404 / 400, never 500 (RoundNumberPipe; confirmed over HTTP). Not fixed: /pool/rounds/:number/chain, /manifest and /payouts (onchain-rounds module, not mine) still return 500 for 99999999999999999999 (probed over HTTP). Hand-off below."
+    },
+    {
+     "id": "money#7",
+     "status": "fixed",
+     "note": "Verified. settleDue isolates freeze and distribution per tournament and returns failed; PromotionsProcessor runs sweepAll in a finally. test/promotions-job-isolation.e2e-spec.ts injects failures (4 tests, fail before and pass after)."
+    },
+    {
+     "id": "money#8",
+     "status": "fixed",
+     "note": "Verified. Migration 20261202110000_payouts_completed_set_once replaces gp_promo_tournament_guard so payouts_completed_at is set once (NULL to a timestamp for a settled tournament; clear, move or early set rejected). db-guards e2e case fails without the migration. Applied from scratch to a fresh database. VIP.md sentence fixed."
+    },
+    {
+     "id": "money#5",
+     "status": "owner-decision",
+     "note": "Evaluated and NOT changed. The race is real, but no small provably-safe fix exists. Orbit Rush settles through a tick that holds no per-player lock and uses crashedAt as its settled time. Replica clock skew also remains. Taking `now` after the RG lock plus an RG lock in the claim would cover only instant games. Options in handoffs."
+    },
+    {
+     "id": "runner#1",
+     "status": "fixed",
+     "note": "Verified over HTTP and in tests. OptionalPlayerGuard only verifies the token and SELECTs user and session. A never-seen DID leaves users, sessions and profiles unchanged on every viewer-aware GET; unknown, closed, suspended and signed-out accounts are anonymous; `mine` still works for the owner; sign-in via POST /auth/session still creates the user. The Orbit Rush socket handshake still uses the full authenticate() (it is the bet channel) and is unchanged."
+    },
+    {
+     "id": "privacy#1",
+     "status": "partial",
+     "note": "API half (b) fixed: OFF to ON without an explicit style resets to masked in PreferencesService.set and the promotions alias; explicit style wins; ON to ON keeps it; audit unchanged. Tests fail before and pass after. Web half (a) (shared help text listing every surface, style preview next to the promotions switch) is fx6's and not done by me."
+    },
+    {
+     "id": "privacy#2",
+     "status": "partial",
+     "note": "Inflation and geo fixed and verified over HTTP: key is (code, address hash, day) with no User-Agent, nothing recorded for a restricted request, throttle unchanged. Not built, as instructed: the retention job and audited purge exception (owner decision). The web disclosure sentence needs the new wording (hand-off)."
+    },
+    {
+     "id": "privacy#4",
+     "status": "fixed",
+     "note": "Public methods require the viewer or names (no optional parameter, RoundViewer without undefined); staffView / staffHistory are explicit; the socket snapshot uses winner-free poolSummary; the public-identity, rounds and infra socket specs stay green; a static spec guards the boundary. Admin modules still call the deprecated view / history aliases until they migrate (hand-off)."
+    },
+    {
+     "id": "privacy#6",
+     "status": "partial",
+     "note": "API half fixed: GET /promotions/tournament sends Cache-Control: public, no-cache with its ETag (checked over HTTP and in privacy-wave2.e2e). The web part (invalidate poolKeys.all and the Orbit Rush state after a public-boards change) is fx6's. /vip/programme and /referrals/code/:code resolve no names, so I did not add a directive there."
+    },
+    {
+     "id": "money#6",
+     "status": "fixed",
+     "note": "Done last, with the full e2e green before (43 files, 434 tests) and after (43 files, 435 tests; one unrelated admin-console TOTP flake in an intermediate run). utcTs / utcNow now used in promotions bets-query, payout and tournament, VIP points, materialize and vip.service, and referrals accrual, clicks and overview. referral-invited and referral-ledger bind no Date. db-timezone has a new test (Los Angeles session without the UTC pin returns the same rows as UTC; fails on the unhardened bets-query)."
+    }
+   ],
+   "changedFiles": [
+    "apps/api/src/modules/games/engine/policy.service.ts",
+    "apps/api/src/modules/games/engine/bets.service.ts",
+    "apps/api/src/modules/games/engine/crash.service.ts",
+    "apps/api/src/modules/games/engine/stateful.service.ts",
+    "apps/api/src/modules/games/engine/credits.service.ts",
+    "apps/api/src/modules/games/play.controller.ts",
+    "apps/api/src/modules/pool/pool.controller.ts",
+    "apps/api/src/modules/pool/pool.gateway.ts",
+    "apps/api/src/modules/pool/rounds.service.ts",
+    "apps/api/src/modules/pool/dev-rounds.controller.ts",
+    "apps/api/src/modules/pool/round-number.pipe.ts",
+    "apps/api/src/modules/pool/rounds-public-contract.spec.ts",
+    "apps/api/src/modules/community/viewer.ts",
+    "apps/api/src/modules/community/preferences.service.ts",
+    "apps/api/src/modules/promotions/rakeback.service.ts",
+    "apps/api/src/modules/promotions/tournament.service.ts",
+    "apps/api/src/modules/promotions/promotions.processor.ts",
+    "apps/api/src/modules/promotions/promotions.controller.ts",
+    "apps/api/src/modules/promotions/payout.service.ts",
+    "apps/api/src/modules/promotions/bets-query.service.ts",
+    "apps/api/src/modules/vip/vip-points.service.ts",
+    "apps/api/src/modules/vip/vip-materialize.ts",
+    "apps/api/src/modules/vip/vip.service.ts",
+    "apps/api/src/modules/referrals/referral-clicks.service.ts",
+    "apps/api/src/modules/referrals/referrals-common.ts",
+    "apps/api/src/modules/referrals/referrals.controller.ts",
+    "apps/api/src/modules/referrals/referral-accrual.service.ts",
+    "apps/api/src/modules/referrals/referral-overview.service.ts",
+    "apps/api/prisma/migrations/20261202110000_payouts_completed_set_once/migration.sql",
+    "packages/shared/src/promotions/schemas.ts",
+    "packages/shared/test/promotions.test.ts",
+    "apps/api/test/games-loss-limit.e2e-spec.ts (new)",
+    "apps/api/test/input-ranges.e2e-spec.ts (new)",
+    "apps/api/test/promotions-job-isolation.e2e-spec.ts (new)",
+    "apps/api/test/viewer-readonly.e2e-spec.ts (new)",
+    "apps/api/test/privacy-wave2.e2e-spec.ts (new)",
+    "apps/api/test/vip.e2e-spec.ts",
+    "apps/api/test/db-guards.e2e-spec.ts",
+    "apps/api/test/db-timezone.e2e-spec.ts",
+    "apps/api/test/referrals.e2e-spec.ts",
+    "docs/VIP.md",
+    "docs/GAMES.md",
+    "docs/PROMOTIONS.md",
+    "docs/COMMUNITY.md",
+    "docs/API.md",
+    "docs/REFERRALS.md"
+   ],
+   "verified": [
+    "pnpm --filter @gp/shared build && typecheck && lint && test: green, 14 files / 246 tests (includes the new cashback week window test)",
+    "pnpm --filter @gp/api typecheck: clean (re-run after the last edit)",
+    "pnpm --filter @gp/api lint: clean (re-run after the last edit)",
+    "pnpm --filter @gp/api test:unit: 34 files / 198 tests pass (includes rounds-public-contract.spec.ts)",
+    "Full API e2e on globalpool_fx5_test (DATABASE_URL_TEST=...globalpool_fx5_test, REDIS_URL db 9): baseline before hardening 43 files / 434 tests pass; after hardening one admin-console TOTP-boundary flake (passed on 2 reruns); final run 43 files / 435 tests pass",
+    "Before/after: each new test was run against the old code and failed, then passed after the fix: games-loss-limit (7 of 10 failed before), vip money#1 (2), input-ranges (6), promotions-job-isolation (4), db-guards money#8 (1), viewer-readonly (4), privacy-wave2 (privacy#1 and #6 before), referrals clicks (4), db-timezone Los Angeles test (fails on unhardened bets-query)",
+    "Targeted suites during development: games, grant-lock-order, promotions-settlement, games-crash-history, games-twenty-one-history (35 tests); public-identity (12 with viewer-readonly); referrals (27); db-guards + db-timezone (16, then 6)",
+    "Production build tsc -p tsconfig.build.json to .dev/dist-fx5, fresh migrate deploy of all migrations incl. 20261202110000, full DEMO seed chain on globalpool_fx5, API booted on port 4271. Real HTTP probes: round 99999999999999999999 gives 404 on rounds/verify/feed/orbit-rush and ?number= gives 400; cashback week 9999-12-27 and 9999-12-20 and 2024-12-30 give 400, a next-week Monday gives 400; never-seen DID leaves users/sessions unchanged on 6 viewer-aware GETs; tournament sends Cache-Control: public, no-cache with ETag; 4 User-Agents from one address count once and an x-country: US request records nothing",
+    "Cleanup done: .dev/dist-fx5 removed, databases globalpool_fx5 and globalpool_fx5_test dropped, redis db 9 flushed, /tmp/gp-fx5 removed, API process stopped",
+    "Not run: web typecheck/lint/build/Playwright (no web file touched; the shared change only adds exports and keeps CashbackClaimInput as a string)"
+   ],
+   "failing": [
+    "apps/api/src/modules/onchain-rounds/round-chain.controller.ts (not mine): GET /pool/rounds/99999999999999999999/chain, /manifest and /payouts still answer 500 (probed over HTTP). Needs RoundNumberPipe (hand-off 1).",
+    "test/admin-console.e2e-spec.ts 'roles & permissions ...' failed once in the intermediate full run with 401 in adminLogin(totp(secret, -1)); passed on two reruns and in the final full run. A TOTP step-boundary flake in the helper, unrelated to this work and not fixed."
+   ],
+   "decisions": [
+    "VIP-1: should bets that settle while an account is suspended or under a gaming hold be recorded with 0 points (using the user_restrictions applied/lifted times as windows, like self-exclusion windows), or keep earning full points once the restriction lifts as today? (yes = zero them / no = keep)",
+    "Referral clicks: after how many days should referral_clicks rows be aggregated or deleted, and may an audited retention job bypass the append-only guard to do it? (days: __ / no retention)",
+    "money#3 (not changed): should the database refuse UPDATE referral_payout_requests SET status='paid' unless a real-money-only session setting is on (and should terms_version, two_factor_method, reason and decided_at be guarded too)? (yes / no, REAL_MONEY_ENABLED stays false either way)",
+    "money#5 (not changed): the rakeback and cashback window uses the claim time, so a bet committing during a claim can be dropped. Pick one: (a) accept the rare drop; (b) count only bets older than a short lag, e.g. 60 s (the newest minute is claimed next time); (c) an additive cursor column (xid or sequence) with a safe horizon (hand-off design).",
+    "Assumption I made: the cashback week sanity window starts at 2025-01-06 (Monday) and ends at 2099-12-28, as input bounds not product dates. Change CASHBACK_FIRST_WEEK if the owner prefers another floor.",
+    "Assumption I made: a public round number outside 1..2147483647 answers 404 (no such round) and a non-numeric one 400.",
+    "Assumption I made: the soft-auth viewer treats a suspended account as anonymous (no `mine`), as the task asked ('restricted account as anonymous'). Say if suspended players should still see their own rows flagged."
+   ],
+   "handoffs": [
+    "onchain-rounds owner: apps/api/src/modules/onchain-rounds/round-chain.controller.ts: replace the 4 `ParseIntPipe` (status, manifest, payouts, myProofs) with `RoundNumberPipe` imported from '../pool/round-number.pipe' and drop the ParseIntPipe import. Same one-token change in apps/api/src/modules/admin/admin.controller.ts:276 and admin-ops/admin-ops.controller.ts:153,226,235. Without it GET /pool/rounds/99999999999999999999/chain|manifest|payouts still return 500.",
+    "admin owners: apps/api/src/modules/admin/admin.controller.ts:271 (`this.rounds.history(query)`) and :277, and apps/api/src/modules/admin-ops/admin-pool.service.ts:108,215,274,479 (`this.rounds.view(...)`): switch to `rounds.staffHistory(query)` / `rounds.staffView(round)`, then delete the deprecated `view` and `history` aliases from apps/api/src/modules/pool/rounds.service.ts.",
+    "fx6 (web), privacy#2 wording: in apps/web/src/components/referrals/invite-landing.tsx (~lines 281-286), replace 'we count one visit per device, per code and day. To do that the server keeps a keyed hash of your network address and browser, kept for fraud checks — not the address or the browser itself. No retention period is set yet.' with 'we count one visit per network address, per code and day. To do that the server keeps a keyed hash of your network address, kept for fraud checks — not the address itself. No retention period is set yet.' Then update docs/REFERRALS.md (~line 74, which still quotes 'address and browser') in the same change.",
+    "fx6 (web), privacy#1 (a): use one shared help string that lists every surface (copy the privacy-setting.tsx wording) for PUBLIC_BOARDS_HELP (components/promotions/format.ts:70) and show the current style and preview next to the promotions switch. The API now resets the style to masked on OFF to ON without an explicit nameStyle, so the UI should render the style from the server response after the toggle.",
+    "fx6 (web), privacy#6: after a successful public-boards change invalidate poolKeys.all and the Orbit Rush state query (apps/web/src/lib/api/community.ts around :138-140).",
+    "money#5 engineering design, if the owner wants an exact fix: add an additive `settle_xid bigint` (default txid_current()) to game_results and crash_bets plus a backfill, and make rakeback/cashback claim windows a cursor over `settle_xid < pg_snapshot_xmin(pg_current_snapshot())`, storing the last xid in the claim instead of the claim time. Simpler alternative: window end = now - 60 s, and also cover Orbit Rush by taking the crash tick under the player's RG lock. Neither is small enough to ship without the owner choosing.",
+    "Crash gateway (apps/api/src/modules/games/engine/crash.gateway.ts, mine, left unchanged): a socket connection with a token for a never-seen DID still creates a user and session through the full authenticate(), because the same socket also carries crash:bet / crash:cashout. A read-only handshake with a lazy authenticate on the first bet would need a design call.",
+    "Owner list for the next wave: retention job and purge exception for referral_clicks, money#3 payout 'paid' DB rule, VIP-1 accrual during hold."
+   ],
+   "next": [
+    "Orchestrator: run the whole API e2e once more after fx6 and the admin owners finish. Mine is green at 43 files / 435 tests on an isolated database, but the admin-console TOTP-boundary flake can show up on any run.",
+    "Apply hand-offs 1 and 2 (RoundNumberPipe in onchain-rounds and admin controllers; staffView / staffHistory in the admin modules), then delete the deprecated RoundsService.view / history aliases.",
+    "fx6 applies the invite-landing disclosure sentence together with docs/REFERRALS.md line 74, the shared public-boards help text and the poolKeys / Orbit Rush invalidation.",
+    "Owner answers needed: VIP-1, click retention, the payout 'paid' DB rule, the rakeback window option."
+   ]
+  },
+  {
+   "key": "fx6",
+   "report": "fx6 (web half of the verify3 findings) is done and verified on my own stack: API built from the shared tree, DB globalpool_fx6, web production build in API-data mode, ports 4272 / 3172. Every defect was first reproduced on the pre-fix code (HEAD, same test harness in a throw-away `git worktree`, since removed). I touched no `apps/api` or `packages/shared` file.\n\nReproduced before the fix: a signed-in member who has not onboarded gets \"Loading your level…\" on /vip and an `aria-busy` skeleton in \"Your standing\" on /leaderboard; a failed `/promotions/tournament/me` leaves an h-64 skeleton with no error; `gateView` returns `page` for such a member and `captureDecision` returns `capture` with no age check. The old copy strings and the `Number()` sign tests were also present.\n\n**What changed**\n- **Shared finish-setup state (runner#0 / truth#0).** New `components/states/onboarding-pending.tsx` with `useOnboardingPending()` and `<OnboardingPrompt what open>`: \"Finish setting up your account to see your own … — … open to everyone\" plus a \"Finish setup\" button to /onboarding. Wired into:\n  - the /vip hero (CTA becomes \"Finish setup\"; a failed level read now shows an error with Try again instead of \"Loading\" forever);\n  - `VipFrame` (/account/vip*) and `ReferralsPage` (/account/referrals/*);\n  - /leaderboard \"Your standing\" (a skeleton now shows only while something really loads);\n  - every promotion page, now the same shared component.\n  Audited with no member query behind a skeleton, so unchanged: /winners, /affiliates, /r/<code>.\n- **18+ gate (privacy#0).** `gateView()` takes `onboarding: true` (profile answered, `onboardingRequired`, path onboarding-exempt) and treats that member like a guest: modal, held /r/<code>, exit page. The \"Already a member? Sign in\" line is hidden for a signed-in member. `captureDecision()` has a new required `ageConfirmed` input (browser `readAgeConfirmation()`); without it the result is `skip` / `age_unconfirmed`, so no cookie and no click.\n- **Tournament (truth#4, truth#5).** A failed own-rank read renders the inline `ErrorState` \"your rank\" with Try again. Copy now says \"Final · standings locked\" and \"Final standings were locked on …. Prizes are credited to every player who can receive them; a prize held for a break, exclusion, hold or restricted region is claimed afterwards.\"; the how-it-works bullet and the card footer agree.\n- **Read vs claim error (truth#6).** New `ReadErrorNote`: \"Could not load older weeks. Nothing was claimed.\" plus the cause; the button becomes \"Try again\".\n- **Copy truth and decimals (truth#12, truth#15).** Corrections line in the affiliate terms and earnings strip is now design intent for a live service. The VIP terms and benefits pages drop \"30 days' notice\" for \"Terms are versioned; the version in force is …\". `isPositive()` (`money(x).gt(0)`) replaces `Number()` in payouts, earnings and invited (invited was not in the finding).\n- **Public-boards setting (privacy#1, privacy#6, truth#11).**\n  - One surface list: `PUBLIC_BOARDS_SURFACES` / `PUBLIC_BOARDS_OFF_NOTE` in `community/format.ts`, used by the account card and `PUBLIC_BOARDS_HELP`.\n  - The hub and tournament switches show \"You appear as n****k (masked name).\" from the server's `nameStyle`.\n  - \"Off\" now reads \"no public board, round page, live feed or tournament table names you. The player who invited you sees you masked.\"\n  - After a change, `invalidatePublicIdentity()` refetches `['community']`, `['promotions']`, `poolKeys.all` and `orbitRushKeys.all`. Orbit Rush live bets are socket-driven, so only the REST Orbit Rush keys are invalidated.\n- **Referral code disclosure (runner#6).** One line in the overview: \"Your code starts with the first letters of your handle, so sharing it shows them.\" Code design unchanged.\n- **44 px touch targets (truth#7 / runner#3).** `max-tablet:min-h-11` on every size S/M button, icon button and tab chip in vip, referrals and promotions; carousel arrows 44×44; terms links 44 px on phones; a checkbox row becomes a 44 px tap row (`CHECKBOX_FIELD_TOUCH`); invite search field 48 px.\n- **Layout (runner#4).** `laptop:items-start` on the chase-warning row and the VIP benefits row; both cards now hug their content (screenshots checked).\n\n**Extra defect found by measuring (payout dialog).** `payouts.tsx` gave its footer buttons `max-tablet:flex-1` inside the bottom-sheet footer, which is a column. \"Continue to 2FA\" and \"Cancel\" collapsed to 20 px and 22 px tall. Fixed (primary action first, 48 px) and covered by the new Playwright measurement.\n\n**Measuring at 390 px.** Playwright measured every visible, non-inline link, button, tab, switch, input, summary and dialog control, with a checkbox's tap target taken as box plus label and a text field's as its whole field. Nothing is under 43.5 px on 18 pages, plus the payout request dialog and an open payout request:\n- VIP: /vip, /account/vip, /points, /rewards, /benefits\n- Referrals: /affiliates, /account/referrals, /statistics, /invited, /earnings, /payouts\n- Promotions: /promotions, /rakeback, /daily, /tournament, /welcome\n- Community: /leaderboard, /winners\n\nControls that were under 44 on the first measurement and are now fixed:\n- \"Terms apply\" on /vip and /affiliates (16 px tall)\n- \"All levels\" on /vip (18 px)\n- the invited search field (38 px)\n- the checkboxes on the hub, tournament and welcome pages (20 px boxes)\n- the payout dialog \"Cancel\" and \"Continue to 2FA\" (22 and 20 px)\n\n**Visual check.** I viewed 1440 and 390 screenshots: /vip and /leaderboard for a not-onboarded member, /account/vip, /promotions/rakeback, /promotions (switch and preview), /promotions/tournament with the stubbed error, /account/referrals, /account/referrals/invited, the payout dialog, and the 18+ modal on /r/NOVAK27. I did not screenshot /affiliates, /account/notifications or the /account/vip 390 view (the last two were captured but not viewed).\n\n**Tests**\n- New `test/fx6-wave2.test.tsx` (28 tests): onboarding states for every page, gate, capture, tournament error, copy, `ReadErrorNote`, preview, invalidation.\n- New `e2e/fx6-wave2.spec.ts` (12 tests).\n- Added cases to `vip.test.tsx`, `referrals.test.tsx`, `promotions.test.tsx` (including a `smallTouchTargets()` guard and a negative control), `gates.test.tsx`, `vip.spec.ts`, `community.spec.ts` and `fx3-wave2.spec.ts`.\n- Three existing assertions encoded old behaviour and were changed: the settled copy in `promotions.test.tsx`, the hub help string in `fx3-wave2.test.tsx`, and the `captureDecision` base case (now passes `ageConfirmed: true`). In `fx3-wave2.spec.ts` the not-onboarded test now answers the 18+ question first, because the modal makes the page aria-hidden.\n\n**Docs, all additive**: WEB_COMPONENTS.md, STATES.md, VIP.md, REFERRALS.md, COMMUNITY.md, PROMOTIONS.md.\n\n**Cleanup**: stopped my processes by PID, restored `tsconfig.json` and `next-env.d.ts`, deleted `.next-fx6`, `dist-fx6`, both scratch databases and redis db 10, and removed the worktree. Your WIP commit 9189cdd already contains my work up to 08:36; two later edits (`e2e/fx3-wave2.spec.ts`, `src/components/states/touch.ts`) are uncommitted.",
+   "findings": [
+    {
+     "id": "runner#0",
+     "status": "fixed",
+     "note": "Shared OnboardingPrompt / useOnboardingPending (components/states/onboarding-pending.tsx) wired into the /vip hero, VipFrame, ReferralsPage, the leaderboard 'Your standing' card and the promotion pages. Skeleton only when fetchStatus !== 'idle' or the profile is syncing. Reproduced on HEAD (VIP 'Loading your level…', aria-busy skeleton in the standing card); verified by unit tests with onboardingRequired:true, e2e at 1440/768/390, and qa-crawler (guest, nova, new-player; 1440/768/390): 171 visits, 0 problems, exit 0, new-player clean on /leaderboard at all three widths."
+    },
+    {
+     "id": "truth#0",
+     "status": "fixed",
+     "note": "Same fix. Audit result: /vip, /account/vip*, /account/referrals/* and /leaderboard needed the prompt; /winners, /affiliates and /r/<code> have no member query behind a skeleton (/r/<code> shows its card plus 'Continue setting up'). The tournament own-rank card is covered by the top prompt. /account/vip* and /account/referrals* still redirect to /onboarding (e2e asserts it)."
+    },
+    {
+     "id": "privacy#0",
+     "status": "fixed",
+     "note": "gateView(onboarding:true) treats a still-onboarding member on an onboarding-exempt page like a guest: modal, held /r/<code>, exit page; no 'Already a member? Sign in' for members. captureDecision requires a browser 18+ confirmation (skip/age_unconfirmed otherwise). Reproduced on HEAD (gate 'page', capture 'capture'); gates.test.tsx and referrals.test.tsx cases; e2e shows 0 POST /referrals/clicks and 0 gp_ref cookies before the answer, then 1 click and 1 cookie after Enter."
+    },
+    {
+     "id": "truth#4",
+     "status": "fixed",
+     "note": "YouCard renders the inline ErrorState 'your rank' with Try again (you-error) when GET /promotions/tournament/me fails; test covers 500, 429 and a network error; e2e covers 500 then recovery."
+    },
+    {
+     "id": "truth#5",
+     "status": "fixed",
+     "note": "Hero pill 'Final · standings locked', ended line, how-it-works bullet and card footer say standings are locked and prizes go to every player who can receive them, with held prizes claimed afterwards; the player's own YouCard line stays exact. The long-form terms in components/legal/support-promotions.tsx still say 'right after settlement' (hand-off to fx7)."
+    },
+    {
+     "id": "truth#6",
+     "status": "fixed",
+     "note": "OlderWeeks uses the new ReadErrorNote ('Could not load older weeks. Nothing was claimed.' + describeError cause) and the button reads 'Try again'; no 'may have been applied' clause. Unit test and e2e (older page stubbed to 500, then recovery)."
+    },
+    {
+     "id": "truth#7",
+     "status": "partial",
+     "note": "VIP, referrals and the promotions RG strips are measured at 390 and nothing is under 44 px, covering the TermsLink, BlockedNotice, footer ghost buttons, 'Compare all tiers', 'Cancel request', MAX, invited filter chips, referral BlockedBanner / 'View earnings' / 'Affiliate terms', rakeback 'Set limits' / 'Take a break' and the VIP carousel arrows. The home hero carousel dots/pause (home/hero.tsx) are outside my ownership and handed off to fx7."
+    },
+    {
+     "id": "runner#3",
+     "status": "fixed",
+     "note": "Same measurement as truth#7 for the VIP, referral and promotion pages: 18 pages plus the payout dialog and an open request, no control under 43.5 px. It also found and fixed the squashed payout-dialog footer buttons, 'Terms apply' and 'All levels' links, the invited search field and the checkbox rows."
+    },
+    {
+     "id": "runner#4",
+     "status": "fixed",
+     "note": "laptop:items-start on the chase-warning grid row and the VIP 'Your Gold benefits' row; both cards hug their content at 1440 (screenshots viewed); a markup test covers the rakeback row."
+    },
+    {
+     "id": "runner#6",
+     "status": "owner-decision",
+     "note": "Disclosure line added to the referral overview (referral-code-note); code design unchanged. 'Random token instead of handle prefix?' is listed in decisions."
+    },
+    {
+     "id": "truth#11",
+     "status": "fixed",
+     "note": "Web half: 'Off' now says no public board, round page, live feed or tournament table names you, and the inviter sees you masked; unit and e2e checked. The privacy-policy line in legal-docs.tsx is handed off to fx7."
+    },
+    {
+     "id": "truth#12",
+     "status": "fixed",
+     "note": "affiliate-program.tsx and earnings.tsx now say corrections are design intent for a live service and nothing is corrected by hand in this DEMO build. VIP programme and benefits no longer promise '30 days' notice'; they print the terms version in force. VIP.md and REFERRALS.md agree."
+    },
+    {
+     "id": "truth#15",
+     "status": "fixed",
+     "note": "isPositive() = money(x).gt(0) in payouts.tsx (pending, inReview), earnings.tsx and invited.tsx (commission). A test with a value beyond double precision and a source guard against Number(...) > 0 on those files. Remaining Number() calls are chart geometry only."
+    },
+    {
+     "id": "privacy#1",
+     "status": "fixed",
+     "note": "Web half: one shared surface list (PUBLIC_BOARDS_SURFACES) in the account card and in PUBLIC_BOARDS_HELP, covering round / draw / feed pages and Orbit Rush live bets. The hub and tournament switches show the preview from the server's nameStyle ('You appear as n****k (masked name).'). Part (b), the API reset to masked, is fx5's; the preview follows whatever the response says."
+    },
+    {
+     "id": "privacy#6",
+     "status": "fixed",
+     "note": "Web half: invalidatePublicIdentity() refetches ['community'], ['promotions'], poolKeys.all and orbitRushKeys.all after a successful change, from the account switch and both promotion switches; unit test marks those keys stale and leaves ['wallet'] untouched; e2e sees pool reads after the click. The Cache-Control: public, no-cache on the tournament read, /vip/programme and /referrals/code is an API change, so fx5's."
+    }
+   ],
+   "changedFiles": [
+    "apps/web/src/components/states/onboarding-pending.tsx (new)",
+    "apps/web/src/components/states/touch.ts (new)",
+    "apps/web/src/components/vip/{programme,parts,level,benefits,points,rewards,tiers}.tsx",
+    "apps/web/src/components/referrals/{parts,overview,payouts,earnings,invited,stats,affiliate-program,invite-landing,capture,format}.ts(x)",
+    "apps/web/src/components/promotions/{parts,format,hub,tournament,rakeback,welcome}.ts(x)",
+    "apps/web/src/components/community/{leaderboard,privacy-setting,format}.ts(x)",
+    "apps/web/src/components/compliance/{compliance-gate,age-gate}.tsx",
+    "apps/web/src/lib/api/community.ts",
+    "apps/web/test/fx6-wave2.test.tsx (new)",
+    "apps/web/test/{gates,referrals,vip,promotions,fx3-wave2}.test.tsx",
+    "apps/web/e2e/fx6-wave2.spec.ts (new)",
+    "apps/web/e2e/{fx3-wave2,vip,community}.spec.ts",
+    "docs/{WEB_COMPONENTS,STATES,VIP,REFERRALS,COMMUNITY,PROMOTIONS}.md (additive sections)"
+   ],
+   "verified": [
+    "pnpm --filter @gp/web typecheck: clean, re-run after final edits and after restoring tsconfig.json",
+    "pnpm --filter @gp/web lint: clean",
+    "pnpm --filter @gp/web test: 48 files / 1450 tests passed",
+    "Reproduction on HEAD in a git worktree (probe test): VIP_LOADING true, LB_SKELETON true, tournament error shows no error and an h-64 skeleton, old 'Final · prizes credited' copy, gate 'page' and capture 'capture' for a still-onboarding member, hub help lacks 'Orbit Rush', old 'Nothing names you', ClaimErrorNote on a list read, Number() sign test in payouts",
+    "Production build (flock, API-data mode, .next-fx6): built three times; Playwright runs on the final build",
+    "e2e/fx6-wave2.spec.ts: 12/12 on the final build",
+    "e2e/fx3-wave2.spec.ts: 13/13; e2e/referrals.spec.ts: 9/9 (final build)",
+    "e2e/vip.spec.ts: 10/10; e2e/promotions.spec.ts: 4/4; e2e/community.spec.ts: 8/8; e2e/gates.spec.ts: 7/7 (previous build, same source except the payout-dialog footer)",
+    "qa-crawler (ROLES guest,nova,new-player; ONLY vip|leaderboard|winners|affiliates|promotions|r/|account/vip|account/referrals; widths 1440/768/390): 171 visits, 0 page problems, 0 page errors, 0 console errors, 0 failing requests, exit 0",
+    "Screenshots at 1440 and 390 viewed with the Read tool for the pages listed in the report (not /affiliates; /account/notifications and the /account/vip 390 view were captured but not viewed)",
+    "Touch-target measurement at 390: 18 pages plus the payout request dialog and an open payout request, nothing under 43.5 px",
+    "Cleanup: processes killed by PID, tsconfig.json and next-env.d.ts restored to HEAD, .next-fx6, dist-fx6, both scratch DBs and redis db 10 removed, worktree removed"
+   ],
+   "failing": [
+    "Nothing failing.",
+    "Not run: API typecheck/lint/unit/e2e and shared tests, because I changed no apps/api or packages/shared file; the whole API e2e suite on a _test database was therefore not run. fx5 owns those verifications.",
+    "Not verified: the default (mock, no-API) web build, which I did not build; the new code only touches API-mode panels."
+   ],
+   "decisions": [
+    "OWNER: gp_ref cookie consent model: keep it as an essential cookie, write it only after the cookie-banner 'Preferences' choice, or carry the code in the URL / sessionStorage instead? (Now also written for a member who is still onboarding once the browser holds an 18+ confirmation.)",
+    "OWNER: referral code design: random token instead of a handle prefix? (Today the overview only discloses that the code shows the first letters of the handle.)",
+    "OWNER: should the referrer see aggregates only (counts and totals, no per-person entries / fees / KYC) instead of masked rows?",
+    "OWNER: should legal review the /affiliates calculator presets (the 250-player preset prints large monthly / 12-month figures)?",
+    "OWNER: do you want the API to expose payoutsCompletedAt in TournamentView so the page can say 'all prizes credited' once distribution is complete? (The page now only says the standings are locked.)",
+    "OWNER: is a real 30-days'-notice process for changing VIP benefits wanted for a live service? (The claim was removed because the build has no mechanism.)",
+    "HAND-OFF fx7: components/home/hero.tsx lines ~505 and ~519 (carousel dots h-8 and pause button size-8): add max-tablet:min-h-11 / min-w-11 (touch-target remainder of truth#7).",
+    "HAND-OFF fx7: components/legal/support-promotions.tsx:297 says 'Prizes are credited once to your play balance right after settlement' (tournament terms); change to 'once the standings are locked; a prize held for a break, exclusion, hold or restricted region is claimed afterwards'.",
+    "HAND-OFF fx7: components/legal/legal-docs.tsx (privacy policy, referral clicks line ~401): 'when a signed-out visitor opens an invite link' should read 'a signed-out visitor or a member who is still setting up an account'.",
+    "HAND-OFF fx5: Cache-Control: public, no-cache on GET /promotions/tournament, /vip/programme and /referrals/code/:code (privacy#6 API half); confirm the off→on reset of nameStyle to 'masked' in PreferencesService and in the PUT /promotions/preferences alias (privacy#1b); the web preview follows the response either way.",
+    "NOTE: my web work is in your WIP snapshot commit 9189cdd; two later edits are uncommitted: apps/web/e2e/fx3-wave2.spec.ts (answers the 18+ question up front) and apps/web/src/components/states/touch.ts (an unused export removed)."
+   ],
+   "handoffs": [
+    "fx7: home hero carousel touch targets (home/hero.tsx), support-promotions.tsx tournament-prize sentence, privacy policy referral-click line (details in decisions).",
+    "fx5: Cache-Control on the three public reads and the masked-style reset in the preferences service/alias (details in decisions).",
+    "Reviewers: PromoPage/VipFrame/ReferralsPage now render the shared OnboardingPrompt for a member whose profile says onboardingRequired; any new page on an INFO_PAGES route that guards on isPending of a member query must ask useOnboardingPending() first (documented in WEB_COMPONENTS.md and STATES.md)."
+   ],
+   "next": [
+    "Commit the two post-snapshot edits (e2e/fx3-wave2.spec.ts, states/touch.ts) with the rest of the fx6 work.",
+    "Have fx7 pick up the three hand-offs, and fx5 the two API items; then re-run e2e/fx6-wave2.spec.ts and the qa-crawler new-player role on the merged tree.",
+    "Take the five owner questions (gp_ref consent, random referral token, aggregates-only invitee view, calculator legal review, payoutsCompletedAt).",
+    "Optional follow-up: audit the remaining onboarding-exempt pages outside my ownership (/support, /status, /official-channels, /restricted/*) with the same rule that a skeleton shows only while a query really fetches.",
+    "Possible memory notes for the main session (learned this session, no stored memory was used): in Playwright, page.route('**/x') also matches page navigations whose path ends the same way, so use API-origin globs; and putting flex-1 on buttons inside the column SheetFooter collapses them to one text line."
+   ]
+  }
+ ],
+ "second": [
+  {
+   "key": "fx7",
+   "report": "fx7 is finished. I fixed truth#1, #2, #3, #8, #9, #10, #11, #13, #14 and runner#8, did the disclosure half of privacy#5, and recorded runner#5 as a hand-off. runner#7 is only partly done: response times and review promises are removed, and the generic \"Contact support\" links stay as the owner decision. I reproduced each defect in the code first; the old strings are quoted in the tests.\n\nMy working tree is clean: the orchestrator committed my work in WIP snapshots 78ea7e1 and b2de2a3. I touched no `apps/api` or `packages/shared` file, so the API e2e suite and the shared checks were not run and are not affected. Cleanup is done: my processes are stopped, `.next-fx7`, `.next-fx7s` and `dist-fx7` are deleted, both scratch databases and Redis db 11 are gone, and `tsconfig.json` and `next-env.d.ts` are restored with the committed `scripts/lib` include kept.\n\n**What changed**\n- **truth#3, the home strips.**\n  - **API build:** \"Recent wins\" and the activity table are now the real public feeds. Recent wins and \"Latest wins\" come from `/community/winners` (7 days). \"Big wins\" shows the biggest Global Pool prizes of the last 30 days. \"Round history\" comes from `/pool/rounds`. New pure mappers are in `lib/data/activity-feed.ts`.\n  - **Honest labels:** the LiveDot and the \"Live · settled bets\" sentence are gone, and a caption names the Winners Hall. Names go through `publicPlayerLabel` (`PlayerTag` no longer prints `@` by hand), hidden players read \"Hidden player\" and a cancelled round shows a dash. Game wins are shown in DEMO credits, Global Pool prizes in test USDT.\n  - **Mock build:** typed fixtures with the caption \"Example activity — typed DEMO fixtures, not real players or results\".\n- **truth#1, History → Rewards.**\n  - **New copy:** a scope note with real links to Promotions and VIP → Rewards, KPIs relabelled \"USDT ledger rewards\", and a new empty state.\n  - **Removed:** \"cash rewards\", \"settle to Available automatically\" and \"must be wagered … 0%\" are gone, and \"Terms apply\" is a link.\n  - **Extra fix:** the overview KPI caption \"VIP, rakeback, cashback, tournaments\" was the same false claim, so I fixed it too.\n- **truth#2, support and response times.**\n  - **Home FAQ:** the 24/7 line, \"under 2 minutes\", the `?chat=1` button and \"usually under 4 hours\" are gone.\n  - **`/restricted/*`:** \"2 business days\", \"30 days appeal\", \"48 hours\", \"under 5 min / 24 h\", \"Chat with support\" and \"keep their expiry date plus the review time\" are gone. The under-review page now says a welcome bonus still expires during a hold.\n  - **Shared wording:** one constant, `DEMO_SUPPORT_NOTE` in `components/info/demo-support.ts`, carries the same facts `/contact` and `/support` state.\n  - **Docs:** PROMOTIONS.md §10 now says the destination pages match.\n- **truth#8, #10, #11, #13, #9.**\n  - **Recovery (#8):** the H1 and intro are reworded as asked.\n  - **Contact form, official channels, maintenance (#10):** helper text matches the form's \"nobody reads this inbox\" line, and the impersonator report and the held-withdrawals line carry the DEMO caveat.\n  - **Privacy policy (#11):** it now says \"signed-out visitor, or a member who is still setting up an account … in a browser that has confirmed 18+\", and uses fx6's exact public-boards wording.\n  - **Weekly reward (#13):** the title reads \"of DEMO credits wagered\".\n  - **Welcome offer (#9):** the card is hidden on the sign-in/sign-up panel and dialog unless the location check says permitted and the visitor has not answered \"under 18\". The logo, trust points and 18+ footer stay.\n- **privacy#5.** The policy §7–§8 now says in the wording you gave that nobody processes access or deletion requests in this build, and that promotion, VIP and referral ledgers are append-only. The anonymisation procedure itself is an owner decision.\n- **runner#8.** `requestDevToken()` in `mock-auth-provider.tsx` refuses the exchange locally when `NEXT_PUBLIC_DATA_SOURCE` is not `api`, so player calls fail without a request. The API-data build still exchanges the token.\n- **fx6 hand-offs applied.** The hero carousel dots and pause button are 44 px on phones, and the tournament terms prize sentence is corrected.\n- **Found by measuring, fixed.**\n  - **Pool chart at 390:** it rendered 640 px wide until measured, so the page scrolled sideways for a frame on phones.\n  - **Deposit banner at 1280:** the home deposit banner overflowed by 86 px, so it now stacks below 1440.\n  - **Network cards:** the \"Typical · varies with load\" text no longer clips.\n- **truth#14 docs.** REFERRALS §8, the STATES.md `/security` and `/networks` row, PROMOTIONS §10 and §11, WEB_COMPONENTS.md and a COMMUNITY.md line. I did not touch `docs/dev-ledger.json`.\n\n**New and changed tests**\n- `test/fx7-wave2.test.tsx` (32 tests) and `test/fx7-wave2-api.test.tsx` (8 tests) are new.\n- `e2e/fx7-wave2.spec.ts` (18 tests) is new, and the signed-in test in `e2e/default-build-smoke.spec.ts` now asserts zero API requests.\n- Four old tests encoded the old copy and were changed to the new behaviour: `closeout-pass2-api-b`, `closeout-pass5-web`, `public-b` (privacy-policy referral-click wording), and `closeout-pass2-web-api` (the homepage feeds are now real in API mode). `fx3-wave2.test.tsx` was adapted for the offer gating.\n\n**Fails before, passes after**\nAgainst the committed sources (HEAD, 9189cdd) with only the missing exports stubbed, 35 of the 40 new unit tests fail. The other 5 pass because they test the new mapper file. The signed-in smoke assertion was not rebuilt on the old code; the `requestDevToken` unit test covers that path.\n\n**Verification (own stack: API 4273, web 3173)**\n- `pnpm --filter @gp/web typecheck && lint && test` is clean, with 50 files and 1490 tests passing.\n- `e2e/fx7-wave2.spec.ts` passed 18 of 18 against the API-data production build, including no horizontal overflow at 1280, 768 and 390.\n- Existing specs passed: `public-b`, `gates`, `auth`, `fx3-wave2`, `web-closeout-pass5` and `pass6` (76 of 76), and `rg-history`, `fx6-wave2`, `community`, `promotions`, `web-closeout-pass2` and `pass3` (44 of 44).\n- The default-build smoke (`E2E_DEFAULT_BUILD=1`, mock build, nothing on :4000) passed 28 of 28. A signed-in mock member over 4 more pages (`/`, `/history/rewards`, `/faq`, `/games`) sent 0 API requests.\n- I viewed screenshots of the home activity strip (1440), home (390), History → Rewards (1440 and 390), `/restricted/under-review` (1440), restricted-region sign-up (1440) and the networks banner (1280). I captured but did not view the `/restricted/suspended` pages, the 390 restricted and sign-up shots, or the FAQ shot.\n\n**Not done**\n- The full API e2e suite was not re-run; fx5's last run was 43 of 43.\n- The History → Refunds page still says \"settles automatically — nothing is ever lost\". It is outside the findings and I did not verify it, so I left it.\n\n**Memory:** nothing was read from memory that bore on this task, and there is nothing new worth saving there.",
+   "findings": [
+    {
+     "id": "truth#1",
+     "status": "fixed",
+     "note": "History -> Rewards rewritten: scope note with real links (/promotions, /account/vip/rewards), KPIs relabelled 'USDT ledger rewards', 'cash rewards' / 'settle automatically' / 'must be wagered ... 0%' removed, 'Terms apply' is a link, overview KPI caption corrected. Unit tests (fx7-wave2.test.tsx) + e2e + screenshots 1440/390 viewed."
+    },
+    {
+     "id": "truth#2",
+     "status": "fixed",
+     "note": "Home FAQ and /restricted/* no longer promise 24/7 support, chat, reply times, review SLAs, appeal windows or review time added to offers; they say DEMO_SUPPORT_NOTE. Under-review says a welcome bonus still expires during a hold. PROMOTIONS.md section 10 corrected. Generic 'Contact support' links left (owner decision, listed)."
+    },
+    {
+     "id": "truth#3",
+     "status": "fixed",
+     "note": "In API builds the strip and table are the real public feeds (/community/winners, /pool/rounds) through publicPlayerLabel, DEMO/USDT units, no LiveDot, honest caption. Mock build: typed fixtures captioned as examples. docs/WEB_COMPONENTS.md updated. Other home mock-only items are flagged, not changed (pool chart, networks, verifier sample, draw randomness, VIP tiers)."
+    },
+    {
+     "id": "truth#8",
+     "status": "fixed",
+     "note": "Recovery H1 and intro reworded as specified, with a DEMO sentence."
+    },
+    {
+     "id": "truth#9",
+     "status": "fixed",
+     "note": "BrandPanel and CompactOffer hide the offer unless the location check says permitted and no under-18 answer is stored; logo, trust points and 18+ footer stay. Unit + e2e (restricted via x-country header, under-18 via sessionStorage), screenshots viewed."
+    },
+    {
+     "id": "truth#10",
+     "status": "fixed",
+     "note": "Contact form helpers, official-channels CTA and the maintenance held-withdrawals line fixed. The zod message 'Choose a topic so we can route your message' in lib/api/public-status.ts is not mine (hand-off)."
+    },
+    {
+     "id": "truth#11",
+     "status": "fixed",
+     "note": "Privacy policy (and cookie policy) now say signed-out visitor or member still setting up an account, in a browser that has confirmed 18+; click key is the network address only (fx5 privacy#2); public-boards wording is fx6's PUBLIC_BOARDS_OFF_NOTE."
+    },
+    {
+     "id": "privacy#5",
+     "status": "owner-decision",
+     "note": "Disclosure done in policy s7-s8 in the requested wording. The anonymisation procedure (code or runbook, which fields) is not built: owner decision."
+    },
+    {
+     "id": "truth#13",
+     "status": "fixed",
+     "note": "Weekly reward title: 'up to 0.80% of DEMO credits wagered' from the published tiers; body says settled DEMO-credit game bets, not Global Pool entries."
+    },
+    {
+     "id": "truth#14",
+     "status": "fixed",
+     "note": "REFERRALS.md section 8, STATES.md panel row and PROMOTIONS.md section 10 updated. dev-ledger.json untouched as instructed."
+    },
+    {
+     "id": "runner#5",
+     "status": "not-fixed",
+     "note": "CSP deliberately not built (handed off with the design below)."
+    },
+    {
+     "id": "runner#7",
+     "status": "partial",
+     "note": "Response times and review-process promises removed from restricted.tsx and home FAQ. The generic 'Contact support' links and 'support can ...' sentences remain: owner decision, files listed in decisions."
+    },
+    {
+     "id": "runner#8",
+     "status": "fixed",
+     "note": "requestDevToken() refuses the dev-token exchange when DATA_SOURCE is not api. Smoke spec 28/28 and asserts zero API requests for a signed-in mock member; also 0 requests over 4 further pages by script. The API-data build still exchanges the token (every integration e2e signs in through it and passes)."
+    }
+   ],
+   "changedFiles": [
+    "apps/web/src/components/home/activity.tsx",
+    "apps/web/src/components/home/primitives.tsx",
+    "apps/web/src/components/home/faq.tsx",
+    "apps/web/src/components/home/hero.tsx",
+    "apps/web/src/components/home/programs.tsx",
+    "apps/web/src/components/home/pool-chart.tsx",
+    "apps/web/src/components/home/info-sections.tsx",
+    "apps/web/src/components/auth/auth-ui.tsx",
+    "apps/web/src/components/auth/auth-dialog.tsx",
+    "apps/web/src/components/auth/restricted.tsx",
+    "apps/web/src/components/info/demo-support.ts (new)",
+    "apps/web/src/components/info/recovery.tsx",
+    "apps/web/src/components/info/contact-form.tsx",
+    "apps/web/src/components/info/official-channels.tsx",
+    "apps/web/src/components/status/maintenance-page.tsx",
+    "apps/web/src/components/legal/legal-docs.tsx",
+    "apps/web/src/components/legal/support-promotions.tsx",
+    "apps/web/src/components/rg-history/finance.tsx",
+    "apps/web/src/lib/auth/mock-auth-provider.tsx",
+    "apps/web/src/lib/data/activity-feed.ts (new)",
+    "apps/web/src/lib/data/queries.ts",
+    "apps/web/src/lib/data/types.ts",
+    "apps/web/test/fx7-wave2.test.tsx (new)",
+    "apps/web/test/fx7-wave2-api.test.tsx (new)",
+    "apps/web/test/fx3-wave2.test.tsx",
+    "apps/web/test/closeout-pass2-api-b.test.tsx",
+    "apps/web/test/closeout-pass2-web-api.test.tsx",
+    "apps/web/test/closeout-pass5-web.test.tsx",
+    "apps/web/test/public-b.test.tsx",
+    "apps/web/e2e/fx7-wave2.spec.ts (new)",
+    "apps/web/e2e/default-build-smoke.spec.ts",
+    "docs/WEB_COMPONENTS.md",
+    "docs/STATES.md",
+    "docs/PROMOTIONS.md",
+    "docs/REFERRALS.md",
+    "docs/COMMUNITY.md"
+   ],
+   "verified": [
+    "pnpm --filter @gp/web typecheck && lint && test: clean, 50 files / 1490 tests passed (final run after the last edit)",
+    "e2e/fx7-wave2.spec.ts: 18/18 passed on the API-data production build, including no horizontal overflow at 1280 / 768 / 390",
+    "e2e public-b, gates, auth, fx3-wave2, web-closeout-pass5, web-closeout-pass6: 76/76 passed; e2e rg-history, fx6-wave2, community, promotions, web-closeout-pass2, web-closeout-pass3: 44/44 passed",
+    "e2e/default-build-smoke.spec.ts with E2E_DEFAULT_BUILD=1 on a build without NEXT_PUBLIC_DATA_SOURCE and nothing on :4000: 28/28 passed; the signed-in mock-member test asserts zero API-origin requests; a script over 4 more pages: 0 requests",
+    "New unit tests fail against the HEAD sources (9189cdd, new exports stubbed): 35 of 40 fail (the 5 that pass test the new mapper file)",
+    "Screenshots viewed (Read tool): home activity 1440, home 390 (carousel controls), History -> Rewards 1440 + 390, /restricted/under-review 1440, sign-up as a US visitor 1440, home networks banner 1280"
+   ],
+   "failing": [
+    "Nothing fails in the checks run above.",
+    "Not run: the whole API e2e suite and the shared checks (I changed neither; fx5's last run was 43/43).",
+    "The signed-in smoke assertion was not rebuilt and run against the pre-fix code; only the requestDevToken unit test was checked that way.",
+    "Captured but not viewed: /restricted/suspended 1440 and 390, /restricted/under-review 390, sign-up as a US visitor 390, the home FAQ shot."
+   ],
+   "decisions": [
+    "OWNER: relabel the generic 'Contact support' links and 'support can ...' sentences while no inbox is read, or keep them? (yes = relabel / no = keep). Files: components/auth/restricted.tsx (buttons 'Contact support', 'Talk to someone', 'Support can close it', 'support can help' about other accounts), compliance/geo-block.tsx, compliance/regulatory-copy.ts, wallet/{deposit-flow,account-pause,withdrawal-status}.tsx, rg-history/rg-breaks.tsx, account/dashboard/{overview,sections}.tsx, account/{kyc-status,personal-info,two-factor,anti-phishing}.tsx, auth/step-up.tsx, shell/{app-shell,shell-overrides}.tsx, home/hero.tsx, home/faq.tsx (the 'held' withdrawals answer), pool/pool-hub.tsx, info/{networks,faq,faq-data}, legal/restricted-countries.tsx.",
+    "OWNER: build the anonymisation procedure for access / deletion requests (clear handle, e-mail and DID link, keep the append-only promotion / VIP / referral / ledger records)? Which fields? (yes + field list / no, keep the DEMO disclosure only)",
+    "OWNER: should a welcome bonus clock pause during a break or hold? (no = today: it still expires, now stated on /restricted/under-review; yes = needs a change in WelcomeService.sweep and the copy)",
+    "OWNER: the 'usually under 4 h' AML review times on the withdrawal pages (wallet/withdraw-flow.tsx:705 and :1724, wallet/withdrawal-status.tsx:108 and :803) and the KYC review times ('within 3 business days' in account/kyc-flow/flow.tsx, account/documents.tsx; 'usually within 48 hours' in compliance/regulatory-copy.ts:244): remove them or back them with a real SLA? (remove / keep). I removed only the home-FAQ one, as asked.",
+    "OWNER: in the API build 'Big wins' = the biggest Global Pool prizes (30 days) and 'Latest entries' became 'Latest wins' (the old 'latest entries' also listed losing bets, which no public endpoint has). Should the API get a public 'latest settled bets incl. losses' feed? (yes = later API task / no)",
+    "Assumption: the welcome-offer card is hidden while the location check has not answered or failed, not only when it says restricted (never offer a promotion to an unconfirmed region, like the dashboard).",
+    "Assumption: in the API build the strip and table keep their DEMO badge always (publicEnv.demoMode), and game wins are shown with a DEMO unit instead of the USDT glyph (every game win is a DEMO credit amount).",
+    "HAND-OFF to fx6 / orchestrator: apps/web/src/components/referrals/invite-landing.tsx ~281-286 still says 'we count one visit per device, per code and day ... keyed hash of your network address and browser'. Replace with 'we count one visit per network address, per code and day. To do that the server keeps a keyed hash of your network address, kept for fraud checks — not the address itself. No retention period is set yet.', then update test/referrals.test.tsx:1200-1202, e2e/referrals.spec.ts:237 and docs/REFERRALS.md ~line 74 (I left a note there; remove it in the same change). The privacy policy already says address only.",
+    "HAND-OFF: apps/web/src/lib/api/public-status.ts:147 (and the API's contact.dto.ts) validation message 'Choose a topic so we can route your message' contradicts 'nobody reads this inbox': change to 'Choose a topic' (the pub-b / API owner).",
+    "HAND-OFF (runner#5, CSP hardening design, not built): in a Next middleware generate a nonce per request and set Content-Security-Policy with script-src 'self' 'nonce-<n>' 'strict-dynamic' (no 'unsafe-inline' in production), style-src 'self' with nonce or hashes (Tailwind output is a file; check Radix inline styles), connect-src 'self' NEXT_PUBLIC_API_URL plus NEXT_PUBLIC_WS_URL (https/wss) and the Privy hosts when Privy is on, img-src 'self' data:, font-src 'self', frame-ancestors 'none', base-uri 'self', form-action 'self', object-src 'none'; pass the nonce to next/script and the layout; ship it as Content-Security-Policy-Report-Only first and run the full-site crawler before enforcing.",
+    "NOTE: other home pieces are still typed fixtures in the API build: the 14-day pool chart (poolHistoryQuery, shows a fixture '#1,245 cancelled · refunded'), networksQuery, verifierSampleQuery, drawRandomnessQuery, vipTiersQuery. Same class of problem as truth#3, not in my findings: the next pass should caption or wire them.",
+    "NOTE: History -> Refunds (rg-history/finance.tsx) still says 'Claim now, or it settles automatically — nothing is ever lost'. I did not verify that claim and left it unchanged."
+   ],
+   "handoffs": [
+    "fx6 / orchestrator: invite-landing.tsx click wording + tests + docs/REFERRALS.md ~74 (exact text in decisions).",
+    "pub-b / API owner: lib/api/public-status.ts:147 and contact.dto.ts validation message.",
+    "wallet / compliance / account owners: the response-time strings listed in the OWNER decision about 'usually under 4 h' and the KYC review times.",
+    "orchestrator: the dev-ledger.json rows for wave-2 screens stay yours; I did not touch it.",
+    "hardening backlog: web CSP (design in decisions)."
+   ],
+   "next": [
+    "Apply the invite-landing.tsx hand-off so the invite page and the privacy policy say the same thing about the click key.",
+    "Caption or wire the remaining mock-only home items in the API build (pool chart, networks, verifier sample, draw randomness, VIP tiers).",
+    "Decide the owner questions: support-link relabel, anonymisation procedure, welcome-bonus clock, AML/KYC review times.",
+    "Re-check the unviewed screenshots (/restricted/suspended 1440 and 390, /restricted/under-review 390, sign-up as a US visitor 390, home FAQ) in the next visual pass.",
+    "Build the CSP behind Report-Only."
+   ]
+  }
+ ]
+}

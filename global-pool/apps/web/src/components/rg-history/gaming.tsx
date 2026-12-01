@@ -453,7 +453,7 @@ function EntriesKpis() {
         value={s ? num(s.refunds.owed) : '—'}
         tone="text-balance-owed"
         loading={summary.isPending}
-        caption="From cancelled rounds · claim or settles automatically"
+        caption="From cancelled rounds · claim to move to Available"
       />
     </div>
   );
@@ -744,7 +744,7 @@ export function Winnings() {
     <GamingPage
       href={`${GAME_BASE}/winnings`}
       title="My winnings"
-      sub="Prizes, refunds and rewards with their settlement status. Owed amounts are yours — claim them to Available, or they settle automatically."
+      sub="Prizes, refunds and rewards with their settlement status. Owed amounts are yours — claim them to move them to Available."
       mobileSub="Prizes, refunds and rewards with their settlement status."
     >
       {q.isPending ? (

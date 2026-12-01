@@ -230,7 +230,7 @@ export function BalanceGlossary({
           <p className="mt-4 text-caption text-text-tertiary">
             Only Available can be withdrawn. Pending becomes Available after the network
             confirmations; Locked is released when the round settles or the withdrawal completes;
-            Owed moves to Available when you claim it or when it settles automatically.
+            Owed moves to Available when you claim it.
           </p>
         </DialogBody>
       </DialogContent>

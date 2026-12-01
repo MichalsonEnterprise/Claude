@@ -234,7 +234,7 @@ test.describe('Referrals — DEMO credits only (PUB-11 · USR-R1…R5)', () => {
     await expect(page.getByTestId('invite-saved')).toBeVisible({ timeout: 60_000 });
     await expect.poll(() => clicks.length).toBe(1);
     const privacy = page.getByTestId('invite-privacy');
-    await expect(privacy).toContainText('keyed hash of your network address and browser, kept for fraud checks');
+    await expect(privacy).toContainText('keyed hash of your network address, kept for fraud checks');
     await expect(privacy).not.toContainText('without personal data');
     await expect(privacy).toContainText('can see');
     // the closing period belongs to its sentence: the last paragraph's text ends "programme terms." inside ONE element

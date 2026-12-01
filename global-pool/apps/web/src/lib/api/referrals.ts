@@ -47,7 +47,7 @@ export const referralsApi = {
   /** Public: is this code valid? (masked inviter handle only) */
   check: (code: string) =>
     apiRequest<CodeCheckView>(`/referrals/code/${encodeURIComponent(code)}`, { auth: 'none' }),
-  /** Public: one click per device per UTC day. */
+  /** Public: one click per network address, code and UTC day. */
   click: (code: string, channel: ReferralChannel) =>
     apiRequest<ClickResult>('/referrals/clicks', {
       method: 'POST',

@@ -75,7 +75,7 @@ export function InviteLandingPage({ code: rawCode, src }: { code: string; src?: 
     }
     if (!clicked.current) {
       clicked.current = true;
-      // One pseudonymous click per device per code per UTC day (the server de-duplicates); a failure changes nothing for the player.
+      // One pseudonymous click per network address per code per UTC day (the server de-duplicates); a failure changes nothing for the player.
       void referralsApi.click(code, channel).catch(() => undefined);
     }
   }, [valid, code, channel, saved, decision.action]);
@@ -280,8 +280,8 @@ export function InviteLandingPage({ code: rawCode, src }: { code: string; src?: 
           ) : (
             <p>
               <strong className="font-semibold text-text-secondary">Your privacy.</strong> When a visitor opens this link,
-              we count one visit per device, per code and day. To do that the server keeps a keyed hash of your network
-              address and browser, kept for fraud checks — not the address or the browser itself. No retention period is
+              we count one visit per network address, per code and day. To do that the server keeps a keyed hash of your
+              network address, kept for fraud checks — not the address itself. No retention period is
               set yet. The code is saved on this device only (cookie <span className="font-mono">gp_ref</span>, 30
               days) until you sign up or remove it.
             </p>

@@ -2341,6 +2341,376 @@
    "module": "api-gaps",
    "note": "docs/API.md (on-chain operations, re-org table, broadcaster, email, endpoints, env table, data model), docs/ARCHITECTURE.md, docs/CONTRACTS.md, packages/contracts/README.md, .env.example",
    "report": "reports-p0-rg-history-api-gaps.json"
+  },
+  {
+   "id": "PUB-08",
+   "name": "How It Works",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "/how-it-works: five steps, fee table with the 0.05 USDT platform fee on its own line, hypothetical worked example (35 entries = 350.00 + 1.75 = 351.75), prize split from prizeBreakdown, thresholds, fairness, RG. Omitted: per-step product-UI diagrams, live round numbers, five-network claims. Unit + e2e + screenshots 1440/390 clean.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-09",
+   "name": "Supported Networks",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "/networks: Arbitrum Sepolia is the only live network (live RPC status chip from the API). BNB, Polygon, Ethereum and Solana are \"Planned\" with no fees, times or health stated. Omitted: fee estimator, 30-day status chart, per-chain detail sheet, comparison of planned chains.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-12",
+   "name": "About Us",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "/about: mission, three principles, what we will never do, honest \"what this build is\". Omitted: team profiles, timeline, player counts, company details.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-13",
+   "name": "Security Center",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "/security: hybrid custody, contract UNAUDITED and testnet-only (live: configured or not, address and explorer link only on the public testnet, provider, mirror), live platform status, protections you control, never-ask list, report path. No audit, multisig or bug-bounty claims.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-14",
+   "name": "FAQ",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "/faq: 25 answers in 7 categories, case/accent-insensitive search, mint highlight, per-category counts, empty state with suggestions, ?q=/?cat= and deep links. Answers checked against GAMES.md and the shared constants; the restricted-region withdrawal answer is composed from the account gate. Omitted: live-chat card and \"popular this week\" views.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-15",
+   "name": "Contact",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "/contact posts to the rate-limited, idempotent API. States covered: validation summary, sending, stored (CT- reference + DEMO notice), failed (retry reuses the idempotency key), rate-limited (countdown). Omitted: email-copy checkbox and any response-time promise.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-16",
+   "name": "Terms & Conditions",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "/legal/terms: 11 sections with contents and a document list; withdrawal wording carries the compliance-hold exception. DEMO text, not counsel-reviewed.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-17",
+   "name": "Privacy Policy",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "/legal/privacy: 10 sections. Retention schedule is stated as not defined in this build.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-18",
+   "name": "Responsible Gaming",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "Guests now get a public responsible-gaming page at /responsible-gaming instead of a bare sign-in prompt: four tools with the real rules, warning signs, reused HelpResources and self-assessment, commitments. Members still get the existing RG hub (rg-history module). Break copy is composed from the withdrawals gate.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-19",
+   "name": "AML/KYC Policy",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "/legal/aml-kyc (and the /legal/aml alias): 10 sections, KYC level limits from shared constants. The design's DEMO review-time notes are not stated because they are not facts of this build.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-20",
+   "name": "Restricted Countries",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "/legal/restricted-countries: live searchable list from GET /public/restricted-countries (geo_rules + default list, allowed rule overrides), your-region check, can/can't lists, why-restricted text. Omitted: per-country reason, region grouping, \"Limited\" status.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-23",
+   "name": "Cookie consent (banner + preferences)",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "CookieConsent mounted outside the compliance gate: banner with three equal buttons, preferences modal/sheet, Essential locked on, optional categories OFF and never pre-ticked, try/catch localStorage (device-level key registered), footer/cookie-page reopen. No analytics is loaded in this build and the copy says so. Network-host check in e2e: only own origins.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-24",
+   "name": "404",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "app/not-found.tsx: HTTP 404 inside the shell, hero art, requested path, FAQ search, where-to-next, live status strip. No fabricated player counts or tiles.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-25",
+   "name": "500",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "error.tsx (standalone, Try again drops the query cache) and global-error.tsx (own html/body). Reference is the real error digest, never invented; no internals shown. No slot-machine art.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-26",
+   "name": "Maintenance",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "public-b",
+   "note": "/status: live component table with source and metrics, chain and contract/provider cards, incidents, how-statuses-are-decided. /maintenance: in-progress, scheduled and none states from real windows only, scope list of what is paused, withdrawals row composed from the account gate. No hero art; \"email me when games reopen\" not built (no notification pipeline). The maintenance flag informs but does not enforce server-side.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "AUTH-06",
+   "name": "Reset Password",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "N/A",
+   "module": "public-b",
+   "note": "There are no player passwords (owner decision #3). /reset-password is an honest page that says so, explains how sign-in works and links to /account-recovery. Not a stub.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "AUTH-19",
+   "name": "Account Recovery",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "PARTIAL",
+   "module": "public-b",
+   "note": "/account-recovery: three paths (email / wallet / authenticator), none pre-selected, honest steps (backup code at the authenticator prompt, no self-service reset) and an identity-verification request stored via POST /public/contact (topic account_recovery). PARTIAL because the Figma flow (ID upload, liveness, wallet signature, 48-hour hold) has no backend.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "ERR-04",
+   "name": "Permission / role denied, session expired, offline",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "PARTIAL",
+   "module": "public-b",
+   "note": "Audited as already existing: KYC-level required (ERR-05 copy), admin role denied (/admin/no-access), session expired (AUTH-20), step-up (AUTH-08). Added: ConnectionBanner (offline / unreachable, last-answer time, Try again) and a \"Back online\" toast using the existing connectivity lib. Not built: money buttons switching to disabled while offline, and the design's back-off claim.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "ERR-06",
+   "name": "Maintenance / degraded chain / VRF delayed / contract paused banners",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "PARTIAL",
+   "module": "public-b",
+   "note": "One full-width platform banner slot from /public/status: maintenance in progress or scheduled (real UTC window), new entries paused (circuit breaker), VRF delayed, chain degraded or down. Priority and \"N more notices\" are implemented; only announcements and info notices are dismissible. Not built: feature-level disabled CTAs and network pickers, per-withdrawal outage banners, transition toasts.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PROMO-01",
+   "name": "Promotions hub",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "promotions",
+   "note": "Promotions hub at /promotions (guest and member views). It shows the daily streak tile, missions list, rakeback, tournament teaser and welcome offer, all from GET /promotions/summary. Includes claim history and skeleton, error with retry, offline, restricted and self-excluded states. Terms moved to /promotions/terms. Verified by unit state-matrix tests, API e2e and Playwright. Deviation: the VIP tile is replaced by a Daily streak tile and the VIP card has no numbers.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PROMO-02",
+   "name": "Daily rewards & missions",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "promotions",
+   "note": "Daily streak at /promotions/daily plus three missions (Twenty-One 20 hands, Orbit Rush 50 rounds, Pool Dice wager 100.00). Rewards 0.50/0.75/1.00/1.50/2.00/3.00/5.00 DEMO, once per UTC day, a missed day resets to day 1, day 8 starts a new cycle. Claims are idempotent and server-validated. Mission progress comes from settled bets. Locked and cooling-off states are shown. Verified by shared unit tests, API e2e and Playwright. Deviation: the mission set differs from the frames and rewards carry no wagering or expiry.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PROMO-03",
+   "name": "Rakeback & cashback",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "promotions",
+   "note": "Rakeback and cashback at /promotions/rakeback. Rakeback is 5% of the published house edge on settled wagers since the last claim (minimum 0.01). Cashback is 10% of weekly net loss, claimable from Monday 10:00 UTC. Integer and decimal maths only. Verified by unit tests, API e2e and Playwright, including the empty state. Deviation: cashback is claimed, not auto-credited, and the loss-chasing warning is unnecessary because the page is informational only.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PROMO-04",
+   "name": "Weekly tournament + leaderboard",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "promotions",
+   "note": "Weekly tournament at /promotions/tournament (window Monday 00:00 to Sunday 23:59:59 UTC). Points are floor(sum of stake), ties go to the earliest last bet, and prizes total 2,500. Includes a leaderboard with the player's own row, opt-in, ended state, and a held prize that is claimed after a break. Settlement is idempotent via compare-and-set and immutable results (verified on real data). Non-opted-in players appear as Private player. Deviation: prizes are DEMO credits. Not built: the admin console.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PROMO-05",
+   "name": "Welcome offer + bonus terms + bonus balance/wagering progress",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "promotions",
+   "note": "Welcome offer at /promotions/welcome. A fixed 50.00 DEMO locked bonus, 30x wagering (1,500), 14 days, max bet 5.00 enforced server-side, contribution Originals 100 / table 10 / Global Pool 0. Consent is not pre-ticked and the terms version and text are stored. Released on completion, paused while excluded, and forfeit or expiry removes only the bonus. Verified by shared and API tests and Playwright (offer, active, completed, terms dialog, blocked). Deviation: it is a no-deposit offer, and expiry keeps running during a break.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-10",
+   "name": "VIP Program",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "vip",
+   "note": "/vip public programme for guests and members, 1440 and 390 screenshots compared with Figma. Hero with example tier (the member's own tier and progress when signed in), facts, 5 tier cards, points ladder, weekly-reward worked example from the published rate, 4 steps with example week, comparison table with 'Same for every tier', all 29 levels, level-up promo and responsible-play card, FAQ, version-stamped terms. Deviations are listed under decisions.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "USR-V1",
+   "name": "Current Level & Progress",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "vip",
+   "note": "/account/vip level and progress: hero with tier track, this week's reward with Claim (or the estimate from the published rate), level ladder with done/now/next/locked states, benefits, earning rules, RG card showing how many limits are set. Real seeded and fresh-player data.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "USR-V2",
+   "name": "Points & points history",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "vip",
+   "note": "/account/vip/points: KPIs, points history with running total, filters and pagination, CSV export (up to 2,000 rows), weekly bars, roll-off schedule and tier-hold date, what does not earn points. Bets settled during a break show 0 points and say why.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "USR-V3",
+   "name": "Rewards (claim states)",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "vip",
+   "note": "/account/vip/rewards: ready to claim (claim and claim-all, idempotent, once), coming up (locked/scheduled), claimed and expired history, terms strip, sticky claim-all on phones. All four claim states exist in server, config and UI. Expired is covered by unit tests and a forced-expiry render only: the published terms set no expiry, so a real expired reward never occurs.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "USR-V4",
+   "name": "Benefits / tier comparison",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "vip",
+   "note": "/account/vip/benefits: tier carousel, comparison table (one tier at a time on phones) with 'Same for every tier', what the next tier adds, what VIP never changes. Identical for everyone at a level.",
+   "report": "reports-p1-interfaces-web-part1.json"
+  },
+  {
+   "id": "PUB-11",
+   "name": "Affiliate Program",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "referrals",
+   "note": "/affiliates replaces the ComingSoonPage. Published terms next to the call to action, per-entry flow, earn/never-earn rules, a calculator that starts at 40 x 120 x 0.05 x 20% = 48.00 DEMO credits, payout rules, plain-language terms. Playwright screenshots at 1440 and 390 with 0 px horizontal overflow, compared with the Figma frame and its spec. Unit and e2e covered.",
+   "report": "reports-p1-interfaces-web-part2.json"
+  },
+  {
+   "id": "USR-R1",
+   "name": "Referral Link & overview",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "referrals",
+   "note": "/account/referrals: code and link with copy, share buttons (Telegram, X, Email, QR), KPIs, earnings that reconcile (lifetime = paid out + in review + available + pending), how it works, Request payout, execution-disabled note. Compared with the Figma frame at 1440 and with the spec at 390. Empty, error with Try again, and break/region/hold states covered by unit tests and screenshots.",
+   "report": "reports-p1-interfaces-web-part2.json"
+  },
+  {
+   "id": "USR-R2",
+   "name": "Referral Statistics",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "referrals",
+   "note": "/account/referrals/statistics: 7, 30 and 90 day range, funnel, daily earnings chart (axis bug fixed this run) with an accessible table twin, clicks by channel, active players, CSV export. Compared with the Figma frame at 1440. Mobile table and tick defects fixed and re-screenshotted.",
+   "report": "reports-p1-interfaces-web-part2.json"
+  },
+  {
+   "id": "USR-R3",
+   "name": "Invited Users",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "referrals",
+   "note": "/account/referrals/invited: masked handles with initials only, filters, search (matches the visible masked part only), pagination, totals that reconcile, privacy note, under-review holds, CSV export. Stacked cards at 390. Screenshots at 1440 and 390 taken. For this frame the Figma desktop screenshot was downloaded but not viewed; comparison was against the spec JSON.",
+   "report": "reports-p1-interfaces-web-part2.json"
+  },
+  {
+   "id": "USR-R4",
+   "name": "Affiliate Earnings",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "referrals",
+   "note": "/account/referrals/earnings: four KPIs plus reconciliation line, monthly chart (axis fixed), worked '20 % is calculated' card, earnings by round with settled, pending, cancelled and skipped rows, pagination, CSV export. Compared with the Figma frame at 1440.",
+   "report": "reports-p1-interfaces-web-part2.json"
+  },
+  {
+   "id": "USR-R5",
+   "name": "Payout History (+ request payout)",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "referrals",
+   "note": "/account/referrals/payouts: available balance, requirements, payout-rules card, history with Cancel on an open request, request modal (bottom sheet on phones) with an unticked-by-default confirmation, the shared 2FA step-up (purpose referral_payout) and an idempotency key. Locked state (KYC and minimum) with a Verify identity button. Execution-disabled wording throughout. Compared with the Figma modal at 1440; 1440 and 390 screenshots for default, modal and locked.",
+   "report": "reports-p1-interfaces-web-part2.json"
+  },
+  {
+   "id": "PUB-05",
+   "name": "Winners Hall",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "community",
+   "note": "Winners Hall /winners replaces ComingSoonPage. Real settled Global Pool prizes (USDT of DEMO rounds) and settled DEMO-credit game wins; names only by opt-in (masked or handle), otherwise 'Hidden player'; proof link per row (Verify draw / Draw details / public Orbit Rush round check / seed commitment); URL filters; every state covered. Verified by unit, API e2e and Playwright e2e on the production build.",
+   "report": "reports-p1-interfaces-web-part2.json"
+  },
+  {
+   "id": "PUB-06",
+   "name": "Leaderboard",
+   "pri": "P2",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "community",
+   "note": "Leaderboard /leaderboard: day, week, month and all-time boards of wagered, biggest multiplier and biggest win (DEMO credits) over opted-in players only; real reset countdown (none for all time); Your standing; play CTA hidden on break, self-exclusion, region or hold. Added to the sidebar and the footer. Verified like PUB-05.",
+   "report": "reports-p1-interfaces-web-part2.json"
   }
  ]
 }

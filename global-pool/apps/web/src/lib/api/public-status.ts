@@ -144,7 +144,7 @@ const optional = (max: number) =>
 export const contactSchema = z.object({
   topic: z.enum(
     CONTACT_TOPICS.map((t) => t.value) as [ContactTopicValue, ...ContactTopicValue[]],
-    { error: 'Choose a topic so we can route your message' },
+    { error: 'Choose a topic' },
   ),
   name: optional(80),
   email: z
