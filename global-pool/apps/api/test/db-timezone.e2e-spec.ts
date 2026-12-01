@@ -208,7 +208,13 @@ describe('the hazard and the explicit remedy', () => {
     // "day": only the bet after UTC midnight (when UTC midnight is more than an hour away from now; either way both sessions agree)
     const day = await rowsOf(utcBoard, 'day');
     expect(await rowsOf(laBoard, 'day')).toEqual(day);
-    expect(day).toEqual(now - dayStart.getTime() > 60_000 ? [[1, amt(2)]] : []);
+    // the bets that fall inside the UTC day: the one a minute after midnight, and the 23 h one when "now" is later than
+    // 23:00 UTC (then 23 h ago is already after midnight - the expectation must not depend on the time of day the suite runs)
+    const inDay = [
+      { n: 2, at: dayStart.getTime() + 60_000 },
+      { n: 4, at: now - 23 * HOUR },
+    ].filter((b) => b.at >= dayStart.getTime() && b.at <= now);
+    expect(day).toEqual(inDay.length ? [[inDay.length, `${inDay.reduce((sum, b) => sum + base + b.n, 0)}.00`]] : []);
     for (const period of ['week', 'month', 'all'] as const) {
       expect(await rowsOf(laBoard, period), period).toEqual(await rowsOf(utcBoard, period));
     }
