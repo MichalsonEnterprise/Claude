@@ -2,10 +2,13 @@
 
 Code: `global-pool/` (pnpm monorepo). Conventions: `global-pool/docs/DEV_CONVENTIONS.md`. Guardrails: DEMO/testnet only, real money disabled.
 
-## Phase 0 — Foundation (in progress)
+## Status (1 Dec 2026)
+Phase 0 ✅ and Phase 1 (P0 product) ✅ built and independently verified through close-out pass 6. Phase 2 (P1): games engine + 11 playable originals ✅; **interfaces wave 2 ✅** (promotions, VIP, referrals, winners/leaderboard, public pages — DEMO credits only, two verification rounds + fix rounds); **wave 3 admin P1 consoles next**, then wave 4 (design-system/tablet + full independent verification). Phase 3 hardening and every real-money step stay blocked by the owner decisions in `NEXT_TASKS.md`.
+
+## Phase 0 — Foundation (done)
 Monorepo tooling, CI, docker-compose · `@gp/tokens` · `@gp/shared` (money/fees/chains/schemas/DEMO) · web design system + casino shell · API core (NestJS, Prisma schema, auth, ledger, wallet, pool, admin, audit, compliance stubs) · homepage.
 
-## Phase 1 — P0 product (next)
+## Phase 1 — P0 product (done)
 1. Auth UI (register, login, email verification, 2FA, wallet connect/SIWE) wired to API.
 2. User dashboard (shell, overview, notifications, account & security, KYC status, RG hub/limits/self-exclusion).
 3. Wallet UI (overview with balance buckets, connected wallets, deposit 7 steps, withdraw 9 steps, history, detail drawer, whitelist) wired to API (testnet/DEMO).
