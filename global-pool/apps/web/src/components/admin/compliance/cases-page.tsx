@@ -23,11 +23,13 @@ import {
   Pill,
   QueryView,
   RiskMeter,
+  RevealRegion,
   RiskPill,
   StatusLine,
   Timeline,
   dt,
   count,
+  useRevealToken,
   type Column,
 } from '@/components/admin-b/primitives';
 import { ModuleHeader } from '@/components/admin-b/primitives';
@@ -42,6 +44,7 @@ import { SearchInput } from '@/components/ui/search-input';
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { toast } from '@/components/ui/sonner';
 import { useCan } from '@/lib/api/admin-b';
+import { isOutcomeUnknown } from '@/lib/api/client';
 import {
   useAddCaseNote,
   useCaseDetail,
@@ -99,7 +102,14 @@ function NotesBox({ detail }: { detail: CaseDetail }) {
       setNote('');
       toast({ type: 'success', title: 'Note added', description: 'Appended to the case file.' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The note could not be added.');
+      // A note is append-only: after a lost answer it may already be in the file, so say that instead of "try again".
+      setError(
+        isOutcomeUnknown(err)
+          ? 'We did not get an answer, so the note may already be in the case file. Check the notes above before adding it again.'
+          : err instanceof Error
+            ? err.message
+            : 'The note could not be added.',
+      );
     }
   };
   return (
@@ -159,7 +169,7 @@ function Decisions({ detail }: { detail: CaseDetail }) {
         <>
           {c.status !== 'escalated' ? (
             <Button leadingIcon={<Flag aria-hidden />} onClick={() => setDialog('escalated')}>
-              Escalate
+              Mark as escalated
             </Button>
           ) : null}
           <Button variant="secondary" leadingIcon={<ShieldCheck aria-hidden />} onClick={() => setDialog('resolved')}>
@@ -186,14 +196,20 @@ function Decisions({ detail }: { detail: CaseDetail }) {
       <ReasonDialog
         open={dialog !== null}
         onOpenChange={(o) => setDialog(o ? dialog : null)}
-        title={`${dialog === 'resolved' ? 'Close' : dialog === 'dismissed' ? 'Dismiss' : 'Escalate'} ${c.reference}`}
+        title={
+          dialog === 'escalated'
+            ? `Mark ${c.reference} as escalated`
+            : `${dialog === 'resolved' ? 'Close' : 'Dismiss'} ${c.reference}`
+        }
         description={
           dialog === 'escalated'
-            ? 'Marks the case as escalated. Do not tell the player (tipping-off). Nothing is frozen and no funds move.'
+            ? 'This only changes the case status and writes the audit log; no MLRO queue exists and nobody is notified. Do not tell the player (tipping-off). Nothing is frozen and no funds move.'
             : 'Closes the case. The linked withdrawal still needs its own Finance decision; nothing is released or frozen here.'
         }
         confirmVariant={dialog === 'escalated' ? 'danger' : 'primary'}
-        confirmLabel={dialog === 'resolved' ? 'Close case' : dialog === 'dismissed' ? 'Dismiss case' : 'Escalate'}
+        confirmLabel={
+          dialog === 'resolved' ? 'Close case' : dialog === 'dismissed' ? 'Dismiss case' : 'Mark as escalated'
+        }
         onSubmit={async (v) => {
           const res = await resolve.mutateAsync({
             resolution: dialog ?? 'resolved',
@@ -309,7 +325,10 @@ export function CasesPage() {
   const [page, setPage] = React.useState(1);
   const [selected, setSelected] = React.useState<string | null>(null);
   const isLaptop = useMediaQuery(MQ.laptop, true);
-  const canNote = useCan('aml.resolve');
+  // Each control follows the permission its route needs: notes = aml.note, decisions = aml.resolve (verify2 truth#22).
+  const canNote = useCan('aml.note');
+  const canDecide = useCan('aml.resolve');
+  const [revealTick, bumpReveal] = useRevealToken();
   React.useEffect(() => {
     const t = setTimeout(() => {
       setQuery(q.trim());
@@ -380,7 +399,7 @@ export function CasesPage() {
             <>
               <KpiGrid>
                 <KpiTile label="Open cases" icon={ShieldAlert} value={count(d.kpis.open)} unit="cases" sub={`${count(d.kpis.escalated)} escalated`} subTone={d.kpis.escalated > 0 ? 'warning' : 'neutral'} demo />
-                <KpiTile label="Escalated" icon={Flag} value={count(d.kpis.escalated)} unit="cases" sub="Waiting for a decision" demo />
+                <KpiTile label="Marked escalated" icon={Flag} value={count(d.kpis.escalated)} unit="cases" sub="Marked escalated, no further workflow in this build" demo />
                 <KpiTile label="Closed (30 days)" icon={Gauge} value={count(d.kpis.closed30d)} unit="cases" sub="Closed or dismissed" demo />
                 <KpiTile
                   label="Withdrawals held for review"
@@ -416,7 +435,10 @@ export function CasesPage() {
                   rows={d.items}
                   rowKey={(c) => c.id}
                   selectedKey={current?.id ?? null}
-                  onRowClick={(c) => setSelected(c.id)}
+                  onRowClick={(c) => {
+                    setSelected(c.id);
+                    bumpReveal();
+                  }}
                   rowLabel={(c) => `Open case ${c.reference}`}
                   empty={
                     <EmptyState
@@ -443,14 +465,16 @@ export function CasesPage() {
                 />
               </Panel>
               {isLaptop && current ? (
-                <Panel
-                  title={`${current.reference} · ${current.user ? (current.user.handle ? `@${current.user.handle}` : current.user.publicId) : '—'}`}
-                  icon={ShieldAlert}
-                  demo={current.isDemo}
-                  className="border-border-brand"
-                >
-                  <CaseDetailView id={current.id} wide />
-                </Panel>
+                <RevealRegion label={`Case ${current.reference} detail`} token={revealTick}>
+                  <Panel
+                    title={`${current.reference} · ${current.user ? (current.user.handle ? `@${current.user.handle}` : current.user.publicId) : '—'}`}
+                    icon={ShieldAlert}
+                    demo={current.isDemo}
+                    className="border-border-brand"
+                  >
+                    <CaseDetailView id={current.id} wide />
+                  </Panel>
+                </RevealRegion>
               ) : null}
               {!isLaptop ? (
                 <Sheet open={selected !== null} onOpenChange={(o) => !o && setSelected(null)}>
@@ -471,9 +495,14 @@ export function CasesPage() {
                     </li>
                   ))}
                 </ul>
-                {canNote ? null : (
+                {canNote && canDecide ? null : (
                   <p className="mt-3 flex items-center gap-1.5 text-caption text-text-tertiary">
-                    <EyeOff aria-hidden className="size-3.5" /> Read-only: your role can view cases but not decide or add notes.
+                    <EyeOff aria-hidden className="size-3.5" />{' '}
+                    {!canNote && !canDecide
+                      ? 'Read-only: your role can view cases but not decide or add notes.'
+                      : !canNote
+                        ? 'Your role can decide cases but not add notes.'
+                        : 'Your role can add notes but not decide cases.'}
                   </p>
                 )}
               </Panel>

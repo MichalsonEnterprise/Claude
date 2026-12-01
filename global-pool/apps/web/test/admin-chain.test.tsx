@@ -859,7 +859,9 @@ describe('server-side exports (runner#12): nothing is generated in the browser',
     try {
       const off = render(<ChainExportButton dataset="events" label="Export events (CSV)" />);
       expect(off).toMatch(/ disabled=""/);
-      expect(off).toMatch(/Exports need the reports\.export permission/);
+      // a VISIBLE sentence (a title is not readable by keyboard or touch users — verify2 truth#7)
+      expect(text(off)).toMatch(/Needs the “Export reports” permission/);
+      expect(off).not.toMatch(/ title="/);
     } finally {
       session.permissions = ['system.read', 'deposits.read', 'reports.export'];
     }

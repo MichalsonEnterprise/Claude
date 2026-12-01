@@ -51,7 +51,7 @@ const FLAG_POLICY: Record<
   'games.simulation.enabled': {
     controlledBy: 'config',
     label: 'Games (DEMO credits)',
-    note: 'Global switch for the DEMO-credit games. Per-title pauses and maintenance windows live in Game Management → Game status.',
+    note: 'Global switch for the DEMO-credit games, enforced by the server: when off, every NEW bet, hand or round is refused (503 GAMES_PAUSED); rounds already in progress can be finished and history stays readable. Per-title pauses and maintenance windows live in Game Management → Game status.',
     editable: true,
   },
   'withdrawals.enabled': {

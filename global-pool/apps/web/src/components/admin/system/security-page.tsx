@@ -117,16 +117,26 @@ export function SecurityBody({ d }: { d: SecurityResponse }) {
         <Panel title="Sign-in policy" icon={ShieldCheck} description="Only what the platform really enforces — anything else is labelled “not configured”." demo>
           <ul className="flex flex-col divide-y divide-border-subtle">
             {d.policies.map((p) => (
-              <li key={p.key} className="flex flex-wrap items-start justify-between gap-2 py-3 first:pt-0 last:pb-0">
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <li
+                key={p.key}
+                data-testid="policy-row"
+                className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
+              >
+                {/* The text column may shrink (min-w-0) and wraps normally; a long value sits UNDER the description instead of
+                    competing with the title for the row's width (verify2 runner#0), and only the status pill is pinned right. */}
+                <span className="flex min-w-0 flex-1 basis-0 flex-col gap-0.5">
                   <span className="flex items-center gap-1.5 text-body-s-strong text-text-primary">
-                    {p.locked ? <Lock aria-label="Locked platform rule" className="size-3.5 text-icon-muted" /> : null}
+                    {p.locked ? <Lock aria-label="Locked platform rule" className="size-3.5 shrink-0 text-icon-muted" /> : null}
                     {p.label}
                   </span>
                   <span className="text-caption text-text-tertiary">{p.detail}</span>
+                  {p.value ? (
+                    <span data-testid="policy-value" className="mt-0.5 text-body-s break-words text-text-secondary">
+                      {p.value}
+                    </span>
+                  ) : null}
                 </span>
-                <span className="flex items-center gap-2">
-                  {p.value ? <span className="text-body-s tabular-nums text-text-secondary">{p.value}</span> : null}
+                <span className="shrink-0">
                   <Pill tone={p.state === 'enforced' ? 'success' : 'neutral'}>{p.state === 'enforced' ? 'Enforced' : 'Not configured'}</Pill>
                 </span>
               </li>

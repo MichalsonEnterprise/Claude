@@ -293,10 +293,18 @@ export function adminDestinations(): {
   group: string;
   href: string;
   anyOf: readonly Permission[];
+  /** Permissions that must ALL be held on top of `anyOf` (e.g. the self-exclusion register: rg.read AND aml.read). */
+  allOf?: readonly Permission[];
 }[] {
   return ADMIN_NAV.filter((g) => !g.planned).flatMap((g) =>
     g.children && g.children.length > 0
-      ? g.children.map((c) => ({ label: c.label, group: g.label, href: c.href, anyOf: c.anyOf }))
+      ? g.children.map((c) => ({
+          label: c.label,
+          group: g.label,
+          href: c.href,
+          anyOf: c.anyOf,
+          ...(c.allOf ? { allOf: c.allOf } : {}),
+        }))
       : [{ label: g.label, group: g.label, href: g.href, anyOf: g.anyOf }],
   );
 }

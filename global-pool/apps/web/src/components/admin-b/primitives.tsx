@@ -15,6 +15,7 @@ import {
   CircleDashed,
   Copy,
   ShieldCheck,
+  WifiOff,
   type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -26,6 +27,7 @@ import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState } from '@/components/ui/error-state';
+import { SCROLL_REGION_FOCUS, scrollRegionAttrs, useScrollRegion } from '@/components/ui/scroll-region';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiRequestError } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
@@ -470,7 +472,9 @@ export function CopyHash({ value, label }: { value: string; label?: string }) {
         type="button"
         aria-label={state === 'copied' ? `Copied ${noun}` : `Copy ${noun}`}
         className="inline-flex size-8 items-center justify-center rounded-sm text-icon-muted outline-none hover:text-text-primary focus-visible:shadow-focus-ring max-tablet:size-11"
-        onClick={() => {
+        onClick={(e) => {
+          // Copying must not also open the row / drawer this button sits in (truth#15).
+          e.stopPropagation();
           void copyToClipboard(value).then((ok) => {
             setState(ok ? 'copied' : 'failed');
             if (timer.current) clearTimeout(timer.current);
@@ -492,6 +496,77 @@ export function CopyHash({ value, label }: { value: string; label?: string }) {
             : ''}
       </span>
     </span>
+  );
+}
+
+/**
+ * The detail of a row that opens ELSEWHERE on the page (below the table, in a side column). Pressing Enter on a row button
+ * used to change nothing the keyboard or a screen reader could notice: the detail rendered out of sight and focus stayed on the
+ * row (verify2 truth#14). `token` is a counter the page bumps each time the person OPENS an item (`useRevealToken`); the
+ * region then takes focus (it is a named landmark, so "Case CS-4 detail" is announced) and scrolls into view if it is not.
+ * It never takes focus for the first, automatic selection (token 0) and no extra tab stop remains afterwards.
+ */
+export function RevealRegion({
+  label,
+  token,
+  className,
+  children,
+}: {
+  label: string;
+  token: number;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const ref = React.useRef<HTMLElement | null>(null);
+  React.useEffect(() => {
+    if (token === 0) return;
+    const el = ref.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
+  }, [token]);
+  return (
+    <section
+      ref={ref}
+      tabIndex={-1}
+      aria-label={label}
+      data-reveal-region=""
+      className={cn('min-w-0 rounded-lg outline-none focus-visible:shadow-focus-ring', className)}
+    >
+      {children}
+    </section>
+  );
+}
+
+/** A counter for `RevealRegion`: `bump()` when the person opens an item. */
+export function useRevealToken(): [number, () => void] {
+  const [token, setToken] = React.useState(0);
+  const bump = React.useCallback(() => setToken((t) => t + 1), []);
+  return [token, bump];
+}
+
+/**
+ * A wide table / chart inside a sideways-scrolling box. While it really overflows, the box is a focusable, named region, so a
+ * keyboard user can scroll it (WCAG 2.1.1); when everything fits it is an ordinary box (verify2 truth#16).
+ */
+export function ScrollX({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const { ref, overflowing } = useScrollRegion<HTMLDivElement>('x');
+  return (
+    <div
+      ref={ref}
+      className={cn('w-full overflow-x-auto', overflowing && SCROLL_REGION_FOCUS, className)}
+      {...scrollRegionAttrs(overflowing, { label: `${label} (scrolls sideways)` })}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -580,35 +655,44 @@ export function StaleBanner({
   updatedAt,
   onRetry,
   retrying,
+  offline,
 }: {
-  error: unknown;
+  error?: unknown;
   /** `dataUpdatedAt` of the query (ms epoch). */
   updatedAt?: number;
   onRetry?: () => void;
   retrying?: boolean;
+  /** The refresh is PAUSED because the browser is offline (TanStack `fetchStatus: 'paused'`), not failed. */
+  offline?: boolean;
 }) {
   const status = error instanceof ApiRequestError ? error.status : 0;
   const since =
     updatedAt && updatedAt > 0
       ? `showing data from ${formatTimeUTC(new Date(updatedAt).toISOString())}`
       : 'showing the data already loaded';
-  const lead =
-    status === 403
+  const lead = offline
+    ? 'You are offline'
+    : status === 403
       ? 'Your role can’t refresh this page any more'
       : status === 401
         ? 'Your admin session has ended'
         : 'Could not refresh';
-  // 401 / 403: asking again cannot succeed (same rule as QueryError).
-  const canRetry = Boolean(onRetry) && status !== 401 && status !== 403;
+  // 401 / 403: asking again cannot succeed (same rule as QueryError). Offline: the refresh resumes by itself.
+  const canRetry = Boolean(onRetry) && !offline && status !== 401 && status !== 403;
   return (
     <div
       role="status"
       data-testid="stale-banner"
       className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border-subtle bg-status-warning-tint px-4 py-3 text-body-s text-text-primary"
     >
-      <AlertTriangle aria-hidden className="size-4 shrink-0 text-text-warning" />
+      {offline ? (
+        <WifiOff aria-hidden className="size-4 shrink-0 text-text-warning" />
+      ) : (
+        <AlertTriangle aria-hidden className="size-4 shrink-0 text-text-warning" />
+      )}
       <span className="min-w-0 flex-1">
-        {lead} — {since}.
+        {lead} — {since}
+        {offline ? '. The figures may be out of date until the connection is back' : ''}.
       </span>
       {canRetry ? (
         <Button
@@ -625,9 +709,56 @@ export function StaleBanner({
   );
 }
 
+/** A failure no retry can fix and that must not leave data on screen: the session ended (401) or the role lost access (403). */
+export function isAuthFailure(error: unknown): boolean {
+  return error instanceof ApiRequestError && (error.status === 401 || error.status === 403);
+}
+
+/**
+ * Is a "Live" label still true? Not while the last refresh failed (`isError`, even though v5 keeps the old data) and not
+ * while the refresh is paused offline (`fetchStatus: 'paused'`) — the figures are then a snapshot (wave-3 verify2 truth#12/13).
+ */
+export function liveState(query: {
+  isError?: boolean;
+  fetchStatus?: 'fetching' | 'paused' | 'idle';
+}): 'live' | 'stale' | 'offline' {
+  if (query.fetchStatus === 'paused') return 'offline';
+  return query.isError ? 'stale' : 'live';
+}
+
+/** The caption of a refreshing figure panel: "Live · refreshed 12:00" only while that is true (verify2 truth#12/13). */
+export function liveCaption(state: 'live' | 'stale' | 'offline', refreshedAt: string): string {
+  if (state === 'live') return `Live · refreshed ${refreshedAt}`;
+  return state === 'offline'
+    ? `Not live: you are offline · data from ${refreshedAt}`
+    : `Not live: the last refresh failed · data from ${refreshedAt}`;
+}
+
+/** First load while the browser is offline: TanStack pauses the request (it neither fails nor loads). */
+export function OfflinePanel({ onRetry }: { onRetry?: () => void }) {
+  return (
+    <div className="rounded-lg border border-border-subtle bg-surface-default p-6" data-testid="offline-panel">
+      <EmptyState
+        type="error"
+        title="You are offline"
+        description="This page loads as soon as the connection is back. Nothing is shown from an earlier visit."
+        actions={
+          onRetry ? (
+            <Button variant="secondary" size="s" className="max-tablet:min-h-11" onClick={onRetry}>
+              Try again
+            </Button>
+          ) : undefined
+        }
+      />
+    </div>
+  );
+}
+
 /**
  * Loading → error → content, the standard trio for every admin-b page. The full error panel is for the FIRST load only:
- * once data exists a failed refetch keeps it on screen with a `StaleBanner` (children stay mounted).
+ * once data exists a failed refetch keeps it on screen with a `StaleBanner` (children stay mounted) — EXCEPT a 401 / 403,
+ * where the data is unmounted too (a role downgrade must not leave player-level data on screen, truth#12). A query that is
+ * paused because the browser is offline says so instead of showing a skeleton forever (truth#13).
  */
 export function QueryView<T>({
   query,
@@ -643,12 +774,21 @@ export function QueryView<T>({
     /** ms epoch of the last successful fetch (TanStack `dataUpdatedAt`). */
     dataUpdatedAt?: number;
     isFetching?: boolean;
+    /** TanStack `fetchStatus`: `paused` = wants to fetch but the browser is offline. */
+    fetchStatus?: 'fetching' | 'paused' | 'idle';
   };
   children: (data: T) => React.ReactNode;
   skeleton?: React.ReactNode;
 }) {
-  if (query.isPending) return <>{skeleton ?? <PageSkeleton />}</>;
+  const paused = query.fetchStatus === 'paused';
+  if (query.isPending) {
+    if (paused) return <OfflinePanel onRetry={() => void query.refetch()} />;
+    return <>{skeleton ?? <PageSkeleton />}</>;
+  }
   if (query.data === undefined)
+    return <QueryError error={query.error} onRetry={() => void query.refetch()} />;
+  // 401 / 403 on a refresh: the cached data belongs to a role / session that no longer exists — show the panel, not the data.
+  if (query.isError && isAuthFailure(query.error))
     return <QueryError error={query.error} onRetry={() => void query.refetch()} />;
   return (
     <>
@@ -659,6 +799,8 @@ export function QueryView<T>({
           retrying={query.isFetching}
           onRetry={() => void query.refetch()}
         />
+      ) : paused ? (
+        <StaleBanner offline updatedAt={query.dataUpdatedAt} />
       ) : null}
       {children(query.data)}
     </>
@@ -681,6 +823,23 @@ const HIDE: Record<NonNullable<Column<unknown>['hideBelow']>, string> = {
   laptop: 'hidden laptop:table-cell',
   desktop: 'hidden desktop:table-cell',
 };
+
+/**
+ * Did a click land on a control INSIDE a row (a link, a copy button, an explorer link, a checkbox …)? Such a click does its
+ * own job and must not also open the row's detail (truth#15). The row's own keyboard button (`data-row-action`) is the
+ * exception: its Enter / Space click is the row action. `target` is `event.target`; the walk stops at `row`.
+ */
+export function isInteractiveRowClick(
+  target: { closest?: (selector: string) => unknown } | null,
+  row: { contains: (node: never) => boolean },
+): boolean {
+  const hit = target?.closest?.(
+    'a[href],button,input,select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="switch"],[data-no-row-click]',
+  ) as (Element & { hasAttribute?: (name: string) => boolean }) | null | undefined;
+  if (!hit) return false;
+  if (hit.hasAttribute?.('data-row-action')) return false;
+  return row.contains(hit as never);
+}
 
 /**
  * First cell of a clickable row: the cell's own content plus a button that covers it. The button is the keyboard / screen
@@ -760,6 +919,9 @@ export function DataTable<T>({
   /** Phone layout: divided list inside the panel, or separate bordered cards (pair with Panel mobileBare). */
   mobileVariant?: 'list' | 'cards';
 }) {
+  // A wide table scrolls sideways inside its wrapper: while it really overflows the wrapper is a keyboard-focusable,
+  // named region (a table without a focusable cell could not be scrolled by keyboard — truth#16).
+  const { ref: scrollRef, overflowing } = useScrollRegion<HTMLDivElement>('x');
   if (rows.length === 0) return <>{empty}</>;
   const cards = mobileVariant === 'cards';
   const item = cards
@@ -800,7 +962,15 @@ export function DataTable<T>({
           })}
         </ul>
       ) : null}
-      <div className={cn('w-full overflow-x-auto', mobileCard && 'hidden tablet:block')}>
+      <div
+        ref={scrollRef}
+        className={cn(
+          'w-full overflow-x-auto',
+          overflowing && SCROLL_REGION_FOCUS,
+          mobileCard && 'hidden tablet:block',
+        )}
+        {...scrollRegionAttrs(overflowing, { label: `${caption} (scrolls sideways)` })}
+      >
         <table data-density={density} className="group/table w-full border-collapse text-body-s">
           <caption className="sr-only">{caption}</caption>
           <thead className="bg-bg-secondary/60">
@@ -830,7 +1000,15 @@ export function DataTable<T>({
                 <tr
                   key={k}
                   data-state={selectedKey === k ? 'selected' : undefined}
-                  onClick={onRowClick ? () => onRowClick(r) : undefined}
+                  onClick={
+                    onRowClick
+                      ? (e) => {
+                          // A control inside the row (copy, explorer link, …) does its own job (truth#15).
+                          if (isInteractiveRowClick(e.target as Element, e.currentTarget)) return;
+                          onRowClick(r);
+                        }
+                      : undefined
+                  }
                   className={cn(
                     'border-b border-border-subtle transition-colors last:border-0 hover:bg-surface-hover data-[state=selected]:bg-surface-selected',
                     (onRowClick || href) && 'cursor-pointer',

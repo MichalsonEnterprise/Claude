@@ -90,7 +90,7 @@ describe('growth helpers (amounts are decimal strings, never floats)', () => {
 describe('payout pre-checks (an approval needs all of them; a rejection needs none)', () => {
   const ok = { status: 'requested', aff_status: 'active', kyc_now: 'level_2', open_cases: 0, excluded: false, suspended: false };
   it('all pass for a clean request', () => {
-    const c = prechecks(ok);
+    const c = prechecks(ok, true);
     expect(c.map((x) => x.key)).toEqual(['open', 'affiliate', 'kyc', 'cases', 'rg', 'account']);
     expect(c.every((x) => x.ok)).toBe(true);
   });
@@ -104,11 +104,11 @@ describe('payout pre-checks (an approval needs all of them; a rejection needs no
     [{ excluded: true }, 'rg'],
     [{ suspended: true }, 'account'],
   ])('%j blocks %s', (over, key) => {
-    const failed = prechecks({ ...ok, ...over }).filter((x) => !x.ok);
+    const failed = prechecks({ ...ok, ...over }, true).filter((x) => !x.ok);
     expect(failed.map((x) => x.key)).toEqual([key]);
   });
   it('the refusal names what is WRONG, not the requirement (runner#14)', () => {
-    const msg = (over: object) => approvalBlockedMessage('PO-1006', prechecks({ ...ok, ...over }));
+    const msg = (over: object) => approvalBlockedMessage('PO-1006', prechecks({ ...ok, ...over }, true));
     // a request that HAS an open case used to be refused with "…cannot be approved: no open fraud case"
     expect(msg({ open_cases: 1 })).toBe('PO-1006 cannot be approved while a fraud case is open');
     expect(msg({ aff_status: 'suspended' })).toBe('PO-1006 cannot be approved while the affiliate is suspended');
@@ -119,9 +119,22 @@ describe('payout pre-checks (an approval needs all of them; a rejection needs no
     expect(msg({ open_cases: 3, aff_status: 'suspended' })).toBe('PO-1006 cannot be approved while the affiliate is suspended and a fraud case is open');
     for (const text of [msg({ open_cases: 1 }), msg({ excluded: true })]) expect(text).not.toMatch(/: no |: not /);
   });
+  it('fx12 (security#2): a reader without rg.read + aml.read gets a neutral eligibility row that never names the self-exclusion', () => {
+    const excluded = prechecks({ ...ok, excluded: true }, false);
+    const row = excluded.find((c) => !c.ok)!;
+    expect(row).toMatchObject({ key: 'eligibility', label: 'Eligible for payout', detail: 'Eligibility check failed', blocker: 'the affiliate is not eligible for payout' });
+    expect(JSON.stringify(excluded)).not.toMatch(/exclu|cooling/i);
+    expect(approvalBlockedMessage('PO-1006', excluded)).toBe('PO-1006 cannot be approved while the affiliate is not eligible for payout');
+    // the refusal itself is the same for everybody; only the words differ
+    expect(excluded.filter((c) => !c.ok)).toHaveLength(1);
+    expect(prechecks(ok, false).every((c) => c.ok)).toBe(true);
+    expect(JSON.stringify(prechecks(ok, false))).not.toMatch(/exclu|cooling/i);
+    // the detail stays for Compliance and Super Admin
+    expect(prechecks({ ...ok, excluded: true }, true).find((c) => !c.ok)).toMatchObject({ key: 'rg', detail: 'excluded' });
+  });
   it('names the reason in plain words', () => {
-    expect(prechecks({ ...ok, open_cases: 2 }).find((c) => c.key === 'cases')?.detail).toBe('2 open');
-    expect(prechecks({ ...ok, aff_status: 'under_review' }).find((c) => c.key === 'affiliate')?.detail).toBe('under review');
+    expect(prechecks({ ...ok, open_cases: 2 }, true).find((c) => c.key === 'cases')?.detail).toBe('2 open');
+    expect(prechecks({ ...ok, aff_status: 'under_review' }, true).find((c) => c.key === 'affiliate')?.detail).toBe('under review');
   });
 });
 

@@ -8,6 +8,7 @@
  * → ledger buckets and reconciliation consistent.
  */
 
+import { chooseCategory } from '../helpers/admin-dialog';
 import {
   admin,
   adminCode,
@@ -150,6 +151,7 @@ test.describe('J3 — withdrawal flagged for review → four-eyes approval → f
         await ap.getByRole('button', { name: /^Approve · (step )?1 of 2$/ }).filter({ visible: true }).first().click();
         const dialog = ap.getByRole('dialog');
         await expect(dialog.getByText('This action is recorded in the audit log', { exact: false })).toBeVisible();
+        await chooseCategory(dialog);
         await dialog.getByLabel('Reason (required)').fill('QA J3: destination checked against chain analytics, no hits');
         await dialog.getByLabel('Authenticator code').fill(await adminCode(marin));
         await shot(ap, J, '06_finance_approve_dialog');
@@ -186,6 +188,7 @@ test.describe('J3 — withdrawal flagged for review → four-eyes approval → f
         await expect(bp.getByText(reference).first()).toBeVisible({ timeout: 60_000 });
         await bp.getByRole('button', { name: /^Approve · (step )?2 of 2$/ }).filter({ visible: true }).first().click();
         const dialog = bp.getByRole('dialog');
+        await chooseCategory(dialog);
         await dialog.getByLabel('Reason (required)').fill('QA J3: second review — evidence matches, release');
         await dialog.getByLabel('Authenticator code').fill(await adminCode(osei));
         await dialog.getByRole('button', { name: /Approve/ }).last().click();

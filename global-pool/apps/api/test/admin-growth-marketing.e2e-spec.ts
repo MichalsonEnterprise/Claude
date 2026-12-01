@@ -31,6 +31,7 @@ import { PrismaService } from '../src/infra/prisma/prisma.service';
 import { GrowthExportsService } from '../src/modules/admin-growth/growth-exports.service';
 import { MarketingAudienceService } from '../src/modules/admin-growth/marketing-audience.service';
 import { MarketingDispatchService } from '../src/modules/admin-growth/marketing-dispatch.service';
+import { MarketingService } from '../src/modules/admin-growth/marketing.service';
 import { AuditService } from '../src/modules/audit/audit.service';
 import { PrivyService } from '../src/modules/auth/privy.service';
 import { GeoService } from '../src/modules/compliance/geo.service';
@@ -508,7 +509,8 @@ describe('CMS pages: key terms render from the promotion record', () => {
 
   it('a legal page needs no promotion; Português is served once translated; retiring removes the page', async () => {
     const marketing = await actor('marketing');
-    const slug = `/legal/terms-${uid()}`;
+    // fx12 (security#12): /legal and /responsible-gaming belong to the player app — a legal-category CMS page lives at a free path
+    const slug = `/info/terms-${uid()}`;
     const item = await publish(marketing, 'cms_page', page(slug, null, { translations: { en: { title: 'Terms', body: 'Plain terms.' }, pt: { title: 'Termos', body: 'Termos simples.' } } }));
     expect((await t.http().get('/marketing/pages').query({ path: slug, lang: 'pt' }).expect(200)).body).toMatchObject({ language: 'pt', title: 'Termos' });
     expect((await t.http().get('/marketing/pages').query({ path: slug }).expect(200)).body.title).toBe('Terms');
@@ -994,6 +996,14 @@ describe('the summary and the lists are computed in SQL and bounded (security#10
   it('the counts equal what the lists show, an item retired while in review leaves the queue, and rows carry no version content', async () => {
     const marketing = await actor('marketing');
     const reviewer = await actor('compliance');
+    // fx12 (runner#6): independent of earlier rows. The reviewer queue is capped (QUEUE_LIMIT = 50, oldest submission first), so
+    // items other specs left "in review" in a reused database would push the new one out of it. They are retired first (test data
+    // only; the same columns the retire route writes).
+    await t.prisma.$executeRaw`
+      UPDATE marketing_items SET retired_at = now(), retired_reason = 'e2e: cleared before the summary test', updated_at = now()
+       WHERE retired_at IS NULL AND id IN (
+         SELECT i.id FROM marketing_items i JOIN marketing_versions v ON v.item_id = i.id AND v.version = i.latest_version
+          WHERE v.status = 'in_review')`;
     const queued = await create(marketing, 'announcement', announcement());
     await submit(marketing, queued.id).expect(200);
     const retired = await create(marketing, 'announcement', announcement());
@@ -1015,6 +1025,15 @@ describe('the summary and the lists are computed in SQL and bounded (security#10
     expect(sum.reviewQueue.some((r: { id: string }) => r.id === queued.id)).toBe(true);
     expect(sum.reviewQueue.some((r: { id: string }) => r.id === retired.id)).toBe(false);
     expect(sum.reviewQueue.length).toBeLessThanOrEqual(50);
+    // fx12 (runner#6): the capped queue says how many wait in all, so the web can print "showing 50 of N"
+    expect(sum).toMatchObject({ reviewQueueLimit: 50, reviewQueueTotal: sum.reviewQueue.length, reviewQueueTruncated: false });
+    // a second item waits for review, so a queue capped at ONE row is truncated
+    const second = await create(marketing, 'announcement', announcement());
+    await submit(marketing, second.id).expect(200);
+    const small = await t.app.get(MarketingService).summary(new Date(), 1);
+    expect(small.reviewQueue).toHaveLength(1);
+    expect(small).toMatchObject({ reviewQueueLimit: 1, reviewQueueTruncated: true });
+    expect(small.reviewQueueTotal).toBeGreaterThan(1);
     // a row is one line of facts: no versions, no stored content
     for (const row of [...list, ...sum.reviewQueue]) {
       expect(Object.keys(row)).not.toContain('versions');
@@ -1022,5 +1041,129 @@ describe('the summary and the lists are computed in SQL and bounded (security#10
     }
     // the newest version (a draft over a live one) is shown with the live content
     expect(list.find((r) => r.id === live.id)).toMatchObject({ state: 'live', latestVersion: 2, liveVersion: 1 });
+  });
+});
+
+// ── fx12: verify wave 3 pass 2 ────────────────────────────────────────────────────────────────────────────────────
+
+describe('fx12 (runner#2): "blocking" blocks APPROVAL, not SUBMISSION', () => {
+  it('an item with a blocking finding can be submitted (it sits in review with its findings) but cannot be approved; the report says so', async () => {
+    const marketing = await actor('marketing');
+    const reviewer = await actor('compliance');
+    const item = await create(marketing, 'announcement', announcement({ type: 'info', message: 'Claim your bonus now and jump in.' }));
+    const submitted = await submit(marketing, item.id).expect(200);
+    expect(submitted.body).toMatchObject({ status: 'in_review' });
+    expect(submitted.body.blocking).toBeGreaterThanOrEqual(1);
+    const d = await detail(reviewer, item.id);
+    expect(d.report.blocking).toBeGreaterThanOrEqual(1);
+    expect(d.report.blockingMeaning).toBe('A blocking finding blocks approval, not submission: the item can be submitted for review, but cannot be approved while one is open.');
+    const refused = await post(reviewer, `/admin/marketing/items/${item.id}/review`, {
+      version: 1,
+      decision: 'approve',
+      reason: 'Trying to approve a blocked item',
+      checklist: REVIEW_CHECKLIST.map((c) => c.key),
+      mfaCode: await reviewer.code(),
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.details.reason).toBe('BLOCKING_FINDINGS');
+    expect((await detail(reviewer, item.id)).versions[0].status).toBe('in_review');
+    // changes can still be requested, and the author fixes it in a new version
+    const reviewer2 = await actor('compliance');
+    await post(reviewer2, `/admin/marketing/items/${item.id}/review`, { version: 1, decision: 'request_changes', reason: 'Plain service wording only' , checklist: [], mfaCode: await reviewer2.code() }).expect(200);
+  });
+
+  it('ordinary service copy ("Ends soon", "Limited time maintenance window", "Hurry up and check your inbox") is not blocked in a service notice', async () => {
+    const marketing = await actor('marketing');
+    for (const message of ['Ends soon', 'Limited time maintenance window', 'Hurry up and check your inbox', 'Today only the lobby is closed for scheduled maintenance']) {
+      const item = await create(marketing, 'announcement', announcement({ message }));
+      const res = await submit(marketing, item.id).expect(200);
+      expect(res.body.blocking, message).toBe(0);
+    }
+  });
+});
+
+describe('fx12 (security#1): a service-notice link is judged on its resolved path', () => {
+  it('"/legal/../games/pool-dice" and its spellings are refused when the notice is written (400), and never reach a player', async () => {
+    const marketing = await actor('marketing');
+    for (const statusHref of ['/legal/../games/pool-dice', '/legal/%2e%2e/pool', '/responsible-gaming/../promotions', '/legal/../wallet/deposit', '/legal/%252e%252e/pool']) {
+      const res = await post(marketing, '/admin/marketing/items', { kind: 'announcement', content: announcement({ type: 'warning', statusHref }), reason: NOTE });
+      expect(res.status, statusHref).toBe(400);
+    }
+    // the allowed pages still pass
+    for (const statusHref of ['/status', '/legal/terms', '/responsible-gaming/deposit-limits']) {
+      await create(marketing, 'announcement', announcement({ statusHref }));
+    }
+  });
+});
+
+describe('fx12 (security#12): CMS pages never take a path the player app owns, and one live page per path', () => {
+  const page = (path: string) => ({
+    category: 'help',
+    path,
+    linkedPromotionRef: null,
+    translations: { en: { title: 'Title', body: 'Body text of the page.' }, pt: null },
+    ...base,
+  });
+  it('reserved paths are refused (400); two pages for one path cannot both be approved (409 PATH_IN_USE) until the first is retired', async () => {
+    const cms = await actor('marketing');
+    for (const path of ['/legal/terms', '/responsible-gaming', '/games/orbit-rush', '/wallet/deposit', '/promotions/welcome']) {
+      expect((await post(cms, '/admin/marketing/items', { kind: 'cms_page', content: page(path), reason: NOTE })).status, path).toBe(400);
+    }
+    const path = `/info/fx12-${uid()}`;
+    const first = await publish(cms, 'cms_page', page(path));
+    const second = await create(cms, 'cms_page', page(path));
+    await submit(cms, second.id).expect(200);
+    const refused = await approve(second.id);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.details).toMatchObject({ reason: 'PATH_IN_USE', path });
+    // two approvals in parallel for one path: exactly one wins
+    const third = await create(cms, 'cms_page', page(`/info/fx12-${uid()}`));
+    const fourth = await create(cms, 'cms_page', page((await detail(cms, third.id)).versions[0].content.path));
+    await Promise.all([submit(cms, third.id), submit(cms, fourth.id)]);
+    const results = await Promise.all([approve(third.id), approve(fourth.id)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    // retire the first page and the second one can take the path
+    await post(cms, `/admin/marketing/items/${first.id}/retire`, { reason: 'Replaced by a newer page' }).expect(200);
+    await approve(second.id).then((r) => expect(r.status, JSON.stringify(r.body)).toBe(200));
+    expect(first.id).not.toBe(second.id);
+  });
+});
+
+describe('fx12 (security#8): the audience excludes players of a default-restricted country even without a geo_rules row', () => {
+  it('KP (default list, no row) is excluded, an explicit `allowed` row re-admits it, an explicit `blocked` row excludes a country outside the default list', async () => {
+    const audience = t.app.get(MarketingAudienceService);
+    const mk = async (country: string) => {
+      const pl = await newPlayer(t);
+      await t.prisma.user.update({ where: { id: pl.userId }, data: { status: 'active', onboardedAt: new Date() } });
+      await t.prisma.userProfile.update({ where: { userId: pl.userId }, data: { country, ageConfirmedAt: new Date() } });
+      return pl;
+    };
+    const included = async (userId: string) => {
+      const rows = await t.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+        SELECT u.id::text AS id FROM users u JOIN user_profiles p ON p.user_id = u.id
+         WHERE u.id = ${userId}::uuid AND ${audience.eligibleWhere('members', { marketing: false })}`);
+      return rows.length === 1;
+    };
+    const [pt, kp, nz] = await Promise.all([mk('PT'), mk('KP'), mk('NZ')]);
+    await t.prisma.geoRule.deleteMany({ where: { countryCode: { in: ['KP', 'NZ', 'PT'] } } }); // a database WITHOUT explicit rows
+    t.app.get(GeoService).invalidate();
+    expect(await included(pt.userId)).toBe(true);
+    expect(await included(kp.userId)).toBe(false); // the finding: this used to stay in every audience
+    expect(await included(nz.userId)).toBe(true);
+    const rule = (countryCode: string, status: 'allowed' | 'blocked') =>
+      t.prisma.geoRule.create({ data: { countryCode, status, reason: 'e2e fx12 audience test' } });
+    try {
+      const allowed = await rule('KP', 'allowed');
+      expect(await included(kp.userId)).toBe(true); // an explicit permit beats the default list (same logic as GeoService)
+      await t.prisma.geoRule.delete({ where: { id: allowed.id } });
+      const blocked = await rule('NZ', 'blocked');
+      expect(await included(nz.userId)).toBe(false);
+      await t.prisma.geoRule.delete({ where: { id: blocked.id } });
+    } finally {
+      await t.prisma.geoRule.deleteMany({ where: { countryCode: { in: ['KP', 'NZ'] } } });
+    }
+    // and the breakdown counts the KP player as "restricted region"
+    const b = await audience.breakdown('members', false, { seeSelfExclusion: true });
+    expect(b.restrictedRegion).toBeGreaterThanOrEqual(1);
   });
 });

@@ -386,3 +386,16 @@ A signed-in member who has not onboarded may stay on the public programme pages 
 | **Honest "people" panels** (S5) | A role without `system.read` is not served the admin list or the live sessions: those panels say "Not shown to your role" instead of "No active sessions". | `admin/system/security-page.tsx` |
 
 Tests: `test/fx9-admin-ui.test.tsx` (static markup + pure helpers), `e2e/fx9-admin-ui.spec.ts` (browser), `e2e/default-build-smoke.spec.ts` (mock build, no API).
+
+### Admin consoles: stale / offline / forbidden refresh (wave-3 verify2, fx13)
+
+| State | Rule | Where |
+| --- | --- | --- |
+| **403 / 401 on a refresh** (truth#12, security#14) | The data is UNMOUNTED and the full panel is shown ("Your role can’t open this page" / "Your admin session has ended"), without Retry. Only a 4xx-other / 5xx / network failure keeps the data under a `StaleBanner`. A "Live · refreshed" label is replaced by "Not live: the last refresh failed · data from HH:MM". | `admin-b/primitives.tsx` (`QueryView`, `liveState`, `liveCaption`), `admin-a/approvals.tsx` |
+| **Offline** (truth#13) | A first load that TanStack has paused (`fetchStatus: 'paused'`) shows `OfflinePanel` ("You are offline"); a paused refresh keeps the data with "You are offline — showing data from HH:MM. The figures may be out of date until the connection is back."; the admin shell also shows `AdminConnectionBanner` ("check the request list or the audit log before you send it again"). Back online, the banner and the "Live" label recover by themselves. | `QueryView`, `admin-a/connection-banner.tsx`, `admin-a/shell.tsx` |
+| **A write with no answer** (truth#1) | "We did not get an answer, so this may already have been applied. Check the request list or the audit log before trying again." — never "Nothing was changed" unless the API gave a definite 4xx. The form keeps the typed reason and the category; a retry reuses the same idempotency key. | `admin-b/reason-logic.ts` and every admin dialog |
+| **Double submit** (truth#5) | One request per confirmation; a second click / Enter during or after it does nothing; no error toast next to the success toast. | `ReasonDialog`, `ProposalDialog` |
+| **No permission for the section** (runner#5) | The page says "Your role can’t open this page" and offers nothing to click: no header actions, no tab row. | `GamesHeader`, `AffiliatesHeader`, `MarketingHeader` |
+| **A detail that opens elsewhere** (truth#14) | Focus moves to the named detail region (and it scrolls into view); the automatic first selection does not steal focus. | `RevealRegion` |
+
+Tests: `test/fx13-admin-ui.test.tsx` (markup + pure helpers), `e2e/fx13-admin-ui.spec.ts` (browser: double click, 500 / 422 / 403, offline, keyboard walks, layout at 4 widths, stale G2 draft).

@@ -40,6 +40,7 @@ import {
   type RequestView,
   type StatusPage,
 } from '@/lib/api/admin-games';
+import { adminWriteErrorMessage } from '@/components/admin-b/reason-logic';
 import { ApiRequestError } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 
@@ -166,11 +167,8 @@ function StatusRequestDialog({
           err.code === 'UNAUTHENTICATED'
         )
           setCodeError(err.message);
-        else setError(err.message);
-      } else
-        setError(
-          'The request failed and nothing was changed. Check your connection and try again.',
-        );
+        else setError(adminWriteErrorMessage(err));
+      } else setError(adminWriteErrorMessage(err));
     }
   };
 

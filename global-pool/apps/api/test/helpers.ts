@@ -199,3 +199,20 @@ export async function adminLogin(t: TestApp, a: TestAdmin, offsetSteps = 0): Pro
     .expect(200);
   return res.body.accessToken as string;
 }
+
+/**
+ * Test-only: rewrite a four-eyes request the way no code path may (backdate `created_at`, move `payload.expiresAt`, change a payload
+ * key). `admin_approvals_guard` (migration 20261203170000) refuses that; the trigger is disabled and re-enabled INSIDE one
+ * transaction, so a failure rolls the DDL back too and the guard stays on for every other statement of every other test.
+ */
+export async function tamperApprovals<T>(
+  prisma: PrismaService,
+  run: (db: Parameters<Parameters<PrismaService['$transaction']>[0]>[0]) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (db) => {
+    await db.$executeRawUnsafe('ALTER TABLE admin_approvals DISABLE TRIGGER admin_approvals_guard');
+    const out = await run(db);
+    await db.$executeRawUnsafe('ALTER TABLE admin_approvals ENABLE TRIGGER admin_approvals_guard');
+    return out;
+  });
+}

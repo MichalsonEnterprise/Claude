@@ -267,39 +267,48 @@ export class RoundsService {
   async flag(admin: AuthAdmin, input: RoundFlag, meta: RequestMeta) {
     if (!fairGame(input.game)) throw notFound('Game');
     // fx8 (security#0): a flag appends a row to the hash-chained audit log, so it is rate-limited PER ADMIN (counted from the
-    // audit log itself: holds across instances and restarts, no extra state).
+    // audit log itself: holds across instances and restarts, no extra state). fx12 (security#3): count and insert are ONE
+    // transaction under a per-admin advisory lock — the old "count, then record" let parallel requests all see `count < 10`.
+    // Lock order: this per-admin lock first, then the audit-chain lock inside `audit.record` (nothing takes them the other way round).
     const since = new Date(Date.now() - FLAG_WINDOW_MS);
-    const recent = await this.prisma.auditLog.count({
-      where: { action: 'games.round.flagged', actorId: admin.id, createdAt: { gte: since } },
-    });
-    if (recent >= FLAG_LIMIT) {
-      throw new AppError(
-        'RATE_LIMITED',
-        `At most ${FLAG_LIMIT} flags per ${FLAG_WINDOW_MS / 60_000} minutes — try again later`,
-        { limit: FLAG_LIMIT, windowMinutes: FLAG_WINDOW_MS / 60_000 },
+    const entry = await this.prisma.tx(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`games-flag:${admin.id}`}, 0))`;
+      const recent = await tx.auditLog.count({
+        where: { action: 'games.round.flagged', actorId: admin.id, createdAt: { gte: since } },
+      });
+      if (recent >= FLAG_LIMIT) {
+        throw new AppError(
+          'RATE_LIMITED',
+          `At most ${FLAG_LIMIT} flags per ${FLAG_WINDOW_MS / 60_000} minutes — try again later`,
+          { limit: FLAG_LIMIT, windowMinutes: FLAG_WINDOW_MS / 60_000 },
+        );
+      }
+      return this.audit.record(
+        {
+          actorType: 'admin',
+          actorId: admin.id,
+          actorLabel: admin.name,
+          action: 'games.round.flagged',
+          targetType: 'game',
+          targetId: input.game,
+          reason: input.reason,
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          requestId: meta.requestId,
+          metadata: {
+            game: input.game,
+            ref: input.ref ?? null,
+            // there is no Compliance queue: the note is an audit row and nothing else (fx12, runner#9)
+            effect: 'none — a note recorded for audit review; no queue, nobody notified',
+          },
+        },
+        tx,
       );
-    }
-    const entry = await this.audit.record({
-      actorType: 'admin',
-      actorId: admin.id,
-      actorLabel: admin.name,
-      action: 'games.round.flagged',
-      targetType: 'game',
-      targetId: input.game,
-      reason: input.reason,
-      ip: meta.ip,
-      userAgent: meta.userAgent,
-      requestId: meta.requestId,
-      metadata: {
-        game: input.game,
-        ref: input.ref ?? null,
-        effect: 'none — a note for Compliance review',
-      },
     });
     return {
       auditSeq: entry.seq,
       hash: entry.hash,
-      note: 'Recorded in the audit log for Compliance. Nothing about the round changed.',
+      note: 'Recorded in the audit log. Nobody was notified. Nothing about the round changed.',
     };
   }
 }

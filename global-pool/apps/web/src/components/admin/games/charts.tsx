@@ -104,7 +104,7 @@ export function Histogram({
   const max = Math.max(...bins.map((b) => b.count), Math.ceil(num(expected) * 1.2), 1);
   const exp = num(expected);
   return (
-    <figure className={cn('flex flex-col gap-2', className)}>
+    <figure className={cn('relative flex flex-col gap-2', className)}>
       <div
         role="img"
         aria-label={label}
@@ -133,6 +133,26 @@ export function Histogram({
         <span>99.99</span>
       </div>
       <figcaption className="sr-only">{label}</figcaption>
+      {/* The chart is a picture (role=img): its 20 bin counts live here as a table for screen readers and keyboard users. */}
+      <table className="sr-only" data-testid="histogram-table">
+        <caption>{label} — one row per bin</caption>
+        <thead>
+          <tr>
+            <th scope="col">From</th>
+            <th scope="col">To</th>
+            <th scope="col">Rolls</th>
+          </tr>
+        </thead>
+        <tbody>
+          {bins.map((b) => (
+            <tr key={b.from}>
+              <td>{b.from}</td>
+              <td>{b.to}</td>
+              <td>{b.count}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </figure>
   );
 }

@@ -4,6 +4,7 @@ import { totpCodeSchema } from './auth';
 import type { ChangeRequestRow } from './admin-changes';
 import { adminReasonSchema } from './admin-ops';
 import { idempotencyKeySchema } from './common';
+import { plainPublicText } from './public-text';
 
 /**
  * Admin › System contracts (key adm-compliance): ADM-S4 API settings, ADM-S5 security, ADM-S6 system configuration.
@@ -43,21 +44,10 @@ export const MAINTENANCE_AFFECT_LABEL: Readonly<Record<MaintenanceAffect, string
   sign_in: 'Sign-in',
 };
 
-/**
- * Public status text is typed by ONE admin (reason + fresh code) and shown to every visitor, so it may not carry a link or a
- * wallet address (a compromised or careless account could otherwise publish "send funds to 0x…" or a phishing URL). The web
- * renders it as plain text (no markdown, no HTML), so markup is not an XSS risk and is not filtered here. Returns the problem, or
- * null when the text is fine.
- */
-export function publicTextProblem(text: string): string | null {
-  if (/\b(?:https?:\/\/|ftp:\/\/|www\.)\S+/i.test(text) || /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|xyz|app|dev|co|me|info|top|site|online|link|click|ru|cn)\b/i.test(text))
-    return 'Links are not allowed in public status text';
-  if (/\b0x[0-9a-fA-F]{40}\b/.test(text) || /\bbc1[a-z0-9]{25,87}\b/i.test(text) || /\b[13][a-km-zA-HJ-NP-Z1-9]{25,34}\b/.test(text) || /\bT[1-9A-HJ-NP-Za-km-z]{33}\b/.test(text))
-    return 'Wallet addresses are not allowed in public status text';
-  return null;
-}
-const plainPublicText = (s: z.ZodString) =>
-  s.refine((v) => publicTextProblem(v) === null, { error: (iss) => publicTextProblem(String(iss.input)) ?? 'Not allowed' });
+// Public status text is typed by ONE admin (reason + fresh code) and shown to every visitor: the shared best-effort guard
+// (links, handles, e-mail and wallet addresses, after normalisation) lives in `public-text.ts` and is also applied to the public
+// message of a game status request (verify wave 3 pass 2, security#5).
+export { publicTextProblem, normalizePublicText, plainPublicText } from './public-text';
 
 export const maintenanceValueSchema = z
   .object({
@@ -299,7 +289,10 @@ export interface SecurityResponse {
   controls: {
     /** `audit.read` + `system.read` (Super Admin, Read-only auditor); the result is cached for the cool-down. */
     canVerifyChain: boolean;
-    /** `system.read`: the admin list (e-mail, roles, MFA state) and live sessions (IP, device) are served only to it. */
+    /**
+     * `system.config.manage` (Compliance, Super Admin): the admin list (e-mail, roles, MFA state), the live sessions (IP, device) and
+     * the failed sign-in rows are served only to it; every other reader gets the counts of `kpis` only (fx12, security#7).
+     */
     canSeePeople: boolean;
   };
 }

@@ -7,7 +7,7 @@
  * saves the file the API returned. Needs chain read access + `reports.export`.
  */
 import type { ChainExportDataset, ChainExportResult } from '@gp/shared/schemas';
-import { Download } from 'lucide-react';
+import { Download, Lock } from 'lucide-react';
 import * as React from 'react';
 
 import { useAdminSession } from '@/components/admin-a/session';
@@ -72,23 +72,32 @@ export function ChainExportButton({
 }) {
   const { can } = useAdminSession();
   const allowed = can('reports.export');
+  const hintId = React.useId();
   const [open, setOpen] = React.useState(false);
   const [days, setDays] = React.useState<string>('7');
   const exp = useChainExport();
   const copy = EXPORT_COPY[dataset];
   return (
     <>
-      <Button
-        variant="secondary"
-        size="s"
-        className="max-tablet:min-h-11"
-        leadingIcon={<Download aria-hidden />}
-        disabled={disabled || !allowed}
-        title={allowed ? undefined : 'Exports need the reports.export permission'}
-        onClick={() => setOpen(true)}
-      >
-        {label}
-      </Button>
+      <span className="inline-flex flex-col items-start gap-1">
+        <Button
+          variant="secondary"
+          size="s"
+          className="max-tablet:min-h-11"
+          leadingIcon={<Download aria-hidden />}
+          disabled={disabled || !allowed}
+          aria-describedby={allowed ? undefined : hintId}
+          onClick={() => setOpen(true)}
+        >
+          {label}
+        </Button>
+        {allowed ? null : (
+          <span id={hintId} className="inline-flex items-center gap-1 text-caption text-text-tertiary">
+            <Lock aria-hidden className="size-3 shrink-0" />
+            Needs the “Export reports” permission.
+          </span>
+        )}
+      </span>
       <ReasonDialog
         open={open}
         onOpenChange={setOpen}

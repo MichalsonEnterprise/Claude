@@ -21,6 +21,7 @@
  * 30 s step where needed. DEMO credits only — nothing here touches a real balance.
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { chooseCategory } from './helpers/admin-dialog';
 
 import {
   API,
@@ -72,6 +73,7 @@ async function section(page: Page, link: RegExp) {
 /** The reason + fresh-2FA dialog every sensitive action opens (components/admin-b/reason-dialog). */
 async function confirmDialog(page: Page, a: DemoAdmin, reason: string, button: string) {
   const dialog = page.getByRole('dialog');
+  await chooseCategory(dialog);
   await dialog.getByLabel('Reason (required)').fill(reason);
   await dialog.getByLabel('Authenticator code').fill(await adminCode(a));
   await dialog.getByRole('button', { name: button, exact: true }).click();
@@ -285,6 +287,7 @@ test.describe.serial('ADMIN › Game management', () => {
     await card(K).getByRole('button', { name: 'Request pause of new bets' }).click();
     const dialog = K.getByRole('dialog');
     await expect(dialog.getByRole('heading')).toContainText(/pause/i);
+    await chooseCategory(dialog);
     await dialog
       .getByLabel('Reason (required)')
       .fill('Investigating a settlement delay on the dice stream');
@@ -330,6 +333,7 @@ test.describe.serial('ADMIN › Game management', () => {
     // resume: the Super Admin raises it, Compliance approves
     await card(S).getByRole('button', { name: 'Request resume' }).click();
     const rd = S.getByRole('dialog');
+    await chooseCategory(rd);
     await rd.getByLabel('Reason (required)').fill('Stream healthy again; resuming new bets');
     await rd.getByLabel('Authenticator code').fill(await adminCode(iyer));
     await rd.getByRole('button', { name: 'Send for approval' }).click();

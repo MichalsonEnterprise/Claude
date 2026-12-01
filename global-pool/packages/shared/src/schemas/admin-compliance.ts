@@ -448,26 +448,39 @@ export const adminRgReportQuerySchema = z.object({
 });
 export type AdminRgReportQuery = z.infer<typeof adminRgReportQuerySchema>;
 
+/**
+ * Aggregate cells below this size identify a player ("1 player started a self-exclusion this week"). For every role WITHOUT
+ * `aml.read` (Support holds `rg.read` only) a cell of 1 to 4 is masked: its value is `null` and the screen says "< 5" (fx12, security#15).
+ * Zero is never masked. A total that would let a masked cell be recovered by subtraction is masked with it.
+ */
+export const RG_SMALL_CELL_THRESHOLD = 5;
+
 export interface RgWeekBucket {
   weekStart: string;
   label: string;
-  values: Record<string, number>;
+  /** `null` = masked small cell (1 to 4, see `RG_SMALL_CELL_THRESHOLD`). */
+  values: Record<string, number | null>;
 }
 
 export interface RgReportResponse {
   generatedAt: string;
   period: { from: string; to: string; days: number };
   kpis: {
-    playersWithLimit: { count: number; of: number; pct: number | null };
-    playersWithPendingChange: number;
-    breaksStarted: { coolingOff: number; selfExclusion: number };
-    realityCheckAnswers: { continue: number; history: number; break: number; total: number };
+    playersWithLimit: { count: number | null; of: number; pct: number | null };
+    playersWithPendingChange: number | null;
+    breaksStarted: { coolingOff: number | null; selfExclusion: number | null };
+    realityCheckAnswers: { continue: number | null; history: number | null; break: number | null; total: number | null };
   };
-  limitsSet: { series: { key: string; label: string }[]; weeks: RgWeekBucket[]; total: number };
-  breaks: { series: { key: string; label: string }[]; weeks: RgWeekBucket[]; total: number };
-  limitStock: { type: string; label: string; players: number }[];
+  limitsSet: { series: { key: string; label: string }[]; weeks: RgWeekBucket[]; total: number | null };
+  breaks: { series: { key: string; label: string }[]; weeks: RgWeekBucket[]; total: number | null };
+  limitStock: { type: string; label: string; players: number | null }[];
   /** Indicators the compliance team may expect that this build does NOT measure — stated, never invented. */
   notMeasured: { indicator: string; why: string }[];
   note: string;
   controls: { canExport: boolean };
+  /**
+   * Small-cell suppression (fx12, security#15): `applied` = this reader holds no `aml.read`, so every cell of 1 to `threshold - 1`
+   * is `null` (the screen prints "< 5"); `maskedCells` says how many were masked. Roles with `aml.read` see exact counts.
+   */
+  suppression: { applied: boolean; threshold: number; maskedCells: number };
 }

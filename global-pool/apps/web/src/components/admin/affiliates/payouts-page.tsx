@@ -4,7 +4,7 @@ import { Check, CircleX, Lock, Users, X } from 'lucide-react';
 import * as React from 'react';
 
 import { useAdminSession } from '@/components/admin-a/session';
-import { DataTable, FilterChips, KeyValues, PageSkeleton, Pagination, Panel, Pill, QueryView, type Column } from '@/components/admin-b/primitives';
+import { DataTable, FilterChips, KeyValues, PageSkeleton, Pagination, Panel, Pill, QueryView, RevealRegion, useRevealToken, type Column } from '@/components/admin-b/primitives';
 import { ReasonDialog } from '@/components/admin-b/reason-dialog';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -210,6 +210,7 @@ export function PayoutsPage() {
   const [filter, setFilter] = React.useState<Filter>('all');
   const [page, setPage] = React.useState(1);
   const [selected, setSelected] = React.useState<string | null>(null);
+  const [revealTick, bumpReveal] = useRevealToken();
   React.useEffect(() => setPage(1), [filter]);
   const query = usePayouts({ page, pageSize: PAGE_SIZE, status: filter === 'all' ? undefined : filter });
 
@@ -282,7 +283,10 @@ export function PayoutsPage() {
                   rows={d.items}
                   rowKey={(r) => r.id}
                   selectedKey={row?.id ?? null}
-                  onRowClick={(r) => setSelected(r.id)}
+                  onRowClick={(r) => {
+                    setSelected(r.id);
+                    bumpReveal();
+                  }}
                   empty={<EmptyState type="no-data" title="No payout requests" description="A request appears when an affiliate with KYC level 2 and 2FA asks for a payout of at least the published minimum." />}
                   mobileCard={(r) => (
                     <div className="flex flex-col gap-1.5">
@@ -298,7 +302,7 @@ export function PayoutsPage() {
               </Panel>
 
               <div className="grid gap-4 laptop:grid-cols-[1fr_380px]">
-                {row ? <DecisionPanel key={row.id + (row.proposal?.approvalId ?? '')} row={row} canDecide={canDecide} /> : <Panel title="Decision"><EmptyState type="no-data" title="Select a request" description={d.items.length ? 'Choose a request in the table to propose, confirm or withdraw a decision.' : 'Nothing to decide yet: a request appears here once an affiliate files one.'} /></Panel>}
+                {row ? <RevealRegion label={`Payout request ${row.reference} decision`} token={revealTick}><DecisionPanel key={row.id + (row.proposal?.approvalId ?? '')} row={row} canDecide={canDecide} /></RevealRegion> : <Panel title="Decision"><EmptyState type="no-data" title="Select a request" description={d.items.length ? 'Choose a request in the table to propose, confirm or withdraw a decision.' : 'Nothing to decide yet: a request appears here once an affiliate files one.'} /></Panel>}
                 <Panel title="Payout rules" icon={Lock}>
                   <ul className="flex flex-col gap-2.5">
                     {d.rules.map((r) => (

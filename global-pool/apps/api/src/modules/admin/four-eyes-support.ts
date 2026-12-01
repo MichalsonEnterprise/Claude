@@ -108,3 +108,34 @@ export async function expireLapsedApprovals(
   }
   return expired;
 }
+
+/**
+ * Claim a PENDING request for a decision only while it has not lapsed — ONE compare-and-set (fx12, power#9). A decision used to
+ * check the expiry first, then spend minutes on the fresh-code verification, and then claim on `status = 'pending'` alone, so a
+ * request that lapsed in between could still be approved. The claim now carries the same expiry predicate the chain and the
+ * Compliance / System modules already had: `payload.expiresAt` when the request has one, otherwise `created_at + ttlHours`.
+ * Returns how many rows were claimed (1 = this caller decided it, 0 = it was decided, withdrawn or lapsed meanwhile).
+ */
+export async function claimUnexpiredApproval(
+  tx: Tx,
+  claim: {
+    id: string;
+    status: 'approved' | 'rejected';
+    decidedByAdminId: string;
+    decisionReason: string;
+    ttlHours: number;
+    now?: Date;
+  },
+): Promise<number> {
+  const now = claim.now ?? new Date();
+  return tx.$executeRaw`
+    UPDATE admin_approvals
+       SET status = ${claim.status}::"ApprovalStatus",
+           decided_by_admin_id = ${claim.decidedByAdminId}::uuid,
+           decision_reason = ${claim.decisionReason},
+           decided_at = ${now.toISOString()}::timestamptz,
+           updated_at = ${now.toISOString()}::timestamptz
+     WHERE id = ${claim.id}::uuid
+       AND status = 'pending'
+       AND COALESCE((payload ->> 'expiresAt')::timestamptz, created_at + (${claim.ttlHours}::int * interval '1 hour')) > ${now.toISOString()}::timestamptz`;
+}

@@ -24,6 +24,14 @@ export function groupDigits(v: string | number | bigint | null | undefined): str
   return `${m[1]}${m[2]!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${m[3] ?? ''}`;
 }
 
+/**
+ * Every amount on the chain console is TEST USDT on Arbitrum Sepolia: a bare "USDT" becomes "test USDT" (an amount that
+ * already says "test USDT" is left alone), whatever text the API sends (verify2 runner#10).
+ */
+export function testUsdt(text: string): string {
+  return text.replace(/(?<![Tt]est )\bUSDT\b/g, 'test USDT');
+}
+
 /** "1 deposit" / "2 deposits" — counts in KPI sub-lines must read correctly for 0, 1 and many. */
 export function plural(n: number, one: string, many: string = `${one}s`): string {
   return `${groupDigits(n)} ${n === 1 ? one : many}`;

@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { createZodDto } from '../../common/zod';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { GameConfigService } from '../admin-games/game-config.service';
 import { AdminAuth, RequirePermissions } from '../admin/admin.guards';
 import { CrashEngineService } from './engine/crash.service';
 import { credits, refOf } from './engine/games-common';
@@ -34,6 +35,7 @@ export class AdminGamesController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly crash: CrashEngineService,
+    private readonly gameConfig: GameConfigService,
   ) {}
 
   @Get('overview')
@@ -46,6 +48,7 @@ export class AdminGamesController {
     const d1 = new Date(now - 86_400_000);
     const d30 = new Date(now - 30 * 86_400_000);
     const games = await this.prisma.game.findMany({ where: { slug: { in: FAIR_GAME_SLUGS } } });
+    const effective = await this.gameConfig.all(games.map((g) => g.slug));
     const rows = await Promise.all(
       games.map(async (g) => {
         const info = FAIR_GAMES[g.slug as keyof typeof FAIR_GAMES];
@@ -82,7 +85,8 @@ export class AdminGamesController {
         return {
           slug: g.slug,
           name: g.name,
-          enabled: g.enabled,
+          // offered = in the catalogue AND not switched off by an approved configuration (fx12: the two are separate sources now)
+          enabled: g.enabled && (effective.get(g.slug)?.config.settings.enabled ?? true),
           mode: g.mode,
           publishedHouseEdgePercent: info.houseEdgePercent,
           publishedRtpPercent: info.rtpPercent,

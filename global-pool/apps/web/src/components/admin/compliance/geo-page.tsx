@@ -38,12 +38,13 @@ import { Field, Input } from '@/components/ui/input';
 import { SearchInput } from '@/components/ui/search-input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/components/ui/sonner';
+import { regulatoryCopy } from '@/components/compliance/regulatory-copy';
 import { useGeo, useProposeGeo } from '@/lib/api/admin-compliance';
 import { ApiRequestError, newIdempotencyKey } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 
 import { ORIGIN_LABEL } from './format';
-import { FOUR_EYES_NOTICE, RequestList } from './shared';
+import { FOUR_EYES_NOTICE, FOUR_EYES_PERMIT_NOTICE, RequestList } from './shared';
 
 export const GEO_VIEW_OPTIONS: { value: GeoView; label: string }[] = [
   { value: 'all', label: 'All listed' },
@@ -126,9 +127,10 @@ function ProposeDialog({
       onOpenChange={onOpenChange}
       title="Propose a change to the restricted countries"
       description="Creates a request for a second admin. Nothing changes until it is approved; then the server applies it to every gaming and deposit route."
-      summary={<TargetSummary code={code} change={change} />}
+      // no empty box until a two-letter code is typed (TargetSummary renders nothing before that)
+      summary={code.trim().length === 2 ? <TargetSummary code={code} change={change} /> : undefined}
       categories={GEO_REASON_CATEGORIES}
-      fourEyes={FOUR_EYES_NOTICE}
+      fourEyes={change === 'permit' ? FOUR_EYES_PERMIT_NOTICE : FOUR_EYES_NOTICE}
       confirmLabel="Send for approval"
       onSubmit={async (v: ReasonValues) => {
         const c = code.trim().toUpperCase();
@@ -190,6 +192,58 @@ function CapabilityCell({ status }: { status: CountryRow['status'] }) {
         Can sign in, see balances and request withdrawals (the normal withdrawal checks still apply)
       </span>
     </span>
+  );
+}
+
+/**
+ * The gate a player in a restricted region really sees — rendered from the player app's own copy
+ * (`regulatoryCopy('region', …)`), so this panel can never promise something the gate does not (verify2 truth#4). The gate names
+ * the player's country; the example uses the first restricted country of the list.
+ */
+export function PlayerGatePreview({ country }: { country: string | null }) {
+  const copy = regulatoryCopy('region', { countryName: country, signedIn: true });
+  return (
+    <div className="flex flex-col gap-3" data-testid="player-gate-preview">
+      <Alert type="restricted" title={copy.title}>
+        {copy.body}
+      </Alert>
+      <p className="text-caption text-text-tertiary">
+        {country
+          ? `Example for a player whose declared country is ${country}; every restricted country shows its own name.`
+          : 'Shown without a country name, as when the region cannot be confirmed.'}
+      </p>
+      <div className="grid gap-3 tablet:grid-cols-2">
+        <div>
+          <p className="mb-1 text-label-m text-text-primary">Still available</p>
+          <ul className="flex flex-col gap-1.5 text-body-s text-text-secondary">
+            {copy.stillWorks.map((t) => (
+              <li key={t.title} className="flex items-start gap-1.5">
+                <CircleCheck aria-hidden className="mt-0.5 size-3.5 shrink-0 text-text-success" />
+                <span>
+                  <span className="text-text-primary">{t.title}.</span> {t.body}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <p className="mb-1 text-label-m text-text-primary">Paused</p>
+          <ul className="flex flex-col gap-1.5 text-body-s text-text-secondary">
+            {copy.paused.map((t) => (
+              <li key={t.title} className="flex items-start gap-1.5">
+                <Ban aria-hidden className="mt-0.5 size-3.5 shrink-0 text-text-danger" />
+                <span>
+                  <span className="text-text-primary">{t.title}.</span> {t.body}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      <p className="text-caption text-text-tertiary">
+        The player’s page ends with a short travel note and a Terms reminder, which are not repeated here.
+      </p>
+    </div>
   );
 }
 
@@ -290,34 +344,12 @@ export function GeoPageView({ d, onPropose, view, setView, q, setQ }: {
             ))}
           </ul>
         </Panel>
-        <Panel title="What restricted players see" icon={Globe2} description="Shown on every gambling surface · not dismissible">
-          <Alert type="restricted" title={d.playerMessage.title}>
-            {d.playerMessage.body}
-          </Alert>
-          <div className="mt-3 grid gap-3 tablet:grid-cols-2">
-            <div>
-              <p className="mb-1 text-label-m text-text-primary">Still available</p>
-              <ul className="flex flex-col gap-1 text-body-s text-text-secondary">
-                {d.restrictedPlayers.canDo.map((t) => (
-                  <li key={t} className="flex items-start gap-1.5">
-                    <CircleCheck aria-hidden className="mt-0.5 size-3.5 shrink-0 text-text-success" />
-                    {t}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div>
-              <p className="mb-1 text-label-m text-text-primary">Paused</p>
-              <ul className="flex flex-col gap-1 text-body-s text-text-secondary">
-                {d.restrictedPlayers.cannotDo.map((t) => (
-                  <li key={t} className="flex items-start gap-1.5">
-                    <Ban aria-hidden className="mt-0.5 size-3.5 shrink-0 text-text-danger" />
-                    {t}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
+        <Panel
+          title="What restricted players see"
+          icon={Globe2}
+          description="The player app’s own text for a restricted region, not a summary written here."
+        >
+          <PlayerGatePreview country={d.items.find((c) => c.status === 'restricted')?.name ?? null} />
         </Panel>
       </div>
     </>

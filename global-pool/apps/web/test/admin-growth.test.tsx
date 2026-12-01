@@ -57,6 +57,7 @@ import { PlayerReasonLine, ProposalDialog } from '@/components/admin/affiliates/
 import { StatsPage } from '@/components/admin/affiliates/stats-page';
 import { AnnouncementsPage } from '@/components/admin/marketing/announcements-page';
 import { BannersPage } from '@/components/admin/marketing/banners-page';
+import { ComplianceChecksList } from '@/components/admin/marketing/shared';
 import { CmsPage } from '@/components/admin/marketing/cms-page';
 import { diffContent, fieldLabel } from '@/components/admin/marketing/diff';
 import { defaultContent, fieldsFor, getPath, inputToIso, isoToInput, setPath, validateContent } from '@/components/admin/marketing/forms';
@@ -65,7 +66,7 @@ import { MARKETING_SIDEBAR_CHILDREN, MARKETING_TABS } from '@/components/admin/m
 import { AudienceBreakdownPanel, NotificationsPage } from '@/components/admin/marketing/notifications-page';
 import { ChecksList, StepFlow } from '@/components/admin/marketing/shared';
 import { AnnouncementPreview, BannerPreview, KeyTermsTable, NotificationPreview, PromotionPreview } from '@/components/admin/marketing/previews';
-import { PromotionsPage } from '@/components/admin/marketing/promotions-page';
+import { PromotionsPage, ReviewQueue, queueTotal } from '@/components/admin/marketing/promotions-page';
 import { ReferralCampaignsPage } from '@/components/admin/marketing/referral-page';
 import { ItemWorkspace } from '@/components/admin/marketing/workspace';
 import {
@@ -1062,5 +1063,53 @@ describe('copy and source guards', () => {
   });
   it('labels amounts as DEMO credits and never as USDT', () => {
     for (const f of sources) expect(readFileSync(f, 'utf8'), f).not.toMatch(/unit=["{']+USDT|currency:\s*['"]USDT|['"]USDT['"]/);
+  });
+});
+
+// ── fx13: wave-3 verification pass 2 ───────────────────────────────────────────────────────────
+
+describe('fx13 · a role that cannot open the section gets nothing to click (runner#5)', () => {
+  it('without affiliates.read: no Export CSV, no tab row (the 403 panel is all there is)', () => {
+    session.permissions = ['dashboard.read'];
+    const out = render(<AffiliatesPage />, { errors: [[A_KEY, err(403, 'FORBIDDEN')]] });
+    expect(text(out)).toMatch(/Your role can’t open this page/);
+    expect(out).not.toMatch(/Export CSV/);
+    expect(out).not.toMatch(/aria-label="Affiliate Management sections"/);
+    session.permissions = ['affiliates.read'];
+    const ok = render(<AffiliatesPage />, { data: [[A_KEY, affiliates()]] });
+    expect(ok).toMatch(/aria-label="Affiliate Management sections"/);
+  });
+  it('without marketing.promotions.read: no "New banner" and no tab row', () => {
+    session.permissions = ['dashboard.read'];
+    const out = render(<BannersPage />, { errors: [[K.items('banner', ''), err(403, 'FORBIDDEN')]] });
+    expect(out).not.toMatch(/aria-label="Marketing sections"/);
+    expect(text(out)).not.toMatch(/New banner/);
+  });
+});
+
+describe('fx13 · the reviewer queue says when it is a partial list (runner#6)', () => {
+  const zero = { total: 0, live: 0, inReview: 0, changesRequested: 0 };
+  const counts = (inReview: number) => ({ banner: zero, promotion: { ...zero, inReview }, announcement: zero, notification: zero, referral_campaign: zero, cms_page: zero });
+  const one = item({ id: 'm9', kind: 'promotion', ref: 'PR-0009', state: 'in_review', review: { status: 'in_review', by: null, at: null, submittedAt: NOW } });
+  it('queueTotal sums the exact counts of every kind', () => {
+    expect(queueTotal({ counts: counts(61) })).toBe(61);
+    expect(queueTotal({ counts: { a: { inReview: 2 }, b: { inReview: 3 } } })).toBe(5);
+  });
+  it('50 shown of 61 in review: "Showing the oldest 1 of 61 …" (the list is capped, the counts are not)', () => {
+    const html = render(<ReviewQueue />, { data: [[K.summary(), { counts: counts(61), reviewQueue: [one] }]] });
+    expect(text(html)).toMatch(/Showing the oldest 1 of 61 items in review/);
+    expect(html).toContain('data-testid="queue-truncated"');
+  });
+  it('a complete queue carries no such note', () => {
+    const html = render(<ReviewQueue />, { data: [[K.summary(), { counts: counts(1), reviewQueue: [one] }]] });
+    expect(html).not.toContain('data-testid="queue-truncated"');
+  });
+});
+
+describe('fx13 · "What Compliance checks" is advisory, not a green check (truth#17)', () => {
+  it('no shield / check icon with a success colour on the list', () => {
+    const out = renderToStaticMarkup(<ComplianceChecksList />);
+    expect(out).not.toMatch(/lucide-shield-check|text-text-success/);
+    expect(out).toMatch(/lucide-circle/);
   });
 });

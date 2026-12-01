@@ -23,6 +23,7 @@
  *    sideways at 390 px.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { chooseCategory } from './helpers/admin-dialog';
 
 import { admin, adminCode, adminSignIn, API, createPlayer, json, psql, bearer, type DemoAdmin } from './integration/_journey';
 
@@ -30,6 +31,7 @@ const rand = () => Math.random().toString(36).slice(2, 8);
 
 async function confirmDialog(page: Page, a: DemoAdmin, reason: string, button: string) {
   const dialog = page.getByRole('dialog');
+  await chooseCategory(dialog);
   await dialog.getByLabel('Reason (required)').fill(reason);
   await dialog.getByLabel('Authenticator code').fill(await adminCode(a));
   await dialog.getByRole('button', { name: button, exact: true }).click();
@@ -254,6 +256,7 @@ test.describe('ADMIN › Affiliates', () => {
     await expect(dialog.getByText(/skipped row of 0\.00 for good/).first()).toBeVisible();
     await expect(dialog.getByTestId('suspend-caption')).toContainText('Lifting the suspension later does not catch them up');
     await expect(dialog.getByLabel('Authenticator code')).toHaveCount(0);
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('Prohibited marketing claims found on the affiliate page');
     await dialog.getByRole('button', { name: 'Suspend', exact: true }).click();
     await expect(dialog).toBeHidden();
@@ -312,6 +315,7 @@ test.describe('ADMIN › Affiliates', () => {
     await page.getByRole('option', { name: 'Affiliate review open' }).click();
     await expect(dialog.getByText(/The player is told:/)).toContainText('“Affiliate review open”');
     await expect(send).toBeEnabled();
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('Internal: the affiliate has an open review, do not quote this to the player');
     await dialog.getByLabel('Authenticator code').fill(await adminCode(marin));
     await send.click();
@@ -402,6 +406,7 @@ test.describe('ADMIN › Marketing', () => {
     await expect(page.getByText(/Terms apply/).first()).toBeVisible();
     await page.getByRole('button', { name: 'Create draft', exact: true }).first().click();
     const create = page.getByRole('dialog');
+    await chooseCategory(create);
     await create.getByLabel('Reason (required)').fill('First draft for the December campaign');
     await create.getByRole('button', { name: 'Create draft', exact: true }).click();
     await expect(page).toHaveURL(/\/admin\/marketing\/items\/[0-9a-f-]{36}$/);
@@ -414,6 +419,7 @@ test.describe('ADMIN › Marketing', () => {
     // submit for compliance review
     await page.getByRole('button', { name: 'Submit for compliance review' }).click();
     const dialog = page.getByRole('dialog');
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('Ready for review: terms come from the Weekly cashback programme');
     await dialog.getByRole('button', { name: 'Submit for review', exact: true }).click();
     await expect(dialog).toBeHidden();
@@ -465,6 +471,7 @@ test.describe('ADMIN › Marketing', () => {
     await page.getByLabel('Body').fill('A risk-free week: guaranteed cashback on every wager.');
     await page.getByRole('button', { name: 'Create draft', exact: true }).first().click();
     let dialog = page.getByRole('dialog');
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('Draft with copy that compliance will not accept');
     await dialog.getByRole('button', { name: 'Create draft', exact: true }).click();
     await expect(page).toHaveURL(/\/admin\/marketing\/items\/[0-9a-f-]{36}$/);
@@ -474,6 +481,7 @@ test.describe('ADMIN › Marketing', () => {
     await page.getByRole('button', { name: 'Submit for compliance review' }).click();
     dialog = page.getByRole('dialog');
     await expect(dialog.getByText(/blocking finding/)).toBeVisible();
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('Submitting to get the reviewer’s decision');
     await dialog.getByRole('button', { name: 'Submit for review', exact: true }).click();
     await expect(dialog).toBeHidden();
@@ -490,6 +498,7 @@ test.describe('ADMIN › Marketing', () => {
     expect(psql(`select status from marketing_versions where item_id = '${itemId}' and version = 1`)).toBe('in_review');
     await page2.getByRole('button', { name: 'Request changes', exact: true }).click();
     dialog = page2.getByRole('dialog');
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('Remove “risk-free” and “guaranteed”: no win can be promised');
     await dialog.getByRole('button', { name: 'Request changes', exact: true }).click();
     await expect(dialog).toBeHidden();

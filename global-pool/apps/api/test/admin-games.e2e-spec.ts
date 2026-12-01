@@ -12,11 +12,13 @@
 import { randomUUID } from 'node:crypto';
 
 import { DEMO } from '@gp/shared/demo';
+import { PERMISSION_POLICY } from '@gp/shared/enums';
 import { FAIR_GAME_SLUGS, defaultGameSettings } from '@gp/shared/fair';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { decryptSecret } from '../src/common/crypto';
 import { AppConfig } from '../src/config/app-config';
+import { GameConfigAdminService } from '../src/modules/admin-games/config-admin.service';
 import {
   adminLogin,
   bearer,
@@ -27,6 +29,7 @@ import {
   uid,
   type TestApp,
   type TestPlayer,
+  tamperApprovals,
 } from './helpers';
 
 let t: TestApp;
@@ -513,8 +516,8 @@ describe('ADM-G2 versioned, dual-approved configuration', () => {
 
     // expiry
     const e = await changeConfig('double-side', { maxBet: '100.00' }, { approve: false });
-    await t.prisma
-      .$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{expiresAt}', to_jsonb(${new Date(Date.now() - 60_000).toISOString()}::text)) WHERE id = ${e.proposed.approvalId}::uuid`;
+    await tamperApprovals(t.prisma, (db) => db
+      .$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{expiresAt}', to_jsonb(${new Date(Date.now() - 60_000).toISOString()}::text)) WHERE id = ${e.proposed.approvalId}::uuid`);
     const late = await post(approver, `/admin/games/requests/${e.proposed.approvalId}/decision`, {
       decision: 'approve',
       reason: 'Approving an expired request',
@@ -563,16 +566,18 @@ describe('ADM-G2 versioned, dual-approved configuration', () => {
     await changeConfig('skyline', { blockedRegions: [] });
     await skyline().expect(201);
 
-    // disabled: hidden from the lobby, refuses new bets
+    // disabled ("not offered"): hidden from the lobby, refuses NEW stakes with the documented 503 GAME_DISABLED (fx12, power#1: it
+    // used to answer 404 because the activation mirrored `enabled` into games.enabled and gameRow threw first)
     await changeConfig('fortune-ring', { enabled: false });
     expect(
       (await t.http().get('/games').expect(200)).body.map((g: { slug: string }) => g.slug),
     ).not.toContain('fortune-ring');
-    await playerPost(player, '/games/fortune-ring/bets', {
+    const off = await playerPost(player, '/games/fortune-ring/bets', {
       stake: '1.00',
       params: { risk: 'medium', segments: 30 },
       idempotencyKey: key(),
-    }).expect(404);
+    }).expect(503);
+    expect(off.body.error.details).toMatchObject({ reason: 'GAME_DISABLED', game: 'fortune-ring', flag: 'games.fortune-ring.disabled' });
     const a = await actor('read_only', 'E. Auditor');
     const list = (await get(a, '/admin/games/catalogue?pageSize=100').expect(200)).body;
     expect(list.items.find((i: { slug: string }) => i.slug === 'fortune-ring').state).toBe(
@@ -1080,5 +1085,119 @@ describe('the engine stays DEMO-only', () => {
     expect(cols.map((c) => c.column_name).join(',')).not.toMatch(
       /currency|mode|odds|edge|seed|payout|outcome/,
     );
+  });
+});
+
+// ── fx12: verify wave 3 pass 2 ────────────────────────────────────────────────────────────────────────────────────
+describe('fx12 (power#1): "not offered" refuses NEW stakes only — the player keeps history, seeds, open-round recovery, reveal, cash-out and verify', () => {
+  it('a disabled Vault Sweeper keeps every read route and the open round; a new round answers 503 GAME_DISABLED', async () => {
+    const p = await newPlayer(t);
+    const opened = (
+      await playerPost(p, '/games/vault-sweeper/rounds', { stake: '2.00', mines: 3, idempotencyKey: key() }).expect(201)
+    ).body as { id: string };
+    const settled = (
+      await dice(p, '1.00').expect(201)
+    ).body as { id: string };
+    await changeConfig('vault-sweeper', { enabled: false });
+    try {
+      // the catalogue flag is untouched (no mirroring): only the configuration in force says "not offered"
+      expect((await t.prisma.game.findUniqueOrThrow({ where: { slug: 'vault-sweeper' } })).enabled).toBe(true);
+      const refused = await playerPost(p, '/games/vault-sweeper/rounds', { stake: '1.00', mines: 3, idempotencyKey: key() }).expect(503);
+      expect(refused.body.error.details).toMatchObject({ reason: 'GAME_DISABLED', game: 'vault-sweeper' });
+      // lobby: hidden; the title page still loads and says why
+      expect((await t.http().get('/games').expect(200)).body.map((g: { slug: string }) => g.slug)).not.toContain('vault-sweeper');
+      expect((await t.http().get('/games/vault-sweeper').expect(200)).body.play.availability).toMatchObject({ state: 'disabled' });
+      // the player's own routes (these answered 404 before)
+      const cur = await t.http().get('/games/vault-sweeper/rounds/current').set(bearer(p.token)).expect(200);
+      expect(cur.body.active).toMatchObject({ id: opened.id, status: 'active' });
+      await t.http().get('/games/vault-sweeper/bets').set(bearer(p.token)).expect(200);
+      expect((await t.http().get('/games/vault-sweeper/seeds').set(bearer(p.token)).expect(200)).body.active.status).toBe('active');
+      // reveal + cash-out of the open round still work (by id), and a settled bet is verifiable
+      const rev = (await playerPost(p, `/games/vault-sweeper/rounds/${opened.id}/reveal`, { tile: 0, idempotencyKey: key() }).expect(200)).body as { status: string };
+      if (rev.status === 'active') await playerPost(p, `/games/vault-sweeper/rounds/${opened.id}/cashout`, { idempotencyKey: key() }).expect(200);
+      await t.http().get(`/games/bets/${opened.id}/verify`).set(bearer(p.token)).expect(200);
+      // seeds rotate (nothing open now) and the other title's history is untouched
+      await playerPost(p, '/games/vault-sweeper/seeds/rotate', {}).expect(200);
+      await t.http().get('/games/pool-dice/bets').set(bearer(p.token)).expect(200);
+      expect(settled.id).toBeTruthy();
+    } finally {
+      await changeConfig('vault-sweeper', { enabled: true });
+    }
+    await playerPost(p, '/games/vault-sweeper/rounds', { stake: '1.00', mines: 3, idempotencyKey: key() }).expect(201);
+    expect((await t.http().get('/games').expect(200)).body.map((g: { slug: string }) => g.slug)).toContain('vault-sweeper');
+  });
+
+  it('a disabled instant title keeps its history and seeds too (Skyline)', async () => {
+    const p = await newPlayer(t);
+    await playerPost(p, '/games/skyline/bets', { stake: '1.00', params: { target: '2.00' }, idempotencyKey: key() }).expect(201);
+    await changeConfig('skyline', { enabled: false });
+    try {
+      const refused = await playerPost(p, '/games/skyline/bets', { stake: '1.00', params: { target: '2.00' }, idempotencyKey: key() }).expect(503);
+      expect(refused.body.error.details.reason).toBe('GAME_DISABLED');
+      expect((await t.http().get('/games/skyline/bets').set(bearer(p.token)).expect(200)).body.items).toHaveLength(1);
+      await t.http().get('/games/skyline/seeds').set(bearer(p.token)).expect(200);
+      await playerPost(p, '/games/skyline/seeds/rotate', {}).expect(200);
+    } finally {
+      await changeConfig('skyline', { enabled: true });
+    }
+  });
+
+  it('the game status publicMessage refuses links and wallet addresses (fx12, security#5)', async () => {
+    const requester = await actor('super_admin', 'S. Message');
+    for (const publicMessage of ['Paused. Claim your refund at https://evil.example/claim', 'evil[.]example/claim', 'Send funds to 0x' + 'ab12'.repeat(10)]) {
+      await post(requester, '/admin/games/status/skyline/requests', { action: 'pause', publicMessage, reason: 'E2E: probe text', mfaCode: await requester.code() }).expect(400);
+    }
+  });
+});
+
+describe('fx12 (security#3): the per-admin flag limit holds under parallel requests', () => {
+  it('15 parallel notes by one admin write at most 10 audit rows (the old count-then-insert wrote all 15); the note text says nobody was told', async () => {
+    const compliance = await actor('compliance', 'C. Parallel');
+    const body = { game: 'orbit-rush', ref: 'CR-1', reason: 'Parallel burst probe' };
+    const rows = () => t.prisma.auditLog.count({ where: { action: 'games.round.flagged', actorId: compliance.id } });
+    const results = await Promise.all(Array.from({ length: 15 }, () => post(compliance, '/admin/games/rounds/flags', body)));
+    const created = results.filter((r) => r.status === 201);
+    const limited = results.filter((r) => r.status === 429);
+    expect(created.length).toBe(10);
+    expect(limited.length).toBe(5);
+    expect(await rows()).toBe(10);
+    expect(created[0]!.body.note).toBe('Recorded in the audit log. Nobody was notified. Nothing about the round changed.');
+    const row = await t.prisma.auditLog.findFirstOrThrow({ where: { action: 'games.round.flagged', actorId: compliance.id }, orderBy: { seq: 'desc' } });
+    expect(JSON.stringify(row.metadata)).not.toMatch(/Compliance review/);
+  });
+});
+
+describe('fx12 (power#9): a decision claims the request only while it has not lapsed', () => {
+  it('a request that lapses between the expiry check and the claim (during the fresh-code check) is NOT approved and changes nothing', async () => {
+    const svc = t.app.get(GameConfigAdminService);
+    const e = await changeConfig('double-side', { maxBet: '90.00' }, { approve: false });
+    const approver = await actor('compliance', 'C. Late');
+    // it lapses in 700 ms: the expiry pre-check passes, the (slow) code check outlasts the deadline, the claim must refuse
+    await tamperApprovals(t.prisma, (db) =>
+      db.$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{expiresAt}', to_jsonb(${new Date(Date.now() + 700).toISOString()}::text)) WHERE id = ${e.proposed.approvalId}::uuid`,
+    );
+    const slow = vi.spyOn(svc['security'], 'assertSensitive').mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 1_400));
+      return PERMISSION_POLICY['games.configure'];
+    });
+    try {
+      const res = await post(approver, `/admin/games/requests/${e.proposed.approvalId}/decision`, {
+        decision: 'approve',
+        reason: 'E2E: deciding at the very last moment',
+        mfaCode: '123456',
+      });
+      expect(res.status).toBe(409);
+      expect(res.body.error.message).toMatch(/expired/);
+    } finally {
+      slow.mockRestore();
+    }
+    const row = await t.prisma.adminApproval.findUniqueOrThrow({ where: { id: e.proposed.approvalId } });
+    expect(row.status).toBe('pending'); // the claim refused, so the row was not decided …
+    expect(row.decidedByAdminId).toBeNull();
+    const page = (await get(approver, '/admin/games/config/double-side').expect(200)).body;
+    expect(page.inForce.settings.maxBet).not.toBe('90.00'); // … and nothing was applied
+    // lazy expiry then closes it (and nobody can approve it afterwards)
+    await post(approver, `/admin/games/requests/${e.proposed.approvalId}/decision`, { decision: 'approve', reason: 'E2E: too late now', mfaCode: await approver.code() }).expect(409);
+    expect((await t.prisma.adminApproval.findUniqueOrThrow({ where: { id: e.proposed.approvalId } })).status).toBe('expired');
   });
 });

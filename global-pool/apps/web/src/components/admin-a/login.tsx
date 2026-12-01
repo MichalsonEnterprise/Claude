@@ -342,13 +342,12 @@ function AdminLoginForm() {
                   The admin console only accepts sign-ins from approved company networks on managed
                   devices.
                 </p>
-                <Callout tone="danger" title="Attempt blocked and logged">
+                <Callout tone="danger" title="Attempt blocked">
                   Your account was not signed in and nothing was accessed.
                 </Callout>
                 <p className="text-body-s text-text-secondary">
                   If this was you, contact IT security from a managed device and they will confirm
-                  your access. If it was not you, no action is needed — IT security has already been
-                  alerted.
+                  your access. If it was not you, no action is needed.
                 </p>
                 <Button asChild size="l" block leadingIcon={<Mail aria-hidden />}>
                   <a href="mailto:it-security@globalpool.example">Contact IT security</a>
@@ -404,8 +403,8 @@ function AdminLoginForm() {
                 {problem?.kind === 'invalid' && (
                   <Callout tone="danger" title="Email, password or code is incorrect">
                     For your security we don&apos;t say which part didn&apos;t match. After 5 failed
-                    attempts the account locks for 15 minutes and IT security is notified. This
-                    attempt was logged at {formatTimeUTC(problem.at)}.
+                    attempts the account locks for 15 minutes by default. This attempt was recorded
+                    in the audit log at {formatTimeUTC(problem.at)}.
                   </Callout>
                 )}
                 {problem?.kind === 'rate_limited' && (
@@ -520,10 +519,11 @@ function AdminLoginForm() {
                 {locked && problem.kind === 'locked' && (
                   <Callout
                     tone="danger"
-                    title={`Sign-in locked${problem.until ? ` until ${formatTimeUTC(problem.until)}` : ''} (15 minutes)`}
+                    title={`Sign-in locked${problem.until ? ` until ${formatTimeUTC(problem.until)}` : ''} (15 minutes by default)`}
                   >
-                    5 failed attempts. IT security was notified automatically. Nothing in the admin
-                    console was accessed.
+                    5 failed attempts. The attempts are recorded in the audit log and nothing in the
+                    admin console was accessed. The lock ends by itself; contact your administrator
+                    if you need access before then.
                   </Callout>
                 )}
                 {locked ? (

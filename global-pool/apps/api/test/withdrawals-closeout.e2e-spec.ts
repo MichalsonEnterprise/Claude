@@ -18,6 +18,7 @@ import {
   uid,
   type TestApp,
   type TestPlayer,
+  tamperApprovals,
 } from './helpers';
 
 let t: TestApp;
@@ -125,7 +126,7 @@ describe('four-eyes withdrawal approvals (R22, R23)', () => {
       where: { targetId: id, status: 'pending' },
     });
     // 24 days old
-    await t.prisma.adminApproval.update({
+    await tamperApprovals(t.prisma, (db) => db.adminApproval.update({
       where: { id: stale.id },
       data: {
         payload: {
@@ -133,7 +134,7 @@ describe('four-eyes withdrawal approvals (R22, R23)', () => {
           expiresAt: new Date(Date.now() - 86_400_000).toISOString(),
         },
       },
-    });
+    }));
     const res = await withdrawals.adminApprove(b, id, 'Second approval much later', meta);
     expect(res).toMatchObject({ status: 'under_review', fourEyes: { approvals: 1, of: 2 } });
     expect((await t.prisma.withdrawal.findUniqueOrThrow({ where: { id } })).status).toBe(

@@ -14,6 +14,8 @@ import {
   Pill,
   QueryError,
   QueryView,
+  RevealRegion,
+  useRevealToken,
   type Column,
 } from '@/components/admin-b/primitives';
 import { Button } from '@/components/ui/button';
@@ -248,6 +250,7 @@ export function HistoryPageView() {
   const [minStake, setMinStake] = React.useState('');
   const [page, setPage] = React.useState(1);
   const [selected, setSelected] = React.useState<string | null>(null);
+  const [revealTick, bumpReveal] = useRevealToken();
   const [nowMs] = React.useState(() => Date.now());
   React.useEffect(() => {
     const t = setTimeout(() => setDebounced(q.trim()), 300);
@@ -510,7 +513,10 @@ export function HistoryPageView() {
                 rows={d.items}
                 rowKey={(r) => r.id}
                 selectedKey={selected}
-                onRowClick={(r) => setSelected(r.id)}
+                onRowClick={(r) => {
+                  setSelected(r.id);
+                  bumpReveal();
+                }}
                 rowLabel={(r) => `Open the proof of bet ${r.ref}`}
                 empty={
                   <EmptyState
@@ -560,7 +566,12 @@ export function HistoryPageView() {
               />
             </Panel>
             {selected ? (
-              <BetPanel id={selected} />
+              <RevealRegion
+                label={`Proof of bet ${d.items.find((x) => x.id === selected)?.ref ?? ''}`.trim()}
+                token={revealTick}
+              >
+                <BetPanel id={selected} />
+              </RevealRegion>
             ) : d.items.length > 0 ? (
               <p className="text-caption text-text-tertiary">
                 Select a row to see the bet, its proof and the API re-derivation.

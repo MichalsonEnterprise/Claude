@@ -17,6 +17,7 @@
 import path from 'node:path';
 
 import { expect, test, type Page } from '@playwright/test';
+import { chooseCategory } from './helpers/admin-dialog';
 
 import { admin, adminCode, adminSignIn, API, psql, type DemoAdmin } from './integration/_journey';
 
@@ -29,6 +30,7 @@ const noOverflow = (page: Page) =>
 
 async function confirmDialog(page: Page, a: DemoAdmin | null, reason: string, button: string) {
   const dialog = page.getByRole('dialog');
+  await chooseCategory(dialog);
   await dialog.getByLabel('Reason (required)').fill(reason);
   if (a) await dialog.getByLabel('Authenticator code').fill(await adminCode(a));
   await dialog.getByRole('button', { name: button, exact: true }).click();
@@ -137,6 +139,7 @@ test.describe('ADMIN › Compliance and System', () => {
     dialog = page.getByRole('dialog');
     await expect(dialog.getByText(/Never names, emails or birth dates/)).toBeVisible();
     await expect(dialog.getByRole('checkbox', { name: /Include @handles/ })).not.toBeChecked();
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('E2E: regulator request for the current register view');
     await dialog.getByRole('button', { name: 'Generate export', exact: true }).click();
     await expect(page.getByText('Export ready')).toBeVisible();
@@ -200,11 +203,13 @@ test.describe('ADMIN › Compliance and System', () => {
     await expect(dialog.getByText(/A different admin who holds the permission must approve this/)).toBeVisible();
     // validation first: not an ISO code
     await dialog.getByLabel('Country (ISO code)').fill('X');
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('E2E: new national rules for prize-pool products');
     await dialog.getByLabel('Authenticator code').fill('123456');
     await dialog.getByRole('button', { name: 'Send for approval', exact: true }).click();
     await expect(dialog.getByText(/two-letter ISO country code/)).toBeVisible();
     await dialog.getByLabel('Country (ISO code)').fill('IS');
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('E2E: new national rules for prize-pool products');
     await dialog.getByLabel('Authenticator code').fill(await adminCode(osei));
     await dialog.getByRole('button', { name: 'Send for approval', exact: true }).click();
@@ -277,6 +282,7 @@ test.describe('ADMIN › Compliance and System', () => {
     await dialog.getByLabel('Title (shown to players)').fill('E2E wallet upgrade');
     await dialog.getByLabel('Message (shown to players)').fill('Deposits are paused for about 30 minutes.');
     // validation: a real end time is required while on
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('E2E: planned wallet upgrade window');
     await dialog.getByLabel('Authenticator code').fill('123456');
     await dialog.getByRole('button', { name: 'Send for approval', exact: true }).click();

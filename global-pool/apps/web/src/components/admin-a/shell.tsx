@@ -60,6 +60,7 @@ import {
   type AdminNavGroup,
 } from './nav-config';
 import { initialsOf, RoleChip } from './primitives';
+import { AdminConnectionBanner } from './connection-banner';
 import { ADMIN_WARNING_SECONDS, useAdminSession } from './session';
 
 // ── live counts ─────────────────────────────────────────────────────────────────────────────────
@@ -741,6 +742,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           <div className="tablet:hidden">
             <MobileTopbar onSearch={openPalette} />
           </div>
+          <AdminConnectionBanner />
           <main
             id="main"
             className="flex min-w-0 flex-1 flex-col gap-5 px-4 pt-5 pb-24 tablet:px-6 tablet:pb-12 laptop:px-7 laptop:pt-6"

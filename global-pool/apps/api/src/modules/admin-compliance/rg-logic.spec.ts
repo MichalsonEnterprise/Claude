@@ -1,3 +1,4 @@
+import type { RgReportResponse } from '@gp/shared/schemas';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -7,7 +8,9 @@ import {
   exclusionViewWhere,
   isBreak,
   isLong,
+  isSmallCell,
   pct,
+  suppressSmallCells,
   weekBuckets,
   weekLabel,
   weekStartOf,
@@ -93,5 +96,75 @@ describe('weeks (UTC, Monday start)', () => {
     expect(pct(15906, 41206)).toBe(38.6);
     expect(pct(1, 3)).toBe(33.3);
     expect(pct(0, 0)).toBeNull();
+  });
+});
+
+describe('small-cell suppression for readers without aml.read (fx12, security#15)', () => {
+  const base = (): RgReportResponse => ({
+    generatedAt: '2026-11-27T12:00:00.000Z',
+    period: { from: '2026-10-28T12:00:00.000Z', to: '2026-11-27T12:00:00.000Z', days: 30 },
+    kpis: {
+      playersWithLimit: { count: 1, of: 1200, pct: 0.1 },
+      playersWithPendingChange: 4,
+      breaksStarted: { coolingOff: 5, selfExclusion: 0 },
+      realityCheckAnswers: { continue: 12, history: 3, break: 40, total: 55 },
+    },
+    limitsSet: {
+      series: [{ key: 'deposit', label: 'Deposit' }],
+      weeks: [
+        { weekStart: '2026-11-16', label: 'w/c 16 Nov', values: { deposit: 2 } },
+        { weekStart: '2026-11-23', label: 'w/c 23 Nov', values: { deposit: 9 } },
+      ],
+      total: 11,
+    },
+    breaks: {
+      series: [{ key: 'self_exclusion', label: 'Self-exclusion' }],
+      weeks: [{ weekStart: '2026-11-23', label: 'w/c 23 Nov', values: { self_exclusion: 0 } }],
+      total: 0,
+    },
+    limitStock: [
+      { type: 'deposit', label: 'Deposit', players: 4 },
+      { type: 'loss', label: 'Loss', players: 5 },
+      { type: 'participation', label: 'Participation', players: 0 },
+    ],
+    notMeasured: [],
+    note: '',
+    controls: { canExport: true },
+    suppression: { applied: false, threshold: 5, maskedCells: 0 },
+  });
+
+  it('a cell is small when it is 1 to 4 (never 0, never 5 or more)', () => {
+    expect([0, 1, 4, 5, 6].map((n) => isSmallCell(n))).toEqual([false, true, true, false, false]);
+    expect(isSmallCell(null)).toBe(false);
+  });
+
+  it('masks every 1..4 cell with null, keeps 0 and >= 5, and masks a total that would give a masked cell back', () => {
+    const input = base();
+    const out = suppressSmallCells(input);
+    expect(out.suppression).toEqual({ applied: true, threshold: 5, maskedCells: 5 });
+    expect(out.kpis.playersWithLimit).toEqual({ count: null, of: 1200, pct: null }); // the percentage of a masked count too
+    expect(out.kpis.playersWithPendingChange).toBeNull();
+    expect(out.kpis.breaksStarted).toEqual({ coolingOff: 5, selfExclusion: 0 });
+    expect(out.kpis.realityCheckAnswers).toEqual({ continue: 12, history: null, break: 40, total: null }); // 55 - 12 - 40 = 3
+    expect(out.limitsSet.weeks.map((w) => w.values.deposit)).toEqual([null, 9]);
+    expect(out.limitsSet.total).toBeNull(); // 11 - 9 = 2
+    expect(out.breaks.total).toBe(0); // nothing masked there: shown
+    expect(out.limitStock.map((s) => s.players)).toEqual([null, 5, 0]);
+    // pure: the input is untouched; idempotent
+    expect(input.kpis.playersWithLimit.count).toBe(1);
+    expect(suppressSmallCells(out)).toEqual(out);
+  });
+
+  it('a report without small cells is unchanged apart from the flag', () => {
+    const r = base();
+    r.kpis.playersWithLimit = { count: 600, of: 1200, pct: 50 };
+    r.kpis.playersWithPendingChange = 0;
+    r.kpis.realityCheckAnswers = { continue: 12, history: 8, break: 40, total: 60 };
+    r.limitsSet.weeks[0]!.values.deposit = 20;
+    r.limitsSet.total = 29;
+    r.limitStock = r.limitStock.map((s) => ({ ...s, players: 30 }));
+    const out = suppressSmallCells(r);
+    expect(out.suppression.maskedCells).toBe(0);
+    expect({ ...out, suppression: r.suppression }).toEqual(r);
   });
 });

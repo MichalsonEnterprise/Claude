@@ -12,6 +12,7 @@ import { usePathname } from 'next/navigation';
 import * as React from 'react';
 
 import { AdminPageHeader } from '@/components/admin-a/primitives';
+import { useAdminSession } from '@/components/admin-a/session';
 import { Pill, type Tone } from '@/components/admin-b/primitives';
 import { ReasonDialog } from '@/components/admin-b/reason-dialog';
 import { Button } from '@/components/ui/button';
@@ -85,24 +86,27 @@ export function SectionTabs({
 const admin = <T,>(path: string, query?: Record<string, string | number>) => apiRequest<T>(path, { auth: 'admin', query });
 
 /** Live counts for the tab badges (cheap one-row queries; they degrade to no badge when a role cannot read them). */
-export function useAffiliateBadges() {
+export function useAffiliateBadges(enabled = true) {
   const a = useQuery({
     queryKey: growthKeys.affiliates({ page: 1, pageSize: 1 }),
     queryFn: () => admin<AffiliatesResponse>('/admin/affiliates/overview', { page: 1, pageSize: 1 }),
     staleTime: 30_000,
     retry: false,
+    enabled,
   });
   const p = useQuery({
     queryKey: growthKeys.payouts({ page: 1, pageSize: 1, status: 'requested' }),
     queryFn: () => admin<PayoutsResponse>('/admin/affiliates/payouts', { page: 1, pageSize: 1, status: 'requested' }),
     staleTime: 30_000,
     retry: false,
+    enabled,
   });
   const f = useQuery({
     queryKey: growthKeys.fraud({ page: 1, pageSize: 1, group: 'active' }),
     queryFn: () => admin<FraudResponse>('/admin/affiliates/fraud', { page: 1, pageSize: 1, group: 'active' }),
     staleTime: 30_000,
     retry: false,
+    enabled,
   });
   return { affiliates: a.data?.allTotal, payouts: p.data?.kpis.toDecide.count, fraud: f.data?.kpis.open };
 }
@@ -121,16 +125,20 @@ export function AffiliatesHeader({
   actions?: React.ReactNode;
   badges?: React.ReactNode;
 }) {
-  const counts = useAffiliateBadges();
+  // A role without `affiliates.read` gets the page's "can't open this page" state and NOTHING to click: no header actions and
+  // no section tabs (verify2 runner#5). Permissions not known yet count as "no".
+  const { can } = useAdminSession();
+  const allowed = can('affiliates.read');
+  const counts = useAffiliateBadges(allowed);
   return (
     <>
       <AdminPageHeader
         crumbs={[{ label: 'Admin', href: '/admin' }, { label: 'Affiliate Management', href: '/admin/affiliates' }, { label: crumb }]}
         title={badges ? <span className="inline-flex flex-wrap items-center gap-3">{title}{badges}</span> : title}
         description={description}
-        actions={actions}
+        actions={allowed ? actions : undefined}
       />
-      <SectionTabs tabs={AFFILIATE_TABS} label="Affiliate Management sections" badges={counts} />
+      {allowed ? <SectionTabs tabs={AFFILIATE_TABS} label="Affiliate Management sections" badges={counts} /> : null}
     </>
   );
 }

@@ -25,6 +25,7 @@ import { z } from 'zod';
 import { CurrentAdmin, ReqMeta, type AuthAdmin, type RequestMeta } from '../../common/request';
 import { createZodDto } from '../../common/zod';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { AuditChainCheckService } from '../audit/audit-chain-check.service';
 import { AuditService } from '../audit/audit.service';
 import { AmlService } from '../aml/aml.service';
 import { AffiliatesService } from '../affiliates/affiliates.service';
@@ -124,6 +125,7 @@ export class AdminController {
     private readonly admin: AdminService,
     private readonly reporting: ReportingService,
     private readonly audit: AuditService,
+    private readonly chainCheck: AuditChainCheckService,
     private readonly ledger: LedgerService,
     private readonly rounds: RoundsService,
     private readonly aml: AmlService,
@@ -241,9 +243,13 @@ export class AdminController {
 
   @Get('audit-logs/verify')
   @RequirePermissions('audit.read')
-  @ApiOperation({ summary: 'Recompute the audit hash chain end-to-end' })
-  verifyAudit() {
-    return this.audit.verify();
+  @ApiOperation({
+    summary:
+      'Recompute the audit hash chain end-to-end — through the ONE shared gate (fx12): at most one recomputation per 5 minutes across every caller and every route (this one, S5 and the finance ledger panel); inside the window the last result comes back with `cached: true`, `computedAt` and `nextRunAt`, and no new audit row is written',
+  })
+  async verifyAudit(@CurrentAdmin() admin: AuthAdmin, @ReqMeta() meta: RequestMeta) {
+    const r = await this.chainCheck.check(admin, meta);
+    return { ...r, total: r.checked };
   }
 
   @Get('ledger/reconciliation')

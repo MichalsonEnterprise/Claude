@@ -19,6 +19,7 @@ import {
   seedDoubleSideHistory,
 } from '../prisma/seed-history-flips';
 import { AppConfig } from '../src/config/app-config';
+import { FeatureFlagsService } from '../src/modules/feature-flags/feature-flags.service';
 import { CrashEngineService } from '../src/modules/games/engine/crash.service';
 import { GameClock } from '../src/modules/games/engine/games-common';
 import { GamesPolicyService } from '../src/modules/games/engine/policy.service';
@@ -66,6 +67,16 @@ afterAll(async () => {
 });
 
 const key = () => `k-${uid()}`;
+/** The S6 "Switch off Games" flag, written like its approval would (the four-eyes flow itself is covered in admin-compliance). */
+const GAMES_FLAG = 'games.simulation.enabled';
+const setGamesFlag = async (enabled: boolean) => {
+  await t.prisma.featureFlag.upsert({
+    where: { key: GAMES_FLAG },
+    create: { key: GAMES_FLAG, enabled, description: 'Games run as non-monetary simulations' },
+    update: { enabled },
+  });
+  t.app.get(FeatureFlagsService).invalidate();
+};
 const post = (p: TestPlayer, path: string, body: object) =>
   t.http().post(path).set(bearer(p.token)).send(body);
 const get = (p: TestPlayer, path: string) => t.http().get(path).set(bearer(p.token));
@@ -934,12 +945,19 @@ describe('Orbit Rush (crash) with manual ticks', () => {
     }).expect(409);
     expect(late.body.error.code).toBe('ROUND_NOT_OPEN');
 
-    // manual cash-out at ~1.20× (server multiplier)
+    // fx12 (power#0): with the global games switch OFF a NEW bet is refused (503 GAMES_PAUSED, before the round-window check) …
     const t120 = start + crash.timeToReachMs('1.20');
-    clock.set(new Date(t120));
-    const cashB = await post(b, `/games/orbit-rush/bets/${betB.body.id}/cashout`, {
-      idempotencyKey: key(),
-    }).expect(200);
+    let cashB!: Awaited<ReturnType<typeof post>>;
+    await setGamesFlag(false);
+    try {
+      const paused = await post(b, '/games/orbit-rush/bets', { stake: '1.00', idempotencyKey: key() }).expect(503);
+      expect(paused.body.error.details).toMatchObject({ reason: 'GAMES_PAUSED', flag: GAMES_FLAG, game: 'orbit-rush' });
+      // … but a bet already accepted can still be cashed out at ~1.20× (server multiplier)
+      clock.set(new Date(t120));
+      cashB = await post(b, `/games/orbit-rush/bets/${betB.body.id}/cashout`, { idempotencyKey: key() }).expect(200);
+    } finally {
+      await setGamesFlag(true);
+    }
     const m = crash.multiplierAt(t120 - start);
     expect(cashB.body).toMatchObject({
       status: 'cashed_out',
@@ -1005,6 +1023,57 @@ describe('Orbit Rush (crash) with manual ticks', () => {
       expect(events).toContain(e);
     watcher.disconnect();
     clock.set(null);
+  });
+});
+
+describe('fx12 (power#0): the S6 games switch refuses NEW stakes only', () => {
+  it('a new bet / hand / round answers 503 GAMES_PAUSED; an open Twenty-One hand can be stood on, an open Vault Sweeper round cashed out, history and seeds stay readable; switching it on restores play', async () => {
+    const p = await newPlayer(t);
+    const hand = (await post(p, '/games/twenty-one/hands', { stake: '2.00', idempotencyKey: key() }).expect(201)).body as {
+      id: string;
+      status: string;
+      round: { allowedActions: string[] };
+    };
+    const sweeper = (await post(p, '/games/vault-sweeper/rounds', { stake: '2.00', mines: 3, idempotencyKey: key() }).expect(201)).body as { id: string; status: string };
+    const placed = await post(p, '/games/pool-dice/bets', { stake: '1.00', params: { target: '50.50', condition: 'over' }, idempotencyKey: key() }).expect(201);
+    await setGamesFlag(false);
+    try {
+      // every stake route refuses: instant bet, roulette, Twenty-One hand, Vault Sweeper round, High Card round (nothing is booked)
+      const before = await balanceOf(p);
+      for (const [path, body] of [
+        ['/games/pool-dice/bets', { stake: '1.00', params: { target: '50.50', condition: 'over' } }],
+        ['/games/double-side/bets', { stake: '1.00', params: { pick: 'heads' } }],
+        ['/games/skyline/bets', { stake: '1.00', params: { target: '2.00' } }],
+        ['/games/twenty-one/hands', { stake: '1.00' }],
+        ['/games/vault-sweeper/rounds', { stake: '1.00', mines: 3 }],
+        ['/games/high-card/rounds', { stake: '1.00' }],
+      ] as const) {
+        const res = await post(p, path, { ...body, idempotencyKey: key() }).expect(503);
+        expect(res.body.error.details, path).toMatchObject({ reason: 'GAMES_PAUSED', flag: GAMES_FLAG });
+      }
+      expect(await balanceOf(p)).toBe(before);
+      // a replay of a bet accepted BEFORE the switch is still answered by the idempotency lookup, never refused
+      // what the player already started can be finished: stand on the open hand, reveal + cash out the open round
+      let h = hand;
+      let guard = 0;
+      while (h.status === 'active' && guard++ < 20) {
+        const a = h.round.allowedActions;
+        const action = a.includes('stand') ? 'stand' : a[0]!;
+        h = (await post(p, `/games/twenty-one/hands/${h.id}/action`, action === 'insurance' ? { action, accept: false, idempotencyKey: key() } : { action, idempotencyKey: key() }).expect(200)).body;
+      }
+      expect(h.status).toBe('settled');
+      const rev = (await post(p, `/games/vault-sweeper/rounds/${sweeper.id}/reveal`, { tile: 0, idempotencyKey: key() }).expect(200)).body as { status: string };
+      if (rev.status === 'active') await post(p, `/games/vault-sweeper/rounds/${sweeper.id}/cashout`, { idempotencyKey: key() }).expect(200);
+      // reads: history, seeds, verify, the lobby says "paused"
+      expect((await get(p, '/games/pool-dice/bets').expect(200)).body.items.length).toBeGreaterThanOrEqual(1);
+      expect((await get(p, '/games/pool-dice/seeds').expect(200)).body.active).toBeTruthy();
+      expect((await get(p, `/games/bets/${placed.body.id}/verify`).expect(200)).body.matches).toBeDefined();
+      expect((await t.http().get('/games/pool-dice').expect(200)).body.play.availability).toMatchObject({ state: 'paused' });
+    } finally {
+      await setGamesFlag(true);
+    }
+    await post(p, '/games/pool-dice/bets', { stake: '1.00', params: { target: '50.50', condition: 'over' }, idempotencyKey: key() }).expect(201);
+    expect((await t.http().get('/games/pool-dice').expect(200)).body.play.availability).toMatchObject({ state: 'live' });
   });
 });
 

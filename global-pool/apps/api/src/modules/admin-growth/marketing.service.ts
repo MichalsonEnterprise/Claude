@@ -200,7 +200,7 @@ export class MarketingService {
    * their two row versions only (verify wave 3, security#10: it used to load 500 items with every version's content).
    * An item retired while its newest version waited for review is not in the queue: a reviewer cannot decide it.
    */
-  async summary(now = new Date()): Promise<MarketingSummary> {
+  async summary(now = new Date(), limit = QUEUE_LIMIT): Promise<MarketingSummary> {
     const at = utcTs(now);
     const [grouped, queued] = await Promise.all([
       this.prisma.$queryRaw<{ kind: string; total: number; live: number; in_review: number; changes_requested: number }[]>(Prisma.sql`
@@ -221,7 +221,7 @@ export class MarketingService {
           JOIN marketing_versions v ON v.item_id = i.id AND v.version = i.latest_version
          WHERE i.retired_at IS NULL AND v.status = 'in_review'
          ORDER BY v.submitted_at ASC NULLS LAST, i.number ASC
-         LIMIT ${QUEUE_LIMIT}`),
+         LIMIT ${limit}`),
     ]);
     const counts = Object.fromEntries(
       MARKETING_KINDS.map((k) => [k, { total: 0, live: 0, inReview: 0, changesRequested: 0 }]),
@@ -240,7 +240,9 @@ export class MarketingService {
     const rows = (await this.withRowVersions(items)).map((i) => toRow(i, now));
     // a plain sort of at most QUEUE_LIMIT rows: oldest submission first
     rows.sort((a, b) => (a.review.submittedAt ?? '').localeCompare(b.review.submittedAt ?? ''));
-    return { counts, reviewQueue: rows };
+    // the queue is capped: say how many wait in all, so the reviewer sees "showing 50 of N" instead of a silently short list (fx12, runner#6)
+    const reviewQueueTotal = Object.values(counts).reduce((n, c) => n + c.inReview, 0);
+    return { counts, reviewQueue: rows, reviewQueueTotal, reviewQueueLimit: limit, reviewQueueTruncated: reviewQueueTotal > rows.length };
   }
 
   /** The newest LIST_LIMIT items of a kind (most recently updated first). The list is capped, not paged: see docs/API.md. */
@@ -527,6 +529,7 @@ export class MarketingService {
       }
       const now = new Date();
       const approve = input.decision === 'approve';
+      if (approve && kind === 'cms_page') await this.assertPathFree(tx, id, (v.content as { path?: string } | null)?.path ?? '', now);
       const res = await tx.marketingVersion.updateMany({
         where: { id: v.id, status: 'in_review' },
         data: {
@@ -586,6 +589,31 @@ export class MarketingService {
         auditSeq: entry.seq,
       };
     });
+  }
+
+  /**
+   * ONE live CMS page per path (fx12, security#12). `GET /marketing/pages?path=` used to take the first of several live rows
+   * (arbitrary). The check runs inside the approving transaction under a lock on the path, so two approvals of two different pages
+   * for the same path cannot both pass. A page whose live version has ended, or that is retired, no longer holds its path.
+   */
+  private async assertPathFree(tx: Tx, itemId: string, path: string, now: Date) {
+    if (!path) return;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`cms-path:${path}`}, 0))`;
+    const clash = await tx.$queryRaw<{ kind: string; number: number }[]>(Prisma.sql`
+      SELECT i.kind, i.number FROM marketing_items i
+        JOIN marketing_versions lv ON lv.item_id = i.id AND lv.version = i.live_version
+       WHERE i.kind = 'cms_page' AND i.retired_at IS NULL AND i.id <> ${itemId}::uuid AND lv.status = 'approved'
+         AND (lv.ends_at IS NULL OR lv.ends_at > ${utcTs(now)}) AND lv.content ->> 'path' = ${path}
+       LIMIT 1`);
+    const other = clash[0];
+    if (other) {
+      const ref = itemRef({ kind: other.kind, number: other.number });
+      throw new AppError('CONFLICT', `${path} is already the live page ${ref} — retire it first, or choose another path`, {
+        reason: 'PATH_IN_USE',
+        path,
+        ref,
+      });
+    }
   }
 
   async retire(admin: AuthAdmin, id: string, reason: string, meta: RequestMeta) {

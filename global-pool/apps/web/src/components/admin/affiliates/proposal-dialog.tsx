@@ -14,6 +14,12 @@ import * as React from 'react';
 import { Controller, useForm, type Resolver } from 'react-hook-form';
 import { z } from 'zod';
 
+import {
+  adminWriteErrorToast,
+  createSubmitGuard,
+  shouldResetOnOpen,
+  submitFailureSurface,
+} from '@/components/admin-b/reason-logic';
 import { serverErrorMessage, serverErrorTarget } from '@/components/admin-b/reason-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -97,28 +103,42 @@ export function ProposalDialog({
     },
     [],
   );
+  const [guard] = React.useState(createSubmitGuard);
+  const wasOpen = React.useRef(false);
   React.useEffect(() => {
-    if (open) {
+    if (shouldResetOnOpen(wasOpen.current, open)) {
       // NO default category: every time the dialog opens the choice is empty again
       form.reset({ reasonCategory: '', reason: '', mfaCode: '' });
       setServerError(null);
+      guard.reset();
     }
-  }, [open, form]);
+    wasOpen.current = open;
+  }, [open, form, guard]);
 
   const category = form.watch('reasonCategory');
   const needsCategory = decision === 'reject';
   const submit = form.handleSubmit(async (values) => {
+    // One request at a time, and never again after it succeeded (a double click / double Enter).
+    if (guard.inFlight || guard.succeeded) return;
     setServerError(null);
     try {
-      await onSubmit({
-        reason: values.reason,
-        mfaCode: values.mfaCode,
-        ...(needsCategory && values.reasonCategory ? { reasonCategory: values.reasonCategory } : {}),
+      await guard.run(async () => {
+        await onSubmit({
+          reason: values.reason,
+          mfaCode: values.mfaCode,
+          ...(needsCategory && values.reasonCategory ? { reasonCategory: values.reasonCategory } : {}),
+        });
       });
       onOpenChange(false);
     } catch (err) {
-      if (!mountedRef.current || !openRef.current) {
-        toast({ type: 'error', title: `${title} — not completed`, description: `${serverErrorMessage(err)} Nothing was changed.` });
+      const surface = submitFailureSurface({
+        succeededBefore: guard.succeeded,
+        formGone: !mountedRef.current || !openRef.current,
+      });
+      if (surface === 'ignore') return;
+      if (surface === 'toast') {
+        // the toast text says it only for a definite 4xx; a lost answer may have been applied (truth#1)
+        toast({ type: 'error', title: `${title} — not completed`, description: adminWriteErrorToast(err) });
         return;
       }
       const target = serverErrorTarget(err);

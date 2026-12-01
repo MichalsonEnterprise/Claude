@@ -12,6 +12,7 @@ import {
   totp,
   uid,
   type TestApp,
+  tamperApprovals,
 } from './helpers';
 
 /**
@@ -361,10 +362,10 @@ describe('R54 circuit-breaker request expiry is guarded and audited', () => {
       .expect(201);
     const id = req.body.approvalId as string;
     // 31 minutes later (TTL 30).
-    await t.prisma.adminApproval.update({
+    await tamperApprovals(t.prisma, (db) => db.adminApproval.update({
       where: { id },
       data: { createdAt: new Date(Date.now() - 31 * 60_000) },
-    });
+    }));
     const late = await t
       .http()
       .post(`/admin/pool/circuit-breaker/${id}/decision`)
@@ -396,10 +397,10 @@ describe('R54 circuit-breaker request expiry is guarded and audited', () => {
         mfaCode: await totp(a1.secret, 1),
       })
       .expect(201);
-    await t.prisma.adminApproval.update({
+    await tamperApprovals(t.prisma, (db) => db.adminApproval.update({
       where: { id: first.body.approvalId as string },
       data: { createdAt: new Date(Date.now() - 31 * 60_000) },
-    });
+    }));
     const second = await t
       .http()
       .post('/admin/pool/circuit-breaker')

@@ -4,7 +4,7 @@ import { Calculator, ListChecks } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import * as React from 'react';
 
-import { DataTable, KeyValues, PageSkeleton, Pagination, Panel, Pill, QueryView, type Column } from '@/components/admin-b/primitives';
+import { DataTable, KeyValues, PageSkeleton, Pagination, Panel, Pill, QueryView, RevealRegion, useRevealToken, type Column } from '@/components/admin-b/primitives';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAccruals, useCommissions, type CommissionsResponse } from '@/lib/api/admin-growth';
@@ -92,6 +92,7 @@ export function CommissionsPage() {
   const [month, setMonth] = React.useState<string | undefined>(undefined);
   const [page, setPage] = React.useState(1);
   const [selected, setSelected] = React.useState<string | null>(params.get('affiliate'));
+  const [revealTick, bumpReveal] = useRevealToken();
   React.useEffect(() => setPage(1), [month]);
   const query = useCommissions({ month, page, pageSize: PAGE_SIZE });
 
@@ -181,7 +182,10 @@ export function CommissionsPage() {
                 rows={d.items}
                 rowKey={(r) => r.userId}
                 selectedKey={selected}
-                onRowClick={(r) => setSelected(r.userId)}
+                onRowClick={(r) => {
+                  setSelected(r.userId);
+                  bumpReveal();
+                }}
                 empty={<EmptyState type="no-data" title={`Nothing accrued in ${d.period.name}`} description="Commission is booked when a round with an invited player’s entries settles." />}
                 mobileCard={(r) => (
                   <div className="flex flex-col gap-1.5">
@@ -200,7 +204,7 @@ export function CommissionsPage() {
               </div>
             </Panel>
 
-            {selected ? <AccrualRows userId={selected} month={d.period.month} /> : (
+            {selected ? <RevealRegion label="Accrual rows of the selected affiliate" token={revealTick}><AccrualRows userId={selected} month={d.period.month} /></RevealRegion> : (
               <Panel title="Rule" demo>
                 <p className="text-body-s text-text-secondary">{d.rate.rule}</p>
                 <p className="mt-2 text-body-s text-text-secondary">Earning window: {d.rate.months} months from the invited player’s sign-up. Rate: {d.rate.percent}% — the same for every affiliate.</p>

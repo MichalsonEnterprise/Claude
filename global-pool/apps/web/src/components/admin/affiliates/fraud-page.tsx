@@ -5,7 +5,7 @@ import { Fingerprint, Info, Lock, MessageSquarePlus, ScrollText } from 'lucide-r
 import * as React from 'react';
 
 import { useAdminSession } from '@/components/admin-a/session';
-import { DataTable, FilterChips, PageSkeleton, Pagination, Panel, Pill, QueryView, type Column } from '@/components/admin-b/primitives';
+import { DataTable, FilterChips, PageSkeleton, Pagination, Panel, Pill, QueryView, RevealRegion, useRevealToken, type Column } from '@/components/admin-b/primitives';
 import { ReasonDialog } from '@/components/admin-b/reason-dialog';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -147,6 +147,7 @@ export function FraudPage() {
   const [group, setGroup] = React.useState<Group>('active');
   const [page, setPage] = React.useState(1);
   const [selected, setSelected] = React.useState<string | null>(null);
+  const [revealTick, bumpReveal] = useRevealToken();
   React.useEffect(() => setPage(1), [group]);
   const query = useFraud({ page, pageSize: PAGE_SIZE, group: group === 'all' ? undefined : group });
 
@@ -202,7 +203,10 @@ export function FraudPage() {
                       rows={d.items}
                       rowKey={(r) => r.id}
                       selectedKey={row?.id ?? null}
-                      onRowClick={(r) => setSelected(r.id)}
+                      onRowClick={(r) => {
+                        setSelected(r.id);
+                        bumpReveal();
+                      }}
                       empty={<EmptyState type="no-data" title={group === 'closed' ? 'No closed cases yet' : 'No open cases'} description="A case opens automatically when a referral fraud rule fires at sign-up." />}
                       mobileCard={(r) => (
                         <div className="flex flex-col gap-1.5">
@@ -229,7 +233,7 @@ export function FraudPage() {
                     </div>
                   </Panel>
                 </div>
-                <div className="min-w-0">{row ? <CaseDetail key={row.id + row.status} id={row.id} canManage={canManage} canRelease={canRelease} /> : <Panel title="Case"><EmptyState type="no-data" title="No case selected" description="Select a case to see its evidence and timeline." /></Panel>}</div>
+                <div className="min-w-0">{row ? <RevealRegion label={`Fraud case ${row.ref} detail`} token={revealTick}><CaseDetail key={row.id + row.status} id={row.id} canManage={canManage} canRelease={canRelease} /></RevealRegion> : <Panel title="Case"><EmptyState type="no-data" title="No case selected" description="Select a case to see its evidence and timeline." /></Panel>}</div>
               </div>
 
               <Panel title="Detection rules" icon={ScrollText} description="Rules open cases; none of them penalises a player by itself. Rules are an engineering change, not an admin setting: nobody can switch one off here.">

@@ -1,9 +1,10 @@
 'use client';
 
 import type { GameExport } from '@gp/shared/schemas';
-import { Download } from 'lucide-react';
+import { Download, Lock } from 'lucide-react';
 import * as React from 'react';
 
+import { useAdminSession } from '@/components/admin-a/session';
 import { ReasonDialog } from '@/components/admin-b/reason-dialog';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/sonner';
@@ -46,12 +47,31 @@ export function ExportButton({
 }) {
   const [open, setOpen] = React.useState(false);
   const exp = useGameExport();
+  // The route needs `reports.export` (on top of `games.read`): without it the button is disabled AND says why in plain text
+  // (a `title` is not readable by keyboard or touch users — verify2 truth#7).
+  const { can } = useAdminSession();
+  const allowed = can('reports.export');
+  const hintId = React.useId();
   return (
     <>
-      <Button variant="secondary" size="m" disabled={disabled} onClick={() => setOpen(true)}>
-        <Download aria-hidden />
-        {label}
-      </Button>
+      <span className="inline-flex flex-col items-start gap-1">
+        <Button
+          variant="secondary"
+          size="m"
+          disabled={disabled || !allowed}
+          aria-describedby={allowed ? undefined : hintId}
+          onClick={() => setOpen(true)}
+        >
+          <Download aria-hidden />
+          {label}
+        </Button>
+        {allowed ? null : (
+          <span id={hintId} className="inline-flex items-center gap-1 text-caption text-text-tertiary">
+            <Lock aria-hidden className="size-3 shrink-0" />
+            Needs the “Export reports” permission.
+          </span>
+        )}
+      </span>
       <ReasonDialog
         open={open}
         onOpenChange={setOpen}

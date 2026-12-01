@@ -4,6 +4,7 @@ import { isIsoCountryCode } from '../fair/config';
 import { totpCodeSchema } from './auth';
 import { paginationQuerySchema } from './common';
 import { adminReasonSchema } from './admin-ops';
+import { plainPublicText } from './public-text';
 
 /**
  * Admin Games section (ADM-G1…G7). Reads are aggregates of append-only data; the only writes are:
@@ -65,8 +66,11 @@ export const gameStatusRequestSchema = z
     /** Maintenance only: ISO start (default now) and end of the window. */
     startsAt: z.iso.datetime({ offset: true }).optional(),
     endsAt: z.iso.datetime({ offset: true }).optional(),
-    /** Shown to players while the title is paused / in maintenance (plain text). */
-    publicMessage: z.string().trim().max(200).optional(),
+    /**
+     * Shown to players while the title is paused / in maintenance (plain text). Same best-effort guard as every other public
+     * admin text (no links, handles, e-mail or wallet addresses: `publicTextProblem`, fx12 / security#5).
+     */
+    publicMessage: plainPublicText(z.string().trim().max(200)).optional(),
     reason: adminReasonSchema,
     reasonCategory,
     mfaCode: totpCodeSchema,

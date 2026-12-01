@@ -20,7 +20,8 @@ import { usdt } from '../../common/money';
 import { addDays, addHours } from '../../common/time';
 import { AppConfig } from '../../config/app-config';
 import { PrismaService } from '../../infra/prisma/prisma.service';
-import { AuditService } from '../audit/audit.service';
+import type { AuthAdmin, RequestMeta } from '../../common/request';
+import { AuditChainCheckService } from '../audit/audit-chain-check.service';
 import { LedgerService } from '../ledger/ledger.service';
 import { WithdrawalsService } from '../withdrawals/withdrawals.service';
 
@@ -102,7 +103,7 @@ export class AdminFinanceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
-    private readonly audit: AuditService,
+    private readonly chainCheck: AuditChainCheckService,
     private readonly withdrawals: WithdrawalsService,
     private readonly config: AppConfig,
   ) {}
@@ -868,14 +869,15 @@ export class AdminFinanceService {
   }
 
   /** Integrity panel for the ledger page: triggers, balance invariants, a digest of the journal, audit chain. */
-  async ledgerIntegrity(now = new Date()) {
+  async ledgerIntegrity(admin: AuthAdmin, meta: RequestMeta, now = new Date()) {
     const [triggers, reconcile, auditChain, digest] = await Promise.all([
       this.prisma.$queryRaw<{ tgname: string; tablename: string; tgenabled: string }[]>`
         SELECT t.tgname, c.relname AS tablename, t.tgenabled::text AS tgenabled
           FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
          WHERE NOT t.tgisinternal AND t.tgname = ANY(${[...APPEND_ONLY_TRIGGERS]}::text[])`,
       this.ledger.reconcile(),
-      this.audit.verify(),
+      // the shared gate (fx12): never an unbounded O(N) recomputation per page view; inside the cool-down the last run is shown
+      this.chainCheck.check(admin, meta, now),
       this.journalDigest(),
     ]);
     return {
@@ -896,6 +898,9 @@ export class AdminFinanceService {
         headHash: auditChain.headHash,
         firstBrokenSeq: auditChain.firstBrokenSeq,
         problem: auditChain.problem,
+        computedAt: auditChain.computedAt ?? auditChain.at,
+        cached: auditChain.cached ?? false,
+        nextRunAt: auditChain.nextRunAt ?? null,
       },
       generatedAt: now.toISOString(),
     };

@@ -19,6 +19,7 @@ import { CheckboxField } from '@/components/ui/checkbox';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field, Textarea } from '@/components/ui/input';
 import { toast } from '@/components/ui/sonner';
+import { isOutcomeUnknown } from '@/lib/api/client';
 import {
   useCommentItem,
   useCreateItem,
@@ -204,8 +205,12 @@ function Comments({ d }: { d: MarketingItemDetail }) {
           try {
             await post.mutateAsync({ version: d.latestVersion, body });
             setBody('');
-          } catch {
-            setErr('The comment could not be saved. Nothing was changed — try again.');
+          } catch (e) {
+            setErr(
+              isOutcomeUnknown(e)
+                ? 'We did not get an answer, so the comment may already be saved. Check the comments above before posting it again.'
+                : 'The comment could not be saved. Nothing was changed — try again.',
+            );
           }
         }}
       >

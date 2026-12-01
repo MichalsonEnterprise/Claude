@@ -642,3 +642,87 @@ describe('the deferred "audit row required" triggers also check WHO (forged-acto
     }
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+// fx12 (wave-3 verification pass 2, power#7): migration 20261203170000_approval_payout_guards
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+describe('admin_approvals: the four-eyes decision record is guarded in the database (power#7)', () => {
+  /** A pending request of admin A as a real row, inside the rolled-back scratch transaction. */
+  async function pending(tx: Tx, requester: string, payload: Record<string, unknown> = { expiresAt: '2030-01-01T00:00:00.000Z', ref: 'GC-0001' }) {
+    return tx.adminApproval.create({
+      data: { action: 'games.config.change', targetType: 'game_config', targetId: `g-${uid()}`, requestedByAdminId: requester, requestReason: 'fx12 guard test', payload: payload as Prisma.InputJsonObject },
+    });
+  }
+
+  it('DELETE and TRUNCATE are refused; identity columns and existing payload keys can never change; keys may be added', async () => {
+    const [a, b] = await Promise.all([createAdmin(t, 'super_admin', 'Guard A'), createAdmin(t, 'compliance', 'Guard B')]);
+    await scratch(async (tx) => {
+      const row = await pending(tx, a.id);
+      expect(await fails(tx, 'DELETE FROM admin_approvals WHERE id = $1::uuid', row.id)).toMatch(/GP_APPEND_ONLY/);
+      expect(await fails(tx, 'TRUNCATE admin_approvals CASCADE')).toMatch(/truncate|GP_APPEND_ONLY|not allowed/i);
+      for (const [column, value] of [
+        ['action', `'x.y'`],
+        ['target_type', `'x'`],
+        ['target_id', `'other'`],
+        ['request_reason', `'rewritten reason'`],
+        ['created_at', `now() - interval '30 hours'`],
+        ['requested_by_admin_id', `'${b.id}'::uuid`],
+      ] as const)
+        expect(await fails(tx, `UPDATE admin_approvals SET ${column} = ${value} WHERE id = $1::uuid`, row.id), column).toMatch(/GP_APPEND_ONLY/);
+      // a payload key keeps its value and cannot be dropped …
+      expect(await fails(tx, `UPDATE admin_approvals SET payload = jsonb_set(payload, '{expiresAt}', '"2099-01-01T00:00:00.000Z"') WHERE id = $1::uuid`, row.id)).toMatch(/payload/);
+      expect(await fails(tx, `UPDATE admin_approvals SET payload = payload - 'ref' WHERE id = $1::uuid`, row.id)).toMatch(/payload/);
+      // … but it can grow (the services append `ref` and `execution`)
+      await tx.$executeRawUnsafe(`UPDATE admin_approvals SET payload = payload || '{"execution":{"ok":true}}'::jsonb WHERE id = $1::uuid`, row.id);
+      // a pending request carries no decision columns
+      expect(await fails(tx, `UPDATE admin_approvals SET decision_reason = 'sneaky' WHERE id = $1::uuid`, row.id)).toMatch(/decision/);
+    });
+  });
+
+  it('only pending → decided; an approval needs a decider who is not the requester; a decided row is final', async () => {
+    const [a, b] = await Promise.all([createAdmin(t, 'super_admin', 'Guard A2'), createAdmin(t, 'compliance', 'Guard B2')]);
+    await scratch(async (tx) => {
+      const row = await pending(tx, a.id);
+      // no decider, or the requester as decider: not an approval
+      expect(await fails(tx, `UPDATE admin_approvals SET status = 'approved' WHERE id = $1::uuid`, row.id)).toMatch(/decider/);
+      expect(await fails(tx, `UPDATE admin_approvals SET status = 'approved', decided_by_admin_id = $2::uuid, decided_at = now() WHERE id = $1::uuid`, row.id, a.id)).toMatch(/decider/);
+      // a different admin approves (what every module does)
+      await tx.$executeRawUnsafe(`UPDATE admin_approvals SET status = 'approved', decided_by_admin_id = $2::uuid, decision_reason = 'ok', decided_at = now() WHERE id = $1::uuid`, row.id, b.id);
+      // final: no way back, no change of decider / reason / time, no other terminal state
+      for (const set of [`status = 'pending'`, `status = 'rejected'`, `status = 'cancelled'`, `status = 'expired'`, `decided_by_admin_id = '${a.id}'::uuid`, `decision_reason = 'rewritten'`, `decided_at = now() + interval '1 day'`])
+        expect(await fails(tx, `UPDATE admin_approvals SET ${set} WHERE id = $1::uuid`, row.id), set).toMatch(/final/);
+      // expiry and withdrawal need no decider (system / requester)
+      const lapsed = await pending(tx, a.id);
+      await tx.$executeRawUnsafe(`UPDATE admin_approvals SET status = 'expired', updated_at = now() WHERE id = $1::uuid`, lapsed.id);
+      const withdrawn = await pending(tx, a.id);
+      await tx.$executeRawUnsafe(`UPDATE admin_approvals SET status = 'cancelled', decided_by_admin_id = $2::uuid, decision_reason = 'withdrawn', decided_at = now() WHERE id = $1::uuid`, withdrawn.id, a.id);
+      expect(await fails(tx, `UPDATE admin_approvals SET status = 'approved', decided_by_admin_id = $2::uuid WHERE id = $1::uuid`, withdrawn.id, b.id)).toMatch(/final/);
+    });
+  });
+});
+
+describe('referral_payout_requests: `paid` needs an explicit opt-in nothing in this build sets (power#7)', () => {
+  it('approved → paid is refused unless the transaction sets gp.real_money_payouts = on; every other move is unchanged', async () => {
+    const owner = await newPlayer(t);
+    await scratch(async (tx) => {
+      const req = await tx.referralPayoutRequest.create({
+        data: { reference: `PO-G${uid()}`, userId: owner.userId, amount: '10', kycLevelAtRequest: 'basic', twoFactorMethod: 'totp', termsVersion: 'guard', idempotencyKey: `guard-${uid()}`, isDemo: true },
+      });
+      await tx.$executeRawUnsafe(`UPDATE referral_payout_requests SET status = 'approved' WHERE id = $1::uuid`, req.id);
+      expect(await fails(tx, `UPDATE referral_payout_requests SET status = 'paid' WHERE id = $1::uuid`, req.id)).toMatch(/real-money opt-in/);
+    });
+    await scratch(async (tx) => {
+      const req = await tx.referralPayoutRequest.create({
+        data: { reference: `PO-G${uid()}`, userId: owner.userId, amount: '10', kycLevelAtRequest: 'basic', twoFactorMethod: 'totp', termsVersion: 'guard', idempotencyKey: `guard-${uid()}`, isDemo: true },
+      });
+      await tx.$executeRawUnsafe(`UPDATE referral_payout_requests SET status = 'approved' WHERE id = $1::uuid`, req.id);
+      // the explicit opt-in (nothing in the API, the seeds or the jobs sets it; REAL_MONEY_ENABLED=false stays the platform switch)
+      await tx.$executeRawUnsafe(`SET LOCAL gp.real_money_payouts = 'on'`);
+      await tx.$executeRawUnsafe(`UPDATE referral_payout_requests SET status = 'paid' WHERE id = $1::uuid`, req.id);
+    });
+    // the services only ever move requested → approved | rejected | cancelled; no source file mentions the setting
+    const { execSync } = await import('node:child_process');
+    const hits = execSync(`grep -rnE "(SET|set_config).*real_money_payouts" src prisma/seed*.ts || true`, { cwd: `${__dirname}/..`, encoding: 'utf8' });
+    expect(hits.trim()).toBe('');
+  });
+});

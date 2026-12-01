@@ -7,7 +7,7 @@
  * records the decision and never freezes an account.
  */
 import type { SanctionsView, ScreeningRow } from '@gp/shared/schemas';
-import { Database, Play, Scale, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Database, Lock, Play, Scale, ShieldAlert, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -23,8 +23,10 @@ import {
   Panel,
   Pill,
   QueryView,
+  RevealRegion,
   count,
   dt,
+  useRevealToken,
   type Column,
 } from '@/components/admin-b/primitives';
 import { ReasonDialog, type ReasonValues } from '@/components/admin-b/reason-dialog';
@@ -36,6 +38,7 @@ import { Field, Input } from '@/components/ui/input';
 import { SearchInput } from '@/components/ui/search-input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/components/ui/sonner';
+import { useCan } from '@/lib/api/admin-b';
 import {
   useDismissScreening,
   useRequestConfirm,
@@ -226,6 +229,9 @@ export function SanctionsPage() {
   const [page, setPage] = React.useState(1);
   const [selected, setSelected] = React.useState<string | null>(null);
   const [runOpen, setRunOpen] = React.useState(false);
+  // Dismiss and "request confirmation" are aml.resolve routes; running a screening is aml.screen (verify2 truth#22).
+  const canResolve = useCan('aml.resolve');
+  const [revealTick, bumpReveal] = useRevealToken();
   React.useEffect(() => {
     const t = setTimeout(() => {
       setQuery(q.trim());
@@ -263,9 +269,12 @@ export function SanctionsPage() {
         title="Sanctions screening"
         description="Screening workflow against a provider interface. Confirming a match is a four-eyes request and never freezes an account by itself."
         actions={
-          <Button size="s" leadingIcon={<Play aria-hidden />} onClick={() => setRunOpen(true)}>
-            Run a screening
-          </Button>
+          // Only offered when the API says this role may run one (aml.screen): unknown (not loaded yet) counts as "no".
+          data.data?.controls.canRun ? (
+            <Button size="s" leadingIcon={<Play aria-hidden />} onClick={() => setRunOpen(true)}>
+              Run a screening
+            </Button>
+          ) : undefined
         }
       />
       <RunScreeningDialog open={runOpen} onOpenChange={setRunOpen} />
@@ -277,6 +286,12 @@ export function SanctionsPage() {
               <Alert type="warning" title={d.provider.statusLabel}>
                 {d.provider.note} {d.honesty}
               </Alert>
+              {d.controls.canRun ? null : (
+                <p className="flex items-center gap-1.5 text-caption text-text-tertiary" data-testid="screening-run-note">
+                  <Lock aria-hidden className="size-3.5 shrink-0" />
+                  Your role can view screenings but not run one: running a screening needs the “Run sanctions screenings” permission.
+                </p>
+              )}
               <div className="grid gap-3 tablet:grid-cols-2 laptop:grid-cols-4">
                 {d.lists.map((l) => (
                   <div key={l.name} className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-surface-default p-4">
@@ -341,7 +356,10 @@ export function SanctionsPage() {
                     rows={d.items}
                     rowKey={(s) => s.id}
                     selectedKey={current?.id ?? null}
-                    onRowClick={(s) => setSelected(s.id)}
+                    onRowClick={(s) => {
+                      setSelected(s.id);
+                      bumpReveal();
+                    }}
                     rowLabel={(s) => `Open sanctions screening ${s.reference}`}
                     empty={
                       <EmptyState
@@ -364,7 +382,11 @@ export function SanctionsPage() {
                   />
                 )}
               </Panel>
-              {current ? <ComparePanel s={current} canRequest={d.controls.canRun} /> : null}
+              {current ? (
+                <RevealRegion label={`Screening ${current.reference} detail`} token={revealTick}>
+                  <ComparePanel s={current} canRequest={canResolve} />
+                </RevealRegion>
+              ) : null}
               <Panel title="Confirmation requests" description="Four-eyes: a different admin must approve each one." demo>
                 <RequestList rows={d.requests} scope="compliance" empty="No confirmation requests yet." />
               </Panel>

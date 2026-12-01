@@ -403,11 +403,12 @@ export const useFraudCase = (id: string | null) =>
     enabled: Boolean(id),
   });
 
-export const useMarketingSummary = () =>
+export const useMarketingSummary = (enabled = true) =>
   useQuery({
     queryKey: growthKeys.summary(),
     queryFn: () => admin<MarketingSummary>('/admin/marketing/summary'),
     refetchInterval: 30_000,
+    enabled,
   });
 export const useMarketingItems = (kind: MarketingKind, state = '') =>
   useQuery({

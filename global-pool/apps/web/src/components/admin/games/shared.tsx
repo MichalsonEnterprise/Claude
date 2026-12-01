@@ -17,6 +17,7 @@ import { usePathname } from 'next/navigation';
 import * as React from 'react';
 
 import { AdminPageHeader } from '@/components/admin-a/primitives';
+import { useAdminSession } from '@/components/admin-a/session';
 import { Pill, type Tone } from '@/components/admin-b/primitives';
 import { ReasonDialog } from '@/components/admin-b/reason-dialog';
 import { GameArt, GAME_TILE_GRADIENT, TILE_GRADIENT_CLASS } from '@/components/brand/game-art';
@@ -109,6 +110,10 @@ export function GamesHeader({
   actions?: React.ReactNode;
   badges?: React.ReactNode;
 }) {
+  // Without `games.read` the page says "your role can't open this" and offers nothing to click: no header actions, no tabs
+  // (verify2 runner#5). Permissions not known yet count as "no".
+  const { can } = useAdminSession();
+  const allowed = can('games.read');
   return (
     <>
       <AdminPageHeader
@@ -128,9 +133,9 @@ export function GamesHeader({
           )
         }
         description={description}
-        actions={actions}
+        actions={allowed ? actions : undefined}
       />
-      <GamesTabs />
+      {allowed ? <GamesTabs /> : null}
     </>
   );
 }

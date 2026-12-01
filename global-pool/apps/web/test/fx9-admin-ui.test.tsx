@@ -259,7 +259,9 @@ describe('truth#20 ReasonDialog routes a failure by its CODE, never by words in 
     expect(serverErrorTarget(new ApiRequestError(400, '/x', 'm', 'VALIDATION_FAILED', 'r', undefined, { field: 'reason' }))).toBe('reason');
     expect(serverErrorTarget(apiErr('INTERNAL'))).toBe('form');
     expect(serverErrorTarget(new Error('x'))).toBe('form');
-    expect(serverErrorMessage(new Error('x'))).toMatch(/Nothing was changed/);
+    // verify2 truth#1: a failure with no definite answer never claims that nothing changed
+    expect(serverErrorMessage(new Error('x'))).toMatch(/may already have been applied/);
+    expect(serverErrorMessage(new Error('x'))).not.toMatch(/Nothing was changed/);
   });
 });
 

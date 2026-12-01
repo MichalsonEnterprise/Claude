@@ -16,6 +16,7 @@
  * Needs psql + E2E_DATABASE_URL (the TOTP step is chosen after the step last consumed there). Run one spec file at a time.
  */
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { chooseCategory } from './helpers/admin-dialog';
 
 import { admin, adminCode, adminSignIn, adminToken, API, type DemoAdmin } from './integration/_journey';
 
@@ -148,9 +149,20 @@ test.describe('ADMIN › fx9 UI fixes', () => {
     const { context, page } = await signedIn(browser, admin('k.osei'));
     await page.goto('/admin/compliance/sanctions');
     await expect(page.getByRole('heading', { name: 'Sanctions screening', level: 1 })).toBeVisible();
+    // wait for the list of the "All screenings" view to ARRIVE before counting rows (verify2 runner#7: the count was read
+    // right after the click, while the previous 1-row list was still on screen → "expected >= 2, received 1")
+    const allView = page.waitForResponse(
+      (r) => r.url().includes('/admin/compliance/sanctions') && r.url().includes('view=all') && r.ok(),
+    );
     await page.getByRole('radio', { name: /All screenings/ }).click();
+    await allView;
     const rowButtons = page.locator('table button[data-row-action]');
     await expect(rowButtons.first()).toBeAttached();
+    await expect.poll(() => rowButtons.count(), { message: 'the "All screenings" rows are listed' }).toBeGreaterThanOrEqual(2);
+    // the footer of the refreshed list ("Showing 1–4 of 4 screenings") and the rows agree before they are counted
+    const footer = await page.getByText(/Showing 1–\d+ of \d+ screenings/).first().textContent();
+    const total = Number(/of (\d+) screenings/.exec(footer ?? '')?.[1] ?? '0');
+    await expect.poll(() => rowButtons.count()).toBe(Math.min(total, 20));
     const n = await rowButtons.count();
     expect(n).toBeGreaterThanOrEqual(2);
     // each one is named after its row
@@ -244,6 +256,7 @@ test.describe('ADMIN › fx9 UI fixes', () => {
     const dialog = page.getByRole('dialog', { name: 'Run a screening' });
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('Name', { exact: true }).fill('Test Person');
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('E2E fx9: dismissal during an in-flight request');
     await dialog.getByLabel('Authenticator code').fill(await adminCode(osei));
     await dialog.getByRole('button', { name: 'Run screening', exact: true }).click();
@@ -426,6 +439,7 @@ test.describe('ADMIN › fx9 UI fixes', () => {
     await dialog.getByLabel('Message (shown to players)').fill('Short maintenance window, nothing is paused.');
     await dialog.getByLabel('Starts (UTC)').fill('2026-12-05T10:00');
     await dialog.getByLabel('Ends (UTC)').fill('2026-12-05T12:00');
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('E2E fx9: the UTC conversion of the window');
     await dialog.getByLabel('Authenticator code').fill(await adminCode(iyer));
     await dialog.getByRole('button', { name: 'Send for approval', exact: true }).click();

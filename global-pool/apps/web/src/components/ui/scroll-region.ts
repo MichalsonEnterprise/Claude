@@ -31,13 +31,23 @@ export function scrollRegionAttrs(
   };
 }
 
-/** Pure: does the box scroll vertically? (1 px of slack for sub-pixel rounding). */
-export function isOverflowing(el: Pick<HTMLElement, 'scrollHeight' | 'clientHeight'>): boolean {
+/** Pure: does the box scroll vertically (default) or horizontally (`'x'`, a wide table)? 1 px of slack for sub-pixel rounding. */
+export function isOverflowing(
+  el: Pick<HTMLElement, 'scrollHeight' | 'clientHeight'> &
+    Partial<Pick<HTMLElement, 'scrollWidth' | 'clientWidth'>>,
+  axis: 'x' | 'y' = 'y',
+): boolean {
+  if (axis === 'x') return (el.scrollWidth ?? 0) - (el.clientWidth ?? 0) > 1;
   return el.scrollHeight - el.clientHeight > 1;
 }
 
-/** Measures the element now and whenever it, its content or the window changes size. */
-export function useScrollRegion<T extends HTMLElement>(): {
+/**
+ * Measures the element now and whenever it, its content or the window changes size. `axis` is the direction that
+ * scrolls: `'y'` for dialog / sheet bodies (default), `'x'` for a wide table inside an `overflow-x-auto` wrapper.
+ */
+export function useScrollRegion<T extends HTMLElement>(
+  axis: 'x' | 'y' = 'y',
+): {
   ref: React.RefCallback<T>;
   overflowing: boolean;
 } {
@@ -45,7 +55,7 @@ export function useScrollRegion<T extends HTMLElement>(): {
   const [overflowing, setOverflowing] = React.useState(false);
   React.useEffect(() => {
     if (!el) return;
-    const measure = () => setOverflowing(isOverflowing(el));
+    const measure = () => setOverflowing(isOverflowing(el, axis));
     measure();
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     resize?.observe(el);
@@ -58,7 +68,7 @@ export function useScrollRegion<T extends HTMLElement>(): {
       mutate.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [el]);
+  }, [el, axis]);
   return { ref: setEl, overflowing };
 }
 

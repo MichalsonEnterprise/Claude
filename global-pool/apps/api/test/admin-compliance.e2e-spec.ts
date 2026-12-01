@@ -34,6 +34,7 @@ import {
   totp,
   uid,
   type TestApp,
+  tamperApprovals,
 } from './helpers';
 
 let t: TestApp;
@@ -462,7 +463,21 @@ describe('ADM-C4 · sanctions screening (DEMO list adapter, no live provider)', 
     await postMfa(comp, `/admin/compliance/sanctions/${a.id}/dismiss`, { reason: 'Dismissing it again' }).expect(409);
     const b = await mk();
     const req = (await postMfa(comp, `/admin/compliance/sanctions/${b.id}/confirm-requests`, { reason: 'Looks like a match to me', idempotencyKey: idem() }).expect(201)).body.request;
-    await postMfa(sup, `/admin/compliance/changes/${req.id}/decision`, { decision: 'decline', reason: 'Not enough evidence yet' }).expect(200);
+    // fx12 (security#0): GET /changes is filtered PER KIND by the permission the kind needs. Support holds kyc.read, so it opens the
+    // list — but a sanctions-confirmation row (screening reference, matched list entry, the requester's reason) is for aml.read only
+    const kinds = async (a: Actor) => ((await get(a, '/admin/compliance/changes').expect(200)).body.items as { kind: string }[]).map((i) => i.kind);
+    const supportBody = (await get(support, '/admin/compliance/changes').expect(200)).body;
+    expect((supportBody.items as { kind: string }[]).every((i) => i.kind === 'geo_rule')).toBe(true);
+    expect(JSON.stringify(supportBody)).not.toMatch(/Looks like a match to me|sanctions/i);
+    await get(marketing, '/admin/compliance/changes').expect(403);
+    await get(finance, '/admin/compliance/changes').expect(403);
+    for (const who of [comp, auditor, sup]) expect(await kinds(who), who.name).toContain('sanctions_confirm');
+    // the single-request routes refuse the same way, and the generic inbox never lists it for Support
+    const refused = await get(support, `/admin/approvals/${req.id}`).expect(403);
+    expect(refused.body.error.details.missingPermissions).toContain('aml.read');
+    expect(JSON.stringify((await get(support, '/admin/approvals').expect(200)).body)).not.toContain(req.id);
+    expect((await get(comp, `/admin/approvals/${req.id}`).expect(200)).body.id ?? req.id).toBeTruthy();
+
     expect((await t.prisma.sanctionsScreening.findUniqueOrThrow({ where: { id: b.id } })).status).toBe('needs_review');
     // and there is no route to clear a player or to freeze one from here
     await post(comp, `/admin/compliance/sanctions/${b.id}/clear`).expect(404);
@@ -590,7 +605,7 @@ describe('ADM-C5 · restricted countries (four-eyes, takes effect on the server)
     await postMfa(sup, `/admin/compliance/changes/${is.id}/decision`, { decision: 'approve', reason: 'Too late, withdrawn' }).expect(409);
     // lapse
     const lapsed = await mk(comp, 'restrict', 'IS');
-    await t.prisma.$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{expiresAt}', to_jsonb(${new Date(Date.now() - 60_000).toISOString()}::text)) WHERE id = ${lapsed.id}::uuid`;
+    await tamperApprovals(t.prisma, (db) => db.$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{expiresAt}', to_jsonb(${new Date(Date.now() - 60_000).toISOString()}::text)) WHERE id = ${lapsed.id}::uuid`);
     await postMfa(sup, `/admin/compliance/changes/${lapsed.id}/decision`, { decision: 'approve', reason: 'Deciding a lapsed request' }).expect(409);
     expect(await geoNow('IS')).toBe(true);
     const list = (await get(comp, '/admin/compliance/changes').expect(200)).body.items;
@@ -711,6 +726,39 @@ describe('ADM-C6 / C7 · self-exclusion (read + export only) and RG reports (agg
     await get(support, '/admin/compliance/rg-reports').expect(200);
   });
 
+  it('fx12 (security#15): a reader without aml.read gets every cell of 1 to 4 masked (null, with "applied: true"); Compliance sees the exact counts', async () => {
+    const exact = (await get(comp, '/admin/compliance/rg-reports?days=30').expect(200)).body;
+    const masked = (await get(support, '/admin/compliance/rg-reports?days=30').expect(200)).body;
+    expect(exact.suppression).toEqual({ applied: false, threshold: 5, maskedCells: 0 });
+    expect(masked.suppression).toMatchObject({ applied: true, threshold: 5 });
+    const small = (n: number | null) => typeof n === 'number' && n > 0 && n < 5;
+    // leaf cells: the single player counts, the three reality-check answers, the weekly series cells and the limit stock
+    const leaves = (r: typeof exact): (number | null)[] => [
+      r.kpis.playersWithLimit.count,
+      r.kpis.playersWithPendingChange,
+      r.kpis.breaksStarted.coolingOff,
+      r.kpis.breaksStarted.selfExclusion,
+      r.kpis.realityCheckAnswers.continue,
+      r.kpis.realityCheckAnswers.history,
+      r.kpis.realityCheckAnswers.break,
+      ...r.limitsSet.weeks.flatMap((w: { values: Record<string, number | null> }) => Object.values(w.values)),
+      ...r.breaks.weeks.flatMap((w: { values: Record<string, number | null> }) => Object.values(w.values)),
+      ...r.limitStock.map((x: { players: number | null }) => x.players),
+    ];
+    const e = leaves(exact);
+    const m = leaves(masked);
+    expect(m.length).toBe(e.length);
+    e.forEach((v, i) => expect(m[i], `cell ${i}`).toBe(small(v) ? null : v));
+    expect(masked.suppression.maskedCells).toBeGreaterThanOrEqual(e.filter(small).length);
+    expect(m.filter(small)).toEqual([]); // no 1..4 anywhere in what Support receives
+    // a total that would give a masked cell back by subtraction is masked with it; the percentage of a masked count is too
+    if (masked.kpis.playersWithLimit.count === null) expect(masked.kpis.playersWithLimit.pct).toBeNull();
+    if (masked.kpis.realityCheckAnswers.continue === null || masked.kpis.realityCheckAnswers.history === null || masked.kpis.realityCheckAnswers.break === null)
+      expect(masked.kpis.realityCheckAnswers.total).toBeNull();
+    // the regulator-grade reader (aml.read) is never masked
+    expect((await get(auditor, '/admin/compliance/rg-reports?days=30').expect(200)).body.suppression.applied).toBe(false);
+  });
+
   it('C7 export is aggregates only and gated like the regulator export', async () => {
     await post(support, '/admin/compliance/rg-reports/export', { reason: 'Quarterly pack' }).expect(403);
     const out = (await post(comp, '/admin/compliance/rg-reports/export', { reason: 'Quarterly pack for the regulator', days: 30 }).expect(201)).body;
@@ -782,12 +830,13 @@ describe('ADM-S4 · API settings', () => {
 describe('ADM-S5 · security', () => {
   it('shows sessions (marking the current one), MFA coverage, policies that are really enforced, and honest gaps', async () => {
     await t.http().post('/admin/auth/login').send({ email: `nobody-${uid()}@globalpool.test`, password: 'Wrong-Password-1!', totpCode: '000000' }).expect(401);
-    const res = (await get(auditor, '/admin/system/security').expect(200)).body;
+    // fx12 (security#7): the lists are for system.config.manage (Compliance, Super Admin) — the Read-only auditor would see counts only
+    const res = (await get(comp, '/admin/system/security').expect(200)).body;
     expect(res.kpis.mfaCoverage.total).toBeGreaterThanOrEqual(7);
     expect(res.kpis.mfaCoverage.enrolled).toBe(res.kpis.mfaCoverage.total);
     expect(res.kpis.mfaCoverage.pct).toBe(100);
     expect(res.sessions.filter((s: { current: boolean }) => s.current)).toHaveLength(1);
-    expect(res.sessions.find((s: { current: boolean }) => s.current).admin).toBe('E. Auditor');
+    expect(res.sessions.find((s: { current: boolean }) => s.current).admin).toBe('K. Compliance');
     expect(res.failedLogins.some((f: { kind: string; who: string }) => f.kind === 'failed' && /Unknown/.test(f.who))).toBe(true);
     expect(res.kpis.failedLogins24h).toBeGreaterThanOrEqual(1);
     const policies = Object.fromEntries(res.policies.map((p: { key: string }) => [p.key, p]));
@@ -797,27 +846,34 @@ describe('ADM-S5 · security', () => {
     expect(policies.idle.value).toMatch(/minutes/);
     expect(JSON.stringify(res)).not.toMatch(/passwordHash|refreshToken|argon2|secretEnc/);
     expect(res.admins.every((a: { mfa: string }) => a.mfa === 'active')).toBe(true);
-    expect(res.controls).toEqual({ canVerifyChain: true, canSeePeople: true });
+    expect(res.controls).toEqual({ canVerifyChain: false, canSeePeople: true }); // Compliance holds audit.read but not system.read
     // truth#8: the policy texts say what the code enforces — exports ask for a reason, not a fresh code
     expect(policies.reauth.detail).toMatch(/Exports ask for a written reason and are audited/);
     expect(policies.reauth.detail).not.toMatch(/exports and configuration ask for a fresh code/i);
     expect(policies.four_eyes.detail).toMatch(/banner messages, the web-app state and incidents are applied by one admin/i);
   });
 
-  it('fx8 (security#4): the admin list and live sessions are served only to system.read; audit.read alone keeps the aggregates', async () => {
-    for (const who of [finance, comp]) {
+  it('fx12 (security#7): the admin list, live sessions and failed sign-in rows are served only to system.config.manage; every other reader (Finance, the Read-only auditor) gets counts only', async () => {
+    for (const who of [finance, auditor]) {
       const res = (await get(who, '/admin/system/security').expect(200)).body;
-      expect(res.admins).toEqual([]);
-      expect(res.sessions).toEqual([]);
-      expect(res.controls).toEqual({ canVerifyChain: false, canSeePeople: false });
-      expect(res.kpis.mfaCoverage.total).toBeGreaterThanOrEqual(7); // aggregates stay
+      expect(res.admins, who.name).toEqual([]);
+      expect(res.sessions, who.name).toEqual([]);
+      expect(res.failedLogins, who.name).toEqual([]);
+      expect(res.controls.canSeePeople, who.name).toBe(false);
+      expect(res.kpis.mfaCoverage.total).toBeGreaterThanOrEqual(7); // the counts stay
       expect(res.kpis.activeSessions).toBeGreaterThanOrEqual(1);
       expect(JSON.stringify(res)).not.toMatch(/@globalpool\.test/); // no staff e-mail
     }
-    const full = (await get(sup, '/admin/system/security').expect(200)).body;
-    expect(full.admins.length).toBeGreaterThanOrEqual(7);
-    expect(full.admins[0]).toHaveProperty('email');
-    expect(full.sessions.length).toBeGreaterThanOrEqual(1);
+    expect((await get(finance, '/admin/system/security').expect(200)).body.controls.canVerifyChain).toBe(false);
+    expect((await get(auditor, '/admin/system/security').expect(200)).body.controls.canVerifyChain).toBe(true);
+    // Compliance and Super Admin (system.config.manage) keep the lists
+    for (const who of [comp, sup]) {
+      const full = (await get(who, '/admin/system/security').expect(200)).body;
+      expect(full.controls.canSeePeople, who.name).toBe(true);
+      expect(full.admins.length).toBeGreaterThanOrEqual(7);
+      expect(full.admins[0]).toHaveProperty('email');
+      expect(full.sessions.length).toBeGreaterThanOrEqual(1);
+    }
   });
 
   it('the audit-chain check recomputes the hash chain once per cool-down, records its own result, and needs audit.read + system.read', async () => {
@@ -847,6 +903,30 @@ describe('ADM-S5 · security', () => {
     expect(view.kpis.auditChain).toMatchObject({ ok: true });
     // and the whole chain (including that row) still verifies
     expect((await t.http().get('/admin/audit-logs/verify').set(bearer(auditor.token)).expect(200)).body.ok).toBe(true);
+  });
+
+  it('fx12 (power#2 / security#4): GET /admin/audit-logs/verify goes through the SAME gate — one recomputation per cool-down for every caller and route', async () => {
+    // make sure the last run is fresh (the S5 test above ran one; if this test runs alone the first call below makes it)
+    const runs = () => t.prisma.auditLog.count({ where: { action: 'audit.chain.verified' } });
+    const first = (await t.http().get('/admin/audit-logs/verify').set(bearer(auditor.token)).expect(200)).body;
+    const after = await runs();
+    // finance, compliance and the auditor each call it five times: never a recomputation, never a new audit row
+    for (const who of [finance, comp, auditor, sup]) {
+      for (let i = 0; i < 5; i++) {
+        const res = (await t.http().get('/admin/audit-logs/verify').set(bearer(who.token)).expect(200)).body;
+        expect(res).toMatchObject({ ok: true, cached: true, computedAt: first.computedAt, headHash: first.headHash });
+        expect(res.nextRunAt).toEqual(expect.any(String));
+        expect(res.total).toBe(res.checked); // the shape the audit page already reads
+      }
+    }
+    expect(await runs()).toBe(after);
+    // the S5 route returns the same run, and so does the finance ledger panel
+    expect((await post(auditor, '/admin/system/security/audit-chain/verify', {}).expect(200)).body).toMatchObject({ cached: true, computedAt: first.computedAt });
+    const panel = (await get(finance, '/admin/finance/ledger/integrity').expect(200)).body;
+    expect(panel.auditChain).toMatchObject({ ok: true, cached: true, computedAt: first.computedAt });
+    expect(await runs()).toBe(after);
+    // still ONE audit semantics: permission audit.read is needed, a role without it is refused
+    await t.http().get('/admin/audit-logs/verify').set(bearer(support.token)).expect(403);
   });
 
   it('exposes no way to revoke, unlock, edit or create admins from this section', async () => {

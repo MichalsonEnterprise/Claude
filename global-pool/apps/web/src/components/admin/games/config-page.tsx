@@ -4,6 +4,7 @@ import {
   GAME_SETTING_LABEL,
   MAX_BLOCKED_REGIONS,
   diffGameSettings,
+  normalizeGameSettings,
   validateGameSettings,
   type ConfigIssue,
   type GameSettings,
@@ -24,6 +25,8 @@ import * as React from 'react';
 
 import { useAdminSession } from '@/components/admin-a/session';
 import { Panel, PageSkeleton, Pill, QueryView } from '@/components/admin-b/primitives';
+import { SCROLL_REGION_FOCUS, scrollRegionAttrs, useScrollRegion } from '@/components/ui/scroll-region';
+import { adminWriteErrorMessage } from '@/components/admin-b/reason-logic';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Field, Input, Textarea } from '@/components/ui/input';
@@ -179,6 +182,8 @@ function SettingsTable({
   currentLabel: string;
   proposedLabel: string;
 }) {
+  // The table scrolls sideways below ~600 px: while it does, the wrapper is a focusable, named region (keyboard users).
+  const { ref: scrollRef, overflowing } = useScrollRegion<HTMLDivElement>('x');
   return (
     <section aria-label={title} className="flex flex-col gap-3">
       <div className="flex items-start justify-between gap-3">
@@ -188,7 +193,14 @@ function SettingsTable({
         </div>
         <DemoBadge size="s" />
       </div>
-      <div className="overflow-x-auto rounded-lg border border-border-subtle bg-surface-default">
+      <div
+        ref={scrollRef}
+        className={cn(
+          'overflow-x-auto rounded-lg border border-border-subtle bg-surface-default',
+          overflowing && SCROLL_REGION_FOCUS,
+        )}
+        {...scrollRegionAttrs(overflowing, { label: `${title} (scrolls sideways)` })}
+      >
         <table className="w-full min-w-[560px] border-collapse text-body-s">
           <caption className="sr-only">{title}</caption>
           <thead className="bg-bg-secondary/60">
@@ -385,15 +397,61 @@ function VersionHistory({
 
 // ── the editor (propose a change) ─────────────────────────────────────────────────────────────
 
+/**
+ * The version a draft was STARTED from is pinned when the editor opens (verify2 truth#11). The request carries THAT version, so
+ * a change another admin got approved meanwhile is answered by the API with STALE_BASE instead of being silently reverted,
+ * and the editor says so as soon as its own data shows a newer version.
+ */
+export function draftIsStale(startedFromVersion: number, inForceVersion: number): boolean {
+  return inForceVersion !== startedFromVersion;
+}
+
+/**
+ * Re-bases a draft onto the settings now in force: every field the author CHANGED relative to the version the draft started
+ * from keeps the author's value, every other field takes the new in-force value. Pure; the author sees the result in the
+ * compare table before anything is sent.
+ */
+export function rebaseSettings(
+  startedFrom: GameSettings,
+  nowInForce: GameSettings,
+  draft: GameSettings,
+): GameSettings {
+  const out = { ...normalizeGameSettings(nowInForce) } as Record<string, unknown>;
+  for (const change of diffGameSettings(startedFrom, draft)) out[change.field] = change.to;
+  return out as unknown as GameSettings;
+}
+
+/** "v4 came into force while you were editing — your draft was based on v3." */
+export function staleDraftText(startedFrom: number, inForce: number): string {
+  const v = (n: number) => (n === 0 ? 'the published rules (v0)' : `v${n}`);
+  return `${v(inForce)} came into force while you were editing — your draft was based on ${v(startedFrom)}.`;
+}
+
 function issueMap(issues: readonly ConfigIssue[]): Partial<Record<keyof GameSettings, string>> {
   const out: Partial<Record<keyof GameSettings, string>> = {};
   for (const i of issues) out[i.field] ??= i.message;
   return out;
 }
 
-function Editor({ data, onClose }: { data: ConfigPage; onClose: () => void }) {
+function Editor({
+  data,
+  onClose,
+  onStale,
+}: {
+  data: ConfigPage;
+  onClose: () => void;
+  /** The API answered STALE_BASE: refresh the configuration so the banner can offer the rebase. */
+  onStale?: () => void;
+}) {
   const slug = data.game.slug;
   const perSpot = slug === 'pool-roulette';
+  // What this draft was started from: pinned, never re-read from the live prop (a poll can bring a newer version in).
+  const [base, setBase] = React.useState(() => ({
+    version: data.inForce.version,
+    ref: data.inForce.ref,
+    settings: data.inForce.settings,
+  }));
+  const stale = draftIsStale(base.version, data.inForce.version);
   const [draft, setDraft] = React.useState<GameSettings>(data.inForce.settings);
   const [regionText, setRegionText] = React.useState(
     data.inForce.settings.blockedRegions.join(', '),
@@ -412,13 +470,29 @@ function Editor({ data, onClose }: { data: ConfigPage; onClose: () => void }) {
   const settings: GameSettings = { ...draft, blockedRegions: regions };
   const issues = validateGameSettings(slug, settings);
   const fieldErrors = { ...issueMap(issues), ...serverIssues };
-  const changes = diffGameSettings(data.inForce.settings, settings);
-  const rows = compareRows(slug, data.inForce.settings, settings, data.bounds, perSpot);
+  const changes = diffGameSettings(base.settings, settings);
+  // While the draft is stale the table compares against what the draft was STARTED from (what the author meant to change),
+  // not the newer in-force values the request would otherwise appear to revert.
+  const rows = compareRows(slug, base.settings, settings, data.bounds, perSpot);
   const outOfBounds = issues.length;
   const reasonOk = reason.trim().length >= 5;
   const codeOk = /^\d{6}$/.test(code);
   const canSubmit =
-    outOfBounds === 0 && changes.length > 0 && reasonOk && codeOk && !propose.isPending;
+    outOfBounds === 0 &&
+    changes.length > 0 &&
+    reasonOk &&
+    codeOk &&
+    !stale &&
+    !propose.isPending;
+
+  const rebase = () => {
+    const next = rebaseSettings(base.settings, data.inForce.settings, settings);
+    setBase({ version: data.inForce.version, ref: data.inForce.ref, settings: data.inForce.settings });
+    setDraft(next);
+    setRegionText(next.blockedRegions.join(', '));
+    setServerIssues({});
+    setServerError(null);
+  };
 
   const set = (patch: Partial<GameSettings>) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -435,7 +509,7 @@ function Editor({ data, onClose }: { data: ConfigPage; onClose: () => void }) {
     try {
       const res = await propose.mutateAsync({
         settings: { ...settings, tableMax: data.bounds.tableMax ? settings.tableMax : null },
-        baseVersion: data.inForce.version,
+        baseVersion: base.version,
         reason: reason.trim(),
         mfaCode: code,
       });
@@ -449,7 +523,11 @@ function Editor({ data, onClose }: { data: ConfigPage; onClose: () => void }) {
       setCode('');
       if (err instanceof ApiRequestError) {
         const details = err.details as { issues?: ConfigIssue[]; reason?: string } | undefined;
-        if (err.code === 'VALIDATION_FAILED' && details?.issues)
+        if (details?.reason === 'STALE_BASE') {
+          // Another admin's change came into force while this draft was open: refresh, then offer the rebase.
+          setServerError(err.message);
+          onStale?.();
+        } else if (err.code === 'VALIDATION_FAILED' && details?.issues)
           setServerIssues(issueMap(details.issues));
         else if (
           err.code === 'STEP_UP_REQUIRED' ||
@@ -457,11 +535,10 @@ function Editor({ data, onClose }: { data: ConfigPage; onClose: () => void }) {
           err.code === 'UNAUTHENTICATED'
         )
           setCodeError(err.message);
-        else setServerError(err.message);
+        else setServerError(adminWriteErrorMessage(err));
       } else {
-        setServerError(
-          'The request failed and nothing was changed. Check your connection and try again.',
-        );
+        // No answer (timeout / network drop): the request may have been recorded, so the text never says the request changed nothing.
+        setServerError(adminWriteErrorMessage(err));
       }
     }
   };
@@ -471,7 +548,7 @@ function Editor({ data, onClose }: { data: ConfigPage; onClose: () => void }) {
     <form onSubmit={submit} noValidate className="flex min-w-0 flex-col gap-5">
       <Panel
         title={`Draft change · ${data.game.name}`}
-        description={`Based on ${data.inForce.version === 0 ? 'the published engine limits (v0)' : `v${data.inForce.version} (${data.inForce.ref})`}. Nothing is applied until a second admin approves it.`}
+        description={`Based on ${base.version === 0 ? 'the published engine limits (v0)' : `v${base.version} (${base.ref})`}. Nothing is applied until a second admin approves it.`}
         demo
       >
         <div className="flex flex-col gap-5">
@@ -484,6 +561,21 @@ function Editor({ data, onClose }: { data: ConfigPage; onClose: () => void }) {
           ) : null}
           {serverError ? (
             <ErrorBanner title="The request was not accepted">{serverError}</ErrorBanner>
+          ) : null}
+          {stale ? (
+            <div
+              role="status"
+              data-testid="stale-draft"
+              className="flex flex-wrap items-center gap-3 rounded-md border border-border-subtle bg-status-warning-tint px-4 py-3 text-body-s text-text-primary"
+            >
+              <span className="min-w-0 flex-1">
+                {staleDraftText(base.version, data.inForce.version)} Rebase puts your changes on top of the
+                version now in force; nothing is sent until you submit.
+              </span>
+              <Button type="button" size="s" variant="secondary" onClick={rebase} className="max-tablet:min-h-11">
+                Rebase onto v{data.inForce.version}
+              </Button>
+            </div>
           ) : null}
 
           <div className="grid gap-4 tablet:grid-cols-2">
@@ -751,12 +843,14 @@ export function ConfigurationPage() {
                 actions={
                   editing ? undefined : (
                     <>
+                      {/* A game with no admin version has nothing to compare: the button says so instead of doing nothing. */}
                       <Button
                         variant="secondary"
+                        disabled={pairs.length === 0}
                         onClick={() => document.getElementById('compare-select')?.focus()}
                       >
                         <ArrowRightLeft aria-hidden />
-                        Compare versions
+                        {pairs.length === 0 ? 'No earlier version' : 'Compare versions'}
                       </Button>
                       <Button
                         variant="primary"
@@ -827,7 +921,7 @@ export function ConfigurationPage() {
               <div className="grid min-w-0 gap-4 laptop:grid-cols-[minmax(0,1fr)_380px]">
                 <div className="flex min-w-0 flex-col gap-5">
                   {editing ? (
-                    <Editor data={d} onClose={() => setEditing(false)} />
+                    <Editor data={d} onClose={() => setEditing(false)} onStale={() => void query.refetch()} />
                   ) : (
                     <>
                       <SettingsTable

@@ -168,28 +168,29 @@ export class AdminChainReadService {
       generatedAt: new Date().toISOString(),
       environment: this.environment(),
       networks: rows,
+      // the platform runs on a TESTNET with test tokens only: every amount is "test USDT" (fx12, runner#10)
       limits: [
-        { key: 'minDeposit', label: 'Minimum deposit', value: `${MIN_DEPOSIT} USDT` },
-        { key: 'minWithdrawal', label: 'Minimum withdrawal', value: `${MIN_WITHDRAWAL} USDT` },
+        { key: 'minDeposit', label: 'Minimum deposit', value: `${MIN_DEPOSIT} test USDT` },
+        { key: 'minWithdrawal', label: 'Minimum withdrawal', value: `${MIN_WITHDRAWAL} test USDT` },
         {
           key: 'dailyL1',
           label: 'Daily withdrawal limit · KYC L1',
-          value: `${DAILY_WITHDRAWAL_LIMIT.level_1} USDT`,
+          value: `${DAILY_WITHDRAWAL_LIMIT.level_1} test USDT`,
         },
         {
           key: 'dailyL2',
           label: 'Daily withdrawal limit · KYC L2',
-          value: `${DAILY_WITHDRAWAL_LIMIT.level_2} USDT`,
+          value: `${DAILY_WITHDRAWAL_LIMIT.level_2} test USDT`,
         },
         {
           key: 'dailyL3',
           label: 'Daily withdrawal limit · KYC L3',
-          value: `${DAILY_WITHDRAWAL_LIMIT.level_3} USDT`,
+          value: `${DAILY_WITHDRAWAL_LIMIT.level_3} test USDT`,
         },
         {
           key: 'platformFee',
           label: 'Platform withdrawal fee',
-          value: `${PLATFORM_WITHDRAWAL_FEE} USDT`,
+          value: `${PLATFORM_WITHDRAWAL_FEE} test USDT`,
         },
         {
           key: 'cooldown',

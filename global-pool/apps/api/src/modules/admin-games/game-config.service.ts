@@ -11,8 +11,12 @@ import type { Request } from 'express';
 import { AppError } from '../../common/errors';
 import { PrismaService, type Db } from '../../infra/prisma/prisma.service';
 import { GeoService } from '../compliance/geo.service';
+import { FeatureFlagsService } from '../feature-flags/feature-flags.service';
 
 export type GameStatusState = 'live' | 'paused' | 'maintenance';
+
+/** The operational kill switch of ALL DEMO-credit games (S6 "Switch off Games"): refuses every NEW stake, nothing else. */
+export const GAMES_SIMULATION_FLAG = 'games.simulation.enabled';
 
 /** The configuration in force for one game. version 0 = the engine's published defaults (no admin version approved yet). */
 export interface EffectiveGameConfig {
@@ -118,7 +122,13 @@ export class GameConfigService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly geo: GeoService,
+    private readonly flags: FeatureFlagsService,
   ) {}
+
+  /** true when the global games switch (S6) is OFF: new stakes are refused for every title; reads and open rounds are untouched. */
+  async gamesSwitchedOff(): Promise<boolean> {
+    return !(await this.flags.isEnabled(GAMES_SIMULATION_FLAG));
+  }
 
   /** Drop the short cache so an approval applies at once on this instance. */
   invalidate(slug?: string): void {
@@ -224,7 +234,10 @@ export class GameConfigService {
 
   /**
    * Gate for a NEW bet / round (call it inside the bet transaction, after the idempotency lookup, so a replay of an
-   * accepted bet is never refused). Throws a refusal that nothing was booked for.
+   * accepted bet is never refused). Throws a refusal that nothing was booked for. It refuses: the global games switch (S6),
+   * a title that is not offered (`enabled: false` in its configuration), a pause, a maintenance window, a switched-off region.
+   * "Not offered" and "paused" only ever refuse NEW stakes: the player's history, seeds, open-round recovery, reveal, cash-out
+   * and verification keep working (`SeedsService.gameRow` does not look at the configuration).
    *
    * `where` carries BOTH locations: the player's declared country AND the request itself (its location header). The request
    * location is checked here, in the bet transaction, exactly like the declared country, so no URL spelling (`/GAMES/…`,
@@ -240,6 +253,15 @@ export class GameConfigService {
     if (!fairGame(slug)) return; // catalogue-only titles never reach the engine
     const { config, status } = await this.load(slug, now, db);
     const name = fairGame(slug)!.name;
+    // The global switch of S6 (fx12, power#0): checked HERE because every new stake already passes this gate, and ONLY here — a
+    // settle, cash-out, step, reveal, history or any read never calls it, so a player can always finish and read what they started.
+    if (await this.gamesSwitchedOff()) {
+      throw new AppError(
+        'SERVICE_UNAVAILABLE',
+        'Games are paused by an operator control right now. Rounds already in progress can be finished and your history stays available.',
+        { flag: GAMES_SIMULATION_FLAG, reason: 'GAMES_PAUSED', game: slug },
+      );
+    }
     if (!config.settings.enabled) {
       throw new AppError('SERVICE_UNAVAILABLE', `${name} is not available right now`, {
         flag: `games.${slug}.disabled`,

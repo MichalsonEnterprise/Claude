@@ -4,7 +4,7 @@ import { GAME_STATS_PERIODS, type GameStatsPeriod } from '@gp/shared/schemas';
 import { CircleCheck, ShieldCheck, TriangleAlert, Info } from 'lucide-react';
 import * as React from 'react';
 
-import { Panel, PageSkeleton, Pill, QueryView } from '@/components/admin-b/primitives';
+import { Panel, PageSkeleton, Pill, QueryView, ScrollX } from '@/components/admin-b/primitives';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { useStats, type StatsResponse } from '@/lib/api/admin-games';
@@ -20,6 +20,7 @@ import {
   credits,
   dt,
   percent,
+  deviationText,
   pp,
   signedCredits,
 } from './format';
@@ -310,7 +311,7 @@ export function StatsPageView() {
                 demo
                 flush
               >
-                <div className="w-full overflow-x-auto">
+                <ScrollX label="Per-title performance">
                   <table className="w-full min-w-[860px] border-collapse text-body-s">
                     <caption className="sr-only">Per-title performance</caption>
                     <thead className="bg-bg-secondary/60">
@@ -369,7 +370,9 @@ export function StatsPageView() {
                           <td className="px-3 text-right tabular-nums">
                             {percent(p.realisedEdge)}
                           </td>
-                          <td className="px-3 text-right tabular-nums">{pp(p.deviationPp)}</td>
+                          <td className="px-3 text-right whitespace-nowrap tabular-nums">
+                            {deviationText(p.deviationPp, p.check)}
+                          </td>
                           <td className="px-3 text-right tabular-nums">{count(p.bets)}</td>
                           <td className="w-[110px] px-3">
                             <Sparkline
@@ -384,7 +387,7 @@ export function StatsPageView() {
                         </tr>
                       ))}
                       <tr className="bg-bg-secondary/60 text-label-l">
-                        <th scope="row" className="px-5 py-3 text-left">
+                        <th scope="row" className="px-5 py-3 text-left whitespace-nowrap">
                           All {d.perTitle.length} playable titles
                         </th>
                         <td className="px-3 text-right tabular-nums">
@@ -399,14 +402,14 @@ export function StatsPageView() {
                         <td className="px-3 text-right tabular-nums">
                           {percent(d.totals.realisedEdge)}
                         </td>
-                        <td className="px-3 text-right tabular-nums">{pp(d.totals.deviationPp)}</td>
+                        <td className="px-3 text-right whitespace-nowrap tabular-nums">{pp(d.totals.deviationPp)}</td>
                         <td className="px-3 text-right tabular-nums">{count(d.totals.bets)}</td>
                         <td />
                         <td />
                       </tr>
                     </tbody>
                   </table>
-                </div>
+                </ScrollX>
               </Panel>
               <p className="text-caption text-text-tertiary">
                 {d.method} Twenty-One is not compared: its realised edge depends on the players'

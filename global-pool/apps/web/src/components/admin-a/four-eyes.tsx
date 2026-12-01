@@ -82,9 +82,11 @@ import {
   type ApprovalDetail,
   type ApprovalItem,
 } from '@/lib/api/admin-a';
-import { ApiRequestError } from '@/lib/api/client';
+import { ApiRequestError, isOutcomeUnknown } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 
+import { adminWriteErrorMessage, adminWriteErrorToast } from '../admin-b/reason-logic';
+import { approvalSummaryTitle } from './approval-titles';
 import { useApproval } from './hooks';
 import { initialsOf, QueryErrorPanel, RoleChip } from './primitives';
 import { useAdminSession } from './session';
@@ -114,7 +116,7 @@ export function actionErrorMessage(err: unknown): {
       const until = err.details?.lockedUntil as string | undefined;
       return {
         field: 'mfaCode',
-        message: `Too many incorrect codes — sensitive actions are paused${until ? ` until ${formatTimeUTC(until)}` : ''}. IT security was alerted.`,
+        message: `Too many incorrect codes — sensitive actions are paused${until ? ` until ${formatTimeUTC(until)}` : ''}. Nothing was changed.`,
       };
     }
     if (err.code === 'VALIDATION_FAILED' && err.details?.field === 'reason') {
@@ -128,9 +130,11 @@ export function actionErrorMessage(err: unknown): {
           : err.message,
       };
     }
+    // A definite refusal (4xx) says what the API said; no answer / 5xx / 408 / in-flight 409 may have been applied (truth#1).
+    if (isOutcomeUnknown(err)) return { message: adminWriteErrorMessage(err) };
     return { message: `${err.message}${err.requestId ? ` (ref ${err.requestId})` : ''}` };
   }
-  return { message: err instanceof Error ? err.message : 'Something went wrong' };
+  return { message: adminWriteErrorMessage(err) };
 }
 
 function Tile({
@@ -423,7 +427,7 @@ export function ConfirmWithReasonDialog({
       const e = actionErrorMessage(err);
       if (!mountedRef.current || !openRef.current) {
         // the form is gone: say it where it is seen
-        toast({ type: 'error', title: `${title} — not completed`, description: `${e.message} Nothing was changed.` });
+        toast({ type: 'error', title: `${title} — not completed`, description: adminWriteErrorToast(err) });
         return;
       }
       form.setValue('mfaCode', '');
@@ -675,7 +679,7 @@ function RequestCard({ a }: { a: ApprovalItem }) {
           <p className="flex items-center gap-2 text-overline uppercase text-text-tertiary">
             Four-eyes approval · {a.ref} <DemoBadge size="xs" />
           </p>
-          <p className="text-label-l text-text-primary">{a.summary}</p>
+          <p className="text-label-l text-text-primary">{approvalSummaryTitle(a)}</p>
           <span>
             {a.status === 'pending' ? (
               <StatusBadge status="pending" label="Awaiting 2nd approver" />

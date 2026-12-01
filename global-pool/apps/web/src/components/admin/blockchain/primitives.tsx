@@ -171,6 +171,8 @@ export function ExplorerLink({
       href={href}
       target="_blank"
       rel="noopener noreferrer"
+      // Following the link must not also open the row / drawer it sits in (truth#15).
+      onClick={(e) => e.stopPropagation()}
       className={cn(
         'inline-flex min-h-11 items-center gap-1 rounded-xs text-label-s text-text-brand outline-none hover:underline focus-visible:shadow-focus-ring tablet:min-h-0',
         className,

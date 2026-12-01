@@ -36,6 +36,10 @@ export const DECIDED_REQUESTS_SHOWN = 5;
 export const FOUR_EYES_NOTICE =
   'A different admin who holds the permission must approve this with their own reason and a fresh 2FA code. Nothing changes until then, and the request lapses after 24 hours.';
 
+/** Removing a country restriction is stricter: the approver must also hold a DIFFERENT ROLE than the requester. */
+export const FOUR_EYES_PERMIT_NOTICE =
+  'A different admin who holds the permission must approve this with their own reason and a fresh 2FA code, and the approver must hold a DIFFERENT ROLE than you. Nothing changes until then, and the request lapses after 24 hours.';
+
 export function RequestStatusPill({ status }: { status: ChangeRequestRow['status'] }) {
   return (
     <Pill

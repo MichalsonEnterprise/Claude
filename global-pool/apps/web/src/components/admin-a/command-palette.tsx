@@ -15,7 +15,7 @@ import { DemoBadge } from '@/components/ui/demo-badge';
 import { getUsers, type AdminUserRow } from '@/lib/api/admin-a';
 import { cn } from '@/lib/utils';
 
-import { adminDestinations } from './nav-config';
+import { adminDestinations, navChildAllowed } from './nav-config';
 import { KycChip } from './primitives';
 import { useAdminSession } from './session';
 
@@ -107,7 +107,8 @@ export function CommandPalette({
         label: d.label,
         meta: d.group,
         href: d.href,
-        locked: !canAny(d.anyOf),
+        // the same rule as the sidebar: any of `anyOf`, and every `allOf` (the self-exclusion register needs rg.read AND aml.read)
+        locked: !navChildAllowed(d, (p) => canAny([p])),
       }));
     const people: Result[] = users.map((u) => ({
       id: `user:${u.id}`,

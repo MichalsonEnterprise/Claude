@@ -24,7 +24,7 @@ import { addHours } from '../../common/time';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { AdminSecurityService } from '../admin/admin-security.service';
 import { approvalRef } from '../admin/four-eyes.service';
-import { expireLapsedApprovals, lockProposal } from '../admin/four-eyes-support';
+import { claimUnexpiredApproval, expireLapsedApprovals, lockProposal } from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import {
   GameConfigService,
@@ -687,16 +687,23 @@ export class GameConfigAdminService {
     const slug = fresh.targetId;
     const p = payloadOf(fresh);
     const result = await this.prisma.tx(async (tx) => {
-      const claimed = await tx.adminApproval.updateMany({
-        where: { id: fresh.id, status: 'pending' },
-        data: {
-          status: input.decision === 'approve' ? 'approved' : 'rejected',
-          decidedByAdminId: admin.id,
-          decisionReason: input.reason,
-          decidedAt: now,
-        },
+      // the claim carries the expiry predicate too (fx12, power#9): a request that lapsed while the fresh code was being verified
+      // can no longer be approved
+      const claimed = await claimUnexpiredApproval(tx, {
+        id: fresh.id,
+        status: input.decision === 'approve' ? 'approved' : 'rejected',
+        decidedByAdminId: admin.id,
+        decisionReason: input.reason,
+        ttlHours: GAME_REQUEST_TTL_HOURS,
       });
-      if (claimed.count !== 1) throw new AppError('CONFLICT', 'This request was already decided');
+      if (claimed !== 1) {
+        const current = await tx.adminApproval.findUnique({ where: { id: fresh.id }, select: { status: true } });
+        throw new AppError(
+          'CONFLICT',
+          current?.status === 'pending' ? 'This request expired — nothing was changed' : 'This request was already decided',
+          current?.status === 'pending' ? { status: 'expired' } : undefined,
+        );
+      }
       let applied: Record<string, unknown> = {};
       let action = '';
       if (fresh.action === CONFIG_ACTION) {
@@ -779,12 +786,10 @@ export class GameConfigAdminService {
         decisionReason: reason,
       },
     });
-    const settings = version.settings as unknown as GameSettings;
-    // `games.enabled` is the catalogue's visibility flag (hidden from the lobby, 404 on its page): kept in step with the version in force.
-    await tx.game.update({
-      where: { slug: version.gameSlug },
-      data: { enabled: settings.enabled },
-    });
+    // `settings.enabled` is NOT mirrored into `games.enabled` any more (fx12, power#1): the configuration in force is the one source
+    // of truth, read by `GameConfigService.assertAcceptsNewBets` (a switched-off title answers 503 GAME_DISABLED for a NEW stake)
+    // and by the lobby list. `games.enabled` stays the catalogue's own flag (a retired title is gone everywhere), so a title that
+    // is "not offered" keeps its history, seeds and open-round recovery routes working.
     return {
       version: version.version,
       ref: configRef(version.refNumber),

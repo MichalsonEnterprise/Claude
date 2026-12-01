@@ -63,3 +63,11 @@ For that window another replica can still accept a NEW bet under the old limits 
 nothing wrong can be booked), and a configuration proposal made on that replica can pass the `STALE_BASE` check — the activation re-checks the base
 version, so a stale proposal can never apply. Run one replica for the games API, or accept the 2 s; a Redis pub/sub invalidation would remove the window
 (owner decision, not built). The same applies to `GeoService` (60 s rule cache, documented in API.md).
+
+**The global games switch (S6 `games.simulation.enabled`, fx12) has its own cache.** The flag is read through `FeatureFlagsService`, which keeps the flags in a **15-second
+in-process cache per API instance**; the instance that applied the approval drops it at once, the others read the new value up to 15 s later. Until then another replica can accept a
+NEW stake (it never changes a bet that was already accepted). The same pre-existing cache serves `pool.entries.enabled`, `deposits.enabled` and `withdrawals.enabled`.
+
+**Migrations of the second wave-3 fix round** (additive, run by `db:migrate:deploy`): `20261203160000_rbac_games_cleanup` (grants `aml.note` / `aml.screen` to every role that holds `aml.resolve`,
+removes the unused permission `system.feature_flags.manage`, gives `games.enabled` back to the titles an old approval had switched off) and `20261203170000_approval_payout_guards`
+(guard triggers on `admin_approvals` and `referral_payout_requests`; `paid` needs the session setting `gp.real_money_payouts = 'on'`, which nothing in this build sets).

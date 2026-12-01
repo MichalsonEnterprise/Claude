@@ -14,6 +14,7 @@
  * are visible; no screen offers a transfer, a return of funds or an address editor; no horizontal overflow at 390.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { chooseCategory } from './helpers/admin-dialog';
 
 import { admin, adminCode, adminSignIn, API, psql, type DemoAdmin } from './integration/_journey';
 
@@ -31,6 +32,7 @@ async function openSection(page: Page, name: string, heading: string) {
 
 async function confirmDialog(page: Page, a: DemoAdmin, reason: string, button: string) {
   const dialog = page.getByRole('dialog');
+  await chooseCategory(dialog);
   await dialog.getByLabel('Reason (required)').fill(reason);
   await dialog.getByLabel('Authenticator code').fill(await adminCode(a));
   await dialog.getByRole('button', { name: button, exact: true }).click();
@@ -119,6 +121,7 @@ test.describe('ADMIN › Blockchain management', () => {
     // validation: a private key is refused, an invalid address too
     const newAddress = randomAddress();
     await dialog.getByLabel('New public address').fill(`0x${'11'.repeat(32)}`);
+    await chooseCategory(dialog);
     await dialog
       .getByLabel('Reason (required)')
       .fill('E2E: rotating the keeper signer on schedule');
@@ -131,6 +134,7 @@ test.describe('ADMIN › Blockchain management', () => {
     await dialog.getByRole('button', { name: 'Send for approval', exact: true }).click();
     await expect(dialog.getByText(/valid EVM address/).first()).toBeVisible();
     await dialog.getByLabel('New public address').fill(newAddress);
+    await chooseCategory(dialog);
     await dialog
       .getByLabel('Reason (required)')
       .fill('E2E: rotating the keeper signer on schedule');
@@ -223,6 +227,7 @@ test.describe('ADMIN › Blockchain management', () => {
       // by name: once this dialog closes, `.last()` would resolve to the detail drawer underneath it
       const dialog = page.getByRole('dialog', { name: /Request a retry of/ });
       await expect(dialog.getByText(/same amount to the same destination/)).toBeVisible();
+      await chooseCategory(dialog);
       await dialog
         .getByLabel('Reason (required)')
         .fill('E2E: hot wallet funded, RPC healthy — send once');
@@ -325,6 +330,7 @@ test.describe('ADMIN › Blockchain management', () => {
     let dialog = page.getByRole('dialog', { name: /Export the address book/ });
     await expect(dialog.getByText(/Never a key or a secret/)).toBeVisible();
     await expect(dialog.getByLabel('Authenticator code')).toHaveCount(0);
+    await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('E2E: monthly address review');
     const [book] = await Promise.all([
       page.waitForEvent('download'),
@@ -348,6 +354,7 @@ test.describe('ADMIN › Blockchain management', () => {
       await exportEvents.click();
       dialog = page.getByRole('dialog', { name: /Export recorded chain events/ });
       await expect(dialog.getByText(/filters on this page are not applied/)).toBeVisible();
+      await chooseCategory(dialog);
       await dialog.getByLabel('Reason (required)').fill('E2E: reviewing the last week of events');
       const [events] = await Promise.all([
         page.waitForEvent('download'),

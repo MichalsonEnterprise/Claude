@@ -121,8 +121,8 @@ export class AdminFinanceController {
   @ApiOperation({
     summary: 'Append-only triggers, balance invariants, journal digest and audit hash chain',
   })
-  ledgerIntegrity() {
-    return this.finance.ledgerIntegrity();
+  ledgerIntegrity(@CurrentAdmin() admin: AuthAdmin, @ReqMeta() meta: RequestMeta) {
+    return this.finance.ledgerIntegrity(admin, meta);
   }
 
   @Get('reconciliation')

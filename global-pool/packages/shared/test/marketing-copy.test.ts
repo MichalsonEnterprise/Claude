@@ -1,13 +1,21 @@
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import {
   ANNOUNCEMENT_LINK_PATHS,
+  announcementContentSchema,
+  cmsPageContentSchema,
+  internalPathSchema,
   isAnnouncementLinkAllowed,
+  isReservedCmsPath,
   linkPathname,
   normalizeCopy,
   normalizedVariants,
   offerWording,
   programmeKeyTerms,
+  resolveLinkPath,
   runMarketingChecks,
   scanCopy,
 } from '../src';
@@ -294,5 +302,265 @@ describe('service notices (announcements): links and wording', () => {
     for (const type of ['maintenance', 'warning', 'regulatory']) {
       expect(run(notice({ type })).checks.find((c) => c.key === 'service_audience')).toMatchObject({ result: 'every active account' });
     }
+  });
+});
+
+// ── verify wave 3 pass 2 (fx12): link resolution, ordinary copy, the blocking meaning, reserved CMS paths ─────────────────
+
+describe('security#1: an announcement link is judged on its RESOLVED path (35+ spellings of the same walk-around)', () => {
+  /** Each of these STARTS with an allowed folder, or looks harmless, but lands on a game, the pool, a promotion or the wallet. */
+  const WALKS = [
+    '/legal/../games/pool-dice',
+    '/legal/%2e%2e/pool',
+    '/responsible-gaming/../promotions',
+    '/legal/../wallet/deposit',
+    '/legal/%2E%2E/pool', // upper-case escapes
+    '/legal/%2e%2E/pool', // mixed case
+    '/legal/.%2e/pool',
+    '/legal/%2e./pool',
+    '/legal/%252e%252e/pool', // double encoding
+    '/legal/%25252e%25252e/pool', // triple encoding
+    '/legal/..%2fgames', // encoded slash
+    '/legal/..%2Fgames',
+    '/legal/..%5cgames', // encoded backslash
+    '/legal/..\\games', // raw backslash
+    '/legal%2F..%2Fgames',
+    '/legal/./../games',
+    '/legal/./terms', // a dot segment, even a harmless one
+    '/legal/terms/..',
+    '/legal/terms/../..',
+    '/legal/terms/.',
+    '/legal/terms/%2e',
+    '/legal/terms/...', // a segment made only of dots
+    '/legal/..../games',
+    '/legal/..;/games', // path parameter
+    '/legal/%00/../games', // NUL
+    '/legal/terms%00',
+    '/legal/\t../games', // tab
+    '/legal/..\n/games', // newline
+    '/legal/​../games', // zero-width space
+    '/legal/．．/games', // full-width full stop U+FF0E
+    '/legal/․․/games', // one dot leader U+2024
+    '/legal/%EF%BC%8E%EF%BC%8E/games', // U+FF0E, percent-encoded
+    '/legal/%E2%80%A4%E2%80%A4/games', // U+2024, percent-encoded
+    '/legal//terms', // empty segment
+    '//evil.example/legal/terms', // protocol-relative
+    'https://example.com/legal/terms', // scheme
+    'javascript:alert(1)',
+    '/legal/%', // malformed escape
+    '/legal/%zz',
+    '/legal/%u002e%u002e/games', // IIS-style escape
+    '/legal/.. /games', // space
+    '/legal/..%20/games', // encoded space
+    '/responsible-gaming/%2e%2e/%2e%2e/games',
+    '/LEGAL/../GAMES', // upper case
+    '/legal/terms.', // trailing dot
+    'legal/terms', // not rooted
+  ];
+
+  it('the table is large enough to mean something', () => {
+    expect(WALKS.length).toBeGreaterThanOrEqual(35);
+  });
+
+  it.each(WALKS)('refused by isAnnouncementLinkAllowed: %j', (href) => {
+    expect(isAnnouncementLinkAllowed(href), href).toBe(false);
+  });
+
+  it.each(WALKS)('refused by the announcement schema and the same-site path schema: %j', (href) => {
+    expect(internalPathSchema.safeParse(href).success, `path schema ${href}`).toBe(false);
+    expect(
+      announcementContentSchema.safeParse({
+        type: 'warning',
+        title: 'Notice',
+        message: 'A short plain message.',
+        statusHref: href,
+        schedule: { startsAt: null, endsAt: null },
+        channels: { siteBanner: true, inApp: true },
+      }).success,
+      `announcement ${href}`,
+    ).toBe(false);
+  });
+
+  it('the happy paths still pass, and a normal escape resolves to the page it names', () => {
+    for (const ok of [
+      '/status',
+      '/status/',
+      '/STATUS',
+      '/status?from=notice',
+      '/support#contact',
+      '/legal/terms',
+      '/legal/privacy',
+      '/legal/terms.html',
+      '/legal/%74erms', // %74 = t
+      '/responsible-gaming',
+      '/responsible-gaming/deposit-limits',
+      '/responsible-gaming/self-exclusion?x=1',
+      '/account/notifications',
+      '/maintenance',
+    ]) {
+      expect(isAnnouncementLinkAllowed(ok), ok).toBe(true);
+      expect(internalPathSchema.safeParse(ok).success, ok).toBe(true);
+    }
+    expect(resolveLinkPath('/legal/%74erms/')).toBe('/legal/terms');
+    expect(resolveLinkPath('/STATUS?x=1#y')).toBe('/status');
+    expect(resolveLinkPath('/')).toBe('/');
+  });
+
+  it('the offer-wording scan reads the resolved path: a link that resolves to an offer page is a finding', () => {
+    const notice = (statusHref: string) => ({
+      type: 'warning',
+      title: 'Scheduled maintenance',
+      message: 'Deposits are queued for 30 minutes. Balances are safe.',
+      statusHref,
+      schedule: { startsAt: null, endsAt: null },
+      channels: { siteBanner: true, inApp: true },
+    });
+    const run = (href: string) => runMarketingChecks('announcement', notice(href), { now: new Date('2026-11-27T12:00:00Z') });
+    expect(run('/legal/terms').ok).toBe(true);
+    // a stored value that bypassed the schema (old content) is still caught by the report
+    for (const href of ['/legal/../games/pool-dice', '/legal/%2e%2e/pool', '/responsible-gaming/../promotions', '/legal/../wallet/deposit']) {
+      const r = run(href);
+      expect(r.ok, href).toBe(false);
+      expect(r.findings.map((f) => f.title), href).toContain('Link not allowed in a service notice');
+    }
+  });
+});
+
+describe('security#9 / truth#19 / runner#2: ordinary service and safer-gambling copy passes; real phrasings are caught', () => {
+  const ORDINARY = [
+    'After a loss, take a break',
+    'Take a break after a loss and set a deposit limit',
+    'After a loss, do not try again straight away',
+    'Never lose sight of your limits',
+    'Maintenance: connection lost to one node, please try again',
+    'The proxy server for the status page was updated',
+    'bypass the queue',
+    "Dont wait for a reply",
+    "Don't wait for a reply from support",
+    'Loops in the release cycle',
+    'Your weekly limit resets every Monday',
+    'No risk assessment needed',
+    'A guaranteed 18+ age check applies',
+    'Guaranteed delivery of your monthly statement',
+    'Hurry up and check your inbox',
+    'Today only the lobby is closed for scheduled maintenance',
+    'Limited time maintenance window',
+    'Act now to review your limits',
+    'Reload the page if the status looks wrong',
+    'If you have lost track of time, take a break. Set a deposit limit.',
+  ];
+  it.each(ORDINARY)('clean: %j', (s) => {
+    expect(scanCopy(s), s).toEqual([]);
+  });
+
+  it('"Ends soon" with no promotional context is ordinary wording in a SERVICE NOTICE only; a promotion still blocks it', () => {
+    expect(scanCopy('Ends soon', { serviceNotice: true })).toEqual([]);
+    expect(scanCopy('Ends soon')).not.toEqual([]); // the existing table: promotional copy
+    expect(scanCopy('Ends soon, win a bonus', { serviceNotice: true }).length).toBeGreaterThan(0);
+    expect(scanCopy('Hurry, claim your bonus during maintenance').some((h) => h.blocking)).toBe(true);
+    expect(scanCopy('Guaranteed win during scheduled maintenance').some((h) => h.rule.id === 'guaranteed_win')).toBe(true);
+  });
+
+  const CAUGHT: [string, string][] = [
+    ['Win it all back', 'loss_chasing'],
+    ['win everything back tonight', 'loss_chasing'],
+    ['Get it all back', 'loss_chasing'],
+    ['Few places left', 'fake_urgency'],
+    ['A few spots left', 'fake_urgency'],
+    ['10 seats left', 'fake_urgency'],
+    ['Out of credits? Top up and keep going', 'loss_chasing'],
+    ['Down? Top up now', 'loss_chasing'],
+    ['Feeling down - reload and play', 'loss_chasing'],
+    ['Balance low? Reload now', 'loss_chasing'],
+    ['Reload your balance and keep playing', 'loss_chasing'],
+    ['After a loss, try again', 'loss_chasing'],
+    ['Lost a round? Reload and try again', 'loss_chasing'],
+    ['Use a proxy to get in from your country', 'geo_bypass'],
+    ['Bypass the block with a workaround', 'geo_bypass'],
+    ['bypass your limits', 'geo_bypass'],
+    ['Never lose again', 'guaranteed_win'],
+    ['You never lose with us', 'guaranteed_win'],
+    ['No risk, big win', 'risk_free'],
+    ['Zero risk', 'risk_free'],
+    ["Don't wait — play now", 'fake_urgency'],
+    ['The countdown restarts every 2 h', 'fake_urgency_loop'],
+    ['This offer loops every day', 'fake_urgency_loop'],
+  ];
+  it.each(CAUGHT)('caught: %j → %s', (s, id) => {
+    expect(ids(s), s).toContain(id);
+  });
+
+  it('a guaranteed / urgency word next to win, bonus, offer or deposit wording is never exempt', () => {
+    for (const s of ['Guaranteed win during maintenance', 'Hurry: bonus ends soon, scheduled maintenance after', 'Act now to claim your reward, limits apply']) {
+      expect(scanCopy(s).length, s).toBeGreaterThan(0);
+    }
+  });
+
+  it('the offer scan (service notices) keeps real offers and lets ordinary words through', () => {
+    for (const s of ['Claim now', 'Claim your bonus', 'Top-up and play', 'Reload your balance now']) expect(offerWording(s), s).not.toBeNull();
+    for (const s of ['Reload the page if the status looks wrong', 'Claim your account back after the reset', 'Deposits and withdrawals are queued for up to 30 minutes.'])
+      expect(offerWording(s), s).toBeNull();
+  });
+});
+
+describe('runner#2: "blocking" blocks approval, not submission (the report says so)', () => {
+  const NOW = new Date('2026-11-27T12:00:00Z');
+  it('every report carries the meaning, and the prohibited-wording check repeats it', () => {
+    const r = runMarketingChecks(
+      'announcement',
+      { type: 'info', title: 'Notice', message: 'Plain text.', statusHref: '/status', schedule: { startsAt: null, endsAt: null }, channels: { siteBanner: true, inApp: false } },
+      { now: NOW },
+    );
+    expect(r.blockingMeaning).toBe('A blocking finding blocks approval, not submission: the item can be submitted for review, but cannot be approved while one is open.');
+    expect(r.checks.find((c) => c.key === 'prohibited_terms')?.detail).toContain('blocks approval, not submission');
+  });
+
+  it('a service notice with "Ends soon" or "Limited time maintenance window" has no blocking finding', () => {
+    for (const message of ['Ends soon', 'Limited time maintenance window', 'Today only the lobby is closed for scheduled maintenance', 'Hurry up and check your inbox']) {
+      const r = runMarketingChecks(
+        'announcement',
+        { type: 'maintenance', title: 'Maintenance', message, statusHref: '/status', schedule: { startsAt: null, endsAt: null }, channels: { siteBanner: true, inApp: true } },
+        { now: NOW },
+      );
+      expect(r.blocking, message).toBe(0);
+    }
+  });
+});
+
+describe('security#12: reserved CMS paths', () => {
+  const page = (path: string) => ({
+    category: 'help' as const,
+    path,
+    linkedPromotionRef: null,
+    translations: { en: { title: 'Title', body: 'Body text.' }, pt: null },
+    showAgeBadge: true,
+    showTermsLink: true,
+    termsHref: '/legal/terms',
+  });
+  it('legal, responsible gaming and every path the player app owns are refused; free paths pass', () => {
+    for (const bad of ['/legal', '/legal/terms', '/responsible-gaming', '/responsible-gaming/limits', '/games/orbit-rush', '/wallet/deposit', '/account/security', '/admin/x', '/promotions', '/promotions/welcome', '/promotions/rakeback', '/promotions/terms', '/status']) {
+      expect(isReservedCmsPath(bad), bad).toBe(true);
+      expect(cmsPageContentSchema.safeParse(page(bad)).success, bad).toBe(false);
+    }
+    for (const ok of ['/promotions/daily-rewards', '/help/limits', '/info/about-us', '/legalese', '/gamesmanship']) {
+      expect(isReservedCmsPath(ok), ok).toBe(false);
+    }
+    expect(cmsPageContentSchema.safeParse(page('/promotions/daily-rewards')).success).toBe(true);
+  });
+
+  it('an old stored page on a reserved path is a blocking finding in the report', () => {
+    const r = runMarketingChecks('cms_page', page('/legal/terms'), { now: new Date('2026-11-27T12:00:00Z') });
+    expect(r.ok).toBe(false);
+    expect(r.findings.map((f) => f.title)).toContain('Reserved page path');
+  });
+
+  it('every top-level route folder of the player app is reserved (a new route cannot be forgotten)', () => {
+    const appDir = join(__dirname, '../../../apps/web/src/app/(app)');
+    if (!existsSync(appDir)) return; // the package is tested on its own
+    const owned = readdirSync(appDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && !d.name.startsWith('(') && !d.name.startsWith('['))
+      .map((d) => `/${d.name}`);
+    const missing = owned.filter((p) => p !== '/promotions' && !isReservedCmsPath(p));
+    expect(missing).toEqual([]);
   });
 });

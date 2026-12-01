@@ -5,6 +5,7 @@ import type {
   RgExportResult,
   RgReportResponse,
 } from '@gp/shared/schemas';
+import { RG_SMALL_CELL_THRESHOLD } from '@gp/shared/schemas';
 
 import { AppError } from '../../common/errors';
 import type { AuthAdmin, RequestMeta } from '../../common/request';
@@ -12,7 +13,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { sha256Hex, toCsv } from '../admin-ops/csv';
 import { AuditService } from '../audit/audit.service';
 import { canExportRg } from './exclusions.service';
-import { addToBucket, isBreak, pct, weekBuckets } from './rg-logic';
+import { addToBucket, isBreak, pct, suppressSmallCells, weekBuckets } from './rg-logic';
 
 const DAY = 86_400_000;
 const LIMIT_TYPES = [
@@ -104,7 +105,7 @@ export class RgReportsService {
     const answerTotal = answers.reduce((s, a) => s + Number(a.n), 0);
     const withLimitCount = Number(withLimit[0]?.n ?? 0);
     const stockOf = (t: string) => Number(stock.find((s) => s.type === t)?.n ?? 0);
-    return {
+    const exact: RgReportResponse = {
       generatedAt: now.toISOString(),
       period: { from: from.toISOString(), to: now.toISOString(), days },
       kpis: {
@@ -135,7 +136,10 @@ export class RgReportsService {
       notMeasured: NOT_MEASURED,
       note: 'Counts only, from what the platform recorded in the period. The weekly limit counts exclude increases (they wait 24 h). Figures are never used to target players with marketing.',
       controls: { canExport: canExportRg(admin) },
+      suppression: { applied: false, threshold: RG_SMALL_CELL_THRESHOLD, maskedCells: 0 },
     };
+    // a count of 1 to 4 identifies a player: readers without `aml.read` (Support holds rg.read only) get those cells masked (fx12)
+    return admin.permissions.includes('aml.read') ? exact : suppressSmallCells(exact);
   }
 
   /** Aggregates-only CSV (no identities). Reason required, watermarked, SHA-256, audited. */
@@ -146,19 +150,21 @@ export class RgReportsService {
       });
     const r = await this.report(admin, { days: input.days ?? 30 }, now);
     const header = ['section', 'period_or_item', 'key', 'value'];
+    // a masked small cell is printed as "<5" (never as an empty cell or a zero)
+    const cell = (v: number | null): string | number => (v === null ? `<${r.suppression.threshold}` : v);
     const data: (string | number | null)[][] = [
-      ['kpi', `${r.period.days}d`, 'players_with_a_limit', r.kpis.playersWithLimit.count],
+      ['kpi', `${r.period.days}d`, 'players_with_a_limit', cell(r.kpis.playersWithLimit.count)],
       ['kpi', `${r.period.days}d`, 'active_players', r.kpis.playersWithLimit.of],
-      ['kpi', `${r.period.days}d`, 'players_with_a_limit_pct', r.kpis.playersWithLimit.pct],
-      ['kpi', `${r.period.days}d`, 'players_with_pending_limit_change', r.kpis.playersWithPendingChange],
-      ['kpi', `${r.period.days}d`, 'reality_check_continue', r.kpis.realityCheckAnswers.continue],
-      ['kpi', `${r.period.days}d`, 'reality_check_history', r.kpis.realityCheckAnswers.history],
-      ['kpi', `${r.period.days}d`, 'reality_check_break', r.kpis.realityCheckAnswers.break],
-      ...r.limitsSet.weeks.flatMap((w) => Object.entries(w.values).map(([k, v]) => ['limits_set', w.weekStart, k, v] as (string | number)[])),
-      ...r.breaks.weeks.flatMap((w) => Object.entries(w.values).map(([k, v]) => ['breaks_started', w.weekStart, k, v] as (string | number)[])),
-      ...r.limitStock.map((s) => ['limit_stock', 'now', s.type, s.players] as (string | number)[]),
+      ['kpi', `${r.period.days}d`, 'players_with_a_limit_pct', r.kpis.playersWithLimit.count === null ? `<${r.suppression.threshold}` : r.kpis.playersWithLimit.pct],
+      ['kpi', `${r.period.days}d`, 'players_with_pending_limit_change', cell(r.kpis.playersWithPendingChange)],
+      ['kpi', `${r.period.days}d`, 'reality_check_continue', cell(r.kpis.realityCheckAnswers.continue)],
+      ['kpi', `${r.period.days}d`, 'reality_check_history', cell(r.kpis.realityCheckAnswers.history)],
+      ['kpi', `${r.period.days}d`, 'reality_check_break', cell(r.kpis.realityCheckAnswers.break)],
+      ...r.limitsSet.weeks.flatMap((w) => Object.entries(w.values).map(([k, v]) => ['limits_set', w.weekStart, k, cell(v)] as (string | number)[])),
+      ...r.breaks.weeks.flatMap((w) => Object.entries(w.values).map(([k, v]) => ['breaks_started', w.weekStart, k, cell(v)] as (string | number)[])),
+      ...r.limitStock.map((s) => ['limit_stock', 'now', s.type, cell(s.players)] as (string | number)[]),
     ];
-    const watermark = `# GLOBAL POOL (DEMO / testnet) · responsible-gaming report · ${r.period.days} days to ${now.toISOString()} · exported by ${admin.name} · aggregates only, no player identities`;
+    const watermark = `# GLOBAL POOL (DEMO / testnet) · responsible-gaming report · ${r.period.days} days to ${now.toISOString()} · exported by ${admin.name} · aggregates only, no player identities${r.suppression.applied ? ` · cells below ${r.suppression.threshold} are masked ("<${r.suppression.threshold}")` : ''}`;
     const csv = `${watermark}\r\n${toCsv(header, data)}`;
     const sha256 = sha256Hex(csv);
     const entry = await this.audit.record({
@@ -172,7 +178,7 @@ export class RgReportsService {
       ip: meta.ip,
       userAgent: meta.userAgent,
       requestId: meta.requestId,
-      metadata: { dataset: 'rg_report', days: r.period.days, rows: data.length, includePersonalData: false, sha256 },
+      metadata: { dataset: 'rg_report', days: r.period.days, rows: data.length, includePersonalData: false, sha256, smallCellsMasked: r.suppression.maskedCells },
     });
     return {
       fileName: `globalpool-rg-report-${r.period.days}d-${now.toISOString().slice(0, 10)}.csv`,

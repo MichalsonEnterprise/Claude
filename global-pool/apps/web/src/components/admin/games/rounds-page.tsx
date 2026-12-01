@@ -1,6 +1,6 @@
 'use client';
 
-import { Eye, Flag, History, ShieldCheck } from 'lucide-react';
+import { Eye, Fingerprint, Flag, History, Lock } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -11,6 +11,10 @@ import {
   Panel,
   Pill,
   QueryView,
+  RevealRegion,
+  liveCaption,
+  liveState,
+  useRevealToken,
   type Column,
 } from '@/components/admin-b/primitives';
 import { useAdminSession } from '@/components/admin-a/session';
@@ -144,7 +148,9 @@ function OpenRoundsPanel({ slug, name }: { slug: string; name: string }) {
 
 export function RoundsPageView() {
   const query = useRounds();
+  const live = liveState(query);
   const [selected, setSelected] = React.useState<string | null>(null);
+  const [revealTick, bumpReveal] = useRevealToken();
   const [flag, setFlag] = React.useState<{ game: string; ref?: string } | null>(null);
   // Adding a note appends to the hash-chained audit log, so it is a write (fx8: games.configure, never games.read).
   const { can } = useAdminSession();
@@ -204,9 +210,14 @@ export function RoundsPageView() {
               header: 'Seed commit',
               hideBelow: 'laptop',
               cell: (r) => (
+                // A commitment is SHOWN here, not checked: a neutral icon, never a green "verified" shield (verify2 truth#17).
+                // A row with only a label ("Per-player seeds") has no hash and no icon.
                 <span className="inline-flex items-center gap-1.5 font-mono text-mono-s text-text-secondary">
-                  <ShieldCheck aria-hidden className="size-3.5 text-text-success" />
+                  {r.seedCommit.short ? (
+                    <Fingerprint aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
+                  ) : null}
                   {r.seedCommit.short ?? r.seedCommit.label}
+                  {r.seedCommit.short ? <span className="sr-only"> (commitment shown, not checked)</span> : null}
                 </span>
               ),
             },
@@ -221,7 +232,10 @@ export function RoundsPageView() {
                   size="s"
                   aria-label={`Show ${r.game.name} ${r.round}`}
                   aria-pressed={sel?.key === r.key}
-                  onClick={() => setSelected(r.key)}
+                  onClick={() => {
+                    setSelected(r.key);
+                    bumpReveal();
+                  }}
                   className="max-tablet:min-h-11 max-tablet:min-w-11"
                 >
                   <Eye aria-hidden />
@@ -235,13 +249,20 @@ export function RoundsPageView() {
                 crumb="Round management"
                 title="Round management"
                 badges={
-                  <span className="inline-flex items-center gap-1.5 text-label-s text-text-brand">
-                    <span
-                      aria-hidden
-                      className="size-2 rounded-full bg-brand motion-safe:animate-pulse"
-                    />
-                    Live feed
-                  </span>
+                  live === 'live' ? (
+                    <span className="inline-flex items-center gap-1.5 text-label-s text-text-brand">
+                      <span
+                        aria-hidden
+                        className="size-2 rounded-full bg-brand motion-safe:animate-pulse"
+                      />
+                      Live feed
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-label-s text-text-warning">
+                      <span aria-hidden className="size-2 rounded-full bg-status-warning" />
+                      {live === 'offline' ? 'Not live: offline' : 'Not live: refresh failed'}
+                    </span>
+                  )
                 }
                 description="Read-only monitoring of rounds in progress across every title. The only round-level controls are the ones the game rules define: add an audited note to a round (it only writes to the audit log) and pause new bets on a title (Game status, dual-approved). Nothing here can set, change, replay or settle a result."
                 actions={
@@ -296,7 +317,7 @@ export function RoundsPageView() {
               <Panel
                 title="Rounds in progress"
                 demo
-                description={`Live · refreshed ${clockUtc(d.generatedAt)} · instant games settle in the bet request and have no open round`}
+                description={`${liveCaption(live, clockUtc(d.generatedAt))} · instant games settle in the bet request and have no open round`}
                 flush
               >
                 <DataTable
@@ -305,7 +326,10 @@ export function RoundsPageView() {
                   rows={rows}
                   rowKey={(r) => r.key}
                   selectedKey={sel?.key ?? null}
-                  onRowClick={(r) => setSelected(r.key)}
+                  onRowClick={(r) => {
+                    setSelected(r.key);
+                    bumpReveal();
+                  }}
                   rowAction="none"
                   empty={
                     <EmptyState
@@ -334,13 +358,14 @@ export function RoundsPageView() {
               </Panel>
 
               {sel ? (
-                sel.game.slug === 'orbit-rush' && d.liveCrash ? (
+                <RevealRegion label={`Open round detail: ${sel.game.name}`} token={revealTick}>
+                {sel.game.slug === 'orbit-rush' && d.liveCrash ? (
                   <div className="grid min-w-0 gap-4 laptop:grid-cols-[minmax(0,1fr)_380px]">
                     <Panel
                       title="Multiplier curve"
                       description={`Orbit Rush · round #${d.liveCrash.number} · ${dt(d.generatedAt)}`}
                       demo
-                      actions={<Pill tone="success">Live</Pill>}
+                      actions={<Pill tone={live === 'live' ? 'success' : 'neutral'}>{live === 'live' ? 'Live' : 'Not live'}</Pill>}
                     >
                       <div className="flex flex-col gap-2">
                         <p className="flex items-baseline gap-3">
@@ -360,7 +385,7 @@ export function RoundsPageView() {
                           label={`Orbit Rush round ${d.liveCrash.number}: multiplier ${d.liveCrash.multiplier}× after ${d.liveCrash.elapsedSeconds} seconds`}
                         />
                         <p className="flex items-start gap-2 text-caption text-text-tertiary">
-                          <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
+                          <Lock aria-hidden className="mt-0.5 size-4 shrink-0" />
                           Live round — the crash point is already fixed (commit–reveal) and is
                           revealed at the end; admins cannot see it either. House edge{' '}
                           {d.liveCrash.houseEdgePercent}% · max 1,000.00×.
@@ -448,7 +473,8 @@ export function RoundsPageView() {
                       </div>
                     ) : null}
                   </div>
-                ) : null
+                ) : null}
+                </RevealRegion>
               ) : null}
 
               <Panel title="Permitted controls · audited" description={d.controls.settlement}>

@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { useChainNetworks } from '@/lib/api/admin-chain';
 
-import { MODE_LABEL, MODE_TONE, groupDigits } from './format';
+import { MODE_LABEL, MODE_TONE, groupDigits, testUsdt } from './format';
 import { ChainHeader, ExplorerLink, RpcLine, RpcPill, SourceNote, useNow } from './primitives';
 import { ChangeRequestSummary } from './change-requests';
 
@@ -251,7 +251,7 @@ export function NetworksPage() {
                   icon={ShieldCheck}
                   description="All networks · from the shared platform limits"
                 >
-                  <KeyValues items={data.limits.map((l) => ({ k: l.label, v: l.value }))} />
+                  <KeyValues items={data.limits.map((l) => ({ k: testUsdt(l.label), v: testUsdt(l.value) }))} />
                   <ul className="mt-3 flex flex-col gap-1.5">
                     {data.flags.map((f) => (
                       <li

@@ -210,7 +210,7 @@ export class AdminGamesSectionController {
   @RequirePermissions('games.configure')
   @ApiOperation({
     summary:
-      'ADM-G5: flag a title / round for Compliance review (an audit note with a reason; changes nothing). A WRITE: needs games.configure (Super Admin, Compliance) — never the read permission — and is limited per admin',
+      'ADM-G5: add an audited note on a title / round (an audit row with a reason; there is no Compliance queue and nobody is notified; changes nothing). A WRITE: needs games.configure (Super Admin, Compliance) — never the read permission — and is limited per admin',
   })
   flag(@CurrentAdmin() admin: AuthAdmin, @Body() body: FlagDto, @ReqMeta() meta: RequestMeta) {
     return this.rounds.flag(admin, body, meta);

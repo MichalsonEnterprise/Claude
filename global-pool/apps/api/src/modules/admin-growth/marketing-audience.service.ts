@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { isEssentialAnnouncement, type MarketingSegment } from '@gp/shared/schemas';
 
+import { AppConfig } from '../../config/app-config';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { utcNow, utcTs } from '../../infra/prisma/utc';
 
@@ -13,7 +14,19 @@ export const EXCLUDED_NOW = Prisma.sql`EXISTS (
 const RESTRICTED_ACCOUNT = Prisma.sql`EXISTS (
   SELECT 1 FROM user_restrictions r
    WHERE r.user_id = u.id AND r.lifted_at IS NULL AND r.type IN ('account_suspended', 'gaming_blocked'))`;
-const BLOCKED_REGION = Prisma.sql`(p.country IS NOT NULL AND p.country::text IN (SELECT g.country_code::text FROM geo_rules g WHERE g.status = 'blocked'))`;
+/**
+ * The players in a restricted region = the EFFECTIVE list, built exactly like `GeoService.isPermitted`: an explicit `geo_rules` row
+ * decides (`blocked` blocks, `allowed` permits — even a country of the default list), and a country WITHOUT a row falls back to the
+ * platform default list (`RESTRICTED_COUNTRIES`). Reading only the `blocked` rows (fx12, security#8) left players declared in a
+ * default-restricted country in the audiences of a database without explicit rows (a fresh deployment that skipped the seed).
+ */
+export const blockedRegionSql = (defaults: readonly string[]): Prisma.Sql => {
+  const list = defaults.map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c));
+  return Prisma.sql`(p.country IS NOT NULL AND (
+    upper(p.country::text) IN (SELECT upper(g.country_code::text) FROM geo_rules g WHERE g.status = 'blocked')
+    OR (upper(p.country::text) = ANY(${list}::text[])
+        AND upper(p.country::text) NOT IN (SELECT upper(g.country_code::text) FROM geo_rules g WHERE g.status = 'allowed'))))`;
+};
 /** The player's recorded opt-in: the account flag AND the in-app channel of "Offers & promotions" switched on by the player. */
 /** COALESCE: a missing stored preference is "no consent" (false), never NULL — NULL would drop the account from the audience arithmetic. */
 export const MARKETING_CONSENT = Prisma.sql`(p.marketing_opt_in = true AND COALESCE((p.preferences #>> '{notifications,categories,offers_promotions,inApp}') = 'true', false))`;
@@ -50,12 +63,19 @@ export const canSeeSelfExclusion = (permissions: readonly string[]) =>
  */
 @Injectable()
 export class MarketingAudienceService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: AppConfig,
+  ) {}
+
+  private blockedRegion(): Prisma.Sql {
+    return blockedRegionSql(this.config.env.RESTRICTED_COUNTRIES);
+  }
 
   /** `WHERE` fragment (aliases u = users, p = user_profiles) of the players who may receive MARKETING of a segment. */
   eligibleWhere(segment: string, opts: { marketing: boolean }, now = new Date()): Prisma.Sql {
     return Prisma.sql`u.status = 'active' AND u.onboarded_at IS NOT NULL AND p.age_confirmed_at IS NOT NULL
-      AND NOT ${EXCLUDED_NOW} AND NOT ${BLOCKED_REGION} AND NOT ${RESTRICTED_ACCOUNT}
+      AND NOT ${EXCLUDED_NOW} AND NOT ${this.blockedRegion()} AND NOT ${RESTRICTED_ACCOUNT}
       AND ${segmentCondition(segment, now)} ${opts.marketing ? Prisma.sql`AND ${MARKETING_CONSENT}` : Prisma.empty}`;
   }
 
@@ -96,7 +116,7 @@ export class MarketingAudienceService {
     >(Prisma.sql`
       WITH b AS (
         SELECT (u.onboarded_at IS NOT NULL AND p.age_confirmed_at IS NOT NULL) AS onboarded,
-               ${EXCLUDED_NOW} AS excluded, ${BLOCKED_REGION} AS region, ${RESTRICTED_ACCOUNT} AS restricted,
+               ${EXCLUDED_NOW} AS excluded, ${this.blockedRegion()} AS region, ${RESTRICTED_ACCOUNT} AS restricted,
                ${segmentCondition(segment, now)} AS in_segment, ${MARKETING_CONSENT} AS consent
           FROM users u JOIN user_profiles p ON p.user_id = u.id WHERE u.status = 'active')
       SELECT count(*)::int AS accounts,

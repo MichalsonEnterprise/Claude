@@ -126,6 +126,16 @@ export const CHECK_TONE: Readonly<Record<CheckState, PillTone>> = {
   not_compared: 'neutral',
 };
 
+/**
+ * The deviation of a title from its published edge. A title whose check is "Not compared" (Twenty-One: the realised edge
+ * depends on the players' decisions) or "Not enough data" has no meaningful deviation: a dash, never "−100.50 pp"
+ * (verify2 runner#3).
+ */
+export function deviationText(deviationPp: string | null | undefined, check: CheckState): string {
+  if (check === 'not_compared' || check === 'insufficient') return '—';
+  return pp(deviationPp);
+}
+
 export const REQUEST_STATUS_LABEL: Readonly<Record<string, string>> = {
   pending: 'Awaiting 2nd approver',
   approved: 'Approved',

@@ -10,6 +10,7 @@
  *   admin TOTP step is chosen after the step last consumed there.)
  */
 import { expect, test, type Page } from '@playwright/test';
+import { chooseCategory } from './helpers/admin-dialog';
 
 // Shared DEMO admins: every TOTP step is accepted once per admin, so codes come from adminCode() (next step after
 // totp_secrets.last_used_step — never a replay, no lockout). Needs psql + E2E_DATABASE_URL = the API's database.
@@ -88,6 +89,9 @@ test.describe('ADMIN-B — Compliance KYC decision + Finance / Pool read-only vi
     await page.getByRole('button', { name: 'Approve L1' }).first().click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('This action is recorded in the audit log')).toBeVisible();
+    // confirm stays disabled until a category is chosen (nothing is pre-selected); then the reason is validated
+    await expect(dialog.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+    await chooseCategory(dialog);
     await dialog.getByRole('button', { name: 'Approve', exact: true }).click();
     await expect(dialog.getByText(/min\. 5 characters|reason/i).first()).toBeVisible(); // validation: reason missing
     await dialog

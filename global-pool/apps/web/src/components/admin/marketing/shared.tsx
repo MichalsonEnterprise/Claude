@@ -9,7 +9,7 @@ import {
   type MarketingKind,
   type VersionStatus,
 } from '@gp/shared/schemas';
-import { Ban, Check, CircleAlert, Clock3, Eye, Hourglass, Plus, Radio, RotateCcw, ShieldCheck, TriangleAlert, X } from 'lucide-react';
+import { Ban, Check, Circle, CircleAlert, Clock3, Eye, Hourglass, Plus, Radio, RotateCcw, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import * as React from 'react';
@@ -51,16 +51,19 @@ export function MarketingHeader({
   badges?: React.ReactNode;
   tabs?: boolean;
 }) {
-  const summary = useMarketingSummary();
+  // No `marketing.promotions.read` → no header actions and no tab row (the page itself says the role can't open it).
+  const { can } = useAdminSession();
+  const allowed = can('marketing.promotions.read');
+  const summary = useMarketingSummary(allowed);
   return (
     <>
       <AdminPageHeader
         crumbs={[{ label: 'Admin', href: '/admin' }, { label: 'Marketing', href: '/admin/marketing/banners' }, { label: crumb }]}
         title={badges ? <span className="inline-flex flex-wrap items-center gap-3">{title}{badges}</span> : title}
         description={description}
-        actions={actions}
+        actions={allowed ? actions : undefined}
       />
-      {tabs ? (
+      {tabs && allowed ? (
         <MarketingTabs counts={summary.data ? Object.fromEntries(Object.entries(summary.data.counts).map(([k, v]) => [k, v.inReview])) : {}} />
       ) : null}
     </>
@@ -290,7 +293,8 @@ export function ComplianceChecksList({ items = COMPLIANCE_CHECKS }: { items?: re
     <ul className="flex flex-col gap-2.5">
       {items.map((c) => (
         <li key={c} className="flex items-start gap-2 text-body-s text-text-primary">
-          <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-text-success" />
+          {/* What a reviewer will look at, not a result: a neutral marker, never a green "verified" check (verify2 truth#17). */}
+          <Circle aria-hidden className="mt-1.5 size-2 shrink-0 fill-current text-icon-muted" />
           {c}
         </li>
       ))}

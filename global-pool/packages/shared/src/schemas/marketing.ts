@@ -16,6 +16,7 @@ import {
   ANNOUNCEMENT_LINK_HELP,
   isAnnouncementLinkAllowed,
   offerWording,
+  resolveLinkPath,
   scanCopy,
   type CopyHit,
 } from './marketing-copy';
@@ -75,12 +76,19 @@ export type VersionStatus = (typeof VERSION_STATUSES)[number];
 // ── building blocks ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 const text = (max: number) => z.string().trim().min(1, { error: 'Required' }).max(max);
-/** A same-site path only (never an external link, never a protocol-relative URL). */
+/**
+ * A same-site path only (never an external link, never a protocol-relative URL). The path must also RESOLVE: no `.` / `..`
+ * segment (however it is spelled: `%2e`, `%252e`, a full-width dot, trailing dots), no `//`, no backslash, no control or
+ * invisible character and no scheme — see `resolveLinkPath` (verify wave 3 pass 2, security#1).
+ */
 export const internalPathSchema = z
   .string()
   .trim()
   .max(120)
-  .regex(/^\/(?!\/)[A-Za-z0-9\-._~/?=&#%]*$/, { error: 'Use a path on this site, for example /promotions' });
+  .regex(/^\/(?!\/)[A-Za-z0-9\-._~/?=&#%]*$/, { error: 'Use a path on this site, for example /promotions' })
+  .refine((v) => resolveLinkPath(v) !== null, {
+    error: 'Use a plain path: no “.” or “..” segments (also when written as %2e), no “//”, no backslash',
+  });
 const isoDate = z.iso.datetime({ offset: true });
 
 /**
@@ -388,6 +396,78 @@ export const CMS_CATEGORY_LABEL: Record<CmsCategory, string> = {
   help: 'Help',
 };
 export const CMS_TOKENS = ['{key_terms_block}', '{rg_link}'] as const;
+
+/**
+ * CMS pages never take over a page the player app already owns (verify wave 3 pass 2, security#12): the legal pages and the
+ * responsible-gaming pages are written and versioned in the app, and so is every other first path segment below. `/promotions`
+ * is the one folder CMS pages may live in; the five pages the app already has there are reserved by their exact path.
+ * (`test/marketing-copy.test.ts` compares this list with the folders of `apps/web/src/app` so a new player route cannot be forgotten.)
+ */
+export const CMS_RESERVED_PREFIXES = [
+  '/legal',
+  '/responsible-gaming',
+  '/2fa',
+  '/about',
+  '/account',
+  '/account-recovery',
+  '/admin',
+  '/affiliates',
+  '/age-restricted',
+  '/api',
+  '/auth-preview',
+  '/compliance-preview',
+  '/contact',
+  '/dashboard',
+  '/design-system',
+  '/docs',
+  '/faq',
+  '/favourites',
+  '/games',
+  '/history',
+  '/how-it-works',
+  '/leaderboard',
+  '/maintenance',
+  '/marketing',
+  '/networks',
+  '/notifications',
+  '/official-channels',
+  '/onboarding',
+  '/pool',
+  '/provably-fair',
+  '/r',
+  '/recently-played',
+  '/region-unavailable',
+  '/reset-password',
+  '/restricted',
+  '/security',
+  '/sign-in',
+  '/sign-up',
+  '/status',
+  '/support',
+  '/transactions',
+  '/verify',
+  '/vip',
+  '/wallet',
+  '/winners',
+] as const;
+export const CMS_RESERVED_EXACT = [
+  '/promotions',
+  '/promotions/daily',
+  '/promotions/rakeback',
+  '/promotions/terms',
+  '/promotions/tournament',
+  '/promotions/welcome',
+] as const;
+
+/** true when a CMS page may not use `path` (a page of the player app lives there). */
+export function isReservedCmsPath(path: string): boolean {
+  const p = path.trim().toLowerCase().replace(/\/+$/u, '');
+  if ((CMS_RESERVED_EXACT as readonly string[]).includes(p)) return true;
+  return CMS_RESERVED_PREFIXES.some((prefix) => p === prefix || p.startsWith(`${prefix}/`));
+}
+export const CMS_RESERVED_HELP =
+  'This path belongs to a page of the player app (legal, responsible gaming, games, wallet, account, promotions pages that already exist …). Choose another path, for example /promotions/daily-rewards.';
+
 const pageText = z.strictObject({ title: text(120), body: text(6000) });
 export const cmsPageContentSchema = z.strictObject({
   category: z.enum(CMS_CATEGORIES),
@@ -395,7 +475,8 @@ export const cmsPageContentSchema = z.strictObject({
     .string()
     .trim()
     .max(80)
-    .regex(/^\/[a-z0-9]+(?:[-/][a-z0-9]+)*$/, { error: 'Use lowercase letters, digits and dashes, for example /promotions/daily-rewards' }),
+    .regex(/^\/[a-z0-9]+(?:[-/][a-z0-9]+)*$/, { error: 'Use lowercase letters, digits and dashes, for example /promotions/daily-rewards' })
+    .refine((v) => !isReservedCmsPath(v), { error: CMS_RESERVED_HELP }),
   linkedPromotionRef: promotionRef.nullable(),
   translations: z.strictObject({ en: pageText, pt: pageText.nullable() }),
   ...compliance,
@@ -467,7 +548,7 @@ export interface MarketingCheck {
   key: string;
   label: string;
   state: CheckState;
-  /** A failing blocking check stops approval; a warning never does. */
+  /** A failing blocking check stops APPROVAL (not submission); a warning never does. */
   blocking: boolean;
   /** Short result: "2 found", "present", "urgency wording". */
   result: string;
@@ -490,9 +571,19 @@ export interface MarketingCheckReport {
   findings: MarketingFinding[];
   blocking: number;
   warnings: number;
-  /** true when there is nothing blocking. */
+  /** true when there is nothing blocking (= the item CAN be approved; it can always be submitted). */
   ok: boolean;
+  /** What "blocking" means: it blocks approval, not submission (see `BLOCKING_MEANING`). */
+  blockingMeaning?: string;
 }
+
+/**
+ * What "blocking" means in this report (verify wave 3 pass 2, runner#2): a blocking finding blocks APPROVAL, not SUBMISSION. The
+ * item can still be submitted for review (it then sits in the queue with its findings), the reviewer cannot approve it while one
+ * is open (409 BLOCKING_FINDINGS, and the review screen disables Approve), and the author fixes the text in a new version.
+ */
+export const BLOCKING_MEANING =
+  'A blocking finding blocks approval, not submission: the item can be submitted for review, but cannot be approved while one is open.';
 
 const TOKEN_RE = /\{([a-z_]+)\}/g;
 
@@ -593,7 +684,7 @@ export function runMarketingChecks(
   const realEnd = !!schedule.endsAt;
   const hits: { field: string; hit: CopyHit }[] = [];
   for (const f of [...textFields(content), ...linkFields(content)]) {
-    for (const hit of scanCopy(f.value, { realEnd })) hits.push({ field: f.field, hit });
+    for (const hit of scanCopy(f.value, { realEnd, serviceNotice: kind === 'announcement' })) hits.push({ field: f.field, hit });
   }
   const blockingHits = hits.filter((h) => h.hit.blocking);
   const warnHits = hits.filter((h) => !h.hit.blocking);
@@ -608,7 +699,8 @@ export function runMarketingChecks(
         ? `${warnHits.length} to check`
         : 'no match',
     detail:
-      'A word list cannot catch every phrasing. The scan reads the text after removing look-alike letters, hidden characters and dash or space tricks, but it is advisory: the reviewer’s checklist (“No prohibited claims”) is the control.',
+      'A word list cannot catch every phrasing. The scan reads the text after removing look-alike letters, hidden characters and dash or space tricks, but it is advisory: the reviewer’s checklist (“No prohibited claims”) is the control. ' +
+      BLOCKING_MEANING,
   });
   for (const h of hits) {
     find(
@@ -772,7 +864,9 @@ export function runMarketingChecks(
       .map((f) => ({ f, word: offerWording(f.value) }))
       .find((x) => x.word);
     const href = typeof a.statusHref === 'string' ? a.statusHref.trim() : '';
-    const linkBad = href !== '' && (!isAnnouncementLinkAllowed(href) || offerWording(href) !== null);
+    // judged on the RESOLVED path ('/legal/../games' is a game), and the offer wording scan reads the resolved path too
+    const resolved = href === '' ? null : resolveLinkPath(href);
+    const linkBad = href !== '' && (resolved === null || !isAnnouncementLinkAllowed(href) || offerWording(resolved) !== null);
     add({
       key: 'service_notice',
       label: 'Plain service notice (no offers, informational link only)',
@@ -833,6 +927,17 @@ export function runMarketingChecks(
     });
   }
   if (kind === 'cms_page') {
+    const cmsPath = typeof c.path === 'string' ? c.path : '';
+    const reserved = cmsPath !== '' && isReservedCmsPath(cmsPath);
+    add({
+      key: 'cms_path',
+      label: 'Page path is free',
+      state: reserved ? 'fail' : 'pass',
+      blocking: true,
+      result: reserved ? 'reserved path' : 'ok',
+      detail: reserved ? CMS_RESERVED_HELP : 'One live page per path is enforced when a version is approved.',
+    });
+    if (reserved) find('path', 'Reserved page path', CMS_RESERVED_HELP);
     const pt = (c.translations as { pt?: unknown } | undefined)?.pt;
     add({
       key: 'translation',
@@ -868,7 +973,7 @@ export function runMarketingChecks(
 
   const blocking = findings.filter((f) => f.blocking).length;
   const warnings = findings.filter((f) => !f.blocking).length;
-  return { checks, findings, blocking, warnings, ok: blocking === 0 };
+  return { checks, findings, blocking, warnings, ok: blocking === 0, blockingMeaning: BLOCKING_MEANING };
 }
 
 /** The review checklist every approval has to tick in full (approval also needs a note and a fresh 2FA code). */

@@ -22,7 +22,7 @@ import { addHours } from '../../common/time';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { AdminSecurityService } from '../admin/admin-security.service';
 import { approvalRef } from '../admin/four-eyes.service';
-import { expireLapsedApprovals, lockProposal } from '../admin/four-eyes-support';
+import { claimUnexpiredApproval, expireLapsedApprovals, lockProposal } from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import { credits } from './growth-common';
 
@@ -92,8 +92,23 @@ const PAYOUT_SELECT = Prisma.sql`
     LEFT JOIN user_profiles pr ON pr.user_id = p.user_id
     LEFT JOIN affiliate_admin_states s ON s.user_id = p.user_id`;
 
-/** The checks an APPROVAL needs (a rejection needs none). Evaluated again inside the confirming transaction. */
-export function prechecks(r: Pick<PayoutRow, 'status' | 'aff_status' | 'kyc_now' | 'open_cases' | 'excluded' | 'suspended'>): Precheck[] {
+/**
+ * Self-exclusion and cooling-off are the player's most private protective facts: the register is read by `rg.read` AND `aml.read`
+ * only (fx8). A payout pre-check names a PLAYER, so it must not leak the register to the other holders of `affiliates.read` (Marketing,
+ * Finance, the Read-only auditor): they see a neutral eligibility row; Compliance and Super Admin keep the detail (fx12, security#2).
+ */
+export const canSeeRgDetail = (admin: Pick<AuthAdmin, 'permissions'>): boolean =>
+  admin.permissions.includes('rg.read') && admin.permissions.includes('aml.read');
+
+/**
+ * The checks an APPROVAL needs (a rejection needs none). Evaluated again inside the confirming transaction.
+ * `rgDetail` = the reader may see WHY (self-exclusion / cooling-off); without it the row reads "Not eligible for payout" /
+ * "Eligibility check failed" and says nothing about the reason. The server-side refusal itself does not depend on who asks.
+ */
+export function prechecks(
+  r: Pick<PayoutRow, 'status' | 'aff_status' | 'kyc_now' | 'open_cases' | 'excluded' | 'suspended'>,
+  rgDetail: boolean,
+): Precheck[] {
   const kyc = (r.kyc_now ?? 'none') as KycLevelKey;
   const kycLevel = REFERRAL_PROGRAM.minKycToPayout.replace('level_', 'level ');
   const check = (key: string, label: string, ok: boolean, detail: string, blocker: string): Precheck => ({
@@ -114,7 +129,9 @@ export function prechecks(r: Pick<PayoutRow, 'status' | 'aff_status' | 'kyc_now'
     ),
     check('kyc', `KYC ${kycLevel}`, kycAtLeast(kyc, REFERRAL_PROGRAM.minKycToPayout), kyc.replace('_', ' '), `the affiliate's KYC is below ${kycLevel}`),
     check('cases', 'No open fraud case', r.open_cases === 0, r.open_cases === 0 ? 'none' : `${r.open_cases} open`, 'a fraud case is open'),
-    check('rg', 'Not self-excluded or cooling off', !r.excluded, r.excluded ? 'excluded' : 'clear', 'the affiliate is self-excluded or cooling off'),
+    rgDetail
+      ? check('rg', 'Not self-excluded or cooling off', !r.excluded, r.excluded ? 'excluded' : 'clear', 'the affiliate is self-excluded or cooling off')
+      : check('eligibility', 'Eligible for payout', !r.excluded, r.excluded ? 'Eligibility check failed' : 'clear', 'the affiliate is not eligible for payout'),
     check('account', 'Account not suspended', !r.suspended, r.suspended ? 'suspended' : 'clear', 'the account is suspended'),
   ];
 }
@@ -129,7 +146,7 @@ export function approvalBlockedMessage(reference: string, checks: readonly Prech
  * ADM-A4 Payouts. A payout request (player side) is a record that reserves DEMO credits of commission. An admin with
  * `affiliates.payouts.approve` PROPOSES a decision (approve or reject) with a written reason and a fresh authenticator code;
  * a SECOND, DIFFERENT admin with the same permission confirms or declines the proposal with their own reason and code.
- * Only the confirmed decision moves the request (requested → approved | rejected; the database allows nothing else).
+ * Only the confirmed decision moves the request (requested → approved | rejected; this service writes nothing else, and the database refuses `paid` unless a session opts in with `gp.real_money_payouts`, which nothing here sets).
  * APPROVAL ONLY MARKS THE REQUEST APPROVED: nothing is transferred, credited or converted — execution is disabled while
  * REAL_MONEY_ENABLED=false and there is no route that marks a request paid or edits an amount. A proposal nobody decides
  * expires and changes nothing.
@@ -214,7 +231,7 @@ export class AffiliatePayoutsService {
       items: rows.map((r) => {
         const list = byTarget.get(r.id) ?? [];
         const pending = list.find((a) => a.status === 'pending' && !this.lapsed(a, now));
-        const checks = prechecks(r);
+        const checks = prechecks(r, canSeeRgDetail(admin));
         return {
           id: r.id,
           reference: r.reference,
@@ -297,7 +314,7 @@ export class AffiliatePayoutsService {
     if (row.status !== 'requested') {
       throw new AppError('CONFLICT', `${row.reference} is already ${row.status}`, { status: row.status });
     }
-    if (input.decision === 'approve') this.assertApprovable(row);
+    if (input.decision === 'approve') this.assertApprovable(row, admin);
     // the player is only ever told a category the proposer CHOSE from the list (the schema refuses the rest; this is the backstop)
     if (input.decision === 'reject' && !(PAYOUT_REJECT_CATEGORIES as readonly string[]).includes(input.reasonCategory ?? '')) {
       throw new AppError('VALIDATION_FAILED', 'Choose why the player is told', { field: 'reasonCategory' });
@@ -386,8 +403,8 @@ export class AffiliatePayoutsService {
     });
   }
 
-  private assertApprovable(row: PayoutRow) {
-    const checks = prechecks(row);
+  private assertApprovable(row: PayoutRow, admin: AuthAdmin) {
+    const checks = prechecks(row, canSeeRgDetail(admin));
     const failed = checks.filter((c) => !c.ok);
     if (failed.length > 0) {
       throw new AppError('CONFLICT', approvalBlockedMessage(row.reference, checks), {
@@ -413,26 +430,34 @@ export class AffiliatePayoutsService {
     const proposed = (approval.action === PAYOUT_APPROVE_ACTION ? 'approve' : 'reject');
     const now = new Date();
     return this.prisma.tx(async (tx) => {
-      const claimed = await tx.adminApproval.updateMany({
-        where: { id: approval.id, status: 'pending' },
-        data: {
-          status: input.decision === 'approve' ? 'approved' : 'rejected',
-          decidedByAdminId: admin.id,
-          decisionReason: input.reason,
-          decidedAt: now,
-        },
+      // the claim carries the expiry predicate too (fx12, power#9), like the chain and Compliance modules
+      const claimed = await claimUnexpiredApproval(tx, {
+        id: approval.id,
+        status: input.decision === 'approve' ? 'approved' : 'rejected',
+        decidedByAdminId: admin.id,
+        decisionReason: input.reason,
+        ttlHours: PAYOUT_PROPOSAL_TTL_HOURS,
+        now,
       });
-      if (claimed.count !== 1) throw new AppError('CONFLICT', 'This proposal was already decided');
+      if (claimed !== 1) {
+        const current = await tx.adminApproval.findUnique({ where: { id: approval.id }, select: { status: true } });
+        throw new AppError(
+          'CONFLICT',
+          current?.status === 'pending' ? 'This proposal expired — nothing was changed' : 'This proposal was already decided',
+          current?.status === 'pending' ? { status: 'expired' } : undefined,
+        );
+      }
       let applied: Record<string, unknown> = { applied: false };
       if (input.decision === 'approve') {
-        // lock the request, re-check everything, then move it (the database allows requested → approved | rejected only)
+        // lock the request, re-check everything, then move it (this service only ever writes requested → approved | rejected; the database
+        // would also allow approved → rejected, and approved → paid only with the explicit `gp.real_money_payouts` opt-in that nothing here sets)
         await tx.$queryRaw(Prisma.sql`SELECT id FROM referral_payout_requests WHERE id = ${approval.targetId}::uuid FOR UPDATE`);
         const [row] = await tx.$queryRaw<PayoutRow[]>(Prisma.sql`${PAYOUT_SELECT} WHERE p.id = ${approval.targetId}::uuid`);
         if (!row) throw notFound('Payout request');
         if (row.status !== 'requested') {
           throw new AppError('CONFLICT', `${row.reference} is already ${row.status}`, { status: row.status });
         }
-        if (proposed === 'approve') this.assertApprovable(row);
+        if (proposed === 'approve') this.assertApprovable(row, admin);
         // what the player sees: exactly the category the proposer chose from the list (an old proposal with anything else
         // falls back to a neutral sentence — an admin-typed string never reaches the player)
         const playerReason =

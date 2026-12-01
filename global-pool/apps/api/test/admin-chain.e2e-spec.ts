@@ -22,6 +22,7 @@ import {
   uid,
   type TestAdmin,
   type TestApp,
+  tamperApprovals,
 } from './helpers';
 
 const savedEnv = { ...process.env };
@@ -197,9 +198,11 @@ describe('admin-chain · no RPC, no contract (honest states)', () => {
       expect(byKey.arbitrum.rpc.status).toBe('not_configured');
       expect(byKey.arbitrum.depositMode).toBe('demo_simulation');
       expect(byKey.arbitrum.withdrawalMode).toBe('demo_simulation');
+      // fx12 (runner#10): the platform runs on a testnet with test tokens — every amount of the catalogue says so
       expect(body.limits.find((l: { key: string }) => l.key === 'platformFee').value).toBe(
-        '0.00 USDT',
+        '0.00 test USDT',
       );
+      for (const l of body.limits as { value: string }[]) expect(l.value).not.toMatch(/(?<!test )USDT/);
       expect(body.configurationNote).toMatch(/deployment configuration/);
     });
   });
@@ -445,8 +448,8 @@ describe('admin-chain · no RPC, no contract (honest states)', () => {
           proposal({ entryKey: 'signer_keeper', newAddress: addr(0x93) }),
         )
       ).body.request;
-      await t.prisma
-        .$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{expiresAt}', to_jsonb(${new Date(Date.now() - 60_000).toISOString()}::text)), created_at = now() - interval '25 hours' WHERE id = ${c.id}::uuid`;
+      await tamperApprovals(t.prisma, (db) => db
+        .$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{expiresAt}', to_jsonb(${new Date(Date.now() - 60_000).toISOString()}::text)), created_at = now() - interval '25 hours' WHERE id = ${c.id}::uuid`);
       const lateApprover = await actor('super_admin', 'Prop Late App');
       const late = await post(lateApprover, `/changes/${c.id}/decision`, {
         decision: 'approve',

@@ -97,6 +97,10 @@ const FAVOURITES = [
 ];
 
 async function main() {
+  // the DEMO seeds never run against a real-money configuration (same guard as seed.ts / seed-referrals.ts; fx12, security#13)
+  if (process.env.REAL_MONEY_ENABLED === 'true') {
+    throw new Error('Refusing to seed: REAL_MONEY_ENABLED=true');
+  }
   if (process.env.DEMO_MODE !== 'true') {
     console.info('DEMO_MODE is not "true" — skipping.');
     return;

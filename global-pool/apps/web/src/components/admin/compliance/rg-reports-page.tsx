@@ -25,7 +25,7 @@ import { Button } from '@/components/ui/button';
 import { useExportRgReport, useRgReport } from '@/lib/api/admin-compliance';
 import { cn } from '@/lib/utils';
 
-import { barHeights, num, pctOf } from './format';
+import { barHeights, maskedCount, num, pctOf, sumMasked } from './format';
 import { ExportDialog } from './shared';
 
 const SERIES_BG = ['bg-brand', 'bg-gold', 'bg-status-info', 'bg-status-pending'] as const;
@@ -45,7 +45,8 @@ export function GroupedBars({
 }) {
   const keys = series.map((s) => s.key);
   const { max, ticks } = barHeights(weeks, keys);
-  const empty = weeks.every((w) => keys.every((k) => (w.values[k] ?? 0) === 0));
+  // a masked cell (null) is 1 to 4: not empty, and never drawn as zero
+  const empty = weeks.every((w) => keys.every((k) => w.values[k] === 0 || w.values[k] === undefined));
   return (
     <Panel title={title} icon={BarChart3} description={subtitle} demo>
       <ul className="mb-3 flex flex-wrap gap-x-4 gap-y-1" aria-label="Legend">
@@ -61,7 +62,7 @@ export function GroupedBars({
           Nothing was recorded in this period.
         </p>
       ) : (
-        <div className="flex gap-3" role="img" aria-label={`${title}: ${weeks.map((w) => `${w.label} ${keys.map((k) => `${w.values[k] ?? 0}`).join('/')}`).join('; ')}`}>
+        <div className="flex gap-3" role="img" aria-label={`${title}: ${weeks.map((w) => `${w.label} ${keys.map((k) => (w.values[k] === null ? '< 5' : `${w.values[k] ?? 0}`)).join('/')}`).join('; ')}`}>
           <div aria-hidden className="flex h-40 flex-col-reverse justify-between text-right text-caption text-text-tertiary tabular-nums">
             {ticks.map((t) => (
               <span key={t}>{num(t)}</span>
@@ -74,9 +75,10 @@ export function GroupedBars({
                   {series.map((s, i) => (
                     <span
                       key={s.key}
-                      title={`${s.label}: ${num(w.values[s.key] ?? 0)}`}
-                      className={cn('w-3 max-w-[22%] rounded-t-xs tablet:w-4', SERIES_BG[i % SERIES_BG.length])}
-                      style={{ height: `${pctOf(w.values[s.key] ?? 0, max)}%` }}
+                      title={`${s.label}: ${w.values[s.key] === null ? '< 5' : num(w.values[s.key] ?? 0)}`}
+                      className={cn('w-3 max-w-[22%] rounded-t-xs tablet:w-4', SERIES_BG[i % SERIES_BG.length], w.values[s.key] === null && 'opacity-60')}
+                      // a masked cell (1 to 4) is drawn at the height of 4, never at the height of a guess
+                      style={{ height: `${pctOf(w.values[s.key] === null ? 4 : (w.values[s.key] ?? 0), max)}%` }}
                     />
                   ))}
                 </div>
@@ -95,39 +97,48 @@ export function RgReportBody({ d }: { d: RgReportResponse }) {
   const ra = k.realityCheckAnswers;
   return (
     <>
+      {d.suppression.applied ? (
+        <Alert type="info" data-testid="rg-suppression-note">
+          Small counts are hidden for your role: a cell of 1 to {d.suppression.threshold - 1} players is shown as “&lt; {d.suppression.threshold}”
+          ({d.suppression.maskedCells} {d.suppression.maskedCells === 1 ? 'cell is' : 'cells are'} masked in this view), because a count that small could identify a player.
+        </Alert>
+      ) : null}
       <KpiGrid>
         <KpiTile
           label="Players with a limit"
           icon={ShieldCheck}
           value={k.playersWithLimit.pct === null ? '—' : `${k.playersWithLimit.pct}%`}
-          sub={`${count(k.playersWithLimit.count)} of ${count(k.playersWithLimit.of)} active players have at least one limit`}
+          sub={`${maskedCount(k.playersWithLimit.count)} of ${count(k.playersWithLimit.of)} active players have at least one limit`}
           demo
         />
-        <KpiTile label="Pending limit changes" icon={Hourglass} value={count(k.playersWithPendingChange)} unit="players" sub="Increases and removals waiting out the 24 h cool-down" demo />
+        <KpiTile label="Pending limit changes" icon={Hourglass} value={maskedCount(k.playersWithPendingChange)} unit="players" sub="Increases and removals waiting out the 24 h cool-down" demo />
         <KpiTile
           label="Breaks started"
           icon={HeartPulse}
-          value={count(k.breaksStarted.coolingOff + k.breaksStarted.selfExclusion)}
+          value={(() => {
+            const total = sumMasked(k.breaksStarted.coolingOff, k.breaksStarted.selfExclusion);
+            return total === null ? '—' : count(total);
+          })()}
           unit="breaks"
-          sub={`Cooling-off ${count(k.breaksStarted.coolingOff)} · self-exclusion ${count(k.breaksStarted.selfExclusion)} in ${d.period.days} days`}
+          sub={`Cooling-off ${maskedCount(k.breaksStarted.coolingOff)} · self-exclusion ${maskedCount(k.breaksStarted.selfExclusion)} in ${d.period.days} days`}
           demo
         />
         <KpiTile
           label="Reality-check answers"
           icon={Gauge}
-          value={count(ra.total)}
+          value={ra.total === null ? '—' : count(ra.total)}
           unit="answers"
-          sub={ra.total === 0 ? 'No reminders answered in this period' : `Continue ${count(ra.continue)} · history ${count(ra.history)} · break ${count(ra.break)}`}
+          sub={ra.total === 0 ? 'No reminders answered in this period' : `Continue ${maskedCount(ra.continue)} · history ${maskedCount(ra.history)} · break ${maskedCount(ra.break)}`}
           demo
         />
       </KpiGrid>
       <div className="grid gap-5 laptop:grid-cols-2">
         <GroupedBars title="Limits set per week" subtitle="New or lowered limits by type. Increases are excluded (they wait 24 h)." series={d.limitsSet.series} weeks={d.limitsSet.weeks} />
-        <GroupedBars title="Breaks started per week" subtitle={`Cooling-off ${count(d.kpis.breaksStarted.coolingOff)} and self-exclusion ${count(d.kpis.breaksStarted.selfExclusion)} in the period.`} series={d.breaks.series} weeks={d.breaks.weeks} />
+        <GroupedBars title="Breaks started per week" subtitle={`Cooling-off ${maskedCount(d.kpis.breaksStarted.coolingOff)} and self-exclusion ${maskedCount(d.kpis.breaksStarted.selfExclusion)} in the period.`} series={d.breaks.series} weeks={d.breaks.weeks} />
       </div>
       <div className="grid gap-5 laptop:grid-cols-2">
         <Panel title="Limits in force" description="Players who currently have each kind of limit set." demo>
-          <KeyValues items={d.limitStock.map((s) => ({ k: s.label, v: `${count(s.players)} players` }))} />
+          <KeyValues items={d.limitStock.map((s) => ({ k: s.label, v: `${maskedCount(s.players)} players` }))} />
         </Panel>
         <Panel title="Not measured in this build" description="Stated plainly — nothing here is estimated or made up.">
           <ul className="flex flex-col gap-3">

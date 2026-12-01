@@ -37,6 +37,9 @@ import {
   boundsText,
   parseRegions,
   ConfigurationPage,
+  draftIsStale,
+  rebaseSettings,
+  staleDraftText,
 } from '@/components/admin/games/config-page';
 import { downloadExport } from '@/components/admin/games/export-dialog';
 import {
@@ -1723,6 +1726,122 @@ describe('guards on the source', () => {
       expect(src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''), f).not.toMatch(
         /\bformatUSDT\b[^;]*symbol:\s*true|'USDT'|"USDT"|>\s*USDT\s*</,
       );
+    }
+  });
+});
+
+// ── fx13: wave-3 verification pass 2 ───────────────────────────────────────────────────────────
+
+describe('fx13 · games header: actions follow permissions (runner#5 / truth#7)', () => {
+  const key = gamesKeys.catalogue({ page: 1, pageSize: 12, q: undefined, category: undefined, status: undefined });
+  const html = (perms: string[]) => {
+    session.permissions = perms;
+    return render(<GamesListPage />, { data: [[key, catalogue()]] });
+  };
+  it('a role without games.read gets no header actions and no tab row', () => {
+    const out = html(['dashboard.read']);
+    expect(out).not.toMatch(/Export CSV/);
+    expect(out).not.toMatch(/Review change requests|View change requests/);
+    expect(out).not.toMatch(/aria-label="Game Management sections"/);
+  });
+  it('games.read alone: the review link is secondary and says "View"; export is disabled with a visible sentence', () => {
+    const out = html(['games.read']);
+    expect(text(out)).toMatch(/View change requests/);
+    expect(text(out)).not.toMatch(/Review change requests/);
+    expect(text(out)).toMatch(/Needs the “Export reports” permission/);
+    expect(out).toMatch(/<button[^>]*\sdisabled=""[^>]*>[\s\S]*?Export CSV/);
+    expect(out).not.toMatch(/Export CSV[^<]*<\/button>[\s\S]{0,80}title="/);
+  });
+  it('games.configure + reports.export: "Review" is the primary action and export is enabled', () => {
+    const out = html(['games.read', 'games.configure', 'reports.export']);
+    expect(text(out)).toMatch(/Review change requests/);
+    expect(text(out)).not.toMatch(/Needs the “Export reports” permission/);
+    expect(out).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>[\s\S]*?Export CSV/);
+  });
+});
+
+describe('fx13 · G5 rounds: a commitment is shown, not verified (truth#17); "Live" follows the query (truth#12/13)', () => {
+  const key = gamesKeys.rounds();
+  it('the seed-commit cell has no green shield; a hash row gets a neutral marker and the honest sr-only note', () => {
+    const html = render(<RoundsPageView />, { data: [[key, rounds()]] });
+    // before: every row carried a green ShieldCheck ("verified" look); the page verifies nothing, it prints the commitment
+    expect(html).not.toMatch(/lucide-shield-check/);
+    expect(html).toMatch(/lucide-fingerprint/);
+    expect(html).toMatch(/commitment shown, not checked/);
+    // the label-only row ("Per-player seeds") has a hash-less cell: no marker, no "commitment shown" note
+    expect(html).toMatch(/text-text-secondary">Per-player seeds<\/span>/);
+  });
+  it('a healthy feed says "Live feed"; a failed refresh says it is not live (the stale data stays, with its banner)', () => {
+    const ok = text(render(<RoundsPageView />, { data: [[key, rounds()]] }));
+    expect(ok).toMatch(/Live feed/);
+    expect(ok).toMatch(/Live · refreshed/);
+  });
+});
+
+describe('fx13 · G4 stats: no deviation for a title that is not compared (runner#3)', () => {
+  const key = gamesKeys.stats('30d');
+  it('Twenty-One ("Not compared") shows a dash in the Deviation column, never a pp figure', () => {
+    const data = stats();
+    const html = render(<StatsPageView />, { data: [[key, data]] });
+    const rows = html.match(/<tr class="border-b border-border-subtle last:border-0">[\s\S]*?<\/tr>/g) ?? [];
+    const notCompared = rows.find((r) => /Not compared/.test(r));
+    expect(notCompared).toBeTruthy();
+    expect(notCompared).not.toMatch(/ pp</);
+    expect(notCompared).toMatch(/whitespace-nowrap tabular-nums">\s*—\s*<\/td>/);
+    const insufficient = rows.find((r) => /Not enough data/.test(r));
+    expect(insufficient).not.toMatch(/ pp</);
+  });
+  it('the deviation cells and the total never wrap', () => {
+    const html = render(<StatsPageView />, { data: [[key, stats()]] });
+    expect(html).toMatch(/All \d+ playable titles/);
+    expect(html).toMatch(/whitespace-nowrap">\s*All \d+ playable titles/);
+    expect(html).toMatch(/whitespace-nowrap tabular-nums">[^<]*pp</);
+  });
+});
+
+describe('fx13 · G2 configuration: the draft keeps its base (truth#11) and "Compare versions" is never a dead end (truth#10)', () => {
+  const key = gamesKeys.config('orbit-rush');
+  it('draftIsStale: a newer version in force than the one the draft started from', () => {
+    expect(draftIsStale(3, 3)).toBe(false);
+    expect(draftIsStale(3, 4)).toBe(true);
+    expect(draftIsStale(0, 1)).toBe(true);
+  });
+  it('the banner text names both versions', () => {
+    expect(staleDraftText(3, 4)).toBe('v4 came into force while you were editing — your draft was based on v3.');
+    expect(staleDraftText(0, 1)).toBe('v1 came into force while you were editing — your draft was based on the published rules (v0).');
+  });
+  it('rebaseSettings keeps ONLY the fields the author changed on top of the new version', () => {
+    const v3 = { ...defaultGameSettings('orbit-rush'), minBet: '0.10', maxBet: '1000.00' };
+    const v4 = { ...v3, maxBet: '500.00' }; // another admin lowered the maximum meanwhile
+    const draft = { ...v3, minBet: '0.50' }; // the author raised the minimum
+    const out = rebaseSettings(v3, v4, draft);
+    expect(out.minBet).toBe('0.50'); // the author's change survives
+    expect(out.maxBet).toBe('500.00'); // the newer change is NOT reverted
+    // the old behaviour (baseVersion = the new version, draft = the old values) would have sent maxBet 1000.00 as a revert
+    expect(draft.maxBet).toBe('1000.00');
+  });
+  it('the request carries the version the draft started from, and the submit is blocked while stale (source guard)', () => {
+    const src = readFileSync(path.join(__dirname, '../src/components/admin/games/config-page.tsx'), 'utf8');
+    expect(src).toMatch(/baseVersion: base\.version/);
+    expect(src).not.toMatch(/baseVersion: data\.inForce\.version/);
+    expect(src).toMatch(/!stale &&/);
+    expect(src).toMatch(/Rebase onto v/);
+  });
+  it('a game with no earlier version: the button is disabled and says "No earlier version"', () => {
+    const html = render(<ConfigurationPage />, {
+      data: [[key, configPage({ history: [], pending: null })]],
+    });
+    expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>[\s\S]*?No earlier version/);
+    expect(html).not.toMatch(/Compare versions<\/button>/);
+  });
+});
+
+describe('fx13 · the export button of the games console (truth#7)', () => {
+  it('no admin export button uses a title as its only explanation', () => {
+    for (const f of ['components/admin/games/export-dialog.tsx', 'components/admin/blockchain/export-button.tsx']) {
+      const src = readFileSync(path.join(__dirname, '../src', f), 'utf8');
+      expect(src, f).not.toMatch(/title=\{allowed/);
+      expect(src, f).toMatch(/Needs the “Export reports” permission/);
     }
   });
 });

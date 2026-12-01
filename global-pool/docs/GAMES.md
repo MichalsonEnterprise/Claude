@@ -218,7 +218,7 @@ Seven real screens under `/admin/games/*` (web: `src/components/admin/games/*`; 
 | G2 Configuration | `/admin/games/config?game=` | current vs proposed limits checked against the engine bounds, immutable version history, the open four-eyes request with approve / reject / withdraw, the engine's published maths shown read-only |
 | G3 Game status | `/admin/games/status` | engine checks that say what they query (Orbit Rush round activity in the last 60 s, seed chain, unsettled bets and idle rounds, player seed pairs with a stored commitment), "accepting new bets" per title (not an uptime figure), one card per title, pause / resume / maintenance-window requests (four-eyes; the server refuses NEW bets while one is in force) |
 | G4 Statistics | `/admin/games/stats` | wagered, GGR, realised vs published edge (z-test on exact sums), Pool Dice roll histogram (χ²), Orbit Rush crash distribution, per-title table, CSV export |
-| G5 Round management | `/admin/games/rounds` | monitor only: open rounds, the live Orbit Rush multiplier curve (public data — never the crash point), the seed COMMIT (hash), an audited note (it writes to the audit log only: there is no Compliance queue and nobody is notified) |
+| G5 Round management | `/admin/games/rounds` | monitor only: open rounds, the live Orbit Rush multiplier curve (public data — never the crash point), the seed COMMIT (hash), an audited note (it writes to the audit log only: there is no Compliance queue and nobody is notified; at most 10 per admin per 10 minutes, counted and written under a per-admin lock so parallel requests cannot exceed it) |
 | G6 Game history | `/admin/games/history` | append-only record of every bet (instant, stateful, crash) with filters, the bet's proof and an API re-derivation; CSV export |
 | G7 Provably fair logs | `/admin/games/pf-logs` | seed commitments, rotations, reveals and round commit / reveal events; a re-derivation sample; a verify-by-reference tool; the Global Pool VRF requests (read-only) |
 
@@ -245,9 +245,18 @@ highest activation whose `effective_from` has passed. It applies to bets placed 
 and a round in progress keep the terms (and `rules_version`) they were placed under — a pause never cancels, alters or
 re-runs a bet.
 
+**"Not offered" and the global switch refuse NEW stakes only (fx12, power#0 / power#1).** `enabled: false` in the configuration in force means "not offered": the lobby hides the
+tile and a NEW bet / round / hand answers `503 GAME_DISABLED` (this branch used to be unreachable: the approval mirrored `enabled` into the catalogue flag `games.enabled` and the
+engine's `gameRow` answered 404 first). The mirror is gone: `games.enabled` is the catalogue's own flag again (a retired title is gone everywhere) and the configuration is the single
+source. For a "not offered" title `GET /games/{slug}` answers 200 with `play.availability.state = 'disabled'`, and the player's own routes keep working — bet history
+(`GET :slug/bets`), seeds (`GET/POST :slug/seeds[/rotate]`), open-round recovery (`GET …/current`), reveal, cash-out, stand and verify — so an accepted round can always be found, finished
+and checked. The S6 flag `games.simulation.enabled` ("Switch off Games") is enforced at the same gate: with it off EVERY new stake answers `503` `details.reason = GAMES_PAUSED`; nothing else
+changes (`GET /games*` reports `availability.state = 'paused'`). Open question for the owner: whether a player should keep access to the existing rounds of a switched-off title — we keep reads
+and finishing open rounds and refuse only NEW stakes.
+
 **Enforcement is server-side, inside the bet transaction.** `GameConfigService.assertAcceptsNewBets` / `assertStake`
 run in `BetsService.placeInstant`, the Twenty-One / Vault Sweeper / High Card open paths and the Orbit Rush bet (REST and
-socket). Refusals are typed: `503 SERVICE_UNAVAILABLE` with `details.reason` `GAME_DISABLED | GAME_PAUSED |
+socket). Refusals are typed: `503 SERVICE_UNAVAILABLE` with `details.reason` `GAMES_PAUSED | GAME_DISABLED | GAME_PAUSED |
 GAME_MAINTENANCE` (+ `until`), `451 GEO_RESTRICTED` (`GAME_REGION_BLOCKED`), `400` with `details.reason`
 `BET_BELOW_MIN | BET_ABOVE_MAX`, `limit`, `source: 'game_config'`, `configVersion`. **Both locations are checked in the bet
 transaction** (fx8): `assertAcceptsNewBets(slug, { declaredCountry, request })` receives the HTTP request itself, so the request

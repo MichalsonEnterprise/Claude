@@ -22,6 +22,14 @@ export function ReviewQueue() {
           s.reviewQueue.length === 0 ? (
             <p className="py-4 text-body-s text-text-secondary">Nothing is waiting for review.</p>
           ) : (
+            <>
+            {/* The list is capped (oldest first); the counts are not. Say so instead of implying it is the whole queue. */}
+            {queueTotal(s) > s.reviewQueue.length ? (
+              <p className="pb-2 text-caption text-text-warning" data-testid="queue-truncated">
+                Showing the oldest {s.reviewQueue.length} of {queueTotal(s)} items in review. The rest are in the lists of
+                each kind (Banners, Promotions, Announcements, Notifications, Referral campaigns, Pages).
+              </p>
+            ) : null}
             <ul className="flex flex-col divide-y divide-border-subtle">
               {s.reviewQueue.map((r) => (
                 <li key={r.id} className="flex flex-col gap-1 py-3">
@@ -33,11 +41,17 @@ export function ReviewQueue() {
                 </li>
               ))}
             </ul>
+            </>
           )
         }
       </QueryView>
     </Panel>
   );
+}
+
+/** Items in review across all kinds, from the counts (which are exact even when the queue list is capped). */
+export function queueTotal(s: { counts: Record<string, { inReview: number }> }): number {
+  return Object.values(s.counts).reduce((n, c) => n + c.inReview, 0);
 }
 
 export function PromotionsPage() {

@@ -20,26 +20,36 @@ export class GamesService {
     private readonly gameConfig: GameConfigService,
   ) {}
 
+  /**
+   * The lobby: a title whose configuration in force says `enabled: false` ("not offered") is hidden here — and ONLY here. Its page,
+   * history, seeds and open-round routes keep working (fx12, power#1); a new stake answers 503 GAME_DISABLED.
+   */
   async list(category?: GameCategory) {
     const rows = await this.prisma.game.findMany({
       where: { enabled: true, ...(category ? { category } : {}) },
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
     });
-    const effective = await this.gameConfig.all(rows.map((g) => g.slug));
-    return rows.map((g) => this.view(g, effective.get(g.slug)));
+    const [effective, switchedOff] = await Promise.all([
+      this.gameConfig.all(rows.map((g) => g.slug)),
+      this.gameConfig.gamesSwitchedOff(),
+    ]);
+    return rows
+      .filter((g) => effective.get(g.slug)?.config.settings.enabled !== false)
+      .map((g) => this.view(g, effective.get(g.slug), switchedOff));
   }
 
   async bySlug(slug: string) {
     const game = await this.prisma.game.findUnique({ where: { slug } });
     if (!game || !game.enabled) throw notFound('Game');
-    const [config, status] = await Promise.all([
+    const [config, status, switchedOff] = await Promise.all([
       this.gameConfig.effective(slug),
       this.gameConfig.status(slug),
+      this.gameConfig.gamesSwitchedOff(),
     ]);
-    return this.view(game, { config, status });
+    return this.view(game, { config, status }, switchedOff);
   }
 
-  view(g: Game, effective?: Effective) {
+  view(g: Game, effective?: Effective, switchedOff = false) {
     return {
       id: g.id,
       slug: g.slug,
@@ -54,12 +64,12 @@ export class GamesService {
       mode: g.mode,
       realMoney: false,
       isDemo: g.isDemo,
-      play: this.play(g, effective),
+      play: this.play(g, effective, switchedOff),
     };
   }
 
   /** Playable engine games: published limits, edge and rules (DEMO credits, no cash value). */
-  private play(g: Game, effective?: Effective) {
+  private play(g: Game, effective?: Effective, switchedOff = false) {
     const info = fairGame(g.slug);
     if (!info || g.mode !== 'simulation') return { playable: false as const };
     // Limits in force: the engine's published ones unless an approved admin version narrowed them (ADM-G2).
@@ -76,14 +86,27 @@ export class GamesService {
       tableMax: settings ? settings.tableMax : (info.tableMax ?? null),
       maxPayout: info.maxPayout ?? null,
       configVersion: effective?.config.version ?? 0,
-      // Operational state of the title (paused / maintenance never touch a bet that was already accepted).
-      availability: effective
+      // Operational state of the title (paused / maintenance / not offered never touch a bet that was already accepted):
+      // the global games switch (S6) first, then "not offered" (`disabled`), then the title's own pause / maintenance.
+      availability: switchedOff
         ? {
-            state: effective.status.state,
-            until: effective.status.until,
-            message: effective.status.publicMessage,
+            state: 'paused' as const,
+            until: null,
+            message: 'Games are paused by an operator control right now. Rounds in progress can be finished.',
           }
-        : { state: 'live' as const, until: null, message: null },
+        : effective && !effective.config.settings.enabled
+          ? {
+              state: 'disabled' as const,
+              until: null,
+              message: 'This game is not offered right now. Rounds in progress can be finished; your history stays available.',
+            }
+          : effective
+            ? {
+                state: effective.status.state,
+                until: effective.status.until,
+                message: effective.status.publicMessage,
+              }
+            : { state: 'live' as const, until: null, message: null },
       houseEdgePercent: info.houseEdgePercent,
       rtpPercent: info.rtpPercent,
       rulesVersion: info.rulesVersion,

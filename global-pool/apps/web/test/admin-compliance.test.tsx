@@ -72,6 +72,7 @@ import {
   ChangeRequestCard,
   DECIDED_REQUESTS_SHOWN,
   FOUR_EYES_NOTICE,
+  FOUR_EYES_PERMIT_NOTICE,
   RequestList,
   RequestStatusPill,
 } from '@/components/admin/compliance/shared';
@@ -385,6 +386,7 @@ const rgReport = (over: Partial<RgReportResponse> = {}): RgReportResponse => ({
   ],
   note: 'Aggregates only. Never used to target players with marketing.',
   controls: { canExport: true },
+  suppression: { applied: false, threshold: 5, maskedCells: 0 },
   ...over,
 });
 
@@ -899,7 +901,9 @@ describe('C3 suspicious transactions', () => {
     expect(t).toMatch(/Withdrawal request WD-88121/);
     expect(t).toMatch(/A case never freezes an account or moves funds/);
     expect(t).toMatch(/Notes are appended to the case file and can never be edited or deleted/);
-    expect(buttons(html)).toEqual(expect.arrayContaining(['Escalate', 'Close — no issue', 'Dismiss as false positive', 'Add note']));
+    // verify2 truth#3: "Escalate" only marks the case — the button says so, nothing is notified
+    expect(buttons(html)).toEqual(expect.arrayContaining(['Mark as escalated', 'Close — no issue', 'Dismiss as false positive', 'Add note']));
+    expect(buttons(html)).not.toContain('Escalate');
     expect(text(html)).toMatch(/Open the player’s restrictions/); // a link to the EXISTING restriction flow, not a freeze button
     expect(html).toMatch(/href="\/admin\/users\/u-1"/);
     // no freeze / hold / release control exists on a case
@@ -910,7 +914,7 @@ describe('C3 suspicious transactions', () => {
     const html = render(<CasesPage />, {
       data: [[key, cases({ items: [caseRow({ status: 'escalated' })] })], [detailKey, caseDetail({}, { status: 'escalated' })]],
     });
-    expect(buttons(html)).not.toContain('Escalate');
+    expect(buttons(html)).not.toContain('Mark as escalated');
   });
   it('a read-only role sees the case but no decision or note controls', () => {
     const html = render(<CasesPage />, {
@@ -921,7 +925,7 @@ describe('C3 suspicious transactions', () => {
     expect(t).toMatch(/Your role can view cases but not decide them/);
     expect(t).toMatch(/Your role can read case notes but not add them/);
     expect(t).toMatch(/Read-only: your role can view cases but not decide or add notes/);
-    expect(buttons(html)).not.toContain('Escalate');
+    expect(buttons(html)).not.toContain('Mark as escalated');
     expect(buttons(html)).not.toContain('Add note');
   });
   it('a closed case states how it ended and offers no decision', () => {
@@ -930,7 +934,7 @@ describe('C3 suspicious transactions', () => {
       permissions: ['aml.resolve'],
     });
     expect(text(html)).toMatch(/This case is closed \(Dismissed — “False positive — known customer”\)/);
-    expect(buttons(html)).not.toContain('Escalate');
+    expect(buttons(html)).not.toContain('Mark as escalated');
   });
   it('empty open view: a calm empty state that says when a case appears', () => {
     const t = text(render(<CasesPage />, { data: [[key, cases({ items: [], total: 0, counts: { open: 0, escalated: 0, closed: 0, all: 0 }, kpis: { open: 0, escalated: 0, closed30d: 0, heldWithdrawals: 0, heldAmount: '0' } })]] }));
@@ -1009,9 +1013,13 @@ describe('C5 restricted countries', () => {
     expect(t).toMatch(/Every country not listed here is permitted/);
     for (const o of GEO_VIEW_OPTIONS) expect(t).toContain(o.label);
     expect(buttons(html)).toEqual(expect.arrayContaining(['Propose permit']));
-    expect(t).toMatch(/Not available in your region/);
-    expect(t).toMatch(/Withdraw/);
-    expect(t).toMatch(/Make new deposits/);
+    // verify2 truth#4: the panel renders the PLAYER APP'S OWN copy (regulatoryCopy('region')), not the API's summary
+    expect(t).toMatch(/GLOBAL POOL isn’t available in your region/);
+    expect(t).toMatch(/ours doesn’t cover United Kingdom/);
+    expect(t).toMatch(/Withdraw your Available balance/);
+    expect(t).toMatch(/unless local law prevents it where you are/);
+    expect(t).toMatch(/Deposits and promotions/);
+    expect(t).not.toMatch(/and withdraw\./);
     guard(html);
   });
   it('the page header says what a restricted player can do without promising withdrawals', () => {
@@ -1119,6 +1127,34 @@ describe('C6 self-exclusion and cooling-off', () => {
 
 describe('C7 responsible-gaming reports', () => {
   const key = K.rg(30);
+
+  it('small-cell suppression (fx12 security#15): a masked cell is printed "< 5", never as 0, and the page says why', () => {
+    const masked = rgReport({
+      kpis: {
+        playersWithLimit: { count: null, of: 80, pct: 33 },
+        playersWithPendingChange: null,
+        breaksStarted: { coolingOff: null, selfExclusion: 3 },
+        realityCheckAnswers: { continue: 6, history: null, break: null, total: null },
+      },
+      limitStock: [{ type: 'deposit', label: 'Deposit limit', players: null }, { type: 'loss', label: 'Loss limit', players: 11 }],
+      breaks: { ...rgReport().breaks, weeks: [{ weekStart: '2026-11-02', label: 'W1', values: { deposit: null, loss: 0 } }], total: null },
+      suppression: { applied: true, threshold: 5, maskedCells: 6 },
+    });
+    const html = render(<RgReportsPage />, { data: [[key, masked]] });
+    const t = text(html).replace(/&lt;/g, '‹'); // the markup carries &lt;; ‹ stands for it so the text helper does not read it as a tag
+    expect(t).toMatch(/‹ 5 of 80 active players have at least one limit/);
+    expect(t).toMatch(/Cooling-off ‹ 5 · self-exclusion 3 in 30 days/);
+    expect(t).toMatch(/Continue 6 · history ‹ 5 · break ‹ 5/);
+    expect(t).toMatch(/‹ 5 players/);
+    expect(t).toMatch(/Small counts are hidden for your role: a cell of 1 to 4 players is shown as “‹ 5” \(6 cells are masked in this view\)/);
+    // a masked bucket is not "nothing recorded"
+    expect(t).not.toMatch(/Nothing was recorded in this period\.[^]*Nothing was recorded in this period\./);
+    expect(html).toMatch(/Breaks started per week: W1 &lt; 5\/0/);
+    expect(t).not.toMatch(/NaN|Infinity/);
+  });
+  it('a role with aml.read gets exact numbers and no suppression note', () => {
+    expect(render(<RgReportsPage />, { data: [[key, rgReport()]] })).not.toContain('rg-suppression-note');
+  });
 
   it('shows aggregated indicators, accessible bar charts, “not measured” and the no-marketing note', () => {
     const html = render(<RgReportsPage />, { data: [[key, rgReport()]] });
@@ -1450,5 +1486,88 @@ describe('source guards', () => {
     expect(hooks.length).toBeGreaterThan(20);
     for (const h of hooks) expect(h, h).not.toMatch(/Freeze|Shorten|Lift|EndExclusion|RealMoney|Payout|SetWinner|Balance|Odds/i);
     expect(api.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')).not.toMatch(/REAL_MONEY/);
+  });
+});
+
+// ── fx13: wave-3 verification pass 2 ───────────────────────────────────────────────────────────
+
+describe('fx13 · C4 sanctions: controls follow the permission of their route (truth#7 / truth#22)', () => {
+  const key = K.sanctions({ view: 'needs_review', page: 1, pageSize: 20 });
+  it('a role that cannot run a screening (aml.screen) gets no button and a visible sentence', () => {
+    const html = render(<SanctionsPage />, { data: [[key, sanctions({ controls: { canRun: false } })]] });
+    expect(buttons(html)).not.toContain('Run a screening');
+    expect(text(html)).toMatch(/Your role can view screenings but not run one: running a screening needs the “Run sanctions screenings” permission/);
+  });
+  it('the button is shown when the API says the role may run one, and the sentence is not', () => {
+    const html = render(<SanctionsPage />, { data: [[key, sanctions({ controls: { canRun: true } })]] });
+    expect(buttons(html)).toContain('Run a screening');
+    expect(text(html)).not.toMatch(/Your role can view screenings but not run one/);
+  });
+  it('while the permissions are unknown (nothing loaded) there is no button at all', () => {
+    expect(buttons(render(<SanctionsPage />))).not.toContain('Run a screening');
+  });
+});
+
+describe('fx13 · C3 cases: the footnote names the permission that is missing, and escalation is only a status (truth#3 / truth#22)', () => {
+  const key = K.cases({ view: 'open', page: 1, pageSize: 20 });
+  const detailKey = K.caseDetail('case-1');
+  const ro = (perms: string[]) => text(render(<CasesPage />, { data: [[key, cases()], [detailKey, caseDetail()]], permissions: perms }));
+  it('no aml.note → "can decide but not add notes"; no aml.resolve → "can add notes but not decide"; neither → read-only', () => {
+    expect(ro(['aml.read', 'aml.resolve'])).toMatch(/Your role can decide cases but not add notes/);
+    expect(ro(['aml.read', 'aml.note'])).toMatch(/Your role can add notes but not decide cases/);
+    expect(ro(['aml.read'])).toMatch(/Read-only: your role can view cases but not decide or add notes/);
+    expect(ro(['aml.read', 'aml.note', 'aml.resolve'])).not.toMatch(/Your role can (decide|add notes)|Read-only: your role/);
+  });
+  it('the KPI says it is a status mark with no further workflow — no MLRO, nobody is "waiting for a decision"', () => {
+    const t = ro(['aml.read', 'aml.note', 'aml.resolve']);
+    expect(t).toMatch(/Marked escalated/);
+    expect(t).toMatch(/Marked escalated, no further workflow in this build/);
+    expect(t).not.toMatch(/Waiting for a decision/);
+    expect(t).not.toMatch(/MLRO/);
+  });
+});
+
+describe('fx13 · S6 maintenance (truth#8) and mobile flags (truth#9)', () => {
+  const key = K.config();
+  const withValue = (value: typeof MAINT_VALUE | null, effectiveActive: boolean) =>
+    render(<ConfigPage />, { data: [[key, config({ maintenance: { ...config().maintenance, value, effectiveActive, meta: { version: 4, updatedBy: 'S. Iyer', updatedAt: NOW } } })]] });
+  it('a finished window says "ended", labels the block as the last setting and does not read as "off until …"', () => {
+    const t = text(withValue({ ...MAINT_VALUE, active: false, endsAt: '2026-11-30T18:22:00.000Z' }, false));
+    expect(t).toMatch(/Last setting \(not announced now\)/);
+    expect(t).toMatch(/ended 30 Nov 2026/);
+    expect(t).not.toMatch(/until 30 Nov 2026/);
+  });
+  it('a live window still says "until" and has no "last setting" label', () => {
+    const t = text(withValue(MAINT_VALUE, true));
+    expect(t).toMatch(/until 1 Dec 2026/);
+    expect(t).not.toMatch(/Last setting \(not announced now\)/);
+  });
+  it('a flag with a pending request shows the "Change pending" pill on the phone card too', () => {
+    const html = render(<ConfigPage />, { data: [[key, config()]] });
+    // the card list (mobile) and the table (desktop) are both in the markup: the pill must appear in BOTH
+    const pills = html.match(/Change pending · AR-5E5E5E/g) ?? [];
+    expect(pills.length).toBe(2);
+  });
+});
+
+describe('fx13 · S5 sign-in policy rows (runner#0)', () => {
+  it('a long value sits UNDER the description, in the text column — never beside the title', () => {
+    const long = 'Fresh code: approvals, restrictions, configuration · Exports: reason + audit';
+    const html = render(<SecurityPage />, { data: [[K.security(), security({ policies: [{ key: 'reauth', label: 'Re-authenticate for sensitive actions', detail: 'A fresh authenticator code is needed.', state: 'enforced', locked: false, value: long }] })]] });
+    const row = html.match(/<li[^>]*data-testid="policy-row"[\s\S]*?<\/li>/)?.[0] ?? '';
+    expect(row).toContain(long);
+    // the value belongs to the shrinkable text column (min-w-0 flex-1), the pill is the only pinned element
+    expect(row).toMatch(/min-w-0 flex-1 basis-0 flex-col[\s\S]*data-testid="policy-value"[\s\S]*shrink-0/);
+    expect(row.indexOf('data-testid="policy-value"')).toBeLessThan(row.indexOf('Enforced'));
+  });
+});
+
+describe('fx13 · C5 restricted countries (truth#18)', () => {
+  it('the permit dialog states the different-ROLE rule up front; a restriction keeps the plain notice', () => {
+    expect(FOUR_EYES_PERMIT_NOTICE).toMatch(/approver must hold a DIFFERENT ROLE than you/);
+    expect(FOUR_EYES_NOTICE).not.toMatch(/DIFFERENT ROLE/);
+    expect(readFileSync(join(__dirname, '../src/components/admin/compliance/geo-page.tsx'), 'utf8')).toMatch(
+      /fourEyes=\{change === 'permit' \? FOUR_EYES_PERMIT_NOTICE : FOUR_EYES_NOTICE\}/,
+    );
   });
 });

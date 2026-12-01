@@ -58,6 +58,7 @@ import {
   RoleChip,
   StatusLine,
 } from './primitives';
+import { approvalSummaryTitle } from './approval-titles';
 import { useAdminSession } from './session';
 
 interface CurrentRound {
@@ -459,7 +460,7 @@ function ApprovalsPanel({ now }: { now: number }) {
             >
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="font-mono text-mono-s text-text-tertiary">{a.ref}</span>
-                <span className="truncate text-body-s text-text-primary">{a.summary}</span>
+                <span className="truncate text-body-s text-text-primary">{approvalSummaryTitle(a)}</span>
               </span>
               <span className="ml-auto flex shrink-0 items-center gap-1 text-caption text-text-tertiary">
                 <Hourglass aria-hidden className="size-3.5" />

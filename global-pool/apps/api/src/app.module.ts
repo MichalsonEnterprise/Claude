@@ -5,6 +5,7 @@ import { LoggerModule } from 'nestjs-pino';
 import { ZodValidationPipe } from 'nestjs-zod';
 
 import { AllExceptionsFilter } from './common/http-exception.filter';
+import { RejectNulPipe } from './common/reject-nul.pipe';
 import { AppConfig } from './config/app-config';
 import { ConfigModule } from './config/config.module';
 import { loggerParams } from './infra/logging';
@@ -114,6 +115,8 @@ import { WithdrawalsModule } from './modules/withdrawals/withdrawals.module';
     HealthModule,
   ],
   providers: [
+    // the NUL check runs first: a U+0000 in any string would otherwise reach PostgreSQL and answer 500 (fx12, security#6)
+    { provide: APP_PIPE, useClass: RejectNulPipe },
     { provide: APP_PIPE, useClass: ZodValidationPipe },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
     { provide: APP_GUARD, useClass: ThrottlerGuard },

@@ -97,7 +97,7 @@ export const HOW_DECIDED = [
 
 export const PLAYER_MESSAGE = {
   title: 'GLOBAL POOL isn’t available in your region',
-  body: 'Games, Global Pool entries and new deposits are paused here. You can still sign in, see your balances and history, and withdraw. Responsible-gaming tools and support stay available.',
+  body: 'Games, Global Pool entries and new deposits are paused here. You can still sign in, see your balances and history, and request withdrawals (the normal withdrawal checks still apply). Responsible-gaming tools and support stay available.',
 };
 
 /**
@@ -135,7 +135,7 @@ export class GeoRulesService {
           },
           pendingEffect:
             change === 'restrict'
-              ? `Approving restricts ${name} on the server: new play, entries and deposits from there are refused; sign-in, balances and withdrawals stay available.`
+              ? `Approving restricts ${name} on the server: new play, entries and deposits from there are refused; sign-in, balances and withdrawal requests (the normal withdrawal checks still apply) stay available.`
               : `Approving permits ${name} again on the server: play, entries and deposits from there are accepted again. Removing a restriction needs a legal basis and an approver who holds a different role than the requester.`,
           appliedEffect: `Applied on the server (${change === 'restrict' ? 'restricted' : 'permitted'}).`,
         };

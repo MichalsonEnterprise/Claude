@@ -40,7 +40,7 @@ const MODULE_ACTIONS: Record<
     act: ['marketing.promotions.manage', 'marketing.cms.manage'],
     approve: ['marketing.promotions.review'],
   },
-  system: { act: ['system.feature_flags.manage'], approve: ['admins.manage'] },
+  system: { act: ['system.config.manage'], approve: ['admins.manage'] },
 };
 
 function Cell({ state }: { state: 'allowed' | 'denied' | 'na' | 'approval' }) {

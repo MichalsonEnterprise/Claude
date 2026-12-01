@@ -13,8 +13,11 @@ import {
   Pagination,
   Panel,
   QueryView,
+  liveCaption,
+  liveState,
   type Column,
 } from '@/components/admin-b/primitives';
+import { useAdminSession } from '@/components/admin-a/session';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import {
@@ -120,6 +123,9 @@ function RowMenu({ item }: { item: CatalogueItem }) {
 }
 
 export function GamesListPage() {
+  // Deciding a change request is `games.configure`; a role that can only read gets a secondary "View" link (verify2 truth#7).
+  const { can } = useAdminSession();
+  const canDecide = can('games.configure');
   const [q, setQ] = React.useState('');
   const [debounced, setDebounced] = React.useState('');
   const [category, setCategory] = React.useState('all');
@@ -263,10 +269,11 @@ export function GamesListPage() {
         actions={
           <>
             <ExportButton dataset="catalogue" label="Export CSV" noun="games list" />
-            <Button asChild variant="primary" size="m">
+            {/* "Review" is the primary action only for a role that can DECIDE (games.configure); everyone else may look. */}
+            <Button asChild variant={canDecide ? 'primary' : 'secondary'} size="m">
               <Link href={reviewRequestsHref(requests.data)}>
                 <UserCheck aria-hidden />
-                Review change requests
+                {canDecide ? 'Review change requests' : 'View change requests'}
                 {query.data && query.data.kpis.pendingRequests > 0
                   ? ` (${query.data.kpis.pendingRequests})`
                   : ''}
@@ -380,8 +387,8 @@ export function GamesListPage() {
               title="Catalogue · sorted by category"
               demo
               actions={
-                <span className="text-caption text-text-tertiary">
-                  Live · refreshed {clockUtc(d.generatedAt)}
+                <span className="text-caption text-text-tertiary" data-testid="live-caption">
+                  {liveCaption(liveState(query), clockUtc(d.generatedAt))}
                 </span>
               }
               flush

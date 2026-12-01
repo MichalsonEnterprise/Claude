@@ -357,5 +357,11 @@ export interface MarketingItemDetail extends MarketingItemRow {
 
 export interface MarketingSummary {
   counts: Record<MarketingKind, { total: number; live: number; inReview: number; changesRequested: number }>;
+  /** The reviewer queue, oldest submission first, CAPPED at `reviewQueueLimit` rows (retired items are not in it). */
   reviewQueue: MarketingItemRow[];
+  /** How many items wait for review in all (the queue below shows `min(total, limit)` of them: "showing 50 of N"). */
+  reviewQueueTotal: number;
+  reviewQueueLimit: number;
+  /** `reviewQueueTotal > reviewQueue.length`: newer submissions are NOT in the list yet. */
+  reviewQueueTruncated: boolean;
 }

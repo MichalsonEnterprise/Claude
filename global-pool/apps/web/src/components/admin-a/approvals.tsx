@@ -41,7 +41,9 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { ApprovalItem } from '@/lib/api/admin-a';
 import { cn } from '@/lib/utils';
 
-import { StaleBanner } from '@/components/admin-b/primitives';
+import { isAuthFailure, OfflinePanel, StaleBanner } from '@/components/admin-b/primitives';
+
+import { approvalSummaryTitle } from './approval-titles';
 
 import {
   APPROVAL_EXPIRY_NOTE,
@@ -151,6 +153,8 @@ export function ApprovalsPage() {
     router.replace(`${pathname}?${sp.toString()}`, { scroll: false });
   };
 
+  // A 401 / 403 on a refresh: the role or session that loaded this list is gone — unmount it (verify2 truth#12).
+  const authFailed = inbox.isError && isAuthFailure(inbox.error);
   const items = inbox.data?.items ?? [];
   const counts = inbox.data?.counts;
 
@@ -179,22 +183,26 @@ export function ApprovalsPage() {
         in the audit log.
       </p>
 
-      {inbox.isError && inbox.data !== undefined ? (
+      {inbox.isError && inbox.data !== undefined && !authFailed ? (
         <StaleBanner
           error={inbox.error}
           updatedAt={inbox.dataUpdatedAt}
           retrying={inbox.isFetching}
           onRetry={() => void inbox.refetch()}
         />
+      ) : inbox.data !== undefined && inbox.fetchStatus === 'paused' ? (
+        <StaleBanner offline updatedAt={inbox.dataUpdatedAt} />
       ) : null}
 
-      {inbox.isPending ? (
+      {inbox.isPending && inbox.fetchStatus === 'paused' ? (
+        <OfflinePanel onRetry={() => void inbox.refetch()} />
+      ) : inbox.isPending ? (
         <div className="flex flex-col gap-2" aria-busy>
           {Array.from({ length: 4 }, (_, i) => (
             <Skeleton key={i} className="h-16" />
           ))}
         </div>
-      ) : inbox.data === undefined ? (
+      ) : inbox.data === undefined || authFailed ? (
         <QueryErrorPanel
           error={inbox.error}
           onRetry={() => void inbox.refetch()}
@@ -247,11 +255,11 @@ export function ApprovalsPage() {
                           e.stopPropagation();
                           setOpenId(a.id);
                         }}
-                        aria-label={`Open ${a.ref}: ${a.summary}`}
+                        aria-label={`Open ${a.ref}: ${approvalSummaryTitle(a)}`}
                       >
                         <span className="font-mono text-mono-s text-text-tertiary">{a.ref}</span>
                         <span className="max-w-[340px] text-body-s text-text-primary">
-                          {a.summary}
+                          {approvalSummaryTitle(a)}
                         </span>
                       </button>
                     </TableCell>
@@ -309,7 +317,7 @@ export function ApprovalsPage() {
                     {timeLeft(a.expiresAt, now)}
                   </span>
                 </div>
-                <p className="text-label-l text-text-primary">{a.summary}</p>
+                <p className="text-label-l text-text-primary">{approvalSummaryTitle(a)}</p>
                 <p className="text-body-s text-text-secondary">
                   {a.module} · {a.actionLabel}
                 </p>
@@ -417,11 +425,11 @@ export function ApprovalsPage() {
                     type="button"
                     className="flex min-h-11 min-w-0 flex-[1_1_12rem] flex-col items-stretch text-left outline-none focus-visible:shadow-focus-ring tablet:min-h-0"
                     onClick={() => setOpenId(a.id)}
-                    title={`${a.ref}: ${a.summary}`}
+                    title={`${a.ref}: ${approvalSummaryTitle(a)}`}
                   >
                     <span className="font-mono text-mono-s text-text-tertiary">{a.ref}</span>
                     <span className="line-clamp-2 min-w-0 break-words text-body-s text-text-primary">
-                      {a.summary}
+                      {approvalSummaryTitle(a)}
                     </span>
                   </button>
                   <span className="flex min-w-0 max-w-full shrink-0 flex-col items-start gap-0.5 tablet:items-end">

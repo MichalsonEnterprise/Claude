@@ -598,10 +598,15 @@ export function ConfigBody({ d }: { d: SystemConfigResponse }) {
               <Pill tone={m.effectiveActive ? 'warning' : 'success'} icon={Construction}>
                 {m.effectiveActive ? 'On right now' : m.value?.active ? 'Set, not in its window' : 'Off'}
               </Pill>
-              {m.value?.endsAt ? <span className="text-caption text-text-tertiary">until {dt(m.value.endsAt)}</span> : null}
+              {m.value?.endsAt ? (
+                <span className="text-caption text-text-tertiary">{windowEndLabel(m.effectiveActive, m.value.endsAt)}</span>
+              ) : null}
             </p>
             {m.value ? (
-              <div className="rounded-md bg-surface-raised p-3">
+              <div className="rounded-md bg-surface-raised p-3" data-testid="maintenance-setting">
+                {m.effectiveActive ? null : (
+                  <p className="mb-1 text-overline uppercase text-text-tertiary">Last setting (not announced now)</p>
+                )}
                 <p className="text-body-s-strong text-text-primary">{m.value.title}</p>
                 <p className="text-body-s text-text-secondary">{m.value.message}</p>
                 {m.value.affects.length ? (
@@ -685,7 +690,9 @@ export function ConfigBody({ d }: { d: SystemConfigResponse }) {
                 <Pill tone={f.enabled ? 'success' : 'warning'}>{f.enabled ? 'On' : 'Off'}</Pill>
               </div>
               <p className="text-caption text-text-tertiary">{OWNER_LABEL[f.controlledBy]} · {f.note}</p>
-              {f.editable && can && !f.pending ? (
+              {f.pending ? (
+                <Pill tone="warning" className="self-start">Change pending · {f.pending}</Pill>
+              ) : f.editable && can ? (
                 <Button size="s" variant="secondary" className="min-h-11 self-start" onClick={() => setFlag(f)}>
                   {f.enabled ? 'Request off' : 'Request on'}
                 </Button>
@@ -713,6 +720,15 @@ export function ConfigBody({ d }: { d: SystemConfigResponse }) {
       </Panel>
     </>
   );
+}
+
+/**
+ * "until 18:22" is only true while the maintenance notice is live. A finished (or switched-off) window is history: it says
+ * "ended …", and a window that has not started yet says when it ends as "ends …" (verify2 truth#8).
+ */
+export function windowEndLabel(effectiveActive: boolean, endsAt: string, now: number = Date.now()): string {
+  if (effectiveActive) return `until ${dt(endsAt)}`;
+  return new Date(endsAt).getTime() <= now ? `ended ${dt(endsAt)}` : `would end ${dt(endsAt)}`;
 }
 
 export function ConfigPage() {

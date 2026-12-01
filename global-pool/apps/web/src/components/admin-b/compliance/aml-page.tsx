@@ -125,7 +125,7 @@ function AlertPreview({ a, wide }: { a: AmlRow; wide?: boolean }) {
       <div className="flex flex-col gap-2">
         <p className="text-h5 text-text-primary">Next step</p>
         <Button leadingIcon={<Flag aria-hidden />} onClick={() => setDialog('escalated')}>
-          Escalate to MLRO case
+          Mark as escalated
         </Button>
         <Button
           variant="secondary"
@@ -143,9 +143,10 @@ function AlertPreview({ a, wide }: { a: AmlRow; wide?: boolean }) {
           </Button>
         ) : null}
         <p className="rounded-md bg-bg-secondary p-3 text-caption text-text-tertiary">
-          Closing or escalating needs a reason and 2FA. A hold is an account restriction with
-          four-eyes. Never mention the alert to the player (no tipping-off). Alerts never move
-          funds.
+          Closing or marking as escalated needs a reason and 2FA. “Escalated” only changes the
+          alert status and writes the audit log: no MLRO queue exists and nobody is notified. A hold
+          is an account restriction with four-eyes. Never mention the alert to the player (no
+          tipping-off). Alerts never move funds.
         </p>
       </div>
     ) : (
@@ -170,10 +171,14 @@ function AlertPreview({ a, wide }: { a: AmlRow; wide?: boolean }) {
       <ReasonDialog
         open={dialog !== null}
         onOpenChange={(o) => setDialog(o ? dialog : null)}
-        title={`${dialog === 'resolved' ? 'Clear' : dialog === 'dismissed' ? 'Dismiss' : 'Escalate'} ${a.reference}`}
+        title={
+          dialog === 'escalated'
+            ? `Mark ${a.reference} as escalated`
+            : `${dialog === 'resolved' ? 'Clear' : 'Dismiss'} ${a.reference}`
+        }
         description={
           dialog === 'escalated'
-            ? 'Escalates the alert to the MLRO. Do not tell the player (tipping-off).'
+            ? 'This only changes the alert status and writes the audit log; no MLRO queue exists and nobody is notified. Do not tell the player (tipping-off).'
             : 'Closes the alert. The linked withdrawal still needs its own Finance decision.'
         }
         confirmVariant={dialog === 'escalated' ? 'danger' : 'primary'}
@@ -182,7 +187,7 @@ function AlertPreview({ a, wide }: { a: AmlRow; wide?: boolean }) {
             ? 'Clear alert'
             : dialog === 'dismissed'
               ? 'Dismiss alert'
-              : 'Escalate'
+              : 'Mark as escalated'
         }
         onSubmit={async (v) => {
           const res = await resolve.mutateAsync({
@@ -297,7 +302,7 @@ export function AmlAlertsPage() {
       <ModuleHeader
         module="Compliance"
         title="AML alerts"
-        description="Alerts raised by transaction screening (sanctions, destination history, amount and velocity). Clearing, dismissing or escalating needs a reason and 2FA; none of these actions moves funds."
+        description="Alerts raised by transaction screening (sanctions, destination history, amount and velocity). Clearing, dismissing or marking as escalated needs a reason and 2FA; none of these actions moves funds, and “escalated” notifies nobody."
       />
       <QueryView query={alerts}>
         {(d) => {

@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Permission } from '@gp/shared/enums';
 import {
   adminCasesQuerySchema,
   adminExclusionsQuerySchema,
@@ -44,6 +45,21 @@ class CancelDto extends createZodDto(changeCancelSchema) {}
 
 /** Requests of the Compliance section: decided here (the four-eyes inbox links to these pages). */
 const COMPLIANCE_KINDS: readonly ChangeRequestKind[] = ['geo_rule', 'sanctions_confirm'];
+
+/**
+ * Who may SEE a request of each kind (fx12, verify wave 3 pass 2, security#0): the list route admits three permissions, but a
+ * sanctions-confirmation request carries the screening reference, the matched list entry and the requester's reason (which
+ * normally names the subject), so it is shown only to holders of `aml.read` — the same rule as GET /admin/approvals/:id, which
+ * answers 403 for Support. Restricted-country requests stay visible to the three permissions that open C5.
+ */
+export const CHANGE_VIEW_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> = {
+  [GEO_CHANGE_ACTION]: ['aml.read', 'kyc.read', 'compliance.geo_rules.manage'],
+  [SANCTIONS_CONFIRM_ACTION]: ['aml.read'],
+};
+export const viewableChangeActions = (admin: AuthAdmin): string[] =>
+  Object.entries(CHANGE_VIEW_PERMISSIONS)
+    .filter(([, anyOf]) => anyOf.some((p) => admin.permissions.includes(p)))
+    .map(([action]) => action);
 
 /**
  * Admin › Compliance (ADM-C3…C7). Reads show what the platform recorded; the writes are case notes (append-only),
@@ -170,9 +186,12 @@ export class AdminComplianceExtraController {
 
   @Get('changes')
   @AdminAnyOf('aml.read', 'kyc.read', 'compliance.geo_rules.manage')
-  @ApiOperation({ summary: 'Change requests of the Compliance section (restricted countries, sanctions confirmations)' })
+  @ApiOperation({
+    summary:
+      'Change requests of the Compliance section, filtered PER KIND by the permission the kind needs: restricted-country requests for aml.read / kyc.read / compliance.geo_rules.manage, sanctions confirmations (screening reference, matched list entry, the requester’s reason) only for aml.read',
+  })
   async changeList(@CurrentAdmin() admin: AuthAdmin) {
-    return { items: await this.changes.list(admin, [GEO_CHANGE_ACTION, SANCTIONS_CONFIRM_ACTION], { take: 50 }) };
+    return { items: await this.changes.list(admin, viewableChangeActions(admin), { take: 50 }) };
   }
 
   @Post('changes/:id/decision')

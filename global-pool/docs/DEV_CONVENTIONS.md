@@ -44,6 +44,18 @@ Repository: `/home/user/Claude` (branch `claude/keen-wozniak-q8eb3p`). The platf
   the other said they fail "the same way when run alone"); the verification could not reproduce a failure on a fresh database — alone (13/13), after other
   files, on a dirty database with a stray confirming deposit — so the cause is most likely the environment (a reused database, or another suite on the same database / Redis
   prefix; unproven), not wave-3 code. Recreate the database (`dropdb … && createdb …`) before a full run and give every suite its own `BULLMQ_PREFIX` and Redis db.
+- **Every reviewer / agent works in its OWN scratch directory with its OWN `DEMO_CREDENTIALS_DIR`** (fx12, pass-2 runner#11). A shared
+  `/tmp/gp-<something>/creds` was overwritten by another agent's DEMO seed in the middle of a verification run: the admin passwords
+  and TOTP secrets changed under the first Playwright run, and the diagnostic logins that followed locked an admin for 15 minutes
+  (5 failed logins). Use `/tmp/gp-<key>/…` with your own key for scratch files, credentials, logs and screenshots, never a directory
+  another run may seed into; run the DEMO seed only against your own database.
+- **Four-eyes rows cannot be rewritten by a test any more** (fx12, power#7): migration `20261203170000_approval_payout_guards` puts a
+  guard trigger on `admin_approvals` (DELETE / TRUNCATE refused; identity columns and existing payload keys frozen; only
+  pending → decided; an approval needs a decider who is not the requester). A test that must backdate `created_at` or move
+  `payload.expiresAt` uses `tamperApprovals(t.prisma, (db) => …)` from `test/helpers.ts` (the trigger is disabled and re-enabled
+  inside ONE transaction). Production code never does that.
+- **The pre-wave-3 RBAC matrix of `test/rbac-catchup.e2e-spec.ts` is a checked-in fixture** (`test/fixtures/role-permissions-662b583.json`,
+  generated from `git show 662b583:global-pool/packages/shared/src/enums.ts`), not "today's matrix minus what the migration restores".
 - Anything else that must be proven against a specific state (a low pool, a slow `/auth/account-status`, a withdrawals
   freeze) is stubbed in the browser (`page.route`, `page.clock`) — never by adding a back door to the API.
 - Per-agent scratch database: `createdb globalpool_<key>`, `DATABASE_URL=… pnpm --filter @gp/api db:migrate:deploy`, then the

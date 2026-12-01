@@ -9,6 +9,7 @@ import {
   totp,
   uid,
   type TestApp,
+  tamperApprovals,
 } from './helpers';
 
 /**
@@ -280,7 +281,7 @@ describe('four-eyes restrictions (withdrawal hold needs a second admin)', () => 
     const row = await t.prisma.adminApproval.findUniqueOrThrow({
       where: { id: r.body.approval.id },
     });
-    await t.prisma.adminApproval.update({
+    await tamperApprovals(t.prisma, (db) => db.adminApproval.update({
       where: { id: row.id },
       data: {
         payload: {
@@ -288,7 +289,7 @@ describe('four-eyes restrictions (withdrawal hold needs a second admin)', () => 
           expiresAt: new Date(Date.now() - 1000).toISOString(),
         },
       },
-    });
+    }));
     const expired = await t
       .http()
       .get('/admin/approvals/inbox?view=expired')

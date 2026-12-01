@@ -152,3 +152,17 @@ export function isoToUtcInput(iso: string | null | undefined): string {
   if (Number.isNaN(d.getTime())) return '';
   return d.toISOString().slice(0, 16);
 }
+
+/**
+ * A count that may be masked (small-cell suppression for a role without `aml.read`, fx12 security#15): `null` is a cell of 1 to
+ * 4 players and is printed "< 5", never as 0 and never as a guess. Zero is never masked.
+ */
+export function maskedCount(n: number | null | undefined, threshold = 5): string {
+  if (n === null || n === undefined) return `< ${threshold}`;
+  return n.toLocaleString('en-US');
+}
+
+/** The sum of two counts that may be masked: unknown (`null`) as soon as either part is. */
+export function sumMasked(a: number | null, b: number | null): number | null {
+  return a === null || b === null ? null : a + b;
+}

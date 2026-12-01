@@ -364,7 +364,6 @@ export const Permission = {
   REPORTS_EXPORT: 'reports.export',
   AUDIT_READ: 'audit.read',
   ADMINS_MANAGE: 'admins.manage',
-  FEATURE_FLAGS_MANAGE: 'system.feature_flags.manage',
   /** adm-compliance: maintenance mode, status banners, incidents, API-setting proposals (reason + MFA; some need a second admin). */
   SYSTEM_CONFIG_MANAGE: 'system.config.manage',
   SYSTEM_READ: 'system.read',
@@ -431,7 +430,6 @@ export const PERMISSION_POLICY: Readonly<Record<Permission, PermissionPolicy>> =
   'reports.export': REASON,
   'audit.read': NONE,
   'admins.manage': REASON_MFA_4EYES,
-  'system.feature_flags.manage': REASON_MFA_4EYES,
   // adm-compliance: every use needs reason + MFA. A SECOND admin is needed only for maintenance mode, operational flags and
   // API-setting proposals (fx8: 'flagged' = for some changes, see PERMISSION_POLICY_NOTE); banner messages, the web-component
   // state and incidents are applied by ONE admin (reason + fresh code), an owner decision that is still open.
@@ -690,7 +688,6 @@ export const PERMISSION_LABEL: Readonly<Record<Permission, string>> = {
   'reports.export': 'Export reports',
   'audit.read': 'View audit log',
   'admins.manage': 'Manage admins & roles',
-  'system.feature_flags.manage': 'Manage feature flags',
   'system.config.manage': 'Manage system configuration',
   'system.read': 'View system settings',
 };

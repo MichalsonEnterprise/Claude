@@ -46,22 +46,32 @@ import { ApiRequestError } from '@/lib/api/client';
 import { MQ, useMediaQuery } from '@/lib/hooks/use-media-query';
 import { cn } from '@/lib/utils';
 
+import {
+  EMPTY_REASON_VALUES,
+  adminWriteErrorMessage,
+  adminWriteErrorToast,
+  categoryRequired,
+  createSubmitGuard,
+  shouldResetOnOpen,
+  submitFailureSurface,
+} from './reason-logic';
+
 export interface ReasonValues {
   reasonCategory?: string;
   reason: string;
   mfaCode?: string;
 }
 
-const withMfa = z.object({
-  reasonCategory: z.string().optional(),
-  reason: adminReasonSchema,
-  mfaCode: totpCodeSchema,
-});
-const withoutMfa = z.object({
-  reasonCategory: z.string().optional(),
-  reason: adminReasonSchema,
-  mfaCode: z.string().optional(),
-});
+/** A category is OPTIONAL only for a dialog that offers none; when it offers some one must be chosen (no default). */
+function makeSchema(mfa: boolean, categoryIsRequired: boolean) {
+  return z.object({
+    reasonCategory: categoryIsRequired
+      ? z.string().min(1, { error: 'Choose a reason category' })
+      : z.string().optional(),
+    reason: adminReasonSchema,
+    mfaCode: mfa ? totpCodeSchema : z.string().optional(),
+  });
+}
 
 /** Which form field a failed request belongs to. Decided by the API error CODE / field — never by words in the message. */
 export function serverErrorTarget(err: unknown): 'mfaCode' | 'reason' | 'form' {
@@ -81,10 +91,13 @@ export function serverErrorTarget(err: unknown): 'mfaCode' | 'reason' | 'form' {
   return 'form';
 }
 
-/** What a failed request says (the API message, plus the reference when there is one). */
+/**
+ * What a failed request says: the API's own message for a definite refusal (4xx), and — when no definite answer came back
+ * (timeout, network drop, 5xx / 408, in-flight 409) — that it MAY already have been applied (truth#1). Never "nothing was
+ * changed" for an outcome that is not known.
+ */
 export function serverErrorMessage(err: unknown): string {
-  if (err instanceof ApiRequestError) return err.message;
-  return 'The request failed. Nothing was changed — try again.';
+  return adminWriteErrorMessage(err);
 }
 
 export function ReasonDialog({
@@ -119,10 +132,13 @@ export function ReasonDialog({
   reasonPlaceholder?: string;
 }) {
   const isTablet = useMediaQuery(MQ.tablet, true);
-  const schema = mfa ? withMfa : withoutMfa;
+  // Nothing is pre-selected: a category is chosen by the person (dark pattern, wave-3 verify2 truth#0), and when the dialog
+  // offers categories one MUST be chosen before it can be confirmed.
+  const categoryIsRequired = categoryRequired(categories);
+  const schema = React.useMemo(() => makeSchema(mfa, categoryIsRequired), [mfa, categoryIsRequired]);
   const form = useForm<ReasonValues>({
     resolver: zodResolver(schema) as unknown as Resolver<ReasonValues>,
-    defaultValues: { reasonCategory: categories?.[0], reason: '', mfaCode: '' },
+    defaultValues: { ...EMPTY_REASON_VALUES },
     mode: 'onSubmit',
   });
   const [serverError, setServerError] = React.useState<string | null>(null);
@@ -139,25 +155,42 @@ export function ReasonDialog({
     [],
   );
 
+  // One request at a time, and never again after it succeeded (a double click / double Enter, truth#5).
+  const [guard] = React.useState(createSubmitGuard);
+
+  // Reset ONLY on the closed → open transition. Depending on `categories` here wiped the typed reason and the 2FA code
+  // whenever a parent re-rendered with an inline array (truth#6).
+  const wasOpen = React.useRef(false);
   React.useEffect(() => {
-    if (open) {
-      form.reset({ reasonCategory: categories?.[0], reason: '', mfaCode: '' });
+    if (shouldResetOnOpen(wasOpen.current, open)) {
+      form.reset({ ...EMPTY_REASON_VALUES });
       setServerError(null);
+      guard.reset();
     }
-  }, [open, categories, form]);
+    wasOpen.current = open;
+  }, [open, form, guard]);
 
   const submit = form.handleSubmit(async (values) => {
+    const g = guard;
+    if (g.inFlight || g.succeeded) return;
     setServerError(null);
     try {
-      await onSubmit(values);
-      onOpenChange(false);
+      await g.run(async () => {
+        await onSubmit(values);
+      });
+      if (g.succeeded) onOpenChange(false);
     } catch (err) {
-      if (!mountedRef.current || !openRef.current) {
+      const surface = submitFailureSurface({
+        succeededBefore: g.succeeded,
+        formGone: !mountedRef.current || !openRef.current,
+      });
+      if (surface === 'ignore') return;
+      if (surface === 'toast') {
         // The form is gone (the parent closed it): there is nowhere to show the failure, so say it where it is seen.
         toast({
           type: 'error',
           title: `${title} — not completed`,
-          description: `${serverErrorMessage(err)} Nothing was changed.`,
+          description: adminWriteErrorToast(err),
         });
         return;
       }
@@ -171,6 +204,9 @@ export function ReasonDialog({
 
   const errors = form.formState.errors;
   const busy = form.formState.isSubmitting;
+  const chosenCategory = form.watch('reasonCategory');
+  // The confirm button stays disabled until a category is chosen (it says why, right under the select).
+  const needsCategory = categoryIsRequired && !chosenCategory;
   // Escape / outside click / the close icon do nothing while the request is in flight (truth#20).
   const guardedOpenChange = (next: boolean) => {
     if (!next && busy) return;
@@ -189,8 +225,18 @@ export function ReasonDialog({
           control={form.control}
           name="reasonCategory"
           render={({ field }) => (
-            <Field label="Reason category">
-              <Select value={field.value} onValueChange={field.onChange}>
+            <Field
+              label="Reason category"
+              helper={
+                errors.reasonCategory
+                  ? undefined
+                  : fourEyes
+                    ? 'Required. There is no default; the approver sees the category you choose.'
+                    : 'Required. There is no default; the category is stored with the audit entry.'
+              }
+              error={errors.reasonCategory?.message}
+            >
+              <Select value={field.value ?? ''} onValueChange={field.onChange}>
                 <SelectTrigger>
                   <SelectValue placeholder="Choose a category" />
                 </SelectTrigger>
@@ -275,6 +321,7 @@ export function ReasonDialog({
         form={formId}
         variant={confirmVariant}
         loading={busy}
+        disabled={needsCategory}
         className={cn('max-tablet:flex-1')}
       >
         {confirmLabel}

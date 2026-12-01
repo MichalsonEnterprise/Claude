@@ -18,11 +18,13 @@
 import { randomUUID } from 'node:crypto';
 
 import { commissionFor } from '@gp/shared/referrals';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PERMISSION_POLICY } from '@gp/shared/enums';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { AppConfig } from '../src/config/app-config';
 import { PrivyService } from '../src/modules/auth/privy.service';
 import { RoundLifecycleService } from '../src/modules/pool/round-lifecycle.service';
+import { AffiliatePayoutsService } from '../src/modules/admin-growth/affiliate-payouts.service';
 import { GrowthExportsService } from '../src/modules/admin-growth/growth-exports.service';
 import { ReferralAccrualService } from '../src/modules/referrals/referral-accrual.service';
 import {
@@ -37,6 +39,7 @@ import {
   uid,
   type TestApp,
   type TestPlayer,
+  tamperApprovals,
 } from './helpers';
 
 process.env.TRUST_PROXY = 'true';
@@ -544,8 +547,28 @@ describe('A4 payouts: two admins, reason + 2FA each; approval only marks the req
     expect(kyc.body.error.details.failed).toEqual(['kyc']);
     await setKyc(R.userId, 'level_2');
     await t.prisma.rgSelfExclusion.create({ data: { userId: R.userId, duration: '30d', startsAt: new Date(Date.now() - 3_600_000), endsAt: new Date(Date.now() + 30 * 86_400_000) } });
+    // fx12 (security#2): Finance holds neither rg.read nor aml.read, so the refusal (still a 409) says only "not eligible"
     const rg = await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON, mfaCode: await finance.code() });
-    expect(rg.body.error.details.failed).toEqual(['rg']);
+    expect(rg.status).toBe(409);
+    expect(rg.body.error.details.failed).toEqual(['eligibility']);
+    expect(rg.body.error.message).toBe(`${req.reference} cannot be approved while the affiliate is not eligible for payout`);
+    expect(JSON.stringify(rg.body)).not.toMatch(/exclu|cooling/i);
+    // Super Admin (rg.read + aml.read) keeps the detail
+    const full = await post(superAdmin, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON, mfaCode: await superAdmin.code() });
+    expect(full.status).toBe(409);
+    expect(full.body.error.details.failed).toEqual(['rg']);
+    expect(full.body.error.message).toMatch(/self-excluded or cooling off/);
+    // the list: the same split per role (Marketing / Finance neutral; Compliance, Read-only and Super Admin may read the register anyway)
+    const rowOf = async (who: Actor) =>
+      ((await get(who, '/admin/affiliates/payouts?status=requested&pageSize=100').expect(200)).body.items as { id: string; prechecks: { key: string; ok: boolean; label: string; detail: string }[] }[]).find((i) => i.id === req.id)!;
+    for (const who of [await actor('marketing'), finance]) {
+      const row = await rowOf(who);
+      expect(row.prechecks.find((c) => !c.ok), who.name).toMatchObject({ key: 'eligibility', label: 'Eligible for payout', detail: 'Eligibility check failed' });
+      expect(JSON.stringify(row.prechecks)).not.toMatch(/exclu|cooling/i);
+    }
+    for (const who of [await actor('compliance'), await actor('read_only'), superAdmin]) {
+      expect((await rowOf(who)).prechecks.find((c) => !c.ok), who.name).toMatchObject({ key: 'rg', detail: 'excluded' });
+    }
     await t.prisma.rgSelfExclusion.deleteMany({ where: { userId: R.userId } });
 
     const proposed = await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON, mfaCode: await finance.code() }).expect(201);
@@ -556,7 +579,7 @@ describe('A4 payouts: two admins, reason + 2FA each; approval only marks the req
     // an expired proposal changes nothing, whoever decides it
     const finance2 = await actor('finance');
     const second = await post(finance2, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON, mfaCode: await finance2.code() }).expect(201);
-    await t.prisma.$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{expiresAt}', to_jsonb((now() - interval '1 hour')::text)) WHERE id = ${second.body.approvalId}::uuid`;
+    await tamperApprovals(t.prisma, (db) => db.$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{expiresAt}', to_jsonb((now() - interval '1 hour')::text)) WHERE id = ${second.body.approvalId}::uuid`);
     const late = await actor('super_admin');
     const res = await post(late, `/admin/affiliates/payouts/proposals/${second.body.approvalId}/decision`, { decision: 'approve', reason: REASON, mfaCode: await late.code() });
     expect(res.status).toBe(409);
@@ -836,7 +859,7 @@ describe('A4: the player is only told a category a reviewer CHOSE (power#8 / tru
 
   it('an old proposal that carries anything else than a listed category tells the player a neutral sentence', async () => {
     const { R, req, res } = await fileAndPropose('reject', 'Other');
-    await t.prisma.$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{reasonCategory}', to_jsonb('internal: fraud ring ju88'::text)) WHERE id = ${res.body.approvalId}::uuid`;
+    await tamperApprovals(t.prisma, (db) => db.$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{reasonCategory}', to_jsonb('internal: fraud ring ju88'::text)) WHERE id = ${res.body.approvalId}::uuid`);
     const second = await actor('super_admin');
     await post(second, `/admin/affiliates/payouts/proposals/${res.body.approvalId}/decision`, { decision: 'approve', reason: 'Confirmed: reject the request', mfaCode: await second.code() }).expect(200);
     const row = await t.prisma.referralPayoutRequest.findUniqueOrThrow({ where: { id: req.id } });
@@ -975,5 +998,31 @@ describe('the affiliate record tables cannot be committed without their audit ro
     const marketing = await actor('marketing');
     await post(marketing, `/admin/affiliates/${R.userId}/status`, { action: 'suspend', reason: REASON }).expect(200);
     expect(await t.prisma.affiliateAdminEvent.count({ where: { userId: R.userId } })).toBe(1);
+  });
+});
+
+// ── fx12 (power#9) ────────────────────────────────────────────────────────────────────────────────────────────
+describe('fx12 (power#9): a payout decision claims the proposal only while it has not lapsed', () => {
+  it('a proposal that lapses during the fresh-code check is NOT approved: the request stays requested', async () => {
+    const R = await referrer('level_2');
+    const req = await payoutRequest(R.userId, '12.00');
+    const finance = await actor('finance');
+    const proposed = await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON, mfaCode: await finance.code() }).expect(201);
+    await tamperApprovals(t.prisma, (db) => db.$executeRaw`UPDATE admin_approvals SET payload = jsonb_set(payload, '{expiresAt}', to_jsonb(${new Date(Date.now() + 700).toISOString()}::text)) WHERE id = ${proposed.body.approvalId}::uuid`);
+    const svc = t.app.get(AffiliatePayoutsService);
+    const slow = vi.spyOn(svc['security'], 'assertSensitive').mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 1_400));
+      return PERMISSION_POLICY['affiliates.payouts.approve'];
+    });
+    try {
+      const second = await actor('super_admin');
+      const res = await post(second, `/admin/affiliates/payouts/proposals/${proposed.body.approvalId}/decision`, { decision: 'approve', reason: REASON, mfaCode: '123456' });
+      expect(res.status).toBe(409);
+      expect(res.body.error.message).toMatch(/expired/);
+    } finally {
+      slow.mockRestore();
+    }
+    expect((await t.prisma.referralPayoutRequest.findUniqueOrThrow({ where: { id: req.id } })).status).toBe('requested');
+    expect((await t.prisma.adminApproval.findUniqueOrThrow({ where: { id: proposed.body.approvalId } })).decidedByAdminId).toBeNull();
   });
 });
