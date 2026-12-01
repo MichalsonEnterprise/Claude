@@ -355,12 +355,12 @@ export class StatsService {
         },
         {
           key: 'flags',
-          label: 'Flags sent to Compliance review',
+          label: 'Round audit notes',
           state: flags === 0 ? 'in_tolerance' : 'review',
           detail:
             flags === 0
               ? 'None in the last 30 days'
-              : `${flags} in the last 30 days (Round management → Flag for review)`,
+              : `${flags} in the last 30 days (Round management → Add an audited note)`,
         },
       ],
       method:

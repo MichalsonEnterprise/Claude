@@ -483,7 +483,7 @@ describe('truth#9 · honest engine checks', () => {
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
 describe('runner#5 · the pf_logs export masks player handles', () => {
-  it('carries @n•••k, never the full handle', async () => {
+  it('carries n•••, never the full handle', async () => {
     const player = await newPlayer(t);
     const handle = `fx8handle${uid()}`;
     await t.prisma.user.update({ where: { id: player.userId }, data: { handle } });

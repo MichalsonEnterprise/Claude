@@ -96,7 +96,7 @@ export function StatusActionDialog({
       summary={
         <div className="flex flex-col gap-1.5">
           <p className="text-body-s text-text-secondary">
-            {row.code} · currently <strong className="text-text-primary">{AFFILIATE_STATUS_LABEL[row.status]}</strong> · {count(row.players)} invited players · this month {credits(row.commissionMonth)} DEMO credits
+            {row.code} · currently <strong className="text-text-primary">{AFFILIATE_STATUS_LABEL[row.status]}</strong> · {count(row.players)} invited {row.players === 1 ? 'player' : 'players'} · this month {credits(row.commissionMonth)} DEMO credits
           </p>
           {action === 'suspend' ? (
             <p className="text-caption text-text-warning" data-testid="suspend-caption">

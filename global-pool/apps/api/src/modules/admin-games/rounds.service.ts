@@ -175,7 +175,7 @@ export class RoundsService {
         permitted: [
           {
             key: 'flag',
-            label: 'Flag for Compliance review',
+            label: 'Add an audited note',
             detail: 'An audited note with your reason. Changes nothing.',
           },
           {

@@ -21,12 +21,15 @@ export function toCsv(header: readonly string[], rows: readonly (readonly CsvVal
 export const sha256Hex = (content: string) =>
   createHash('sha256').update(content, 'utf8').digest('hex');
 
-/** Mask a handle for exports without personal data: "@nova.k" → "@n•••k". */
+/**
+ * Mask a handle for exports without personal data: the FIRST character and a fixed run of bullets ("@nova.k" → "n•••").
+ * Nothing about the length or the end of the handle is shown (a 4-character handle used to be fully visible), and there is
+ * no leading '@' because csvCell would neutralise it with an apostrophe. Same shape as the growth exports.
+ */
 export function maskHandle(handle: string | null | undefined): string {
   if (!handle) return '';
-  const h = handle.replace(/^@/, '');
-  if (h.length <= 2) return '@••';
-  return `@${h[0]}•••${h[h.length - 1]}`;
+  const first = [...handle.replace(/^@/, '')][0];
+  return first ? `${first}•••` : '•••';
 }
 
 /** Mask an address for exports without personal data: keep the first 6 and the last 4 characters. */

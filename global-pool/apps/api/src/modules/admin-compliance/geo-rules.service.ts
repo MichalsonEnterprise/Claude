@@ -71,7 +71,7 @@ export function countryState(
 export const RESTRICTED_PLAYERS = {
   canDo: [
     'Sign in and see balances and history',
-    'Withdraw their balance',
+    'Request withdrawals of their balance (the normal withdrawal checks still apply)',
     'Use responsible-gaming tools and self-exclusion',
     'Contact support',
   ],

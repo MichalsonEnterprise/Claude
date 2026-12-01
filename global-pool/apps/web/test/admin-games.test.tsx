@@ -633,7 +633,7 @@ const rounds = (over: Partial<RoundsResponse> = {}): RoundsResponse => ({
   ],
   controls: {
     permitted: [
-      { key: 'flag', label: 'Flag for Compliance review', detail: 'An audited note.' },
+      { key: 'flag', label: 'Add an audited note', detail: 'An audited note.' },
       { key: 'pause', label: 'Pause new bets on a title', detail: 'Game status.' },
     ],
     notAvailable: ['Edit a drawn number, card or crash point', 'Settle a round by hand'],

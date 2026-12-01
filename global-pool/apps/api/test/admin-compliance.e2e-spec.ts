@@ -478,7 +478,7 @@ describe('ADM-C5 · restricted countries (four-eyes, takes effect on the server)
     const res = (await get(comp, '/admin/compliance/restricted-countries?view=restricted').expect(200)).body;
     expect(res.items.length).toBeGreaterThan(0);
     expect(res.items.find((c: { code: string }) => c.code === 'US')).toMatchObject({ status: 'restricted', origin: 'default' });
-    expect(res.restrictedPlayers.canDo).toContain('Withdraw their balance');
+    expect(res.restrictedPlayers.canDo).toContain('Request withdrawals of their balance (the normal withdrawal checks still apply)');
     expect(res.restrictedPlayers.cannotDo).toContain('Make new deposits');
     expect(JSON.stringify(res)).not.toMatch(/vpn|proxy|bypass|circumvent/i);
     expect(res.controls.canPropose).toBe(true);

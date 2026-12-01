@@ -353,8 +353,8 @@ export class CatalogueService {
         tone: pairsWithoutHash[0]!.n === 0 ? 'ok' : 'warning',
         detail:
           pairsWithoutHash[0]!.n === 0
-            ? `${activePairs.toLocaleString('en-US')} active pairs, each with a stored commitment hash (whether every bet came after its commitment is checked in Statistics)`
-            : `${pairsWithoutHash[0]!.n} of ${activePairs.toLocaleString('en-US')} active pairs have no valid stored commitment hash`,
+            ? `${activePairs.toLocaleString('en-US')} active ${activePairs === 1 ? 'pair' : 'pairs'}, each with a stored commitment hash (whether every bet came after its commitment is checked in Statistics)`
+            : `${pairsWithoutHash[0]!.n} of ${activePairs.toLocaleString('en-US')} active ${activePairs === 1 ? 'pair has' : 'pairs have'} no valid stored commitment hash`,
       },
     ];
   }

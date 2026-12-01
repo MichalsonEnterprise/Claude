@@ -534,7 +534,7 @@ of sign-up; a payout is only a REQUEST (execution disabled, `REAL_MONEY_ENABLED=
 | GET    | `/referrals/payouts`         | player                | USR-R5: available, requirements, open request, history (`executionDisabled: true`)                                |
 | POST   | `/referrals/payouts`         | player + step-up      | Payout REQUEST `{ amount, confirmTerms: true, termsVersion, idempotencyKey }` + `x-step-up-token` (purpose `referral_payout`) — ≥ 20.00, KYC L2, one open request, RG / geo / hold checks |
 | POST   | `/referrals/payouts/{id}/cancel` | player            | Cancel your own `requested` payout (idempotent)                                                                   |
-| GET    | `/admin/referrals/fraud-flags` | admin `affiliates.read` | Rule-based fraud flags (read-only; deciding on a flag is built in the admin wave)                              |
+| GET    | `/admin/referrals/fraud-flags` | admin `affiliates.read` | Rule-based fraud flags (read-only here; a flag is decided at `/admin/affiliates/fraud/:id/actions`)                              |
 
 `POST /auth/onboarding` accepts an optional `referralCode` (+ `referralChannel`): the code the player saw and kept on the
 sign-up form is attributed once, in the onboarding transaction (unknown code → 400 `VALIDATION_FAILED`, `details.field =

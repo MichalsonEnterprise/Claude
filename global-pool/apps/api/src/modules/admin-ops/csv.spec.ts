@@ -34,8 +34,12 @@ describe('admin CSV export helpers', () => {
   });
 
   it('masks personal data when an export excludes it', () => {
-    expect(maskHandle('@nova.k')).toBe('@n•••k');
-    expect(maskHandle('nova.k')).toBe('@n•••k');
+    expect(maskHandle('@nova.k')).toBe('n•••');
+    expect(maskHandle('nova.k')).toBe('n•••');
+    // short handles reveal nothing more than their first character, and the form never starts with '@'
+    for (const h of ['a', 'ab', 'abc', 'abcd', 'abcde']) expect(maskHandle(h)).toBe('a•••');
+    expect(maskHandle('@')).toBe('•••');
+    expect(maskHandle('😀smile')).toBe('😀•••');
     expect(maskHandle(null)).toBe('');
     expect(maskAddress('0x7c4e00000000000000000000000000000000a21d')).toBe('0x7c4e…a21d');
   });
