@@ -106,7 +106,7 @@ export class PfService {
   }
 
   /**
-   * `maskHandles`: the audited EXPORT passes true so the file carries "@n•••k" exactly like the history, catalogue and
+   * `maskHandles`: the audited EXPORT passes true so the file carries "n•••" exactly like the history, catalogue and
    * statistics exports (fx8, runner#5); the on-screen G7 view (games.read holders) shows the handle as before — an open owner
    * decision.
    */

@@ -493,7 +493,7 @@ describe('runner#5 · the pf_logs export masks player handles', () => {
     expect(JSON.stringify(screen.items)).toContain(`@${handle}`); // the screen itself is unchanged (owner decision)
     const res = (await postMfaLess(requester, '/admin/games/exports', { dataset: 'pf_logs', reason: 'fx8 e2e export check' })).body;
     expect(res.content).not.toContain(handle);
-    expect(res.content).toContain(`@${handle[0]}•••${handle[handle.length - 1]}`);
+    expect(res.content).toContain(`Player seed pair · ${handle[0]}•••`);
     expect(res.content).toMatch(/handles are masked/);
   });
 });
