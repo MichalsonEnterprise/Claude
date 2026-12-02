@@ -15,6 +15,7 @@ import * as React from 'react';
 import { IconButton } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DemoBadge } from '@/components/ui/demo-badge';
+import { TableContainer } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 
 import { TIER_STYLE, fmt, fmtPts, ratePer1000, tierBenefits } from './format';
@@ -228,7 +229,7 @@ export function ComparisonTable({ current }: { current?: VipTierKey }) {
   return (
     <div className="flex flex-col gap-4" data-testid="comparison">
       {/* ≥ 768: the full table */}
-      <div className="hidden overflow-x-auto rounded-xl border border-border-subtle bg-bg-secondary tablet:block">
+      <TableContainer className="hidden rounded-xl bg-bg-secondary [--pin-bg:var(--color-bg-secondary)] tablet:block">
         <table className="w-full min-w-[820px] border-collapse text-body-s" data-testid="comparison-table">
           <caption className="sr-only">Benefits of the five VIP tiers, side by side</caption>
           <thead>
@@ -296,7 +297,7 @@ export function ComparisonTable({ current }: { current?: VipTierKey }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableContainer>
 
       {/* < 768: one tier at a time */}
       <div className="flex flex-col gap-3 tablet:hidden" data-testid="comparison-mobile">

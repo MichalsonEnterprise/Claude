@@ -27,6 +27,8 @@ import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { SCROLLER_FOCUS } from '@/components/ui/table-pin';
+import { TableScrollAffordance } from '@/components/ui/table-scroll';
 import { requestRoleChange, type PermissionView, type RoleView } from '@/lib/api/admin-a';
 import { cn } from '@/lib/utils';
 
@@ -305,7 +307,14 @@ export function PermissionsMatrixPage() {
             )}
             <DemoBadge size="xs" />
           </div>
-          <div className="overflow-x-auto rounded-lg border border-border-subtle bg-surface-default">
+          <div
+            className={cn(
+              'relative overflow-x-auto rounded-lg border border-border-subtle bg-surface-default',
+              SCROLLER_FOCUS,
+            )}
+          >
+            {/* MOB-12: while the matrix really overflows the box is a focusable, named region (keyboard users can scroll it) */}
+            <TableScrollAffordance label="Permissions by role" />
             <table
               className="w-full min-w-[960px] border-collapse text-body-s"
               aria-label="Permissions by role"

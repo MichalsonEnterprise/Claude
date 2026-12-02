@@ -68,7 +68,12 @@ export function Topbar({
         className,
       )}
     >
-      <IconButton label="Toggle navigation" aria-expanded={menuExpanded} onClick={onMenuClick}>
+      <IconButton
+        label="Toggle navigation"
+        aria-expanded={menuExpanded}
+        onClick={onMenuClick}
+        className="max-laptop:min-h-11 max-laptop:min-w-11"
+      >
         <Menu aria-hidden />
       </IconButton>
       <Link

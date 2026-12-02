@@ -5,7 +5,13 @@ import {
   OverlaysSection,
   SelectsSection,
 } from '../_sections/interactive-sections';
+import { AdminComponentsSection, UserComponentsSection } from '../_sections/user-admin-sections';
+import { ChartsSection } from '../_sections/charts-section';
+import { DataVizSection } from '../_sections/dataviz-section';
+import { GameComponentsSection } from '../_sections/game-components-section';
+import { MotionSection } from '../_sections/motion-section';
 import { ShellSection } from '../_sections/shell-section';
+import { TabletSection } from '../_sections/tablet-section';
 import {
   BadgesSection,
   BrandSection,
@@ -43,6 +49,13 @@ export default function DesignSystemPage() {
       <JackpotSection />
       <GamesSection />
       <ShellSection />
+      <MotionSection />
+      <DataVizSection />
+      <ChartsSection />
+      <GameComponentsSection />
+      <UserComponentsSection />
+      <AdminComponentsSection />
+      <TabletSection />
     </>
   );
 }

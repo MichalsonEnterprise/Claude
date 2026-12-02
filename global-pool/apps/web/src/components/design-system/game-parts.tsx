@@ -16,7 +16,7 @@ import * as React from 'react';
 import { PointPill } from '@/components/games/crash/crash-parts';
 import { SideDisc } from '@/components/games/coinflip/coin';
 import { ChipFace } from '@/components/games/roulette/chip';
-import { CHIPS, colorOf, type PocketColor } from '@/components/games/roulette/roulette-math';
+import { colorOf, type ChipDef, type PocketColor } from '@/components/games/roulette/roulette-math';
 import { PocketDisc } from '@/components/games/roulette/roulette-parts';
 import { CreditsAmount, NoCashValueLabel, SeedLine, shortHash } from '@/components/games/kit';
 import { DemoBadge } from '@/components/ui/demo-badge';
@@ -36,7 +36,7 @@ import { cn } from '@/lib/utils';
 export type ChipState = 'default' | 'hover' | 'selected' | 'disabled';
 
 /** Game/Chip (Value × State): 64×64 frame = 56 chip + selection ring; hover lifts 2 px; selected = 2 px focus ring. */
-export function ChipSpecimen({ value, state = 'default' }: { value: (typeof CHIPS)[number]; state?: ChipState }) {
+export function ChipSpecimen({ value, state = 'default' }: { value: ChipDef; state?: ChipState }) {
   return (
     <span
       role="img"

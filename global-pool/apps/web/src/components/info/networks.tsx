@@ -12,6 +12,7 @@ import { ApiOnly } from '@/components/states/api-only';
 import { componentByKey } from '@/components/status/status-model';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { TableContainer } from '@/components/ui/table';
 import { usePublicStatus } from '@/lib/api/public-status';
 import { cn } from '@/lib/utils';
 
@@ -88,7 +89,8 @@ export function NetworksPage() {
         title="Networks at a glance"
         intro="Fees and confirmation counts are stated only for the network you can actually use."
       >
-        <div className="overflow-hidden rounded-lg border border-border-subtle" data-testid="network-table">
+        {/* MOB-12: scrolls sideways inside the card at 768 (key column pinned) instead of clipping the fee column */}
+        <TableContainer data-testid="network-table">
           <table className="hidden w-full border-collapse text-left tablet:table">
             <caption className="sr-only">Supported and planned networks</caption>
             <thead className="bg-bg-secondary text-overline uppercase text-text-tertiary">
@@ -150,7 +152,7 @@ export function NetworksPage() {
               </li>
             ))}
           </ul>
-        </div>
+        </TableContainer>
       </PageSection>
 
       <PageSection id="which" title="Which network should I use?">

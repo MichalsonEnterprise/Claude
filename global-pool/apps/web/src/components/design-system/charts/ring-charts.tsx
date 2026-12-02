@@ -102,7 +102,8 @@ export function DonutChart({
           onToggle={undefined}
         />
         {/* keyboard / screen-reader access to the same swap: the focusable rows below mirror the ring */}
-        <ul aria-label={`${totalLabel} — focus a prize to read it in the ring`} className="mt-2 flex flex-wrap gap-1">
+        <ul aria-label={`${totalLabel} — focus a prize to read it in the ring`} className="mt-2 flex flex-wrap items-center gap-1">
+          <li aria-hidden className="pr-1 text-caption text-text-tertiary">Read in the ring:</li>
           {parts.map((p, i) => (
             <li key={p.key}>
               <button
@@ -187,10 +188,10 @@ export function Gauge({
               fill="none"
               strokeWidth="16"
               strokeLinecap="round"
-              style={{ stroke: `var(--color-${g.token})` }}
+              style={{ stroke: `var(--gp-${g.token})` }}
             />
           )}
-          <line x1={ix} y1={iy} x2={sx} y2={sy} strokeWidth="2" style={{ stroke: 'var(--color-text-primary)' }} />
+          <line x1={ix} y1={iy} x2={sx} y2={sy} strokeWidth="2" style={{ stroke: 'var(--gp-text-primary)' }} />
           <text x={sx + (sloF > 0.5 ? 4 : -4)} y={sy - 2} textAnchor={sloF > 0.5 ? 'start' : 'end'} className="fill-text-secondary text-[10px]">
             SLO
           </text>
@@ -249,7 +250,7 @@ export function ProgressRing({
       data-type={type}
     >
       <svg viewBox="0 0 72 72" className="size-full -rotate-90" aria-hidden>
-        <circle cx="36" cy="36" r={r} fill="none" strokeWidth="6" style={{ stroke: `color-mix(in srgb, var(--color-${token}) 22%, transparent)` }} />
+        <circle cx="36" cy="36" r={r} fill="none" strokeWidth="6" style={{ stroke: `color-mix(in srgb, var(--gp-${token}) 22%, transparent)` }} />
         <circle
           cx="36"
           cy="36"
@@ -258,7 +259,7 @@ export function ProgressRing({
           strokeWidth="6"
           strokeLinecap="round"
           strokeDasharray={`${dash} ${circumference}`}
-          style={{ stroke: `var(--color-${token})` }}
+          style={{ stroke: `var(--gp-${token})` }}
         />
       </svg>
       <span className="absolute text-label-m tabular-nums text-text-primary">

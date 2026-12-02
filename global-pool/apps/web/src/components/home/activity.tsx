@@ -23,6 +23,8 @@ import {
 } from '@/components/ui/select';
 import { ErrorState } from '@/components/ui/error-state';
 import { Skeleton } from '@/components/ui/skeleton';
+import { SCROLLER_FOCUS } from '@/components/ui/table-pin';
+import { TableScrollAffordance } from '@/components/ui/table-scroll';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ROUTES } from '@/components/shell/nav-config';
 import { feedUnit } from '@/lib/data/activity-feed';
@@ -265,7 +267,9 @@ function LiveBetsTable() {
         <p className="px-2 pt-1 text-caption text-text-tertiary lg:hidden">
           Swipe the table sideways to see amounts and payouts →
         </p>
-        <div className="no-scrollbar relative overflow-x-auto">
+        <div className={cn('no-scrollbar relative overflow-x-auto', SCROLLER_FOCUS)}>
+          {/* MOB-12: while the table really overflows the box is a focusable, named region (keyboard users can scroll it) */}
+          <TableScrollAffordance label="Live bets and wins" />
           <table className="w-full min-w-[760px] border-separate border-spacing-0 text-body-s">
             <caption className="sr-only">
               {tab === 'latest'

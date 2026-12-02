@@ -30,6 +30,8 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState } from '@/components/ui/error-state';
 import { SCROLL_REGION_FOCUS, scrollRegionAttrs, useScrollRegion } from '@/components/ui/scroll-region';
 import { Skeleton } from '@/components/ui/skeleton';
+import { PINNED_FIRST_COLUMN } from '@/components/ui/table-pin';
+import { TableScrollAffordance } from '@/components/ui/table-scroll';
 import { ApiRequestError } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 
@@ -566,9 +568,11 @@ export function ScrollX({
   return (
     <div
       ref={ref}
-      className={cn('w-full overflow-x-auto', overflowing && SCROLL_REGION_FOCUS, className)}
+      className={cn('relative w-full overflow-x-auto', PINNED_FIRST_COLUMN, overflowing && SCROLL_REGION_FOCUS, className)}
       {...scrollRegionAttrs(overflowing, { label: `${label} (scrolls sideways)` })}
     >
+      {/* MOB-12 (768 – 1279): key column pinned, edge shadow once scrolled, "more columns" chevron */}
+      <TableScrollAffordance label={label} />
       {children}
     </div>
   );
@@ -1109,12 +1113,15 @@ export function DataTable<T>({
       <div
         ref={scrollRef}
         className={cn(
-          'w-full overflow-x-auto',
+          'relative w-full overflow-x-auto',
+          PINNED_FIRST_COLUMN,
           overflowing && SCROLL_REGION_FOCUS,
           mobileCard && 'hidden tablet:block',
         )}
         {...scrollRegionAttrs(overflowing, { label: `${caption} (scrolls sideways)` })}
       >
+        {/* MOB-12 (768 – 1279): key column pinned, edge shadow once scrolled, "more columns" chevron */}
+        <TableScrollAffordance label={caption} />
         <table data-density={density} className="group/table w-full border-collapse text-body-s">
           <caption className="sr-only">{caption}</caption>
           <thead className="bg-bg-secondary/60">

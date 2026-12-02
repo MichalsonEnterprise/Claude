@@ -26,6 +26,7 @@ import {
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { SwitchField } from '@/components/ui/switch';
 
+import { regionAttrs } from '@/components/design-system/scroll-box';
 import { DsSection } from './ds';
 
 /**
@@ -82,7 +83,7 @@ export function MotionSection() {
         <div className="flex flex-col gap-3">
           <h3 className="text-h5">Duration tokens</h3>
           <p className="text-body-s text-text-secondary">Bar length is proportional to duration (0.1 px per ms).</p>
-          <div className="max-w-full overflow-x-auto rounded-lg border border-border-subtle bg-surface-default" role="region" tabIndex={0} aria-label="Duration tokens">
+          <div className="max-w-full overflow-x-auto rounded-lg border border-border-subtle bg-surface-default" {...regionAttrs('Duration tokens')}>
             <table className="w-full min-w-[720px] border-collapse text-body-s" data-testid="duration-table">
               <thead className="sr-only">
                 <tr><th>Token</th><th>Duration</th><th>Bar</th><th>Use</th></tr>
@@ -91,7 +92,7 @@ export function MotionSection() {
                 {durations.map(([name, ms]) => (
                   <tr key={name} className="border-t border-border-subtle first:border-0">
                     <td className="h-11 px-4 font-mono text-mono-s">{`motion/duration/${name}`}</td>
-                    <td className="px-2 text-label-m tabular-nums">{ms} ms</td>
+                    <td className="px-2 text-label-m whitespace-nowrap tabular-nums">{ms} ms</td>
                     <td className="w-[460px] px-3">
                       <span aria-hidden className="block h-1.5 rounded-full bg-brand" style={{ width: durationBarPx(ms) }} />
                     </td>
@@ -150,7 +151,7 @@ export function MotionSection() {
               );
             })}
           </div>
-          <div className="max-w-full overflow-x-auto rounded-lg border border-border-subtle bg-surface-default" role="region" tabIndex={0} aria-label="Reduced motion table">
+          <div className="max-w-full overflow-x-auto rounded-lg border border-border-subtle bg-surface-default" {...regionAttrs('Reduced motion table')}>
             <table className="w-full min-w-[640px] border-collapse text-body-s" data-testid="reduced-table">
               <thead className="bg-bg-secondary/60">
                 <tr className="text-left text-overline uppercase text-text-tertiary">

@@ -4,7 +4,7 @@
 //
 // Enumerates EVERY route from src/app/**/page.tsx, resolves dynamic segments with real ids from the running API
 // (round numbers, a withdrawal reference/id, a user id, a KYC case id, restricted variants), and visits each route
-// with Playwright at 1440×900 and 390×844 for each identity:
+// with Playwright at 1440×900, 768×900 (tablet, MOB-12) and 390×844 for each identity:
 //   guest · nova (@nova.k, did:privy:demo-nova-k) · new-player (fresh DID, NOT onboarded)
 //   super-admin · finance · compliance · support   (credentials + TOTP from E2E_ADMINS_FILE, default
 //                                                   apps/api/.dev/demo-admins.json of the shared dev database)
@@ -29,7 +29,12 @@
 // Env:
 //   BASE_URL (http://localhost:3301) · API_URL (http://localhost:4301)
 //   ROLES  comma list (default: guest,nova,new-player,super-admin,finance,compliance,support)
-//   WIDTHS comma list (default 1440,390) · ONLY regex on the route path · CONCURRENCY identities in parallel (3)
+//   WIDTHS comma list (default 1440,768,390) · ONLY regex on the route path · CONCURRENCY identities in parallel (3)
+//   LAYOUT_WIDTHS comma list of the widths that get the tablet layout probe (default 768; scripts/lib/tablet-checks.mjs):
+//                    content clipped by an overflow-hidden box, tables wider than their card, controls outside the viewport
+//                    (counted as problems) and, on the representative pages at 768 – 1023, the tablet navigation rules of the
+//                    MOB-12 sheet (no persistent sidebar, no bottom tab bar, burger ≥ 44 px, 64 px top bar). Tables that scroll
+//                    sideways inside their card are fine; unpinned key columns / unreachable scrollers are listed as advisories.
 //   SKELETON_MS (10000) · SETTLE_MS (1200) · SHOTS=false to skip screenshots · SHELL=false to skip shell checks
 //   DRY=1 only resolves ids and prints the URL list
 //   E2E_ADMINS_FILE  the demo-admins.json of the database under test (same variable as e2e/integration/_journey.ts);
@@ -61,6 +66,14 @@ import {
   countProblems,
   parsePreviewFlag,
 } from './lib/crawler-policy.mjs';
+import {
+  DEFAULT_LAYOUT_WIDTHS,
+  classifyLayout,
+  classifyTabletNav,
+  isTabletWidth,
+  layoutProbe,
+  navProbe,
+} from './lib/tablet-checks.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -72,7 +85,10 @@ const API = (process.env.API_URL ?? 'http://localhost:4301').replace(/\/$/, '');
 const OUT = process.env.QA_CRAWL_OUT
   ? path.resolve(process.env.QA_CRAWL_OUT)
   : path.join(WEB_ROOT, 'test-results', 'visual', 'qa-crawl');
-const WIDTHS = (process.env.WIDTHS ?? '1440,390').split(',').map(Number);
+const WIDTHS = (process.env.WIDTHS ?? '1440,768,390').split(',').map(Number);
+const LAYOUT_WIDTHS = process.env.LAYOUT_WIDTHS
+  ? process.env.LAYOUT_WIDTHS.split(',').map(Number)
+  : DEFAULT_LAYOUT_WIDTHS;
 const ROLES = (
   process.env.ROLES ?? 'guest,nova,new-player,super-admin,finance,compliance,support'
 ).split(',');
@@ -485,6 +501,13 @@ async function visit(page, ctx, role, url, width) {
     rec.alerts = info.alerts;
     rec.overflowPx = info.overflow;
     rec.overflowCulprit = info.culprit;
+    if (LAYOUT_WIDTHS.includes(width)) {
+      // MOB-12 tablet probe: clipped content, tables wider than their card, controls outside the viewport
+      rec.layout = await page.evaluate(layoutProbe).catch(() => null);
+      const cl = classifyLayout(rec.layout, { url });
+      rec.layoutProblems = cl.problems;
+      rec.layoutAdvisories = cl.advisories;
+    }
     rec.errorStates = ERROR_PATTERNS.filter(([, re]) => re.test(info.text)).map(([k, re]) => ({
       kind: k,
       text: info.text.match(re)?.[0]?.slice(0, 160),
@@ -537,6 +560,8 @@ async function collect(page, selector) {
 
 async function shellCheck(page, ctx, role, url, width, admin) {
   const parts = {};
+  // MOB-12: what the tablet navigation looks like BEFORE any menu is opened (drawer closed).
+  const navInfo = isTabletWidth(width) ? await page.evaluate(navProbe, admin).catch(() => null) : null;
   if (!admin) {
     parts.sidebar = await collect(page, 'aside[aria-label="Sidebar"]');
     parts.topbar = await collect(page, 'header');
@@ -580,6 +605,11 @@ async function shellCheck(page, ctx, role, url, width, admin) {
     }
   }
   const result = { role, width, url, parts: {} };
+  if (isTabletWidth(width)) {
+    // MOB-12: the shell at 768 – 1023 is the tablet shell (drawer, no tab bar, 64 px top bar). Measured BEFORE the drawer opened above.
+    result.tabletNav = classifyTabletNav(navInfo, { width, admin });
+    result.tabletNavInfo = navInfo;
+  }
   for (const [k, links] of Object.entries(parts)) {
     const uniq = [...new Map(links.map((l) => [l.href, l])).values()];
     const bad = [];
@@ -663,6 +693,7 @@ async function crawlRole(browser, role, urls, results, shells) {
         rec.consoleErrors.length ? `${rec.consoleErrors.length} console` : '',
         rec.network.filter((n) => !n.expected && !n.rsc).length ? 'net' : '',
         rec.overflowPx > 0 ? `overflow ${rec.overflowPx}` : '',
+        rec.layoutProblems?.length ? `layout ${rec.layoutProblems.length}` : '',
         rec.skeletonStuck ? 'skeleton' : '',
         rec.errorStates?.length ? rec.errorStates.map((e) => e.kind).join('+') : '',
         rec.badLinks?.length ? `${rec.badLinks.length} badlinks` : '',
@@ -750,6 +781,7 @@ const agg = (map, key, v, extra) => {
 const deadLinks = new Map();
 const apiFails = new Map();
 const consoleAgg = new Map();
+const layoutAdvisories = new Map();
 const pageErrAgg = new Map();
 const lines = ['# Per-visit problems (aggregated ones below are omitted here)'];
 let unexpected = 0;
@@ -786,6 +818,8 @@ for (const v of results.visits) {
   }
   if (v.overflowPx > 0)
     probs.push(`horizontal overflow ${v.overflowPx}px (${v.overflowCulprit ?? '?'})`);
+  for (const p of v.layoutProblems ?? []) probs.push(`tablet layout: ${p}`);
+  for (const a of v.layoutAdvisories ?? []) agg(layoutAdvisories, a, v);
   if (v.skeletonStuck) {
     const what = `${v.skeletonsAfterWait} skeleton(s) still visible after ${SKELETON_MS / 1000}s`;
     if (by.ignoreSkeleton) excused.push(what);
@@ -826,6 +860,15 @@ dump(
 dump('Page errors (uncaught exceptions)', pageErrAgg);
 dump('Console errors', consoleAgg);
 dump('Links to routes that do not exist', deadLinks);
+dump('Tablet layout advisories (MOB-12; not counted: unpinned key column / scroller not keyboard-reachable)', layoutAdvisories);
+{
+  const bad = results.shells.filter((sh) => sh.tabletNav?.length);
+  lines.push('', `# Tablet navigation (MOB-12, 768 – 1023): ${results.shells.filter((sh) => sh.tabletNavInfo).length} shell pages checked, ${bad.length} with violations`);
+  for (const sh of bad) {
+    unexpected += 1;
+    lines.push(`- ${sh.role} @${sh.width} ${sh.url}: ${sh.tabletNav.join(' · ')}`);
+  }
+}
 lines.push(
   '',
   `# By-design findings, not counted (${byDesignLines.length} visits; state preview ${PREVIEW_ENABLED ? 'on' : 'off'})`,

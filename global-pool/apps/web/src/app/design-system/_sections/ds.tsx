@@ -56,7 +56,9 @@ export function Frame({ children, className }: { children: React.ReactNode; clas
   return (
     <div
       className={cn(
-        'max-w-full overflow-x-auto rounded-lg border border-dashed border-border-default',
+        // relative: the box is the containing block of the previews' absolutely positioned parts (sr-only labels of the sidebar
+        // rail); without it they escape the scroller's clip and widen the page on a phone (MOB-12 audit)
+        'relative max-w-full overflow-x-auto rounded-lg border border-dashed border-border-default',
         className,
       )}
     >
@@ -80,4 +82,11 @@ export const DS_SECTIONS = [
   ['jackpot', 'Jackpot & countdown'],
   ['games', 'Game tiles'],
   ['shell', 'App shell'],
+  ['motion', 'Motion (DS-07)'],
+  ['dataviz', 'Data-viz guide (DS-08)'],
+  ['charts', 'Charts (CMP-11)'],
+  ['game-components', 'Game components (CMP-15)'],
+  ['user-components', 'User components (CMP-16)'],
+  ['admin-components', 'Admin components (CMP-17)'],
+  ['tablet', 'Tablet 768 (MOB-12)'],
 ] as const;

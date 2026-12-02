@@ -23,6 +23,7 @@ import { DemoBadge } from '@/components/ui/demo-badge';
 import { StatusBadge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 
+import { regionAttrs } from '@/components/design-system/scroll-box';
 import { DsSection } from './ds';
 
 /**
@@ -74,7 +75,7 @@ const VALIDATOR: { verdict: 'PASS' | 'FAIL' | 'ACCEPTED'; title: string; body: s
   {
     verdict: 'PASS',
     title: 'Ordinal prize ramp chart/prize-1 → 4',
-    body: 'gold/200 → accent/gold → accent/gold-strong → gold/600: monotone lightness, every step ΔL ≥ 0.06, single hue (spread 20°), light end 4.3:1.',
+    body: 'gold/200 → accent/gold → accent/gold-strong → gold/600: monotone lightness, every step ΔL ≥ 0.06 (measured 0.084 – 0.095), single hue, lowest contrast on surface/default (gold/600) 4.3:1.',
   },
 ];
 
@@ -206,7 +207,7 @@ function Mini({ kind }: { kind: string }) {
       {kind === 'rainbow' && [10, 28, 46, 64, 82, 100].map((x) => (
         <g key={x}>
           {['status-danger', 'status-warning', 'chart-series-3', 'chart-series-1', 'chart-series-2', 'status-pending', 'chart-series-4', 'chart-other'].map((t, i) => (
-            <rect key={t} x={x - 5} y={50 - (i + 1) * 5.5} width="10" height="4.5" style={{ fill: `var(--color-${t})` }} />
+            <rect key={t} x={x - 5} y={50 - (i + 1) * 5.5} width="10" height="4.5" style={{ fill: `var(--gp-${t})` }} />
           ))}
         </g>
       ))}
@@ -272,7 +273,7 @@ export function DataVizSection() {
           Slots 1 → 3 are the only free categorical hues. Slots 4 and 5 are role-restricted because the brand greens are too close to each other; a
           4th+ category folds into chart/other (“Other”), or the chart becomes small multiples.
         </p>
-        <div className="max-w-full overflow-x-auto rounded-lg border border-border-subtle bg-surface-default" tabIndex={0} role="region" aria-label="Categorical palette table">
+        <div className="max-w-full overflow-x-auto rounded-lg border border-border-subtle bg-surface-default" {...regionAttrs('Categorical palette table')}>
           <table className="w-full min-w-[820px] border-collapse text-body-s" data-testid="series-table">
             <thead className="bg-bg-secondary/60">
               <tr className="text-left text-overline uppercase text-text-tertiary">
@@ -322,7 +323,7 @@ export function DataVizSection() {
           ))}
         </ul>
         <p className="text-caption text-text-tertiary">
-          Re-run the dataviz palette validator (dark mode, surface #2B2F30) whenever a brand token changes; a FAIL blocks the release of the palette.
+          Figma DS-08 numbers, reproduced with the dataviz skill’s validate_palette.js (dark mode, surface #2B2F30). Re-run it whenever a brand token changes; a FAIL blocks the release of the palette.
         </p>
       </div>
 
@@ -341,7 +342,7 @@ export function DataVizSection() {
             <h4 className="text-label-l">Sequential — magnitude</h4>
             <p className="text-body-s text-text-secondary">Heat maps and density: one hue, dark (low) → light (high) on charcoal. Never a rainbow; always with a scale legend.</p>
             <div className="flex overflow-hidden rounded-sm" role="img" aria-label="Sequential ramp, low to high">
-              {SEQUENTIAL.map((t) => <span key={t} className="h-8 flex-1" style={{ background: `var(--color-${t})` }} />)}
+              {SEQUENTIAL.map((t) => <span key={t} className="h-8 flex-1" style={{ background: `var(--gp-${t})` }} />)}
             </div>
             <div className="flex justify-between text-caption text-text-tertiary"><span>Low</span><span>High</span></div>
           </article>
@@ -349,7 +350,7 @@ export function DataVizSection() {
             <h4 className="text-label-l">Diverging — polarity</h4>
             <p className="text-body-s text-text-secondary">Signed values around a real zero (net flow = deposits − withdrawals): cool sky ↔ neutral midpoint ↔ warm amber. The midpoint is always grey.</p>
             <div className="flex overflow-hidden rounded-sm" role="img" aria-label="Diverging ramp, inflow to outflow">
-              {DIVERGING.map((t) => <span key={t} className="h-8 flex-1" style={{ background: `var(--color-${t})` }} />)}
+              {DIVERGING.map((t) => <span key={t} className="h-8 flex-1" style={{ background: `var(--gp-${t})` }} />)}
             </div>
             <div className="flex justify-between text-caption text-text-tertiary"><span>+ inflow</span><span>0</span><span>− outflow</span></div>
           </article>
@@ -399,7 +400,7 @@ export function DataVizSection() {
       <div className="flex flex-col gap-3">
         <h3 className="text-h5">Mark specs</h3>
         <p className="text-body-s text-text-secondary">Fixed across every chart. Engineering maps each row 1 : 1 to the chart components.</p>
-        <div className="max-w-full overflow-x-auto rounded-lg border border-border-subtle bg-surface-default" tabIndex={0} role="region" aria-label="Mark specs table">
+        <div className="max-w-full overflow-x-auto rounded-lg border border-border-subtle bg-surface-default" {...regionAttrs('Mark specs table')}>
           <table className="w-full min-w-[720px] border-collapse text-body-s">
             <thead className="bg-bg-secondary/60"><tr className="text-left text-overline uppercase text-text-tertiary">{['Mark', 'Spec', 'Tokens / styles'].map((h) => <th key={h} className="h-10 px-4 font-semibold">{h}</th>)}</tr></thead>
             <tbody>
@@ -439,7 +440,7 @@ export function DataVizSection() {
           always one hover or one table view away. Columns that align use tabular figures; hero numbers keep proportional figures. Examples are produced by the
           formatting functions the charts use.
         </p>
-        <div className="max-w-full overflow-x-auto rounded-lg border border-border-subtle bg-surface-default" tabIndex={0} role="region" aria-label="Number formatting table">
+        <div className="max-w-full overflow-x-auto rounded-lg border border-border-subtle bg-surface-default" {...regionAttrs('Number formatting table')}>
           <table className="w-full min-w-[760px] border-collapse text-body-s" data-testid="format-table">
             <thead className="bg-bg-secondary/60"><tr className="text-left text-overline uppercase text-text-tertiary">{['Context', 'Rule', 'Example', 'Style'].map((h) => <th key={h} className="h-10 px-4 font-semibold">{h}</th>)}</tr></thead>
             <tbody>

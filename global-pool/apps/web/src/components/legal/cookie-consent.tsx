@@ -115,9 +115,9 @@ export function CookieConsent() {
         <section
           aria-label="Cookie consent"
           data-testid="cookie-banner"
-          className="fixed inset-x-3 bottom-[calc(var(--gp-tabbar-h)+12px)] z-[45] mx-auto flex max-w-[960px] flex-col gap-4 rounded-xl border border-border-default bg-surface-overlay p-4 shadow-elevation-4 tablet:inset-x-6 tablet:bottom-6 tablet:flex-row tablet:items-center tablet:p-5"
+          className="fixed inset-x-3 bottom-[calc(var(--gp-tabbar-h)+12px)] z-[45] mx-auto flex max-w-[960px] flex-col gap-4 rounded-xl border border-border-default bg-surface-overlay p-4 shadow-elevation-4 tablet:inset-x-6 tablet:bottom-6 tablet:p-5 lg:flex-row lg:items-center"
         >
-          <span aria-hidden className="hidden size-10 shrink-0 items-center justify-center rounded-md bg-brand-tint text-icon-brand tablet:flex">
+          <span aria-hidden className="hidden size-10 shrink-0 items-center justify-center rounded-md bg-brand-tint text-icon-brand lg:flex">
             <Cookie className="size-5" />
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-1">

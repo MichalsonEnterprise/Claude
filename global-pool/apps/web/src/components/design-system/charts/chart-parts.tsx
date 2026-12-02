@@ -162,7 +162,7 @@ export interface LegendEntry {
 }
 
 function LegendKey({ token, shape = 'rect', off }: { token: string; shape?: 'line' | 'rect' | 'dot'; off?: boolean }) {
-  const color = off ? 'var(--color-text-disabled)' : cssVar(token);
+  const color = off ? 'var(--gp-text-disabled)' : cssVar(token);
   return (
     <span
       aria-hidden

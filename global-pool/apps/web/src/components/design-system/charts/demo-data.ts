@@ -53,7 +53,8 @@ export const FEES_PER_ROUND: BarDatum[] = POOL_BY_ROUND.map((r) => {
     key: String(r.round),
     label: axisDate(iso),
     header: longDate(iso, r.round),
-    parts: [{ key: 'fees', value: feeOf(r.pool) }],
+    // A cancelled round refunds every entry in full: no fee was collected, so no bar — the "Refunded" label says why.
+    parts: [{ key: 'fees', value: cancelled ? '0.00' : feeOf(r.pool) }],
     note: cancelled ? 'Refunded' : undefined,
     token: open ? 'chart-series-4' : undefined,
     endLabel: open ? feeOf(r.pool) : undefined,

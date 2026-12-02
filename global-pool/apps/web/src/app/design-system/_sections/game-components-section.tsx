@@ -4,7 +4,6 @@ import { crash } from '@gp/shared/fair';
 import * as React from 'react';
 
 import {
-  CellState,
   ChipSpecimen,
   Die,
   HistoryStrip,
@@ -14,6 +13,7 @@ import {
   RouletteCell,
   SeedDisplaySpec,
   VerifierSpec,
+  type CellState,
   type ChipState,
 } from '@/components/design-system/game-parts';
 import { CardBack, PlayingCard } from '@/components/games/blackjack/cards';
@@ -33,6 +33,7 @@ import { RouletteWheel } from '@/components/games/roulette/roulette-wheel';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { NoCashValueLabel } from '@/components/games/kit';
 
+import { regionAttrs } from '@/components/design-system/scroll-box';
 import { DsSection, Specimen } from './ds';
 
 /**
@@ -107,7 +108,7 @@ export function GameComponentsSection() {
       </div>
 
       <Specimen label="Game/Chip — Value 0.10 · 1 · 5 · 10 · 25 · 100 · 500 × State Default · Hover · Selected · Disabled (ChipFace)" bodyClassName="block">
-        <div className="overflow-x-auto rounded-lg border border-border-subtle bg-bg-secondary p-4" role="region" tabIndex={0} aria-label="Chip variants">
+        <div className="overflow-x-auto rounded-lg border border-border-subtle bg-bg-secondary p-4" {...regionAttrs('Chip variants')}>
           <table className="border-collapse">
             <thead>
               <tr>
@@ -208,7 +209,7 @@ export function GameComponentsSection() {
       </Specimen>
 
       <Specimen label="Game/Roulette Cell — Color Red · Black · Green × State Default · Hover · Bet placed · Winning" bodyClassName="block">
-        <div className="overflow-x-auto rounded-lg border border-border-subtle bg-bg-secondary p-4" role="region" tabIndex={0} aria-label="Roulette cell variants">
+        <div className="overflow-x-auto rounded-lg border border-border-subtle bg-bg-secondary p-4" {...regionAttrs('Roulette cell variants')}>
           <table className="border-collapse">
             <tbody>
               {cells.map((c) => (

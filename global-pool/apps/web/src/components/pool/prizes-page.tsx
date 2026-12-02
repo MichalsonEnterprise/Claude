@@ -16,6 +16,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { TableContainer } from '@/components/ui/table';
 import type { PoolRoundView } from '@/lib/api/pool';
 import { cn } from '@/lib/utils';
 
@@ -217,7 +218,7 @@ export function PrizesPage() {
             }
             demo={round.isDemo}
           />
-          <div className="-mx-5 overflow-x-auto tablet:-mx-6">
+          <TableContainer className="-mx-5 w-auto rounded-none border-0 bg-transparent [--pin-bg:var(--color-surface-default)] tablet:-mx-6">
             <table className="w-full min-w-[720px] text-body-s">
               <thead className="text-left text-caption text-text-tertiary">
                 <tr>
@@ -282,7 +283,7 @@ export function PrizesPage() {
                 </tr>
               </tfoot>
             </table>
-          </div>
+          </TableContainer>
         </section>
       )}
 
@@ -380,7 +381,7 @@ export function PrizesPage() {
         ) : past.isError ? (
           <QueryError error={past.error} onRetry={() => void past.refetch()} />
         ) : (
-          <div className="-mx-5 overflow-x-auto tablet:-mx-6">
+          <TableContainer className="-mx-5 w-auto rounded-none border-0 bg-transparent [--pin-bg:var(--color-surface-default)] tablet:-mx-6">
             <table className="w-full min-w-[760px] text-body-s">
               <thead className="text-left text-caption text-text-tertiary">
                 <tr>
@@ -413,7 +414,7 @@ export function PrizesPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableContainer>
         )}
       </section>
       <LicenceStrip />

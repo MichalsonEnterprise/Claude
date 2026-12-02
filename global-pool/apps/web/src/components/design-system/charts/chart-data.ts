@@ -21,7 +21,7 @@ export interface SeriesSlot {
   slot: number | 'other';
   /** Token path as written in Figma (`chart/series-1`). */
   token: string;
-  /** Tailwind / CSS name (`chart-series-1` → `bg-chart-series-1`, `var(--color-chart-series-1)`). */
+  /** Tailwind / CSS name (`chart-series-1` → `bg-chart-series-1`, `var(--gp-chart-series-1)`). */
   name: SeriesToken;
   alias: string;
   use: string;
@@ -84,8 +84,13 @@ export const SERIES_SLOTS: readonly SeriesSlot[] = [
 export const tokenHex = (name: string): string =>
   (colors as Record<string, string>)[name] ?? 'missing-token';
 
-/** CSS colour for a chart token: a variable, never a literal. */
-export const cssVar = (name: string): string => `var(--color-${name})`;
+/**
+ * CSS colour for a chart token: a variable, never a literal. Uses the always-emitted `--gp-*` custom properties from
+ * `@gp/tokens/tokens.css` (`:root`), NOT the Tailwind `--color-*` theme variables — Tailwind v4 only emits a theme
+ * variable when a utility class in the source uses it, so an inline colour reference to a series-2 theme variable would resolve to
+ * nothing (an invisible series). The status tokens used beside charts (`status-danger`, …) exist under `--gp-*` too.
+ */
+export const cssVar = (name: string): string => `var(--gp-${name})`;
 
 export const PRIZE_RAMP = ['chart-prize-1', 'chart-prize-2', 'chart-prize-3', 'chart-prize-4'] as const;
 

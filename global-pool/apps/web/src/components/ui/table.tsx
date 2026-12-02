@@ -3,20 +3,39 @@ import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
+import { PINNED_FIRST_COLUMN, SCROLLER_FOCUS } from './table-pin';
+import { TableScrollAffordance } from './table-scroll';
+
 /**
  * Table primitives (Figma CMP-05): overline header cells, Comfortable 56 / Compact 40 rows, right-aligned
  * number columns, hover rows. Wrap in <TableContainer> for horizontal scroll on small screens.
  */
-export function TableContainer({ className, ...props }: React.ComponentProps<'div'>) {
+export function TableContainer({
+  className,
+  children,
+  pinFirstColumn = true,
+  ...props
+}: React.ComponentProps<'div'> & {
+  /**
+   * 768 – 1279 (MOB-12): a table wider than its card scrolls sideways inside the card with the key (first) column pinned,
+   * a "more columns" chevron and a keyboard-reachable scroller. Turn off for a table whose first column is not the key.
+   */
+  pinFirstColumn?: boolean;
+}) {
   return (
     <div
       data-slot="table-container"
       className={cn(
         'relative w-full overflow-x-auto rounded-lg border border-border-subtle bg-surface-default',
+        pinFirstColumn && PINNED_FIRST_COLUMN,
+        SCROLLER_FOCUS,
         className,
       )}
       {...props}
-    />
+    >
+      <TableScrollAffordance />
+      {children}
+    </div>
   );
 }
 

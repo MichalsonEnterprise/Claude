@@ -58,9 +58,9 @@ export interface BarDatum {
 
 const HATCH = [
   null,
-  'repeating-linear-gradient(45deg, color-mix(in srgb, var(--color-ink-950) 55%, transparent) 0 2px, transparent 2px 6px)',
-  'repeating-linear-gradient(135deg, color-mix(in srgb, var(--color-ink-950) 55%, transparent) 0 2px, transparent 2px 6px)',
-  'repeating-linear-gradient(45deg, color-mix(in srgb, var(--color-ink-950) 55%, transparent) 0 2px, transparent 2px 6px), repeating-linear-gradient(135deg, color-mix(in srgb, var(--color-ink-950) 55%, transparent) 0 2px, transparent 2px 6px)',
+  'repeating-linear-gradient(45deg, color-mix(in srgb, var(--gp-ink-950) 55%, transparent) 0 2px, transparent 2px 6px)',
+  'repeating-linear-gradient(135deg, color-mix(in srgb, var(--gp-ink-950) 55%, transparent) 0 2px, transparent 2px 6px)',
+  'repeating-linear-gradient(45deg, color-mix(in srgb, var(--gp-ink-950) 55%, transparent) 0 2px, transparent 2px 6px), repeating-linear-gradient(135deg, color-mix(in srgb, var(--gp-ink-950) 55%, transparent) 0 2px, transparent 2px 6px)',
 ] as const;
 
 export function BarChart({
@@ -206,7 +206,7 @@ export function BarChart({
                   {r.note && (
                     <span
                       aria-hidden
-                      className="absolute bottom-1 left-1/2 -translate-x-1/2 text-caption whitespace-nowrap text-text-tertiary"
+                      className="absolute bottom-1 left-1/2 -translate-x-1/2 rotate-180 text-caption whitespace-nowrap text-text-tertiary [writing-mode:vertical-rl]"
                     >
                       {r.note}
                     </span>

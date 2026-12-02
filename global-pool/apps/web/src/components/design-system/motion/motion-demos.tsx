@@ -93,9 +93,9 @@ function PoolFrame({ ms }: { ms: number }) {
   const settled = ms >= 1200;
   const [i, f = '00'] = v.split('.');
   return (
-    <div className={cn('flex h-full flex-col justify-center gap-2 rounded-lg border bg-bg-secondary p-4', settled ? 'border-border-gold' : 'border-border-subtle')}>
+    <div className={cn('flex h-full min-w-0 flex-col justify-center gap-2 overflow-hidden rounded-lg border bg-bg-secondary p-3 tablet:p-4', settled ? 'border-border-gold' : 'border-border-subtle')}>
       <p className="text-overline uppercase text-text-gold">Global Pool</p>
-      <p className={cn('text-number-l tabular-nums', settled ? 'text-text-gold' : 'text-text-primary')} data-testid="tick-value">
+      <p className={cn('text-number-s tabular-nums tablet:text-number-l', settled ? 'text-text-gold' : 'text-text-primary')} data-testid="tick-value">
         {groupInt(i!)}.{f}
       </p>
       <p className="h-4 text-caption text-text-success">{ms > 0 && ms < 1200 ? '+10.00 · @juno88' : ''}</p>

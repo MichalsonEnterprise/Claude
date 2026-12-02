@@ -59,7 +59,7 @@ export function MultiplierChart({
   );
   const xTicks = Array.from({ length: Math.floor(maxMs / 2000) + 1 }, (_, i) => i * 2);
   const crashed = state === 'crashed';
-  const stroke = crashed ? 'var(--color-status-danger)' : cssVar('chart-series-1');
+  const stroke = crashed ? 'var(--gp-status-danger)' : cssVar('chart-series-1');
   const marks = cashOuts.filter((c) => !crashed || Number(c.at) <= Number(crashPoint));
 
   return (
@@ -124,8 +124,8 @@ export function MultiplierChart({
           const ly = cy - 18 - (i % 2) * 2;
           return (
             <g key={c.who}>
-              <circle cx={cx} cy={cy} r={4.5} strokeWidth="2" style={{ fill: cssVar('chart-series-1'), stroke: 'var(--color-surface-default)' }} />
-              <rect x={lx} y={ly - 11} width={labelW} height={20} rx={10} style={{ fill: 'var(--color-surface-overlay)', stroke: 'var(--color-border-subtle)' }} />
+              <circle cx={cx} cy={cy} r={4.5} strokeWidth="2" style={{ fill: cssVar('chart-series-1'), stroke: 'var(--gp-surface-default)' }} />
+              <rect x={lx} y={ly - 11} width={labelW} height={20} rx={10} style={{ fill: 'var(--gp-surface-overlay)', stroke: 'var(--gp-border-subtle)' }} />
               <text x={lx + 9} y={ly + 3} className="fill-text-primary text-[11px]">
                 ✓ {c.label}
               </text>
@@ -137,7 +137,7 @@ export function MultiplierChart({
           cy={y(Number(end))}
           r={5}
           strokeWidth="2"
-          style={{ fill: crashed ? 'var(--color-status-danger)' : cssVar('chart-series-1'), stroke: 'var(--color-surface-default)' }}
+          style={{ fill: crashed ? 'var(--gp-status-danger)' : cssVar('chart-series-1'), stroke: 'var(--gp-surface-default)' }}
         />
       </svg>
       <figcaption className="text-caption text-text-tertiary">

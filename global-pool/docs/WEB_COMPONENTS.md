@@ -1198,3 +1198,105 @@ Every rule below has a unit test (`test/fx17-admin-ui.test.tsx`) and, where it n
 | A direct 403 names the permissions (runner#12) | `QueryError` on a 403 prints `ForbiddenNeeds` under the generic title: the page's own permission list in the words of `/admin/no-access` ("Needs all of: aml.read rg.read" for the self-exclusion register) — `lockedPageNeeds(pathname, permissions)` in `admin-a/nav-config.ts` (the nav child of the pathname, else its group) when the role's permissions (`GET /admin/auth/me`) do not open it. A role that DOES hold the page's permissions is not told it lacks them: it sees what the API itself named (`details.missingPermissions`, "Missing for this request: …"), else nothing is claimed. `needsLines()` moved to `nav-config.ts` (still re-exported by `no-access.tsx`): one source for both screens. |
 | G2 / G3 copy (handoff of fx16, pass-4 power#3) | G2 shows, for Twenty-One only, an info alert "Limits apply to the opening stake" (`TWENTY_ONE_STAKE_TITLE` + `TWENTY_ONE_STAKE_NOTE`): a double, a split and insurance add stake to an accepted hand without the configured limits or the pause being checked (docs/GAMES.md 7.1; behaviour unchanged, an owner question). The G3 maintenance-window dialog states the horizon (at most `GAME_STATUS_MAX_AHEAD_DAYS` = 90 days ahead) and the cap (`GAME_STATUS_MAX_OPEN_WINDOWS` = 10 waiting windows) from the shared constants; a refusal (400 / 409 `TOO_MANY_WINDOWS`) shows the API's sentence on the dialog like every other definite refusal. |
 
+
+## Design-system catalogue — DS-07 Motion, DS-08 Data-viz, CMP-11 Charts, CMP-15/16/17, MOB-12 Tablet (key ds-tablet)
+
+`/design-system` gained seven sections, appended after the shell section (additive: no existing section changed). Their
+files: `app/design-system/_sections/{motion,dataviz,charts,game-components,user-admin,tablet}-section(s).tsx` (data
+and parts in `components/design-system/{motion,charts}/*`, `game-parts.tsx`, `account-admin-parts.tsx`,
+`tablet-sheet.ts`). `ds.tsx` `DS_SECTIONS` lists them for the contents rail; `Frame` is `relative` so absolutely positioned
+screen-reader labels of a specimen cannot widen the page at 390 px. Everything on these cards is a DEMO value (Badge/DEMO in
+every chart header and tooltip, the shared DEMO set: round #1,248, pool 186,400.00, fees 932.00). Tests:
+`test/ds-tablet-logic.test.ts` (pure functions), `test/ds-tablet-sections.test.tsx` (rendered state matrices),
+`test/ds-tablet-mob12.test.tsx` (pinned column, server/client boundary guard); browser proof `e2e/ds-tablet.spec.ts`.
+
+| Section | What it documents | Source of truth |
+| --- | --- | --- |
+| **Motion (DS-07, `#motion`)** | Duration + easing token tables (`DURATION_USAGE` / `EASE_USAGE`, a unit test pins one usage row per token in `tokens.motion`), the easing curves plotted from the stored cubic-béziers (`parseCubicBezier`, `cubicBezierPoints`, `bezierProgress`), eight storyboards (pool tick-up, ticket shimmer, wheel spin, crash multiplier, coin flip, card deal, toast, skeleton) and the principles + reduced-motion table. Each storyboard thumbnail is the SAME pure function of elapsed time at four documented times; **Replay** runs that function against the clock. The reduced-motion preview honours the OS `prefers-reduced-motion` OR a switch (`MotionPreviewProvider`, `useMotionPreview`): every storyboard then shows its settled/fallback state. | `@gp/tokens` (`tokens.motion.duration/ease`); crash frames use the game's own `crash.multiplierAt` (growth 0.1117/s), pool ticks use `tickValue()` on integer cents (never a float) |
+| **Data-viz style guide (DS-08, `#dataviz`)** | Form-first rules, the categorical palette in its validated order (slot 1 mint, 2 sky, 3 gold; slot 4 = tonal companion of 1 for hover/accruing; slot 5 = green only where the data means success; the tail folds into `chart/other`), ordinal prize ramp, sequential/diverging/status/structure roles, anatomy, mark specs, Do/Don't specimens, number-formatting table (produced by the real formatters), accessibility rules, the DEMO rule. The "Validator results" card reproduces the Figma numbers; they were re-run with the dataviz skill's `validate_palette.js` (dark mode, surface #2B2F30): slots 1-3 PASS (CVD ΔE 19.6 deutan, normal floor 21.3), the five-brand set FAILS (mint↔mint-400 ΔE 6.0, mint↔gold 2.1 protan, success↔secondary 11.8) which is why slots 4 and 5 are role-restricted, the brand lightness band is an accepted deviation, the prize ramp steps ΔL 0.084-0.095 with 4.33:1 as the lowest contrast. | `chart/*` semantic tokens (below) |
+| **Charts (CMP-11, `#charts`)** | Line-Area (the real `PoolBalanceChart`, five states), Bar vertical + stacked (legend toggles, pattern mode, table view), Donut, Sparkline (real admin `Sparkline`), Multiplier Curve, Heat Strip (roulette last 50), Histogram (real admin `Histogram`), Gauge, Progress Ring, Round Timeline, Tooltip, Legend. | `components/design-system/charts/*` |
+| **Game components (CMP-15, `#game-components`)** | Chip, Bet Slip (real `BetSlip`, 3 states), Odds Display, Result Banner (5 equal-weight outcomes; gold only for blackjack), History Strip, Seed Display, Provably Fair Verifier (empty / verified / failed are **recomputed live**: SHA-256 + `dice.playDice` of the shared fair maths), Playing Card, Die, Coin, Roulette Wheel (real), Roulette Cell, Multiplier Readout, Crash Curve (real `CrashCurve`). | `game-parts.tsx` + the real game components |
+| **User components (CMP-16, `#user-components`)** | KYC status chip (5 statuses × L1-L3), 2FA status, Device row, Session row, Notification item (icon + word for every status; Revoke is never the only choice on a flagged device). | `account-admin-parts.tsx` |
+| **Admin components (CMP-17, `#admin-components`)** | KPI tile, Queue card (SLA states), Risk score meter, Role chip (the real `RoleChip`), Permission cell, Audit log header/row (immutable: no edit affordance, chain-alert state), Reconciliation row, Approval request card, Contract card, Event stream, Filter bar, Confirm-with-reason (disabled until category + reason + code), Compliance callout. **No specimen offers a control that edits a result, picks a winner, sets odds, edits a ledger row, adjusts a balance or pays out funds**; an e2e asserts it. | `account-admin-parts.tsx` |
+| **Tablet 768 (MOB-12, `#tablet`)** | The behaviour sheet: four topics × desktop / tablet / phone, the three switch points (≥1280 / 768-1279 / <768), what the code does at 768 and where it deviates (`IMPLEMENTATION` rows in `tablet-sheet.ts`). | `tablet-sheet.ts`, the crawler probe, `e2e/ds-tablet.spec.ts` |
+
+### Chart tokens, colours and formatters
+
+- `packages/tokens/tokens.json` (additive) has 13 semantic tokens: `chart/series-1..5`, `chart/other`, `chart/prize-1..4`,
+  `chart/grid`, `chart/baseline`, `chart/crosshair`. They are generated into `--gp-chart-*` (always emitted in `:root`) and into
+  Tailwind `--color-chart-*`.
+- **Always colour charts with `cssVar(token)` (`var(--gp-…)`), never an inline `var(--color-…)`.** Tailwind v4 only emits a theme
+  variable when a utility class in the source uses it, so an inline reference to e.g. `--color-chart-series-2` resolved to
+  nothing and series 2+ (donut ring, stacked segments, legend keys) were invisible in the first build. `test/ds-tablet-logic.test.ts`
+  ("chart colours are always-emitted custom properties") forbids inline `--color-*` in the chart files and checks that every
+  `--gp-*` variable they use exists in the generated `tokens.css`. No raw hex anywhere in charts (`tokenHex` is documentation only).
+- `charts/chart-data.ts` is the pure layer (all unit-tested): `foldSeries` (≤3 hues + Other, never repaints a survivor),
+  `seriesTokenFor`, formatters `chartMoney` (2 decimals, never rounded up), `axisTick` (K/M from 10,000), `denseAggregate`,
+  `sharePercent` (integers, one decimal under 10 %), `chartProbability` (truncated, `≈` when approximate), `chartDelta` (U+2212,
+  **throws without a named period**), `chartMultiplier` (`2.47×`), `chartCount`, `axisDate`, `chartSeconds`, and geometry
+  (`niceMax`, `niceTicks`, `stackSegments`, `donutAngles`, `arcPath`, `gaugeFraction`, `ringDash`, `moveFocusIndex`). Money is
+  `MoneyDecimal` strings end to end; there is no float arithmetic on amounts.
+- Components (`'use client'` where interactive): `ChartCard` (title, subtitle, Badge/DEMO, headline + delta, legend, "View as
+  table" toggle), `ChartLegend` (toggle / hover / off state), `ChartTooltip` (single / delta / multi / bin, same content on hover and
+  keyboard focus), `ChartStateFrame` (default / refetch at 40 % opacity / loading / empty / error with retry — loading never flashes
+  over data), `BarChart` + `BarChartTable`, `DonutChart`, `Gauge`, `ProgressRing`, `HeatStrip`, `RoundTimeline`,
+  `MultiplierChart` (uses `crash.multiplierAt`, so the specimen reveals nothing about a crash point). Every chart has a table view
+  and arrow-key roving focus; a cancelled round is labelled "Refunded" (never drawn as a zero bar or a fabricated value).
+
+### Pinned-column tables at 768 (MOB-12)
+
+`TableContainer` (`components/ui/table.tsx`) takes `pinFirstColumn` (default **true**): between 768 and 1279 the first column is
+`position: sticky` over an opaque fill (`--pin-bg`, default `surface-default`; override on the container for a different card
+fill), with a 1 px `border-strong` edge once the table overflows (`data-overflow`) and a shadow once it has scrolled
+(`data-scrolled`). `TableScrollAffordance` (client) measures the scroller, makes it a focusable `role="region"` with an
+accessible name when it overflows, and shows a "Show more columns" chevron. Admin `ScrollX` (`admin-b/primitives.tsx`) uses the
+same pieces. **Server/client gotcha:** the class constants and the pure `scrollState()` live in `components/ui/table-pin.ts`
+(no `'use client'`): a constant exported from a client module reaches a server component as a client *reference*, `cn()` silently
+dropped it and no pinned class was emitted (the unit test could not see it). `test/ds-tablet-mob12.test.tsx` has a boundary
+guard for this. Pass `pinFirstColumn={false}` for a table whose first column is not a key.
+
+Modules fixed from the 768 crawl (small, local): `/networks` and `/pool/history` (a card clipped its table: now a
+`TableContainer`), `/pool/prizes` and `/vip` tier comparison (pinned container with matching `--pin-bg`), the shell burger
+(40 → 44 px below 1024) and the cookie banner (the text column was ~130 px wide at 768: it stacks below 1024).
+
+### Crawler: tablet layout probe
+
+`apps/web/scripts/qa-crawler.mjs` default widths are `1440,768,390` (`WIDTHS`); the layout probe runs at `LAYOUT_WIDTHS`
+(default `768`) for every route and role. `scripts/lib/tablet-checks.mjs` (typed by `tablet-checks.d.mts`, pure
+`classifyLayout` / `classifyTabletNav` unit-tested) reports **problems** (counted, exit code 1): content clipped by an
+`overflow:hidden` card, a table wider than its card, a control outside the viewport, and — on shell pages — a persistent sidebar or
+bottom tab bar at 768, a missing burger, a burger under 44 px, a header outside 56-72 px. Scrolling tables whose first column is not
+pinned or whose scroller is not keyboard-reachable are listed as **advisories** (not counted). Run
+`WIDTHS=768 SHOTS=false CONCURRENCY=3 BASE_URL=… API_URL=… E2E_ADMINS_FILE=… QA_CRAWL_OUT=… node scripts/qa-crawler.mjs`.
+
+### Deviations from the Figma frames (documented, not hidden)
+
+- **DEMO credits, not USDT, for game and promo features.** Figma CMP-15 shows `USDT` on chips, bet slip, banners and readouts;
+  games run on DEMO credits with no cash value and fees 0.00, so the specimens say `DEMO` (and "no cash value"). Global Pool
+  specimens keep USDT (testnet pool).
+- **Crash curve** is drawn with the game's real `m(t) = e^(0.1117·t)` (`crash.multiplierAt`), not the `e^(0.1·t)` written in the
+  DS-07 caption; the DS-07 frame values (1.84×, 3.27×) and the CMP-11 "3.12× / 10.2 s" frame are replaced by computed values
+  (4.12× crashes at 12.7 s).
+- **Chart datasets are DEMO values** chosen so the cards reconcile (pool 186,400.00 → fees 932.00 → 1st prize 93,200.00); the
+  Figma bars between #1,235 and #1,243 are not data, so the fees headline (11,004.05) differs from the frame's (10,984.65).
+  A cancelled round collects no fee: its bar is absent and labelled "Refunded".
+- **Verifier specimen** shows the committed hash, revealed seed, client seed, nonce and computed result; Figma's extra game
+  select / round-ID rows and "How verification works" link belong to the Provably Fair page, not this specimen.
+- **Tablet shell**: between 1024 and 1279 the shell shows the 72 px rail (decision #19) instead of the sheet's drawer; some
+  modules (wallet history, rg-history, community, promotions) render stacked cards below 1024 instead of a table at 768.
+  Figma has no Shell/Topbar 768 component variant and no modal max-height variant (design-file gaps found while reading MOB-12; the 768 shell is built from the desktop components).
+- Advisory leftovers (not converted, not clipped): the home "Recent wins" table and `vip/rewards` use their own hidden-scrollbar
+  wrappers without a pinned column.
+
+### Prototype flows PRO-06 … PRO-10 (Figma) — integration journeys, not new screens
+
+The prototype flows are click paths through screens that already exist; they are covered by browser specs, so they are marked
+**N/A as new UI** and mapped here: PRO-06 (lobby → Pool Dice → roll → verify): `e2e/games-kit.spec.ts` + the game branch specs
+(`games-instant-*`, `games-crash`, `games-roulette`, `gates.spec.ts`); PRO-07 (KYC L1 → L2 upload → reject → resubmit →
+approve): `e2e/account.spec.ts` + `e2e/integration/j1-new-player.spec.ts`; PRO-08 (admin restriction, four-eyes, audit):
+`e2e/integration/j4-admin-restriction.spec.ts` (apply, self-approval blocked, approval, player effect, hash chain; the lift step is
+covered for exclusions in `admin-compliance.spec.ts`); PRO-09 (withdrawal four-eyes): `e2e/integration/j3-withdrawal-four-eyes.spec.ts`
++ `admin-b.spec.ts`; PRO-10 (admin pool monitoring + circuit breaker): **new** `e2e/integration/j7-admin-pool-monitoring.spec.ts`
+(read-only monitoring pages, pause request → pending 1 of 2 → no self-approval → second approver → NEW entries refused with 503
+and the non-dismissible status banner → resume through the other admin → audit rows of both admins + hash chain). It toggles a
+platform-wide switch, so run it against your own database and it restores the switch in `finally`.

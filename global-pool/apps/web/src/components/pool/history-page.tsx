@@ -27,6 +27,7 @@ import { DemoBadge } from '@/components/ui/demo-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SearchInput } from '@/components/ui/search-input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { TableContainer } from '@/components/ui/table';
 import type { EntryHistoryItem, EntryResultKind, PoolRoundView } from '@/lib/api/pool';
 import { cn } from '@/lib/utils';
 
@@ -279,7 +280,8 @@ export function HistoryPage() {
         </div>
       ) : (
         <>
-          <div className={cn(cardCls, 'hidden overflow-hidden tablet:block')}>
+          {/* MOB-12: the 7-column table scrolls sideways inside its card (pinned Round column) — never clipped at 768 */}
+          <TableContainer className={cn(cardCls, 'hidden tablet:block')}>
             <table className="w-full text-body-s">
               <caption className="sr-only">Global Pool rounds</caption>
               <thead className="bg-bg-secondary/60 text-left text-caption text-text-tertiary">
@@ -390,7 +392,7 @@ export function HistoryPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableContainer>
           <ul className="flex flex-col gap-3 tablet:hidden">
             {items.map((r) => (
               <li key={r.id} className={cn(cardCls, 'flex flex-col gap-3 p-4')}>

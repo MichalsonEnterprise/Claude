@@ -3,6 +3,9 @@
  * usage row, the easing maths matches the cubic-bezier definitions, the palette follows the validated order and the
  * number-formatting rules of the Figma sheet are enforced (decimal strings, never rounded up, named delta periods).
  */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { crash } from '@gp/shared/fair';
 import { colors, tokens } from '@gp/tokens';
 import { describe, expect, it } from 'vitest';
@@ -26,6 +29,7 @@ import {
   niceTicks,
   pocketColour,
   ringDash,
+  cssVar,
   seriesTokenFor,
   SERIES_SLOTS,
   sharePercent,
@@ -331,10 +335,54 @@ describe('chart geometry', () => {
     expect(pocketColour(0)).toBe('green');
     expect(pocketColour(19)).toBe('red');
     expect(pocketColour(20)).toBe('black');
-    const spins = [...Array(23).fill(1), ...Array(23).fill(2), 0, 0, 0, 0];
+    const spins: number[] = [...Array.from({ length: 23 }, () => 1), ...Array.from({ length: 23 }, () => 2), 0, 0, 0, 0];
     const s = spinShares(spins);
     expect(s.red).toEqual({ count: 23, share: '46%' });
     expect(s.black).toEqual({ count: 23, share: '46%' });
     expect(s.green).toEqual({ count: 4, share: '8.0%' });
+  });
+});
+
+/**
+ * Regression (found in the screenshot review): Tailwind v4 only emits a `--color-*` theme variable when a utility class
+ * in the source uses it, so an inline `var(--color-chart-series-2)` resolved to nothing and series 2+ (the donut ring,
+ * stacked segments, legend keys) were invisible. Charts must use the always-emitted `--gp-*` custom properties.
+ */
+describe('chart colours are always-emitted custom properties', () => {
+  const root = join(__dirname, '..');
+  const tokensCss = readFileSync(join(root, '../../packages/tokens/dist/tokens.css'), 'utf8');
+  const declared = (name: string) => tokensCss.includes(`  ${name}:`);
+
+  const walk = (dir: string): string[] =>
+    readdirSync(dir).flatMap((f) => {
+      const p = join(dir, f);
+      return statSync(p).isDirectory() ? walk(p) : /\.(ts|tsx)$/.test(f) ? [p] : [];
+    });
+  const chartFiles = [
+    ...walk(join(root, 'src/components/design-system/charts')),
+    join(root, 'src/app/design-system/_sections/charts-section.tsx'),
+    join(root, 'src/app/design-system/_sections/dataviz-section.tsx'),
+  ];
+
+  it('cssVar() points at --gp-* and every chart token exists in the generated tokens.css', () => {
+    expect(cssVar('chart-series-2')).toBe('var(--gp-chart-series-2)');
+    for (const slot of SERIES_SLOTS) expect(declared(`--gp-${slot.name}`), slot.name).toBe(true);
+    for (const n of ['chart-other', 'chart-grid', 'chart-baseline', 'chart-crosshair', 'chart-prize-1', 'chart-prize-2', 'chart-prize-3', 'chart-prize-4']) {
+      expect(declared(`--gp-${n}`), n).toBe(true);
+    }
+  });
+
+  it('no chart or data-viz specimen reads a Tailwind-only --color-* variable inline', () => {
+    for (const f of chartFiles) {
+      const src = readFileSync(f, 'utf8');
+      expect(src, f).not.toMatch(/var\(--color-/);
+    }
+  });
+
+  it('every literal --gp-* variable the chart sources use is declared', () => {
+    const used = new Set<string>();
+    for (const f of chartFiles) for (const m of readFileSync(f, 'utf8').matchAll(/var\((--gp-[a-z0-9-]+)\)/g)) used.add(m[1]!);
+    expect(used.size).toBeGreaterThan(5);
+    for (const v of used) expect(declared(v), v).toBe(true);
   });
 });
