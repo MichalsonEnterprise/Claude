@@ -137,9 +137,14 @@ const PLAY_WORDING_RE = new RegExp(
   ].join('|'),
 );
 
-/** The catalogue's game names and generic game words — kept in step with `DEMO.games` by a unit test. */
-const GAME_NAMES_RE =
-  /\b(?:orbit rush|vault sweeper|sweeper|skyline|pinfall|fortune ring|pool dice|double side|high card|ascend|pool keno|pool roulette|twenty one|baccarat|sic bo|dragon (?:and |& )?phoenix|neon koi|atlas vault|midnight orchard|comet cascade|desert relics|frost wolves|lucky lanterns|robo heist|mega ring|keno|bingo|roulette|blackjack|crash|slots?|dice|plinko|limbo|coin ?flip|casino|global pool|gp studios|games?)\b/;
+/**
+ * The catalogue's SPECIFIC titles (kept in step with `DEMO.games` by a unit test). A title is a product: naming one in a notice that
+ * can reach a self-excluded player is promotion, whatever verb stands next to it.
+ */
+const GAME_TITLES =
+  String.raw`orbit rush|vault sweeper|sweeper|skyline|pinfall|fortune ring|pool dice|double side|high card|ascend|pool keno|pool roulette|twenty one|baccarat|sic bo|dragon (?:and |& )?phoenix|neon koi|atlas vault|midnight orchard|comet cascade|desert relics|frost wolves|lucky lanterns|robo heist|mega ring|keno|bingo|roulette|blackjack|slots?|dice|plinko|coin ?flip|casino|global pool|gp studios|daily draw|crash games?`;
+/** Titles plus the generic game words: used by the service-copy allowance (a "game" word next to pressure wording is never service copy). */
+const GAME_NAMES_RE = new RegExp(String.raw`\b(?:${GAME_TITLES}|crash|limbo|games?)\b`);
 /** Products and play places named as such: seats, tables, rounds, draws, the pool, jackpots, tournaments. */
 const PRODUCT_NOUN_RE =
   /\b(?:seats?|tables?|rounds?|draws?|pools?|jackpots?|prizes?|tournaments?|leaderboards?|raffles?|entries)\b/;
@@ -279,7 +284,7 @@ export const PROHIBITED_RULES: readonly CopyRule[] = [
         String.raw`\blimited (?:spots?|places?|seats?|slots?|availability|stock|numbers?)\b|\balmost (?:gone|full|sold out)\b|\bclosing soon\b|\bsell(?:ing)? out\b|\b(?:selling|going|filling|fills?) (?:up )?(?:fast|quickly)\b|\bwon'?t last\b`,
         String.raw`\bact (?:now|fast|quickly|today)\b|\bbefore it'?s gone\b|\bgone (?:soon|forever)\b|\brunning out\b|\bnow or never\b|\bfinal call\b|\bbe quick\b|\bhurry up\b`,
         String.raw`\bclock is ticking\b|\btime is (?:running|ticking)\b|\b(?:join|enter|sign up|claim|play|act|book|reserve|grab|deposit|top ?up|reload) (?:before|by|until) (?:midnight|tonight|the end of the day|tomorrow|it ends)\b`,
-        String.raw`\bdon'?t wait\b(?! for (?:a |an |the |your |our |any )?(?:reply|response|answer|confirmation|e-?mail|support|call|message|review|approval|decision|update|result|notification|us)\b)`,
+        String.raw`\b(?:don'?t|do not) wait\b(?! for (?:a |an |the |your |our |any )?(?:reply|response|answer|confirmation|e-?mail|support|call|message|review|approval|decision|update|result|notification|us)\b)`,
       ].join('|'),
     ),
     title: 'Fake urgency',
@@ -375,7 +380,7 @@ export function scanCopy(value: string, opts: ScanOptions = {}): CopyHit[] {
  * the same normalised readings as the rules above ("b0nus", "bo-nus" and "Jump  in" are caught as well).
  */
 export const OFFER_RE =
-  /\b(?:bonus(?:es)?|offers?|promo(?:tions?)?|deposit (?:now|today|again|and)|top up|add funds|reload(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))|claim(?! (?:your|an?|the) (?:account|profile|handle|username|complaint|dispute|refund))|rewards?|cashback|rakeback|free (?:spins?|credits?|bets?|chips?|gift)|prize pool|jackpot|tournament|vip|gift|lucky|try your luck|jump in|play (?:now|today|on|again)|(?:start|keep|continue|resume) playing|bet now|spin now|come back|we miss you|miss you|waiting for you|return to (?:the |our |your )?(?:games?|tables?|lobby|play|action|rounds?|pool)|join (?:the|a|our|us|in|now|today)|enter (?:the|a|round|now|today)|take your (?:seat|place|spot)|your seat)\b/;
+  /\b(?:bonus(?:es)?|offers?|promo(?:tions?)?|deposit (?:now|today|again|and)|top up|add funds|reload(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))|claim(?! (?:your|an?|the) (?:account|profile|handle|username|complaint|dispute|refund))|rewards?|cashback|rakeback|free (?:spins?|credits?|bets?|chips?|gift)|prize pool|jackpot|tournament|vip|gift|lucky|try your luck|jump in|play (?:now|today|on|again)|(?:start|keep|continue|resume) playing|bet now|spin now|come back|we miss you|miss you|waiting for you|return to (?:the |our |your )?(?:games?|tables?|lobby|play|action|rounds?|pool)|join (?:the|a|our|us|in|now|today)|enter (?:the|a|round|now|today)|take your (?:seat|place|spot)|your seat|welcome back|get(?:ting)? back in|back in (?:the |our |your )?(?:action|game|games|play|lobby)|div(?:e|ing) (?:back )?in(?:to)?|another go|place a (?:bet|wager)|wager(?:s|ed|ing)?)\b/;
 
 /** The offer words found in a notice text (normalised readings), or null. */
 export function offerWording(value: string): string | null {
@@ -389,27 +394,69 @@ export function offerWording(value: string): string | null {
 // ── essential notices: a second, stricter scan ───────────────────────────────────────────────────────────────────────
 
 export interface EssentialNoticeScan {
-  /** Play, entry, return-to-play, offer, add-funds, game, seat, table, round or draw wording found (normalised), deduplicated. */
+  /** Inviting, offer, add-funds, catalogue or title wording found (normalised), deduplicated. */
   wording: string[];
   /** The text names a service topic (maintenance, security, statement, limits, a legal notice …). */
   hasServiceTopic: boolean;
 }
 
 /**
- * The second scan for an ESSENTIAL service notice (maintenance, warning, regulatory — verify3 security#0). These notices are the
- * only ones that may reach players who cannot play (self-excluded, cooling-off) or are not onboarded, so they must be about the
- * service and nothing else: any play / entry / return-to-play wording, offer, add-funds call, game name, seat, table, round or
- * draw is a BLOCKING finding, and the text must name a service topic. It reads the same normalised readings as the rules. The
- * scan is advisory like every word list; the reviewer's "this really is a service notice" checklist item is the control.
+ * INVITING forms (fx16, verify4 security#1 / security#2). The first essential scan (fx14) blocked every NOUN of the product
+ * (loss, winnings, payouts, odds, games, entries, rounds, play history) and so refused ordinary service and regulatory sentences
+ * ("Your loss limit changes on 1 January", "Games are paused for maintenance", "Payouts of DEMO credits are unaffected", "Entries
+ * already made stay valid") while it still let re-engagement through ("welcome back", "dive back in", "another go", "wager", "spin",
+ * "the wheel", "newest releases in the lobby"). It now looks for the things that INVITE: a verb that asks the reader to play, join,
+ * enter, claim, bet, come back, top up or look at the catalogue, an offer or a prize, a specific title, and "the next round / draw /
+ * game". A plain noun in a service sentence is not an invitation; a round named by its number ("round #1250 closes at 20:00") is not
+ * one either. Advisory like every word list: the reviewer's "this really is a service notice" tick is the control.
+ */
+const ESSENTIAL_INVITE_RE = new RegExp(
+  [
+    // play and bet — "play history", "play responsibly" are service words; any other "play" is the invitation
+    String.raw`\bplay(?:s|ing)?\b(?!\s+(?:responsibly|safe|safely|fair|history|histories|sessions?|times?|data|limits?|records?|activity|statements?|summary|reports?)\b)`,
+    String.raw`\b(?:place|make|take) (?:a|an|your|another|more) (?:bet|wager|stake)s?\b|\bbet (?:now|today|tonight|on|again|more|big)\b|\bbetting\b|\bwager(?:s|ed|ing)?\b`,
+    String.raw`\bspin(?:s|ning)?\b|\bwheel\b`,
+    // join / enter / claim / sign up
+    String.raw`\b(?:join|joins|joined|joining|rejoin|rejoining|sign ?up|register now|claim|grab|reserve|book now)\b(?! (?:the )?(?:waiting list|queue))`,
+    String.raw`\benter(?:s|ing)? (?:the |a |an |our |your |this |next |today'?s )?(?:round|draw|pool|game|table|tournament|jackpot|race|raffle|prize|lobby|now|today)\b`,
+    // come back / return / re-engagement
+    String.raw`\b(?:come|coming|came) back\b|\bwelcome back\b|\bget(?:ting)? back in\b|\bback in (?:the |our |your )?(?:action|game|games|play|lobby|round|rounds|pool|swing|business|style|town|mix)\b|\bdiv(?:e|ing) (?:back )?in(?:to)?\b`,
+    String.raw`\b(?:get|getting|go|going|back) (?:back )?(?:to|in) (?:the )?(?:games?|tables?|lobby|play|action|rounds?|pool)\b`,
+    String.raw`\breturn(?:s|ing)? to (?:the |our |your )?(?:games?|tables?|lobby|play|action|rounds?|pool)\b`,
+    String.raw`\b(?:we |i )?miss(?:ed)? you\b|\bwaiting for you\b|\bawaits? you\b`,
+    String.raw`\bjump(?:ing)? (?:in|back)\b|\bpick up where\b|\bcontinue where you\b|\bkeep going\b|\bcarry on playing\b|\bkeep (?:on )?playing\b`,
+    String.raw`\banother (?:go|spin|round|hand|try|game|shot|chance)\b|\btry your luck\b|\bfancy (?:a|another)\b|\bfeel(?:ing)? lucky\b|\bcheck out\b`,
+    String.raw`\b(?:your|take your|grab a|grab your) (?:seat|place|spot)\b`,
+    String.raw`\bstart(?:ing)? (?:a |the |your )?(?:game|round|hand|spin|bet|session)\b`,
+    // "the next round / draw / game" is an event to attend ("round #1250" and "entries already made" are references, not invitations)
+    String.raw`\b(?:next|new|upcoming|coming) (?:round|draw|game|hand|tournament)s?\b`,
+    // the catalogue and the lobby
+    String.raw`\b(?:newest|latest|new) (?:games?|releases?|titles?|slots?|tables?|originals)\b|\bnewest\b|\breleases\b|\btitles\b|\blobby\b|\bfavou?rite (?:games?|tables?)\b`,
+  ].join('|'),
+);
+/** Promotional NOUNS and outcome verbs of an offer ("winnings", "losses", "payouts", "returns", "odds", "stakes" are not in this list). */
+const ESSENTIAL_PROMO_RE =
+  /\b(?:wins?|winning|winners?|won|bonus(?:es)?|promo(?:tions?)?|offers?|rewards?|cashback|rakeback|prizes?|jackpots?|free (?:spins?|credits?|bets?|chips?|gift)|profits?|earn(?:s|ed|ing)?|lucky|vip|gifts?|tournaments?|leaderboards?|raffles?|seats?|tables?)\b/;
+/** A specific catalogue title (the generic words "game" and "games" are ordinary service nouns). */
+const ESSENTIAL_TITLE_RE = new RegExp(String.raw`\b(?:${GAME_TITLES})\b`);
+
+/**
+ * The second scan for an ESSENTIAL service notice (maintenance, warning, regulatory — verify3 security#0, reworked in fx16). These
+ * notices are the only ones that may reach players who cannot play (self-excluded, cooling-off) or are not onboarded, so they must be
+ * about the service and nothing else: any inviting wording, offer, add-funds call, specific title, seat or table is a BLOCKING
+ * finding, and the text must name a service topic. It reads the same normalised readings as the rules. The scan is advisory like every
+ * word list; the reviewer's "this really is a service notice" checklist item is the control.
  *
- * `texts` are the title and the message of ONE notice; the topic requirement is judged on all of them together.
+ * `texts` are the title and the message of ONE notice; the topic requirement is judged on all of them together. An INFO notice whose
+ * site banner is on gets the same WORDING scan (its text is shown to every visitor, self-excluded players included) but not the topic
+ * requirement.
  */
 export function scanEssentialNotice(texts: readonly string[]): EssentialNoticeScan {
   const wording = new Set<string>();
   let hasServiceTopic = false;
   for (const text of texts) {
     for (const v of normalizedVariants(text)) {
-      for (const re of [OFFER_RE, PLAY_WORDING_RE, FUNDS_CTA_RE, GAME_NAMES_RE, PRODUCT_NOUN_RE, PROMO_CONTEXT_RE]) {
+      for (const re of [OFFER_RE, ESSENTIAL_INVITE_RE, FUNDS_CTA_RE, ESSENTIAL_TITLE_RE, ESSENTIAL_PROMO_RE]) {
         const m = re.exec(v);
         if (m) wording.add(m[0]);
       }

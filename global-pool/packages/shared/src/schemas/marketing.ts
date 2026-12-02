@@ -21,6 +21,7 @@ import {
   scanEssentialNotice,
   type CopyHit,
 } from './marketing-copy';
+import { plainPublicText, publicTextIssue, publicTextProblem, type PublicTextIssue } from './public-text';
 
 export * from './marketing-copy';
 
@@ -77,6 +78,16 @@ export type VersionStatus = (typeof VERSION_STATUSES)[number];
 // ── building blocks ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 const text = (max: number) => z.string().trim().min(1, { error: 'Required' }).max(max);
+/** What the guard's message names ("…is not allowed in marketing text"). */
+export const MARKETING_TEXT_SUBJECT = 'marketing text';
+/**
+ * EVERY free text of EVERY marketing kind (title, message, headline, eyebrow, body, call-to-action label, name, CMS title and body, each
+ * translation) goes through the SAME best-effort guard as the S5 / S6 status texts (verify4 security#0): no link or web address of any
+ * shape, e-mail address, @handle, wallet address, phone number, IP literal, markup (HTML, markdown links, entities) and no request for a
+ * password, code, recovery phrase or "verify / confirm / update your wallet / account / password". Applied here so the web form and the
+ * API share it, and again as the BLOCKING M6 check `public_text` (an old stored item cannot be approved).
+ */
+const copy = (max: number) => plainPublicText(text(max), MARKETING_TEXT_SUBJECT);
 /**
  * A same-site path only (never an external link, never a protocol-relative URL). The path must also RESOLVE: no `.` / `..`
  * segment (however it is spelled: `%2e`, `%252e`, a full-width dot, trailing dots), no `//`, no backslash, no control or
@@ -347,14 +358,14 @@ export const LOBBY_HERO_SLOTS = 3;
 const promotionRef = z.string().regex(/^PR-\d{4,}$/, { error: 'Link a promotion, for example PR-0001' });
 
 export const bannerContentSchema = z.strictObject({
-  name: text(80),
+  name: copy(80),
   placement: z.enum(BANNER_PLACEMENTS),
   /** Lobby hero only (1–3). */
   slot: z.number().int().min(1).max(LOBBY_HERO_SLOTS).nullable(),
-  eyebrow: text(60).nullable(),
-  headline: text(90),
-  body: text(220).nullable(),
-  ctaLabel: text(30),
+  eyebrow: copy(60).nullable(),
+  headline: copy(90),
+  body: copy(220).nullable(),
+  ctaLabel: copy(30),
   ctaHref: internalPathSchema,
   linkedPromotionRef: promotionRef,
   /** Snapshot of the linked promotion's key terms line (server-filled at save). */
@@ -368,9 +379,9 @@ export type BannerContent = z.infer<typeof bannerContentSchema>;
 
 export const promotionContentSchema = z.strictObject({
   programme: z.enum(PROMOTION_PROGRAMMES),
-  headline: text(90),
-  body: text(400),
-  ctaLabel: text(30).nullable(),
+  headline: copy(90),
+  body: copy(400),
+  ctaLabel: copy(30).nullable(),
   ctaHref: internalPathSchema.nullable(),
   /** Server-filled from the programme at every save; anything sent by the client is replaced. */
   keyTerms: keyTermsSchema.optional(),
@@ -391,8 +402,8 @@ export const ANNOUNCEMENT_TYPE_LABEL: Record<AnnouncementType, string> = {
 };
 export const announcementContentSchema = z.strictObject({
   type: z.enum(ANNOUNCEMENT_TYPES),
-  title: text(90),
-  message: text(500),
+  title: copy(90),
+  message: copy(500),
   /** Informational pages only (a service notice is not an advertisement): see ANNOUNCEMENT_LINK_PATHS. */
   statusHref: internalPathSchema.refine(isAnnouncementLinkAllowed, { error: ANNOUNCEMENT_LINK_HELP }).nullable(),
   /** Shown from → until (UTC). */
@@ -408,11 +419,11 @@ export type AnnouncementContent = z.infer<typeof announcementContentSchema>;
  */
 export const NOTIFICATION_VARIABLES = ['close_time', 'round', 'handle'] as const;
 export const notificationContentSchema = z.strictObject({
-  name: text(60),
+  name: copy(60),
   category: z.literal('marketing'),
-  title: text(70),
-  body: text(240),
-  ctaLabel: text(30).nullable(),
+  title: copy(70),
+  body: copy(240),
+  ctaLabel: copy(30).nullable(),
   ctaHref: internalPathSchema.nullable(),
   /** Marketing campaigns only ever reach opted-in players; the segment narrows that group further. */
   audience: z.enum(MARKETING_SEGMENTS),
@@ -423,9 +434,9 @@ export const notificationContentSchema = z.strictObject({
 export type NotificationContent = z.infer<typeof notificationContentSchema>;
 
 export const referralCampaignContentSchema = z.strictObject({
-  name: text(80),
-  headline: text(90),
-  body: text(300),
+  name: copy(80),
+  headline: copy(90),
+  body: copy(300),
   /** Which share channel (`?src=`) the campaign tracks; 'all' counts every channel. */
   shareChannel: z.enum(['all', ...REFERRAL_CHANNELS]),
   schedule: scheduleSchema,
@@ -441,6 +452,10 @@ export const CMS_CATEGORY_LABEL: Record<CmsCategory, string> = {
   help: 'Help',
 };
 export const CMS_TOKENS = ['{key_terms_block}', '{rg_link}'] as const;
+/** Every `{token}` in a CMS text that is not one of {@link CMS_TOKENS} (a stray brace pair with other content is a token too). */
+export function unknownCmsTokens(value: string): string[] {
+  return [...new Set((value.match(/\{[^{}\n]{0,60}\}/gu) ?? []).filter((t) => !(CMS_TOKENS as readonly string[]).includes(t)))];
+}
 
 /**
  * CMS pages never take over a page the player app already owns (verify wave 3 pass 2, security#12): the legal pages and the
@@ -513,7 +528,15 @@ export function isReservedCmsPath(path: string): boolean {
 export const CMS_RESERVED_HELP =
   'This path belongs to a page of the player app (legal, responsible gaming, games, wallet, account, promotions pages that already exist …). Choose another path, for example /promotions/daily-rewards.';
 
-const pageText = z.strictObject({ title: text(120), body: text(6000) });
+/**
+ * A CMS page body is PLAIN TEXT: no HTML, no script, no link, no e-mail, no handle, no wallet address (the guard above) and no token
+ * except the two the page renderer fills from the records themselves — `{key_terms_block}` (the linked promotion's terms) and
+ * `{rg_link}` (the responsible-gaming link, a path of this site). Anything else in braces is refused.
+ */
+const cmsBody = copy(6000).refine((v) => unknownCmsTokens(v).length === 0, {
+  error: (iss) => `Only ${CMS_TOKENS.join(' and ')} are allowed in braces (found ${unknownCmsTokens(String(iss.input)).join(', ')})`,
+});
+const pageText = z.strictObject({ title: copy(120), body: cmsBody });
 export const cmsPageContentSchema = z.strictObject({
   category: z.enum(CMS_CATEGORIES),
   path: z
@@ -663,6 +686,50 @@ export function linkFields(content: unknown, prefix = ''): { field: string; valu
   return [];
 }
 
+const PUBLIC_TEXT_KEYS: Record<Exclude<MarketingKind, 'cms_page'>, readonly string[]> = {
+  banner: ['name', 'eyebrow', 'headline', 'body', 'ctaLabel'],
+  promotion: ['headline', 'body', 'ctaLabel'],
+  announcement: ['title', 'message'],
+  notification: ['name', 'title', 'body', 'ctaLabel'],
+  referral_campaign: ['name', 'headline', 'body'],
+};
+
+/**
+ * Every free text of an item that a player or a visitor can read (or that an admin typed as copy), with its field path: the fields the
+ * public-text guard looks at (verify4 security#0). Links, enums, dates, the derived key terms and the programme are NOT copy. Values
+ * that are not strings (an old or hand-written row) are skipped.
+ */
+export function publicTextFields(kind: MarketingKind, content: unknown): { field: string; value: string }[] {
+  const c = (content ?? {}) as Record<string, unknown>;
+  const out: { field: string; value: string }[] = [];
+  const push = (field: string, v: unknown) => {
+    if (typeof v === 'string' && v.trim() !== '') out.push({ field, value: v });
+  };
+  if (kind === 'cms_page') {
+    const tr = (c.translations ?? {}) as Record<string, { title?: unknown; body?: unknown } | null | undefined>;
+    for (const lang of ['en', 'pt'] as const) {
+      push(`translations.${lang}.title`, tr[lang]?.title);
+      push(`translations.${lang}.body`, tr[lang]?.body);
+    }
+    return out;
+  }
+  for (const key of PUBLIC_TEXT_KEYS[kind]) push(key, c[key]);
+  return out;
+}
+
+const PUBLIC_TEXT_FINDING_TITLE: Record<PublicTextIssue, string> = {
+  html: 'Markup in public text',
+  link: 'Link in public text',
+  host: 'Web address in public text',
+  email: 'E-mail address in public text',
+  handle: '@handle in public text',
+  ip: 'IP address in public text',
+  phone: 'Phone number in public text',
+  credential: 'Request for a password, code or recovery phrase',
+  account_request: 'Request to verify, confirm or update a wallet, account or password',
+  wallet: 'Wallet address or hash in public text',
+};
+
 export interface CheckContext {
   now: Date;
   /** Banner / CMS: the linked promotion item (null = not found). */
@@ -754,6 +821,42 @@ export function runMarketingChecks(
       `${fieldLabel(h.field)} — ${h.hit.rule.detail}`,
       h.hit.blocking,
     );
+  }
+
+  // 1b. public text (fx16, verify4 security#0): no link, e-mail, handle, wallet address, phone number, markup or request for credentials in
+  // ANY copy field of ANY kind. Blocking, and re-run at approval, so an item stored before this rule existed cannot be approved. A CMS
+  // body may hold only the two tokens the renderer fills ({key_terms_block}, {rg_link}).
+  const textProblems: { field: string; issue: PublicTextIssue; problem: string }[] = [];
+  for (const f of publicTextFields(kind, content)) {
+    const issue = publicTextIssue(f.value);
+    if (issue) textProblems.push({ field: f.field, issue, problem: publicTextProblem(f.value, MARKETING_TEXT_SUBJECT) ?? '' });
+  }
+  const strayTokens: { field: string; tokens: string[] }[] = [];
+  if (kind === 'cms_page') {
+    for (const f of publicTextFields(kind, content)) {
+      if (!f.field.endsWith('.body')) continue;
+      const tokens = unknownCmsTokens(f.value);
+      if (tokens.length) strayTokens.push({ field: f.field, tokens });
+    }
+  }
+  const publicTextFound = textProblems.length + strayTokens.length;
+  add({
+    key: 'public_text',
+    label: 'Plain public text: no links, contact details, markup or credential requests',
+    state: publicTextFound ? 'fail' : 'pass',
+    blocking: true,
+    result: publicTextFound ? `${publicTextFound} found` : 'plain text',
+    detail:
+      'Every text a player can read must be plain text: no link or web address, e-mail address, @handle, wallet address, phone number, HTML or markdown, and no request to enter, send, verify or confirm a password, code, recovery phrase, wallet or account. ' +
+      (kind === 'cms_page' ? 'A CMS page body may use only the tokens ' + CMS_TOKENS.join(' and ') + '. ' : '') +
+      'This is a best-effort shape check, not a security boundary: the reviewer reads the text too. ' +
+      BLOCKING_MEANING,
+  });
+  for (const p of textProblems) {
+    find(p.field, `${PUBLIC_TEXT_FINDING_TITLE[p.issue]}`, `${fieldLabel(p.field)} — ${p.problem}. Rewrite it as plain text.`);
+  }
+  for (const t of strayTokens) {
+    find(t.field, 'Unknown token in a page body', `${fieldLabel(t.field)} — ${t.tokens.join(', ')} is not a token. Only ${CMS_TOKENS.join(' and ')} are filled in.`);
   }
 
   // 2. key terms (promotion: derived and compared with the programme; banner: from the linked promotion)
@@ -964,6 +1067,28 @@ export function runMarketingChecks(
           'message',
           'Essential notice names no service topic',
           'Say what the notice is about: maintenance or downtime, security or account access, a statement, limits, or a legal / regulatory change.',
+        );
+    }
+    if (!essential && a.channels?.siteBanner) {
+      // fx16 (verify4 security#2): the site banner of ANY type is shown to every visitor, self-excluded and cooling-off players included,
+      // so an INFO notice with the banner on gets the inviting-wording scan of the essential types (not the "names a service topic" rule)
+      const banner = scanEssentialNotice([a.title ?? '', a.message ?? '']);
+      const bad = banner.wording.length > 0;
+      add({
+        key: 'site_banner_notice',
+        label: 'Site banner: no play wording (shown to every visitor, advisory)',
+        state: bad ? 'fail' : 'pass',
+        blocking: true,
+        result: bad ? 'play or offer wording' : 'plain language',
+        detail:
+          'The site banner is shown to every visitor, self-excluded and cooling-off players included, whatever the type: no invitation to play, join, enter, claim, bet or come back, no offer, no game title and no news of the catalogue. ' +
+          BLOCKING_MEANING,
+      });
+      if (bad)
+        find(
+          'message',
+          'Play or return-to-play wording in a site banner',
+          `“${banner.wording.slice(0, 4).join('”, “')}”: the site banner is shown to every visitor, including self-excluded players. Rewrite it as a plain statement, or switch the site banner off.`,
         );
     }
     add({

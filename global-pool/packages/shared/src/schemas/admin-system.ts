@@ -47,7 +47,7 @@ export const MAINTENANCE_AFFECT_LABEL: Readonly<Record<MaintenanceAffect, string
 // Public status text is typed by ONE admin (reason + fresh code) and shown to every visitor: the shared best-effort guard
 // (links, handles, e-mail and wallet addresses, after normalisation) lives in `public-text.ts` and is also applied to the public
 // message of a game status request (verify wave 3 pass 2, security#5).
-export { publicTextProblem, normalizePublicText, plainPublicText } from './public-text';
+export { publicTextProblem, publicTextIssue, normalizePublicText, plainPublicText, type PublicTextIssue } from './public-text';
 
 export const maintenanceValueSchema = z
   .object({

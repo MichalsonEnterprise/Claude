@@ -535,7 +535,7 @@ describe('runner#2: "blocking" blocks approval, not submission (the report says 
   });
 
   it('a service notice with "Ends soon" or "Limited time maintenance window" has no blocking finding', () => {
-    for (const message of ['Ends soon: scheduled maintenance window', 'Limited time maintenance window', 'Today only the lobby is closed for scheduled maintenance', 'Hurry up and check your inbox']) {
+    for (const message of ['Ends soon: scheduled maintenance window', 'Limited time maintenance window', 'Today only the status page is closed for scheduled maintenance', 'Hurry up and check your inbox']) {
       const r = runMarketingChecks(
         'announcement',
         { type: 'maintenance', title: 'Maintenance', message, statusHref: '/status', schedule: { startsAt: null, endsAt: null }, channels: { siteBanner: true, inApp: true } },

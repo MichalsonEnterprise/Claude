@@ -20,6 +20,13 @@
  * `(at)` `[:]` reread as the character they hide, `dot` between two word characters reread as a full stop, and — for the address
  * checks only — all white space and the separators `. , _ - :` removed ("0x 5290 …" with spaces inside is still an address).
  *
+ * Also refused (fx16, verify4 security#0 / security#10): markdown link syntax (`[text](target)`, `![alt](src)`), an HTML entity that spells
+ * markup (`&lt;`, `&#x3C;`), and a request to VERIFY / CONFIRM / UPDATE / VALIDATE / RESTORE / UNLOCK … "your wallet / account /
+ * password / seed / recovery / credentials / card / identity" (the canonical phishing lure: "verify your wallet to keep your balance").
+ * A negation directly in front of the verb ("never verify your account for anyone") exempts the sentence, as for the credential
+ * request. The same guard now protects EVERY marketing text (banner, promotion, announcement, notification, referral campaign and
+ * CMS page copy: see `marketing.ts`), with the `subject` of the message set to "marketing text".
+ *
  * HONEST LIMIT: a filter cannot prove text is free of a link. Public text is typed by ONE admin (reason + fresh code) and the web
  * renders it as plain text (no markdown, no HTML), so a link would at worst be text a visitor copies; this guard keeps the obvious
  * phishing shapes out and is documented as best-effort, not as a security boundary. A text without spaces that happens to look
@@ -99,6 +106,20 @@ const SECRET_NOUN = /\b(?:seed|recovery|secret|backup) (?:phrase|words?)\b|\bpri
 const CREDENTIAL_REQUEST =
   /(?<!\b(?:do not|don'?t|never|not|should not|must not|cannot|can ?not|won'?t) (?:ever |please |be |to )?)\b(?:enter|send|share|provide|type|paste|submit|give|reply with|confirm|verify|tell us|read out)\b[^.!?]{0,30}\b(?:password|passcode|pin|otp|one[- ]time (?:code|password)|authenticator|2fa|verification code|security code|login details|sign[- ]in details|card number|cvv)\b/iu;
 
+/**
+ * "Verify your wallet", "confirm your account", "update your password", "re-verify your recovery details": the lure itself, not a secret
+ * noun (fx16, verify4 security#10). Verbs: verify, confirm, validate, authenticate, update, renew, restore, unlock, reactivate. Up to two
+ * filler words may sit between "your" and the noun ("your crypto wallet", "your account details"). A negation directly in front of the
+ * verb ("never verify your wallet for anyone") exempts it, like CREDENTIAL_REQUEST. "Verify your identity" is NOT listed: it is the
+ * KYC wording of a genuine service notice (a service topic); "connect / link / secure / reset your …" are ordinary product verbs.
+ */
+const ACCOUNT_REQUEST =
+  /(?<!\b(?:do not|don'?t|never|not|should not|must not|cannot|can ?not|won'?t) (?:ever |please |be |to )?)\b(?:re-?)?(?:verify(?:ing)?|confirm(?:ing)?|validat(?:e|ing)|authenticat(?:e|ing)|updat(?:e|ing)|renew(?:ing)?|restor(?:e|ing)|unlock(?:ing)?|reactivat(?:e|ing))\b(?: and (?:re-?)?(?:verify|confirm|update|validate))?\s+(?:your|ur)\s+(?:[\p{L}-]+\s+){0,2}(?:wallets?|accounts?|passwords?|passcodes?|pins?|seeds?|recovery|credentials|private keys?|2fa|authenticator|(?:card|bank|payment|log-?in|sign-?in|security) (?:details|information|data))\b/iu;
+/** Markdown link or image syntax: `[click here](https://…)`, `![x](y)`. */
+const MARKDOWN_LINK = /!?\[[^\]\n]{0,200}\]\(\s*[^)\n]{0,500}\)/u;
+/** An HTML entity that spells markup or a quote (`&lt;`, `&#60;`, `&#x3c;`): refused so no renderer can decode it into a tag. */
+const HTML_ENTITY = /&(?:#x?[0-9a-f]{1,8}|lt|gt|quot|apos|amp|nbsp);/iu;
+
 /** A base58 run of 32 to 44 characters that looks random: digits, upper and lower case, and frequent changes between them. */
 function hasBase58Address(compact: string): boolean {
   for (const m of compact.matchAll(/[1-9A-HJ-NP-Za-km-z]{32,}/g)) {
@@ -127,25 +148,49 @@ function hasHexRun(compact: string): boolean {
   return false;
 }
 
-/** Returns the problem, or null when the text is fine. Pure; never throws. */
-export function publicTextProblem(text: string): string | null {
+/** What was found (a stable code for tests and audit detail); `publicTextProblem` turns it into the sentence the admin reads. */
+export type PublicTextIssue =
+  | 'html'
+  | 'link'
+  | 'email'
+  | 'handle'
+  | 'host'
+  | 'ip'
+  | 'phone'
+  | 'credential'
+  | 'account_request'
+  | 'wallet';
+
+const ISSUE_TEXT: Record<PublicTextIssue, (subject: string) => string> = {
+  html: (s) => `HTML is not allowed in ${s}`,
+  link: (s) => `Links are not allowed in ${s}`,
+  email: (s) => `E-mail addresses are not allowed in ${s}`,
+  handle: (s) => `Handles (@name) are not allowed in ${s}`,
+  host: (s) => `Links and web addresses are not allowed in ${s}`,
+  ip: (s) => `IP addresses are not allowed in ${s}`,
+  phone: (s) => `Phone numbers are not allowed in ${s}`,
+  credential: (s) => `Requests for passwords, codes or recovery phrases are not allowed in ${s}`,
+  account_request: (s) => `Asking players to verify, confirm or update their wallet, account or password is not allowed in ${s}`,
+  wallet: (s) => `Wallet addresses and hashes are not allowed in ${s}`,
+};
+
+/** The first thing the guard objects to (see the header for what is checked), or null. Pure; never throws. */
+export function publicTextIssue(text: string): PublicTextIssue | null {
   const t = normalizePublicText(text);
   // the same checks on the "address reading": spaces inside a host, a scheme or an IP address taken out (fx14, security#6)
   const a = addressReading(t);
-  if (HTML_TAG.test(t)) return 'HTML is not allowed in public status text';
+  if (HTML_TAG.test(t) || HTML_ENTITY.test(t)) return 'html';
+  if (MARKDOWN_LINK.test(t)) return 'link';
   for (const r of t === a ? [t] : [t, a]) {
-    if (SCHEME_ALWAYS.test(r) || SCHEME_TIGHT.test(r) || ANY_SCHEME_SLASHES.test(r) || WWW.test(r))
-      return 'Links are not allowed in public status text';
+    if (SCHEME_ALWAYS.test(r) || SCHEME_TIGHT.test(r) || ANY_SCHEME_SLASHES.test(r) || WWW.test(r)) return 'link';
   }
-  if (EMAIL.test(t) || EMAIL.test(a)) return 'E-mail addresses are not allowed in public status text';
-  if (HANDLE.test(t)) return 'Handles (@name) are not allowed in public status text';
-  if (DOTTED_HOST.test(t) || DOTTED_HOST.test(a) || SPACED_TLD_PATH.test(t))
-    return 'Links and web addresses are not allowed in public status text';
-  if (IPV4.test(t) || IPV4.test(a) || IPV6.test(t) || IPV6.test(a))
-    return 'IP addresses are not allowed in public status text';
-  if (PHONE.test(t)) return 'Phone numbers are not allowed in public status text';
-  if (SECRET_NOUN.test(t) || CREDENTIAL_REQUEST.test(t))
-    return 'Requests for passwords, codes or recovery phrases are not allowed in public status text';
+  if (EMAIL.test(t) || EMAIL.test(a)) return 'email';
+  if (HANDLE.test(t)) return 'handle';
+  if (DOTTED_HOST.test(t) || DOTTED_HOST.test(a) || SPACED_TLD_PATH.test(t)) return 'host';
+  if (IPV4.test(t) || IPV4.test(a) || IPV6.test(t) || IPV6.test(a)) return 'ip';
+  if (PHONE.test(t)) return 'phone';
+  if (SECRET_NOUN.test(t) || CREDENTIAL_REQUEST.test(t)) return 'credential';
+  if (ACCOUNT_REQUEST.test(t)) return 'account_request';
   // address shapes, also on the text with white space and separators removed ("0x 5290 … EE7")
   const compact = t.replace(/[\s._:,-]+/gu, '');
   if (
@@ -155,10 +200,24 @@ export function publicTextProblem(text: string): string | null {
     /\bT[1-9A-HJ-NP-Za-km-z]{33}\b/.test(t) ||
     hasBase58Address(compact)
   )
-    return 'Wallet addresses and hashes are not allowed in public status text';
+    return 'wallet';
   return null;
 }
 
-/** A zod string that refuses links, handles, e-mail addresses and wallet addresses (see `publicTextProblem`). */
-export const plainPublicText = (s: z.ZodString) =>
-  s.refine((v) => publicTextProblem(v) === null, { error: (iss) => publicTextProblem(String(iss.input)) ?? 'Not allowed' });
+/**
+ * Returns the problem as a sentence, or null when the text is fine. `subject` names what the text is for ("public status text" for the
+ * S5 / S6 / G3 texts, "marketing text" for the marketing kinds). Pure; never throws.
+ */
+export function publicTextProblem(text: string, subject = 'public status text'): string | null {
+  const issue = publicTextIssue(text);
+  return issue === null ? null : ISSUE_TEXT[issue](subject);
+}
+
+/**
+ * A zod string that refuses links, handles, e-mail addresses, wallet addresses, markup and requests for credentials (see
+ * `publicTextProblem`). `subject` is the end of the message: "…is not allowed in <subject>".
+ */
+export const plainPublicText = (s: z.ZodString, subject = 'public status text') =>
+  s.refine((v) => publicTextProblem(v, subject) === null, {
+    error: (iss) => publicTextProblem(String(iss.input), subject) ?? 'Not allowed',
+  });
