@@ -27,7 +27,7 @@ import {
 import { EmptyState } from '@/components/ui/empty-state';
 import { useChainGas } from '@/lib/api/admin-chain';
 
-import { groupDigits, plural } from './format';
+import { groupDigits, plural, testNative } from './format';
 import { ChainHeader, SourceNote } from './primitives';
 
 type Days = '7' | '14' | '30';
@@ -184,9 +184,9 @@ export function GasPage() {
                 demo={data.isDemo}
               />
               <KpiTile
-                label={`Fee upper bound (${data.nativeSymbol})`}
+                label={`Fee upper bound (${testNative(data.nativeSymbol)})`}
                 value={data.totals.nativeFeeUpperBound}
-                unit={data.nativeSymbol}
+                unit={testNative(data.nativeSymbol)}
                 sub="Gas used × the fee cap that was signed — not the price paid"
               />
               <KpiTile
@@ -227,7 +227,7 @@ export function GasPage() {
               flush
               mobileBare
             >
-              <PurposeTable rows={data.purposes} symbol={data.nativeSymbol} />
+              <PurposeTable rows={data.purposes} symbol={testNative(data.nativeSymbol)} />
             </Panel>
             {data.steps.length > 0 ? (
               <Panel title="Round mirroring steps" description="Average gas of each contract call">

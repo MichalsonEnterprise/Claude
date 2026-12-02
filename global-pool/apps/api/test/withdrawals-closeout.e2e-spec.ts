@@ -153,6 +153,26 @@ describe('four-eyes withdrawal approvals (R22, R23)', () => {
     expect(audit).toMatchObject({ actorType: 'system' });
   });
 
+  it('fx14 (verify3 power#3): a second approval on the first approval of an admin who was disabled meanwhile releases nothing (409 REQUESTER_DISABLED); declining still works', async () => {
+    const id = await flaggedWithdrawal();
+    const a = await asAuthAdmin('finance', 'A. Disabled After');
+    const b = await asAuthAdmin('compliance', 'B. Second');
+    const first = await withdrawals.adminApprove(a, id, 'Destination verified', meta);
+    expect(first.fourEyes).toMatchObject({ approvals: 1, of: 2 });
+    await t.prisma.adminUser.update({ where: { id: a.id }, data: { status: 'disabled' } });
+    const err = await withdrawals.adminApprove(b, id, 'Second approval', meta).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'CONFLICT' });
+    expect((err as { getResponse: () => { error: { details: unknown } } }).getResponse().error.details).toMatchObject({
+      reason: 'REQUESTER_DISABLED',
+      requesterState: 'disabled',
+    });
+    expect((await t.prisma.withdrawal.findUniqueOrThrow({ where: { id } })).status).toBe('under_review');
+    expect((await t.prisma.adminApproval.findFirstOrThrow({ where: { targetId: id } })).status).toBe('pending'); // untouched
+    // declining stays open: the second admin can reject the withdrawal
+    await withdrawals.adminReject(b, id, 'The first approver was disabled: reviewing again', meta);
+    expect((await t.prisma.withdrawal.findUniqueOrThrow({ where: { id } })).status).toBe('rejected');
+  });
+
   it('a second approval racing the requester withdrawing the first one releases nothing', async () => {
     const id = await flaggedWithdrawal();
     const a = await asAuthAdmin('finance', 'A. Withdraws');

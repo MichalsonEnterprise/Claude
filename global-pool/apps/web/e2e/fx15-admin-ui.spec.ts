@@ -334,7 +334,19 @@ test.describe.serial('ADMIN › fx15 UI fixes', () => {
       await page.unroute(/\/admin\/blockchain\/events\?/);
       await page.getByTestId('stale-banner').getByRole('button', { name: 'Retry' }).click();
       await expect(page.getByTestId('stale-banner')).toBeHidden({ timeout: 30_000 });
+
+      // the browser REALLY goes offline (Playwright's network emulation, not only the `offline` event): the auto-refresh is
+      // paused, the rows stay under "You are offline", and when the network is back the banner goes by itself
+      await page.goto('/admin/blockchain/transactions');
+      await expect(page.getByText('In flight now').first()).toBeVisible();
+      await context.setOffline(true);
+      await expect(page.getByTestId('stale-banner')).toContainText(/You are offline/, { timeout: 60_000 });
+      await expect(page.getByText('In flight now').first()).toBeVisible(); // the data already loaded is still there
+      await page.screenshot({ path: `${SHOTS}/chain-transactions-real-offline-1440.png` });
+      await context.setOffline(false);
+      await expect(page.getByTestId('stale-banner')).toBeHidden({ timeout: 60_000 });
     } finally {
+      await context.setOffline(false).catch(() => undefined);
       await context.close();
     }
   });
@@ -514,7 +526,8 @@ test.describe.serial('ADMIN › fx15 UI fixes', () => {
       await expect(banner).toContainText('All games are paused by the global switch');
       await expect(banner.getByRole('link', { name: 'Open System configuration' })).toBeVisible();
       await expect(page.getByText(/titles paused by the global switch/).first()).toBeVisible();
-      await expect(page.getByText('Paused · global switch').first()).toBeVisible();
+      // the catalogue table (the phone cards of the same rows are in the DOM too, hidden at this width)
+      await expect(page.locator('table').getByText('Paused · global switch').first()).toBeVisible();
       await page.screenshot({ path: `${SHOTS}/games-list-global-off-1440.png` });
 
       await page.goto('/admin/games/status');
@@ -620,7 +633,7 @@ test.describe.serial('ADMIN › fx15 UI fixes', () => {
     page,
     request,
   }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(360_000);
     // spend the public budget (60 / minute / IP): the server-side prefetch of the home page and the browser then both get 429
     let throttled = 0;
     for (let i = 0; i < 90 && throttled < 5; i++) {
@@ -645,9 +658,16 @@ test.describe.serial('ADMIN › fx15 UI fixes', () => {
     await page.screenshot({ path: `${SHOTS}/home-winners-429-390.png` });
     expect(await noOverflow(page)).toBeLessThanOrEqual(1);
     await page.setViewportSize({ width: 1440, height: 1000 });
-    // when the budget is back, Try again loads the real feed (the button counts down the Retry-After first)
-    await expect(strip.getByRole('button', { name: 'Try again' })).toBeEnabled({ timeout: 90_000 });
-    await strip.getByRole('button', { name: 'Try again' }).click();
-    await expect(page.getByTestId('recent-wins-error')).toBeHidden({ timeout: 30_000 });
+    // when the budget is back, Try again loads the real feed. The browser cannot read Retry-After across origins (the API
+    // does not expose the header, a hand-off to fx14), so the button counts down the 10 s default; a click that comes before
+    // the 60 s block is over gets a fresh 429 and a fresh countdown, so the test keeps asking like a person would.
+    const deadline = Date.now() + 150_000;
+    while ((await page.getByTestId('recent-wins-error').count()) > 0 && Date.now() < deadline) {
+      const again = page.getByTestId('recent-wins-error').getByRole('button', { name: 'Try again' });
+      if ((await again.count()) > 0 && (await again.isEnabled())) await again.click().catch(() => undefined);
+      await page.waitForTimeout(3_000);
+    }
+    await expect(page.getByTestId('recent-wins-error')).toBeHidden();
+    await expect(page.locator('#activity .animate-pulse')).toHaveCount(0);
   });
 });

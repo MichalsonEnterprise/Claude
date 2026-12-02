@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { AppError } from '../../common/errors';
 import { AppConfig } from '../../config/app-config';
 import { findApiRoot } from '../../config/load-env';
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { deriveEvmAddress, generateDevXpub, parseXpub, xpubFingerprint } from './hd';
 
 const INDEX_LOCK = 7_262_101;
@@ -61,18 +61,24 @@ export class DepositAddressService implements OnModuleInit {
     }
   }
 
-  /** Get (or assign) the player's deposit address for an enabled network. */
-  async forUser(userId: string, network: ChainKey) {
+  /**
+   * Get (or assign) the player's deposit address for an enabled network.
+   * `db`: a caller that is INSIDE a database transaction (the DEMO deposit simulation) passes the transaction client, so the lookup and the
+   * assignment run on the connection it already holds — a second pool connection from inside a transaction can deadlock the pool under a
+   * burst (verify3 power#0; found by running the e2e suite with a pool of ONE connection). The advisory lock then lives as long as that
+   * transaction, which only serialises the assignment of new addresses.
+   */
+  async forUser(userId: string, network: ChainKey, db?: Tx) {
     const chain = CHAINS[network];
     if (!chain.enabled)
       throw new AppError('NETWORK_NOT_AVAILABLE', `${chain.name} deposits are coming soon`);
     if (chain.family !== 'evm')
       throw new AppError('NETWORK_NOT_AVAILABLE', `${chain.name} is not supported yet`);
-    const existing = await this.prisma.depositAddress.findUnique({
+    const existing = await (db ?? this.prisma).depositAddress.findUnique({
       where: { userId_network: { userId, network } },
     });
     if (existing) return this.view(existing);
-    const row = await this.prisma.tx(async (tx) => {
+    const assign = async (tx: Tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${INDEX_LOCK})`;
       const again = await tx.depositAddress.findUnique({
         where: { userId_network: { userId, network } },
@@ -95,7 +101,8 @@ export class DepositAddressService implements OnModuleInit {
           xpubFingerprint: this.fingerprint,
         },
       });
-    });
+    };
+    const row = db ? await assign(db) : await this.prisma.tx(assign);
     return this.view(row);
   }
 

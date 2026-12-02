@@ -453,7 +453,7 @@ export class DepositsService {
       { scope: 'deposit.simulate', ownerId: userId, key: input.idempotencyKey, request: input },
       async (tx) => {
         await this.rg.assertCanDeposit(userId, input.amount, tx);
-        const address = await this.addresses.forUser(userId, input.network);
+        const address = await this.addresses.forUser(userId, input.network, tx);
         const txHash = `0x${randomBytes(32).toString('hex')}`;
         const deposit = await this.recordDetected(tx, {
           network: input.network,

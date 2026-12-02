@@ -47,7 +47,6 @@ import {
   OfflinePanel,
   REQUESTER_STATE_LABEL,
   RequesterNotice,
-  requesterBlocksApproval,
   StaleBanner,
 } from '@/components/admin-b/primitives';
 
@@ -94,29 +93,44 @@ export function timeLeft(iso: string | null, now: number) {
   return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`;
 }
 
+/** The label of a requester who is no longer valid ("Requester disabled"), `null` for an active one (or an older server). */
+function blockedRequesterLabel(state: ApprovalItem['requesterState']): string | null {
+  return state === 'disabled' || state === 'lost_permission' ? REQUESTER_STATE_LABEL[state] : null;
+}
+
+/** "Requester disabled · decline only": the request can be declined here or in its module, never approved (fx14, verify3 power#3). */
+function RequesterBlockedNote({ label }: { label: string }) {
+  return (
+    <span
+      data-testid="inbox-requester-state"
+      className="inline-flex items-center gap-1.5 text-label-m text-text-warning"
+    >
+      <AlertTriangle aria-hidden className="size-4 shrink-0" /> {label} · decline only
+    </span>
+  );
+}
+
 export function YourRole({ a }: { a: ApprovalItem }) {
+  const blocked = blockedRequesterLabel(a.requesterState);
   if (opensInModule(a))
+    // A request decided in its own module (games, system, compliance, chain, affiliates, the pool breaker) says the same as a
+    // request decided here: its requester was switched off / lost the permission, so it can only be declined.
     return (
-      <Link
-        href={a.decideAt!}
-        onClick={(e) => e.stopPropagation()}
-        className="inline-flex items-center gap-1.5 text-label-m text-text-brand hover:underline"
-      >
-        <ExternalLink aria-hidden className="size-4" /> Decide in its module
-      </Link>
+      <span className="flex flex-col items-start gap-1">
+        <Link
+          href={a.decideAt!}
+          onClick={(e) => e.stopPropagation()}
+          className="inline-flex items-center gap-1.5 text-label-m text-text-brand hover:underline"
+        >
+          <ExternalLink aria-hidden className="size-4" /> Decide in its module
+        </Link>
+        {blocked ? <RequesterBlockedNote label={blocked} /> : null}
+      </span>
     );
   switch (a.yourRole) {
     case 'can_decide':
       // a request whose requester is no longer valid cannot be approved — it can be declined (fx14, verify3 power#3)
-      if (requesterBlocksApproval(a.requesterState) && a.requesterState && a.requesterState !== 'active')
-        return (
-          <span
-            data-testid="inbox-requester-state"
-            className="inline-flex items-center gap-1.5 text-label-m text-text-warning"
-          >
-            <AlertTriangle aria-hidden className="size-4" /> {REQUESTER_STATE_LABEL[a.requesterState]} · decline only
-          </span>
-        );
+      if (blocked) return <RequesterBlockedNote label={blocked} />;
       return (
         <span className="inline-flex items-center gap-1.5 text-label-m text-text-success">
           <CircleCheck aria-hidden className="size-4" /> You can decide

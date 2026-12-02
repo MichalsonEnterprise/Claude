@@ -174,6 +174,25 @@ describe('fx14 power#0: with a pool of ONE connection every stake route settles 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
   }, 60_000);
 
+  // found by running the whole e2e suite with a pool of ONE connection (fx14): the DEMO deposit simulation looked the player's deposit
+  // address up through the root client from inside its transaction (`DepositAddressService.forUser`)
+  it.each([['instant'], ['progressive']] as const)(
+    'DEMO deposit simulation (%s) for a player with no deposit address yet: the address is assigned on the transaction connection',
+    async (mode) => {
+      const player = await newPlayer(t);
+      const res = await t
+        .http()
+        .post('/dev/deposits/simulate')
+        .set(bearer(player.token))
+        .send({ network: 'arbitrum', amount: '25.00', mode, idempotencyKey: key() });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.simulated).toBe(true);
+      expect(
+        await t.prisma.depositAddress.count({ where: { userId: player.userId, network: 'arbitrum' } }),
+      ).toBe(1);
+    },
+  );
+
   it('Orbit Rush (REST): the betting window bet passes the gate with a single connection', async () => {
     const clock = t.app.get(GameClock);
     const engine = t.app.get(CrashEngineService);

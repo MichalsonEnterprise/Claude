@@ -68,7 +68,10 @@ Repository: `/home/user/Claude` (branch `claude/keen-wozniak-q8eb3p`). The platf
 ## Database connections inside a transaction (fx14, verify3 power#0)
 - **Never touch the root `PrismaService` (or any service that defaults to it) from inside a `prisma.tx(...)` / `idempotency.run(...)` callback.** The pool is small; a transaction that waits for a SECOND
   connection while holding its own deadlocks the pool under a burst (`P2024` after the pool timeout, `500`). Pass the transaction client (`tx`) to every helper — including the cached ones: `FeatureFlagsService.isEnabled(key, tx)`,
-  `GeoService.isPermitted(country, tx)`, `GameConfigService.assertAcceptsNewBets(..., tx)`, `RestrictionsService.active(id, tx)`. A cache that refreshes must accept a `db` argument.
+  `GeoService.isPermitted(country, tx)`, `GameConfigService.assertAcceptsNewBets(..., tx)`, `RestrictionsService.active(id, tx)`, `DepositAddressService.forUser(userId, network, tx)`. A cache that refreshes must accept a `db` argument.
+- **Find the rest by running the e2e suite with a pool of ONE connection**: `DATABASE_URL_TEST='postgresql://postgres@127.0.0.1:5432/globalpool_<key>_test?schema=public&connection_limit=1&pool_timeout=3'`
+  (own `BULLMQ_PREFIX`, `E2E_LOG_LEVEL=error`). Any read that goes through the root client while a transaction is open then waits for the only connection and answers `500` with `P2024` in the log; grep the log for
+  `Timed out fetching a new connection` and read the stack. (fx14 found `forUser` in the DEMO deposit simulation this way; a static AST scan of the transaction callbacks had missed it because the read sat in a helper called without `tx`.)
 - **Prove it with a small pool.** The e2e helper pattern in `test/fx14-pool-burst.e2e-spec.ts` boots the whole app with `connection_limit=1` (any second connection from inside a transaction then times out at once) and with
   `connection_limit=4` plus a burst of 4× the pool, right after dropping the caches (`FeatureFlagsService.invalidate()`, `GameConfigService.invalidate()`, `GeoService.invalidate()`).
 - **A refusal for an admin whose requester is no longer valid** (`REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION`) is a rule of every four-eyes module: use `assertRequesterStillValid(db, approval, { permission | anyRole })` from

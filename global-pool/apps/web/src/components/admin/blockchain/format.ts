@@ -32,6 +32,14 @@ export function testUsdt(text: string): string {
   return text.replace(/(?<![Tt]est )\bUSDT\b/g, 'test USDT');
 }
 
+/**
+ * The native gas token of the (testnet-only) chain, said as what it is: "test ETH", never a bare "ETH" next to "test USDT"
+ * (verify3 truth#14). An amount that already says "test …" is left alone.
+ */
+export function testNative(symbol: string): string {
+  return /^test /i.test(symbol) ? symbol : `test ${symbol}`;
+}
+
 /** "1 deposit" / "2 deposits" — counts in KPI sub-lines must read correctly for 0, 1 and many. */
 export function plural(n: number, one: string, many: string = `${one}s`): string {
   return `${groupDigits(n)} ${n === 1 ? one : many}`;

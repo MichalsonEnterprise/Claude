@@ -27,6 +27,7 @@ import { addHours, periodStart } from '../../common/time';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { JOBS, QUEUES } from '../../infra/queues/queues';
 import { AmlService } from '../aml/aml.service';
+import { assertRequesterStillValid } from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import { FeatureFlagsService } from '../feature-flags/feature-flags.service';
 import { IdempotencyService } from '../idempotency/idempotency.service';
@@ -491,6 +492,9 @@ export class WithdrawalsService {
               'Four-eyes rule: a different admin must give the second approval',
             );
           }
+          // fx14 (verify3 power#3): the FIRST approval is the request. If the admin who gave it was disabled since (or lost the permission), it
+          // is no standing consent: the second admin cannot complete the release on it (409 REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION)
+          await assertRequesterStillValid(tx, pending, { permission: 'withdrawals.approve' });
           // Claim the first approval with a status guard: if its requester withdrew it (or it was decided / expired)
           // concurrently, nothing is released — the only standing consent would be this admin's.
           const claimed = await tx.adminApproval.updateMany({

@@ -384,24 +384,21 @@ function LiveBetsTable() {
             </tbody>
           </table>
         </div>
-        {/* the sentence counts rows: it is not printed for a feed that failed to load (it would say "0 settled wins") */}
-        <p
-          className={cn(
-            'mt-3 flex items-start gap-2 px-4 text-caption text-text-tertiary',
-            bets.isError && !bets.data && 'hidden',
-          )}
-        >
-          <Activity aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-brand" />
-          <span data-testid="activity-table-note">
-            {!REAL_FEEDS
-              ? EXAMPLE_FEED_NOTE
-              : tab === 'rounds'
-                ? 'The latest settled and cancelled Global Pool rounds · cancelled rounds are refunded to Owed.'
-                : tab === 'big'
-                  ? `The biggest Global Pool prizes of the last 30 days (test USDT, DEMO rounds). “Hidden player” = not named publicly.`
-                  : `The latest ${data.length} settled wins of the last 7 days. “Hidden player” = not named publicly.`}
-          </span>
-        </p>
+        {/* the sentence counts rows: it is not rendered at all for a feed that failed to load (it would say "0 settled wins") */}
+        {bets.isError && !bets.data ? null : (
+          <p className="mt-3 flex items-start gap-2 px-4 text-caption text-text-tertiary">
+            <Activity aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-brand" />
+            <span data-testid="activity-table-note">
+              {!REAL_FEEDS
+                ? EXAMPLE_FEED_NOTE
+                : tab === 'rounds'
+                  ? 'The latest settled and cancelled Global Pool rounds · cancelled rounds are refunded to Owed.'
+                  : tab === 'big'
+                    ? `The biggest Global Pool prizes of the last 30 days (test USDT, DEMO rounds). “Hidden player” = not named publicly.`
+                    : `The latest ${data.length} settled wins of the last 7 days. “Hidden player” = not named publicly.`}
+            </span>
+          </p>
+        )}
       </div>
     </div>
   );

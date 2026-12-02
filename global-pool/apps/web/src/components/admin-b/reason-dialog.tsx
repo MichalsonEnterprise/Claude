@@ -8,7 +8,7 @@
  */
 import { zodResolver } from '@hookform/resolvers/zod';
 import { adminReasonSchema, totpCodeSchema } from '@gp/shared/schemas';
-import { ScrollText, Users } from 'lucide-react';
+import { Info, ScrollText, Users } from 'lucide-react';
 import * as React from 'react';
 import { Controller, useForm, type Resolver } from 'react-hook-form';
 import { z } from 'zod';
@@ -320,11 +320,6 @@ export function ReasonDialog({
           edited.
         </span>
       </p>
-      {blockedBecause ? (
-        <p id={blockedId} data-testid="reason-dialog-blocked" className="text-caption text-text-secondary">
-          {blockedBecause}
-        </p>
-      ) : null}
       {serverError ? (
         <p
           role="alert"
@@ -335,6 +330,19 @@ export function ReasonDialog({
       ) : null}
     </form>
   );
+
+  // Why the confirm button waits. It sits right above the footer, OUTSIDE the scrolling body: a disabled button whose reason
+  // is scrolled out of view tells the person nothing (verify3 truth#10).
+  const blockedNote = blockedBecause ? (
+    <p
+      id={blockedId}
+      data-testid="reason-dialog-blocked"
+      className="flex items-start gap-2 border-t border-border-subtle bg-bg-secondary px-4 py-3 text-caption text-text-secondary tablet:px-6"
+    >
+      <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
+      <span>{blockedBecause}</span>
+    </p>
+  ) : null;
 
   const footer = (
     <>
@@ -369,6 +377,7 @@ export function ReasonDialog({
             {description ? <SheetDescription>{description}</SheetDescription> : null}
           </SheetHeader>
           <SheetBody className="overflow-y-auto">{body}</SheetBody>
+          {blockedNote}
           <SheetFooter className="flex-row gap-2">{footer}</SheetFooter>
         </SheetContent>
       </Sheet>
@@ -382,6 +391,7 @@ export function ReasonDialog({
           {description ? <DialogDescription>{description}</DialogDescription> : null}
         </DialogHeader>
         <DialogBody className="overflow-y-auto">{body}</DialogBody>
+        {blockedNote}
         <DialogFooter>{footer}</DialogFooter>
       </DialogContent>
     </Dialog>

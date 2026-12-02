@@ -78,6 +78,7 @@ import {
 } from '@/components/admin-b/reason-logic';
 import { DailyChart as AffiliateDailyChart } from '@/components/admin/affiliates/stats-page';
 import { addressBlockedBecause } from '@/components/admin/blockchain/change-requests';
+import { testNative } from '@/components/admin/blockchain/format';
 import { DailyChart as GasDailyChart } from '@/components/admin/blockchain/gas-page';
 import { Throughput } from '@/components/admin/blockchain/health-page';
 import { CASE_NOTE_MIN, caseNoteAccepted } from '@/components/admin/compliance/cases-page';
@@ -376,6 +377,14 @@ describe('truth#10 — rules the client knows are checked before a code is typed
     expect(clears).toBeGreaterThan(preflight);
     expect(src.slice(preflight, clears)).toMatch(/return;/);
   });
+  it('the sentence that says WHY the confirm button waits sits above the footer, outside the scrolling body (a reason scrolled out of sight tells nobody anything)', () => {
+    const src = read('components/admin-b/reason-dialog.tsx');
+    expect(src).toMatch(/<\/DialogBody>\s*\{blockedNote\}\s*<DialogFooter>/);
+    expect(src).toMatch(/<\/SheetBody>\s*\{blockedNote\}\s*<SheetFooter/);
+    const body = src.slice(src.indexOf('const body = ('), src.indexOf('const blockedNote'));
+    expect(body).not.toContain('reason-dialog-blocked');
+    expect(src).toMatch(/aria-describedby=\{blockedBecause \? blockedId : undefined\}/);
+  });
   it('geo: a country that is not an assigned ISO code blocks the confirm button, with the reason', () => {
     expect(geoBlockedBecause('')).toMatch(/two-letter ISO country code/);
     expect(geoBlockedBecause('X')).toMatch(/two-letter ISO country code/);
@@ -455,6 +464,14 @@ describe('truth#14 — defaults the author or the admin did not choose', () => {
     const src = read('components/admin/blockchain/addresses-page.tsx');
     expect(src).toMatch(/\{v\.nativeBalance\} test ETH/);
     expect(src).not.toMatch(/\{v\.nativeBalance\} ETH/);
+  });
+  it('the gas page says "test ETH" too (testNative), and leaves an amount that already says "test" alone', () => {
+    expect(testNative('ETH')).toBe('test ETH');
+    expect(testNative('test ETH')).toBe('test ETH');
+    expect(testNative('Test ETH')).toBe('Test ETH');
+    const src = read('components/admin/blockchain/gas-page.tsx');
+    expect(src).not.toMatch(/\$\{data\.nativeSymbol\}/);
+    expect(src).not.toMatch(/unit=\{data\.nativeSymbol\}/);
   });
 });
 
@@ -574,6 +591,11 @@ describe('runner#4 — a failed winners feed says so, with a retry, instead of s
     expect((src.match(/<ErrorState/g) ?? []).length).toBe(2);
     expect(src).toMatch(/data-testid="recent-wins-error"/);
   });
+  it('the row-count sentence under the table is NOT RENDERED for a failed feed (a CSS-hidden paragraph still sits in the DOM)', () => {
+    const src = read('components/home/activity.tsx');
+    expect(src).toMatch(/bets\.isError && !bets\.data \? null : \(/);
+    expect(src).not.toMatch(/bets\.isError && !bets\.data && 'hidden'/);
+  });
 });
 
 // ── runner#5 / runner#6 ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -649,6 +671,24 @@ describe('power#3 — the requester state: pure helpers, the notice and the inbo
     expect(out).toMatch(/Requester disabled · decline only/);
     expect(out).not.toMatch(/You can decide/);
     expect(text(html(<YourRole a={row({ requesterState: 'lost_permission' })} />))).toMatch(/Requester lost permission · decline only/);
+  });
+  it('a request decided in ITS OWN module (yourRole external / decideAt) keeps the link and says the requester is disabled (the games, system, compliance, chain and payout requests all are)', () => {
+    const external = (over: Record<string, unknown> = {}) =>
+      row({ yourRole: 'external', decideAt: '/admin/games/status?game=pool-keno', ...over });
+    const out = html(<YourRole a={external({ requesterState: 'disabled' })} />);
+    expect(text(out)).toMatch(/Decide in its module/);
+    expect(out).toContain('href="/admin/games/status?game=pool-keno"');
+    expect(out).toContain('data-testid="inbox-requester-state"');
+    expect(text(out)).toMatch(/Requester disabled · decline only/);
+    expect(text(html(<YourRole a={external({ requesterState: 'lost_permission' })} />))).toMatch(
+      /Requester lost permission · decline only/,
+    );
+    // an active (or unreported) requester: the link only
+    for (const ok of [{}, { requesterState: 'active' }]) {
+      const plain = html(<YourRole a={external(ok)} />);
+      expect(text(plain)).toMatch(/Decide in its module/);
+      expect(plain).not.toContain('inbox-requester-state');
+    }
   });
   it('an active (or unreported) requester still reads "You can decide"', () => {
     expect(text(html(<YourRole a={row()} />))).toMatch(/You can decide/);

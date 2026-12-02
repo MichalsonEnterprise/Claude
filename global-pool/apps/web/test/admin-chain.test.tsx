@@ -1603,7 +1603,8 @@ describe('B8 gas statistics', () => {
     const html = render(<GasPage />, { data: [[K.gas(14), gas()]] });
     const t = text(html);
     expect(t).toMatch(/4,500,000/);
-    expect(t).toMatch(/Fee upper bound \(ETH\)/);
+    expect(t).toMatch(/Fee upper bound \(test ETH\)/); // testnet native token: never a bare "ETH" (verify3 truth#14)
+    expect(t).not.toMatch(/\(ETH\)/);
     expect(t).toMatch(/not the price paid/);
     expect(t).toMatch(/UPPER BOUND/);
     expect(t).toMatch(/no price feed/);
