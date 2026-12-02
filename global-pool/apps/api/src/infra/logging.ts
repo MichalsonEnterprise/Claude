@@ -1,31 +1,97 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Params } from 'nestjs-pino';
+import { stdSerializers } from 'pino';
 
+import { scrubDeep, scrubSecrets } from '../common/redact';
 import type { AppConfig } from '../config/app-config';
 
 const REQUEST_ID = /^[A-Za-z0-9._:-]{8,128}$/;
 
 /**
- * Query keys whose VALUE is personal or searchable data: the wave-3 consoles search by sanctions names, handles and e-mail addresses
- * in `?q=`. A value of one of these keys never reaches a log line (verify3 security#3); other keys (page, sort, filters) stay for debugging.
+ * The query keys whose VALUE may be logged — an ALLOW-LIST (fx16, verify4 security#8). The first version listed the sensitive keys
+ * (`q`, `search`, `email` …) and logged everything else, so `q[]=…`, `q[a]=…` and any key nobody thought of wrote their value in
+ * clear. Now every other value is `[redacted]`. A bracket suffix is cut before matching (`page[]` is `page`), and a value that is
+ * not a short plain string keeps only its shape. These keys carry paging, view and filter choices, never a search term.
  */
-const SENSITIVE_QUERY_KEY =
-  /^(?:q|query|search|term|text|email|e-?mail|handle|name|first_?name|last_?name|phone|address|wallet|account|subject|player|user|username|ip|token|code|secret|key|password)$/i;
+const LOGGED_QUERY_KEYS = new Set([
+  'page',
+  'pagesize',
+  'limit',
+  'view',
+  'kind',
+  'type',
+  'sort',
+  'order',
+  'dir',
+  'status',
+  'state',
+  'category',
+  'period',
+  'days',
+  'placement',
+  'game',
+  'lang',
+]);
+const SAFE_QUERY_VALUE = /^[A-Za-z0-9 _.:-]{0,40}$/u;
+/** `q[a]` and `q[]` are `q`: the key is judged without its bracket suffix. */
+const queryKeyBase = (key: string): string => key.replace(/\[.*$/su, '').trim().toLowerCase();
 
 /** The path of a request URL without its query string and fragment. */
 export function pathOnly(url: unknown): string {
   return typeof url === 'string' ? (url.split(/[?#]/u, 1)[0] ?? '') : '';
 }
 
-/** The query object with every sensitive value replaced; a key that is not a plain string value keeps only its shape. */
-function redactQuery(query: unknown): Record<string, unknown> {
+/** The query object with every value replaced except the allow-listed keys; a value that is not a short plain string keeps only its shape. */
+export function redactQuery(query: unknown): Record<string, unknown> {
   if (!query || typeof query !== 'object') return {};
   const out: Record<string, unknown> = {};
+  let n = 0;
   for (const [k, v] of Object.entries(query as Record<string, unknown>)) {
-    out[k] = SENSITIVE_QUERY_KEY.test(k) ? '[redacted]' : typeof v === 'string' || typeof v === 'number' ? v : '[object]';
+    if (++n > 30) {
+      out['[more]'] = '[redacted]';
+      break;
+    }
+    // the KEY is attacker-chosen text too: it is logged only when it is short and plain
+    const key = SAFE_QUERY_VALUE.test(k.replace(/\[.*$/su, '')) && k.length <= 40 ? k : '[key]';
+    const allowed = LOGGED_QUERY_KEYS.has(queryKeyBase(k));
+    if (!allowed) out[key] = '[redacted]';
+    else if (typeof v === 'string' && SAFE_QUERY_VALUE.test(v)) out[key] = v;
+    else if (typeof v === 'number') out[key] = v;
+    else out[key] = typeof v === 'string' ? '[redacted]' : '[object]';
   }
   return out;
+}
+
+/** The log object with every top-level string value scrubbed (see `scrubSecrets`). */
+export function scrubTopLevelStrings(obj: Record<string, unknown>): Record<string, unknown> {
+  let out: Record<string, unknown> | null = null;
+  for (const [k, v] of Object.entries(obj)) {
+    if (typeof v === 'string') {
+      const clean = scrubSecrets(v);
+      if (clean !== v) (out ??= { ...obj })[k] = clean;
+    }
+  }
+  return out ?? obj;
+}
+
+/** An error as it is logged: pino's standard serialization (message, stack, type, own properties, cause), every string scrubbed. */
+export function serializeErr(err: unknown): unknown {
+  return scrubDeep(stdSerializers.err(err as Error));
+}
+
+/**
+ * The level of the "request completed" line. A refusal the code produced on purpose (`res.locals.gpRefusal`, set by the exception
+ * filter for a typed AppError such as 503 GAMES_PAUSED / GAME_PAUSED / GAME_DISABLED / GAME_MAINTENANCE) is `warn`, not `error`: an
+ * operator switch that is ON must not flood the error log (verify4 power#6 / security#12). Every other 5xx or errored request stays
+ * `error`, 4xx `warn`, the rest `info`.
+ */
+export function requestLogLevel(_req: IncomingMessage, res: ServerResponse, err?: Error): 'info' | 'warn' | 'error' {
+  const refusal = (res as ServerResponse & { locals?: { gpRefusal?: unknown } }).locals?.gpRefusal;
+  if (refusal && !err) return 'warn';
+  if (err || res.statusCode >= 500) return 'error';
+  if (res.statusCode >= 400) return 'warn';
+  return 'info';
 }
 
 /**
@@ -50,7 +116,18 @@ export function loggerParams(config: AppConfig): Params {
         res.setHeader('X-Request-Id', id);
         return id;
       },
-      serializers: { req: serializeReq },
+      serializers: { req: serializeReq, err: serializeErr },
+      // every string a log call receives is scrubbed of URLs and credentials (a viem error message carries the full RPC URL, whose path
+      // holds the provider key — verify4 security#3); an `err` object is scrubbed by `serializeErr` above
+      hooks: {
+        logMethod(this: unknown, args: unknown[], method: (...a: unknown[]) => void) {
+          return method.apply(this, args.map((a) => (typeof a === 'string' ? scrubSecrets(a) : a)));
+        },
+      },
+      // the top-level STRING fields of a log object (`trace`, `stack`, `message` passed by hand …); objects (req, res, err) have their own
+      // serializers and are never walked here
+      formatters: { log: scrubTopLevelStrings },
+      customLogLevel: requestLogLevel,
       redact: {
         paths: [
           'req.headers.authorization',

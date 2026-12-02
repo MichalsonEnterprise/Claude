@@ -51,6 +51,22 @@ function bodyParserError(
 }
 
 /**
+ * Any other error a middleware raised on purpose for the CLIENT: an integer 4xx `status` / `statusCode` and `expose === true` (http-errors'
+ * "safe to show" flag). A body with `Content-Encoding: gzip | deflate | br` and invalid compressed data raises a zlib error that has
+ * both and no `type`, so it used to fall through to 500 (verify4 security#4); any client can trigger one on any route.
+ */
+function exposedClientError(exception: unknown): { status: number } | null {
+  if (!exception || typeof exception !== 'object') return null;
+  const e = exception as { status?: unknown; statusCode?: unknown; expose?: unknown };
+  const status = Number.isInteger(e.status) ? (e.status as number) : Number.isInteger(e.statusCode) ? (e.statusCode as number) : null;
+  if (e.expose !== true || status === null || status < 400 || status > 499) return null;
+  return { status };
+}
+
+/** The reasons of a typed refusal an OPERATOR switched on (a pause, a disabled title, a maintenance window): logged at `info`, never `error`. */
+const OPERATOR_REFUSALS = new Set(['GAMES_PAUSED', 'GAME_PAUSED', 'GAME_DISABLED', 'GAME_MAINTENANCE']);
+
+/**
  * Global exception filter: every error leaves the API as the shared error envelope
  * `{ "error": { code, message, statusCode, requestId?, issues?, details? } }` (errorEnvelopeSchema in @gp/shared).
  * Internal errors are logged with the request id and never leak stack traces or SQL to clients.
@@ -72,10 +88,23 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const envelope = this.toEnvelope(exception, req);
     envelope.error.requestId = requestId;
     if (envelope.error.statusCode >= 500) {
-      this.logger.error(
-        { err: exception, requestId, path: pathOnly(req.originalUrl ?? req.url) },
-        exception instanceof Error ? exception.message : 'Unhandled error',
-      );
+      if (exception instanceof AppError && exception.code !== 'INTERNAL_ERROR') {
+        // A typed refusal the code produced on purpose (503 GAMES_PAUSED / GAME_PAUSED / GAME_DISABLED / GAME_MAINTENANCE, a switched-off
+        // service …) is not a bug: no stack, no error level (verify4 power#6 / security#12 — an operator switch that is ON used to
+        // write one error line with a stack per refused request). An unexpected 5xx below stays an error. `gpRefusal` tells the
+        // request logger (`requestLogLevel`) the same.
+        const reason = typeof exception.details?.reason === 'string' ? exception.details.reason : null;
+        res.locals.gpRefusal = reason ?? exception.code;
+        const line = { code: exception.code, reason, requestId, path: pathOnly(req.originalUrl ?? req.url) };
+        const text = `Refused: ${exception.code}${reason ? ` ${reason}` : ''}`;
+        if (reason && OPERATOR_REFUSALS.has(reason)) this.logger.log(line, text);
+        else this.logger.warn(line, text);
+      } else {
+        this.logger.error(
+          { err: exception, requestId, path: pathOnly(req.originalUrl ?? req.url) },
+          exception instanceof Error ? exception.message : 'Unhandled error',
+        );
+      }
     }
     if (!res.headersSent) res.status(envelope.error.statusCode).json(envelope);
   }
@@ -137,6 +166,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
     if (bodyParser && bodyParser.status >= 400 && bodyParser.status < 500) {
       return makeErrorEnvelope('BAD_REQUEST', 'The request body could not be read', { statusCode: bodyParser.status });
+    }
+    const exposed = exposedClientError(exception);
+    if (exposed) {
+      return makeErrorEnvelope('BAD_REQUEST', 'The request body could not be read', { statusCode: exposed.status });
     }
     return makeErrorEnvelope('INTERNAL_ERROR', 'Something went wrong. Please try again.', {
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,

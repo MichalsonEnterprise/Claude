@@ -216,7 +216,7 @@ export class AdminComplianceService {
     };
   }
 
-  async kycDetail(id: string, now = new Date()) {
+  async kycDetail(admin: Pick<AuthAdmin, 'permissions'>, id: string, now = new Date()) {
     const r = await this.prisma.kycRecord.findUnique({
       where: { id },
       include: {
@@ -271,7 +271,9 @@ export class AdminComplianceService {
         dueAt: due.toISOString(),
         hoursLeft: Math.floor((due.getTime() - now.getTime()) / 3_600_000),
       },
-      canDecide: OPEN_KYC.includes(r.status),
+      // the flag follows the caller's own right (verify4 security#11): a role without `kyc.review` (Support, read-only) is told it cannot
+      // decide, as the decision route will answer 403 for it anyway
+      canDecide: OPEN_KYC.includes(r.status) && admin.permissions.includes('kyc.review'),
       user: {
         id: u.id,
         handle: atHandle(u.handle),

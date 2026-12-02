@@ -55,14 +55,19 @@ export class ExclusionsService {
     private readonly audit: AuditService,
   ) {}
 
+  /**
+   * `canSeeHandle`: the @handle names a person and is shown only to a holder of `users.pii.read` (verify4 security#6). Everybody else
+   * who may read the register (Compliance, the Read-only auditor, Support …) sees the pseudonymous GP- id only; the handle is `null`.
+   */
   private row(
     r: RgSelfExclusion & { user: { publicId: string; handle: string | null } },
     now: Date,
+    canSeeHandle: boolean,
   ): ExclusionRow {
     const st = exclusionStatus(r, now);
     return {
       id: r.id,
-      player: { publicId: r.user.publicId, handle: r.user.handle },
+      player: { publicId: r.user.publicId, handle: canSeeHandle ? r.user.handle : null },
       kind: isBreak(r.duration) ? 'cooling_off' : 'self_exclusion',
       duration: r.duration,
       durationLabel: durationLabel(r.duration),
@@ -76,15 +81,22 @@ export class ExclusionsService {
     };
   }
 
-  private searchWhere(q: string | undefined): Prisma.RgSelfExclusionWhereInput {
+  /**
+   * Search the register. By the pseudonymous GP- id for everybody; by @handle (substring) ONLY with `users.pii.read`: otherwise a reader
+   * could learn whether a NAMED person is self-excluded by typing the name (verify4 security#6). Without the right a handle search
+   * simply finds nothing — the same answer as for a name that is not in the register.
+   */
+  private searchWhere(q: string | undefined, canSearchHandle: boolean): Prisma.RgSelfExclusionWhereInput {
     const v = q?.trim().replace(/^@/, '');
     if (!v) return {};
-    return { user: { OR: [{ handle: { contains: v.toLowerCase() } }, { publicId: { equals: v.toUpperCase() } }] } };
+    const byId = { publicId: { equals: v.toUpperCase() } };
+    return { user: canSearchHandle ? { OR: [{ handle: { contains: v.toLowerCase() } }, byId] } : byId };
   }
 
   async list(admin: AuthAdmin, query: AdminExclusionsQuery, now = new Date()): Promise<ExclusionsResponse> {
+    const canSeeHandle = admin.permissions.includes('users.pii.read');
     const where: Prisma.RgSelfExclusionWhereInput = {
-      AND: [exclusionViewWhere(query.view, now), this.searchWhere(query.q)],
+      AND: [exclusionViewWhere(query.view, now), this.searchWhere(query.q, canSeeHandle)],
     };
     const [rows, total, active, ending, reinstatement, ended] = await Promise.all([
       this.prisma.rgSelfExclusion.findMany({
@@ -131,7 +143,7 @@ export class ExclusionsService {
         endingIn7d: ending,
       },
       counts: { active: active.length, ending, reinstatement, ended },
-      items: rows.map((r) => this.row(r, now)),
+      items: rows.map((r) => this.row(r, now, canSeeHandle)),
       total,
       page: query.page,
       pageSize: query.pageSize,
@@ -140,7 +152,7 @@ export class ExclusionsService {
         'Every record here was created by the player in the app. This build has no national self-exclusion register import, so nothing is shown as coming from one.',
       controls: {
         canExport: canExportRg(admin),
-        canSeePersonalData: admin.permissions.includes('users.pii.read'),
+        canSeePersonalData: canSeeHandle,
       },
     };
   }
@@ -183,7 +195,7 @@ export class ExclusionsService {
       'source',
     ];
     const data = rows.map((r) => {
-      const x = this.row(r, now);
+      const x = this.row(r, now, pii);
       return [
         r.user.publicId,
         ...(pii ? [r.user.handle ? `@${r.user.handle}` : ''] : []),

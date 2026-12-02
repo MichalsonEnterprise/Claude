@@ -21,6 +21,12 @@ export interface VerifyOutcome {
   method: 'totp' | 'backup_code' | null;
   attemptsRemaining: number;
   lockedUntil: Date | null;
+  /**
+   * The code was refused because it is a VALID code of this factor for a step that was already accepted (a double submit, two tabs, a
+   * retry), not a wrong guess. It cost nothing: the lockout counter is untouched. Callers that keep a counter of their own (the admin
+   * sign-in) use it to give their own attempt back (verify4 security#5).
+   */
+  replay?: boolean;
 }
 
 const normalizeBackup = (code: string) => code.trim().toUpperCase().replace(/-/g, '');
@@ -144,143 +150,82 @@ export class TotpService {
   /**
    * Low-level check with replay protection + lockout bookkeeping. Never throws for a wrong code or a locked factor:
    * a locked factor comes back as `{ ok: false, lockedUntil }` (callers that surface it use `throwInvalid`).
+   *
+   * ONE transaction holds the row lock of the factor from the lock check to the bookkeeping (fx16, verify4 security#5 / power#0). The
+   * check between them is CPU only (decrypt the seed, a few HMACs), so the lock is held for milliseconds, and because every request
+   * for the same factor takes its turn there is nothing to reserve and nothing to give back:
+   *   · locked → refused WITHOUT looking at the code (a correct code cannot clear a lock, a burst cannot test more than the budget);
+   *   · a correct code → the step is remembered (replay protection) and the counter reset;
+   *   · a REPLAY (a valid code of an already accepted step) → refused as `invalid_code`, counter and lock untouched — however many
+   *     arrive at once, no 423 and no counted attempt (the earlier reserve-then-refund pair left 4 of 5 attempts used and answered 423
+   *     to the 6th simultaneous replay);
+   *   · a wrong code → counted; the STEP_UP_MAX_ATTEMPTS-th wrong code sets the lock and resets the counter.
+   * The attempt that trips the lock is still checked first, so a correct code in that slot still succeeds.
    */
   async verifyRow(
     row: TotpSecret,
     code: string,
     options: { allowBackup: boolean },
   ): Promise<VerifyOutcome> {
-    const { STEP_UP_MAX_ATTEMPTS: max } = this.config.env;
-    const now = new Date();
-    const slot = await this.reserveAttempt(row.id, now);
-    if (slot.lockedUntil && !slot.lockedNow) {
-      return { ok: false, method: null, attemptsRemaining: 0, lockedUntil: slot.lockedUntil };
-    }
-    const trimmed = code.trim();
-    let method: VerifyOutcome['method'] = null;
-    /** The code is a VALID one of this factor for a step that was already accepted: a repeat (double submit, two tabs), not a guess. */
-    let replay = false;
-    if (/^\d{6}$/.test(trimmed)) {
-      const secret = decryptSecret(row.secretEnc, this.config.totpKey);
-      const result = await verify({
-        secret,
-        token: trimmed,
-        epochTolerance: EPOCH_TOLERANCE_SECONDS,
-        ...(row.lastUsedStep !== null ? { afterTimeStep: row.lastUsedStep } : {}),
-      });
-      const step = result.valid && 'timeStep' in result ? result.timeStep : null;
-      if (step !== null) {
-        // Conditional update = atomic replay protection under concurrency.
-        const claimed = await this.prisma.totpSecret.updateMany({
-          where: {
-            id: row.id,
-            OR: [{ lastUsedStep: null }, { lastUsedStep: { lt: step } }],
-          },
-          data: { lastUsedStep: step, failedAttempts: 0, lockedUntil: null },
-        });
-        if (claimed.count === 1) method = 'totp';
-        else replay = true; // another request accepted this very step between our read and our claim
-      } else if (row.lastUsedStep !== null) {
-        // `afterTimeStep` refused it: is it a valid code of an already accepted step (a replay) or just a wrong code?
-        const again = await verify({ secret, token: trimmed, epochTolerance: EPOCH_TOLERANCE_SECONDS });
-        replay = again.valid && 'timeStep' in again && again.timeStep <= row.lastUsedStep;
-      }
-    } else if (options.allowBackup && /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(trimmed)) {
-      const used = await this.prisma.backupCode.updateMany({
-        where: {
-          totpSecretId: row.id,
-          codeHash: sha256Hex(normalizeBackup(trimmed)),
-          usedAt: null,
-        },
-        data: { usedAt: now },
-      });
-      if (used.count === 1) {
-        method = 'backup_code';
-        await this.prisma.totpSecret.update({
-          where: { id: row.id },
-          data: { failedAttempts: 0, lockedUntil: null },
-        });
-      }
-    }
-    if (method) return { ok: true, method, attemptsRemaining: max, lockedUntil: null };
-
-    // verify3 runner#8: a REPLAY of a step this admin already used (two parallel requests with the same valid code: one wins, the other
-    // is refused) is still answered `invalid_code`, but it is not a wrong guess: the slot it reserved is given back, so a double
-    // submit cannot walk the admin toward the lockout. Wrong codes are counted exactly as before (a replay is only recognised after the
-    // code proved valid for THIS factor, so it carries no information a guesser could use).
-    if (replay) {
-      const remaining = await this.refundAttempt(row.id, slot);
-      return { ok: false, method: null, attemptsRemaining: remaining, lockedUntil: null };
-    }
-
-    // The failure was already counted by the reservation (and a lock, if this was the last attempt).
-    return {
-      ok: false,
-      method: null,
-      attemptsRemaining: slot.lockedNow ? 0 : Math.max(0, max - slot.attempts),
-      lockedUntil: slot.lockedNow ? slot.lockedUntil : null,
-    };
-  }
-
-  /**
-   * Count one attempt BEFORE the code is checked, under a row lock on the fresh row: concurrent guesses each take
-   * their own slot, the lock lands on the STEP_UP_MAX_ATTEMPTS-th slot, nothing is checked while a lock is active,
-   * and a slow request can never clear a lock another request set (no stale read-modify-write). A correct code
-   * resets the counter afterwards.
-   */
-  private reserveAttempt(
-    id: string,
-    now: Date,
-  ): Promise<{ attempts: number; lockedUntil: Date | null; lockedNow: boolean }> {
     const { STEP_UP_MAX_ATTEMPTS: max, STEP_UP_LOCK_MINUTES: lockMinutes } = this.config.env;
-    return this.prisma.tx(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM totp_secrets WHERE id = ${id}::uuid FOR UPDATE`;
-      const fresh = await tx.totpSecret.findUniqueOrThrow({
-        where: { id },
-        select: { failedAttempts: true, lockedUntil: true },
-      });
-      if (fresh.lockedUntil && fresh.lockedUntil > now) {
-        return { attempts: 0, lockedUntil: fresh.lockedUntil, lockedNow: false };
-      }
-      const attempts = fresh.failedAttempts + 1;
-      const lockedUntil = attempts >= max ? addMinutes(now, lockMinutes) : null;
-      await tx.totpSecret.update({
-        where: { id },
-        data: lockedUntil
-          ? { failedAttempts: 0, lockedUntil }
-          : { failedAttempts: attempts, lockedUntil: null },
-      });
-      return { attempts, lockedUntil, lockedNow: lockedUntil !== null };
-    });
-  }
-
-  /**
-   * Give back the slot THIS attempt reserved (see `reserveAttempt`), under the same row lock. If the reservation was the one that
-   * tripped the lock, the lock is lifted again (only while it is still the lock this attempt set); otherwise the counter goes down
-   * by one (never below zero: a concurrent success already reset it). Returns the attempts the admin has left.
-   */
-  private refundAttempt(
-    id: string,
-    slot: { lockedUntil: Date | null; lockedNow: boolean },
-  ): Promise<number> {
-    const { STEP_UP_MAX_ATTEMPTS: max } = this.config.env;
-    return this.prisma.tx(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM totp_secrets WHERE id = ${id}::uuid FOR UPDATE`;
-      const fresh = await tx.totpSecret.findUniqueOrThrow({
-        where: { id },
-        select: { failedAttempts: true, lockedUntil: true },
-      });
-      if (slot.lockedNow) {
-        if (fresh.lockedUntil && slot.lockedUntil && fresh.lockedUntil.getTime() === slot.lockedUntil.getTime()) {
-          await tx.totpSecret.update({ where: { id }, data: { lockedUntil: null, failedAttempts: Math.max(0, max - 1) } });
-          return 1;
+    const now = new Date();
+    const trimmed = code.trim();
+    return this.prisma.tx(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM totp_secrets WHERE id = ${row.id}::uuid FOR UPDATE`;
+        const fresh = await tx.totpSecret.findUniqueOrThrow({ where: { id: row.id } });
+        if (fresh.lockedUntil && fresh.lockedUntil > now) {
+          return { ok: false, method: null, attemptsRemaining: 0, lockedUntil: fresh.lockedUntil } satisfies VerifyOutcome;
         }
-        return 0;
-      }
-      const next = Math.max(0, fresh.failedAttempts - 1);
-      if (next !== fresh.failedAttempts) await tx.totpSecret.update({ where: { id }, data: { failedAttempts: next } });
-      return Math.max(0, max - next);
-    });
+        let method: VerifyOutcome['method'] = null;
+        let step: number | null = null;
+        /** A valid code of this factor for a step that was already accepted: a repeat, not a guess. */
+        let replay = false;
+        if (/^\d{6}$/.test(trimmed)) {
+          const secret = decryptSecret(fresh.secretEnc, this.config.totpKey);
+          const result = await verify({
+            secret,
+            token: trimmed,
+            epochTolerance: EPOCH_TOLERANCE_SECONDS,
+            ...(fresh.lastUsedStep !== null ? { afterTimeStep: fresh.lastUsedStep } : {}),
+          });
+          step = result.valid && 'timeStep' in result ? result.timeStep : null;
+          if (step !== null) method = 'totp';
+          else if (fresh.lastUsedStep !== null) {
+            // `afterTimeStep` refused it: is it a valid code of an already accepted step (a replay) or just a wrong code?
+            const again = await verify({ secret, token: trimmed, epochTolerance: EPOCH_TOLERANCE_SECONDS });
+            replay = again.valid && 'timeStep' in again && again.timeStep <= fresh.lastUsedStep;
+          }
+        } else if (options.allowBackup && /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(trimmed)) {
+          const used = await tx.backupCode.updateMany({
+            where: { totpSecretId: row.id, codeHash: sha256Hex(normalizeBackup(trimmed)), usedAt: null },
+            data: { usedAt: now },
+          });
+          if (used.count === 1) method = 'backup_code';
+        }
+        if (method) {
+          await tx.totpSecret.update({
+            where: { id: row.id },
+            data: { failedAttempts: 0, lockedUntil: null, ...(step !== null ? { lastUsedStep: step } : {}) },
+          });
+          return { ok: true, method, attemptsRemaining: max, lockedUntil: null } satisfies VerifyOutcome;
+        }
+        if (replay) {
+          // verify3 runner#8 / verify4 security#5: a replay is recognised only after the code proved valid for THIS factor, so it carries no
+          // information a guesser could use; it is refused and costs nothing
+          return { ok: false, method: null, attemptsRemaining: Math.max(0, max - fresh.failedAttempts), lockedUntil: null, replay: true } satisfies VerifyOutcome;
+        }
+        const attempts = fresh.failedAttempts + 1;
+        if (attempts >= max) {
+          const lockedUntil = addMinutes(now, lockMinutes);
+          await tx.totpSecret.update({ where: { id: row.id }, data: { failedAttempts: 0, lockedUntil } });
+          return { ok: false, method: null, attemptsRemaining: 0, lockedUntil } satisfies VerifyOutcome;
+        }
+        await tx.totpSecret.update({ where: { id: row.id }, data: { failedAttempts: attempts, lockedUntil: null } });
+        return { ok: false, method: null, attemptsRemaining: max - attempts, lockedUntil: null } satisfies VerifyOutcome;
+      },
+      { timeoutMs: 15_000 },
+    );
   }
 
   private throwInvalid(outcome: VerifyOutcome): never {

@@ -15,7 +15,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { utcNow, utcTs } from '../../infra/prisma/utc';
 import { AuditService } from '../audit/audit.service';
 import { MarketingAudienceService } from './marketing-audience.service';
-import { itemRef } from './marketing-model';
+import { itemRef, servedTextProblem } from './marketing-model';
 
 export const MARKETING_QUEUE = 'marketing';
 export const MARKETING_TICK = 'marketing.dispatch';
@@ -35,6 +35,8 @@ export interface DispatchResult {
   campaigns: number;
   delivered: number;
   waiting: string[];
+  /** Refs whose approved text fails the public-text guard (approved before the guard existed): never delivered (verify4 security#0). */
+  withheld: string[];
 }
 
 /**
@@ -56,6 +58,7 @@ export interface DispatchResult {
 @Injectable()
 export class MarketingDispatchService {
   private readonly logger = new Logger(MarketingDispatchService.name);
+  private readonly reported = new Set<string>();
   constructor(
     private readonly prisma: PrismaService,
     private readonly audience: MarketingAudienceService,
@@ -72,9 +75,20 @@ export class MarketingDispatchService {
          AND (v.ends_at IS NULL OR v.ends_at > ${utcTs(now)})
          AND NOT EXISTS (SELECT 1 FROM marketing_dispatches d
                           WHERE d.item_id = i.id AND d.version = v.version AND d.channel = ${RUN_COMPLETE})`);
-    const result: DispatchResult = { campaigns: 0, delivered: 0, waiting: [] };
+    const result: DispatchResult = { campaigns: 0, delivered: 0, waiting: [], withheld: [] };
     for (const d of due) {
       const ref = itemRef({ kind: d.kind, number: d.number });
+      // defence in depth (fx16, verify4 security#0): a notification or an announcement approved BEFORE the public-text guard existed
+      // — a link, an address, markup or a credential request — is never put into an inbox; it stays undelivered until a new version passes
+      const problem = servedTextProblem(d.kind as 'notification' | 'announcement', d.content);
+      if (problem) {
+        result.withheld.push(ref);
+        if (!this.reported.has(`${ref} v${d.version}`)) {
+          this.reported.add(`${ref} v${d.version}`);
+          this.logger.warn(`${ref} v${d.version} is approved but its text fails the public-text guard (${problem}): not delivered`);
+        }
+        continue;
+      }
       const delivered =
         d.kind === 'notification'
           ? await this.send(d.id, d.version, ref, 'promo.campaign', d.content as NotificationContent, false, now)

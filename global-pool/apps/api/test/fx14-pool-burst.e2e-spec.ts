@@ -20,7 +20,7 @@ import { GameConfigService } from '../src/modules/admin-games/game-config.servic
 import { GeoService } from '../src/modules/compliance/geo.service';
 import { CrashEngineService } from '../src/modules/games/engine/crash.service';
 import { GameClock } from '../src/modules/games/engine/games-common';
-import { bearer, createTestApp, newPlayer, uid, type TestApp, type TestPlayer } from './helpers';
+import { bearer, createTestApp, newPlayer, uid, type TestApp, type TestPlayer, tamperFlags } from './helpers';
 
 const POOL = 4;
 const POOL_TIMEOUT_S = 4;
@@ -64,11 +64,11 @@ async function ensureGames(t: TestApp) {
       update: { enabled: true, mode: 'simulation' },
     });
   }
-  await t.prisma.featureFlag.upsert({
+  await tamperFlags(t.prisma, (db) => db.featureFlag.upsert({
     where: { key: 'games.simulation.enabled' },
     create: { key: 'games.simulation.enabled', enabled: true, description: 'Games run as non-monetary simulations' },
     update: { enabled: true },
-  });
+  }));
 }
 
 /** Drop every in-process cache a stake route reads (S6 flag 15 s, game configuration 2 s, geo rules 60 s). */
@@ -135,7 +135,7 @@ describe(`fx14 power#0: a burst of stakes with a pool of ${POOL} connections, ri
   }, 60_000);
 
   it('a burst while the games switch is OFF answers 503 GAMES_PAUSED for every request, never 500', async () => {
-    await t.prisma.featureFlag.update({ where: { key: 'games.simulation.enabled' }, data: { enabled: false } });
+    await tamperFlags(t.prisma, (db) => db.featureFlag.update({ where: { key: 'games.simulation.enabled' }, data: { enabled: false } }));
     try {
       coldCaches(t);
       const res = await Promise.all(
@@ -146,7 +146,7 @@ describe(`fx14 power#0: a burst of stakes with a pool of ${POOL} connections, ri
       expect(res.map((r) => r.status)).toEqual(players.map(() => 503));
       expect(res.every((r) => r.body.error.details.reason === 'GAMES_PAUSED')).toBe(true);
     } finally {
-      await t.prisma.featureFlag.update({ where: { key: 'games.simulation.enabled' }, data: { enabled: true } });
+      await tamperFlags(t.prisma, (db) => db.featureFlag.update({ where: { key: 'games.simulation.enabled' }, data: { enabled: true } }));
       coldCaches(t);
     }
   }, 60_000);

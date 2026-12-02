@@ -29,7 +29,7 @@ import { PublicStatusService } from '../src/modules/public-status/public-status.
 import { SETTING_KEYS } from '../src/modules/public-status/settings.schemas';
 import type { PublicStatus } from '../src/modules/public-status/status.types';
 import { SystemSettingsService } from '../src/modules/public-status/system-settings.service';
-import { createAdmin, createTestApp, openRound, uid, type TestApp } from './helpers';
+import { createAdmin, createTestApp, openRound, uid, type TestApp, tamperFlags } from './helpers';
 
 let t: TestApp;
 let prisma: PrismaService;
@@ -156,9 +156,9 @@ describe('GET /public/status', () => {
   beforeEach(async () => {
     await resetSettings();
     await wipeIncidents();
-    await prisma.featureFlag.deleteMany({
+    await tamperFlags(prisma, (db) => db.featureFlag.deleteMany({
       where: { key: { in: ['pool.entries.enabled', 'deposits.enabled'] } },
-    });
+    }));
   });
 
   it('is public and lists every component with a status, source and plain summary', async () => {
@@ -196,7 +196,7 @@ describe('GET /public/status', () => {
   });
 
   it('shows the circuit breaker (pool.entries.enabled=false) as a paused pool + banner, and nothing else paused', async () => {
-    await prisma.featureFlag.create({ data: { key: 'pool.entries.enabled', enabled: false } });
+    await tamperFlags(prisma, (db) => db.featureFlag.create({ data: { key: 'pool.entries.enabled', enabled: false } }));
     const body = await status();
     expect(body.components.find((c) => c.key === 'pool')).toMatchObject({ status: 'paused', source: 'control' });
     expect(body.components.find((c) => c.key === 'deposits')?.status).toBe('operational');

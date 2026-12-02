@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 import {
@@ -19,7 +19,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { utcTs } from '../../infra/prisma/utc';
 import { GeoService } from '../compliance/geo.service';
 import { MarketingAudienceService } from './marketing-audience.service';
-import { itemRef } from './marketing-model';
+import { itemRef, servedTextProblem } from './marketing-model';
 
 type LiveRow = { id: string; kind: string; number: number; version: number; content: unknown; approved_at: Date | null };
 
@@ -31,6 +31,10 @@ type LiveRow = { id: string; kind: string; number: number; version: number; cont
  */
 @Injectable()
 export class MarketingPublicService {
+  private readonly logger = new Logger(MarketingPublicService.name);
+  /** `ref v<n>` already reported: a withheld item is logged once per version, not once per request. */
+  private readonly reported = new Set<string>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly geo: GeoService,
@@ -47,8 +51,26 @@ export class MarketingPublicService {
        ORDER BY v.starts_at NULLS FIRST, i.number`);
   }
 
+  /**
+   * Live rows whose served text passes the public-text guard (fx16, verify4 security#0): content that was approved before the guard
+   * existed, or written by hand, is withheld instead of served. Logged once per version at warn level with the problem (no text).
+   */
+  private async liveClean(kind: MarketingKind, now: Date): Promise<LiveRow[]> {
+    const rows = await this.live(kind, now);
+    return rows.filter((r) => {
+      const problem = servedTextProblem(kind, r.content);
+      if (!problem) return true;
+      const key = `${itemRef(r)} v${r.version}`;
+      if (!this.reported.has(key)) {
+        this.reported.add(key);
+        this.logger.warn(`${key} is live but its text fails the public-text guard (${problem}): withheld from the public routes`);
+      }
+      return false;
+    });
+  }
+
   async announcements(now = new Date()) {
-    const rows = await this.live('announcement', now);
+    const rows = await this.liveClean('announcement', now);
     return {
       items: rows
         .map((r) => ({ r, c: r.content as AnnouncementContent }))
@@ -69,7 +91,9 @@ export class MarketingPublicService {
   }
 
   async page(path: string, lang: 'en' | 'pt', now = new Date()) {
-    const rows = await this.live('cms_page', now);
+    // a page that fails the guard is not served (404), whatever its path: markup, a link, a wallet address or a credential request
+    // never leaves this route (verify4 security#0, defence in depth)
+    const rows = await this.liveClean('cms_page', now);
     const row = rows.find((r) => (r.content as CmsPageContent).path === path);
     if (!row) throw notFound('Page');
     const c = row.content as CmsPageContent;
@@ -125,7 +149,7 @@ export class MarketingPublicService {
       segments = await this.viewerSegments(viewer.id, now);
       if (!segments) return { items: [], withheld: 'account' as const };
     }
-    const rows = await this.live('banner', now);
+    const rows = await this.liveClean('banner', now);
     const items = [];
     for (const r of rows) {
       const c = r.content as BannerContent;

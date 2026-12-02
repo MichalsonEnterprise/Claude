@@ -201,6 +201,23 @@ export async function adminLogin(t: TestApp, a: TestAdmin, offsetSteps = 0): Pro
 }
 
 /**
+ * Test-only: write `feature_flags` the way no code path may (a stray UPDATE / INSERT / DELETE with no audit row). The audit-required
+ * trigger (migration 20261203190000, `feature_flags_require_audit`) is disabled and re-enabled INSIDE one transaction, so a failure
+ * rolls the DDL back too and the guard stays on for every other statement of every other test. Production code never does that.
+ */
+export async function tamperFlags<T>(
+  prisma: PrismaService,
+  run: (db: Parameters<Parameters<PrismaService['$transaction']>[0]>[0]) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (db) => {
+    await db.$executeRawUnsafe('ALTER TABLE feature_flags DISABLE TRIGGER feature_flags_require_audit');
+    const out = await run(db);
+    await db.$executeRawUnsafe('ALTER TABLE feature_flags ENABLE TRIGGER feature_flags_require_audit');
+    return out;
+  });
+}
+
+/**
  * Test-only: rewrite a four-eyes request the way no code path may (backdate `created_at`, move `payload.expiresAt`, change a payload
  * key). `admin_approvals_guard` (migration 20261203170000) refuses that; the trigger is disabled and re-enabled INSIDE one
  * transaction, so a failure rolls the DDL back too and the guard stays on for every other statement of every other test.

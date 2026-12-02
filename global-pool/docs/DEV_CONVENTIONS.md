@@ -77,6 +77,16 @@ Repository: `/home/user/Claude` (branch `claude/keen-wozniak-q8eb3p`). The platf
 - **A refusal for an admin whose requester is no longer valid** (`REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION`) is a rule of every four-eyes module: use `assertRequesterStillValid(db, approval, { permission | anyRole })` from
   `admin/four-eyes-support.ts` in the APPROVING branch (before the fresh code is spent, and again inside the decision transaction); declining stays open.
 
+## Feature flags and the game activation tables are guarded in the database (fx16)
+- **Never write `feature_flags` from a test, a seed or a script with a plain UPDATE / INSERT-off / DELETE.** Migration `20261203190000_game_four_eyes_flag_audit` makes a change commit only together with an audit row of an admin in the same transaction (for that key and that value).
+  A test that must set a flag uses `tamperFlags(t.prisma, (db) => db.featureFlag.upsert(…))` from `test/helpers.ts` (the trigger is disabled and re-enabled inside ONE transaction); the e2e `global-setup.ts` repair does the same. Production code never does.
+- **`game_status_events` / `game_config_activations` need a real approved four-eyes request.** Test data with a long status history is written the way the approval writes it (pending request → approved by ANOTHER admin → audit row of the approver → the event, ONE transaction):
+  see `seedStatusEvents` in `test/fx16-games-status.e2e-spec.ts`. Status events are append-only: a test that pauses a title must resume it (a `live` event) before it ends, and tests that fill a title with windows (cap of 10, 90 days) are not repeatable on the
+  same `_test` database (the test says so: recreate it).
+- **Replay of an authenticator code is free, a wrong code is not** (`TotpService.verifyRow`: one row-locked transaction). Tests that need a second code for the same admin use the NEXT step (`totp(secret, 1)`), never the same step twice; the admin sign-in
+  gives a replayed code its attempt back (`test/fx16-totp-replay.e2e-spec.ts`).
+- **Log lines never carry a URL, a key or a search term**: use `errorSummary(err)` for chain errors; `common/redact.ts → scrubSecrets` is applied to every logged string by the pino hook. Request logs show an allow-list of query keys.
+
 ## Stack & layout
 ```
 global-pool/

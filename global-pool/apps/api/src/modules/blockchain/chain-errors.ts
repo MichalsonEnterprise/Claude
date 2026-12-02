@@ -1,5 +1,7 @@
 import { BaseError, decodeErrorResult, type Abi, type Hex } from 'viem';
 
+import { scrubSecrets } from '../../common/redact';
+
 /** A contract call that would revert (or did): decoded custom error name + args when the ABI knows it. */
 export class ChainRevertError extends Error {
   override readonly name = 'ChainRevertError';
@@ -54,7 +56,8 @@ export function decodeRevert(err: unknown, abi: Abi): ChainRevertError | null {
 
 /** Short, secret-free description of any error (viem errors carry long multi-line details). */
 export function errorSummary(err: unknown): string {
-  if (err instanceof ChainRevertError) return err.message;
-  if (err instanceof BaseError) return err.shortMessage;
-  return err instanceof Error ? err.message : String(err);
+  // scrubbed: a message can carry the full RPC URL, whose path holds the provider key (verify4 security#3)
+  if (err instanceof ChainRevertError) return scrubSecrets(err.message);
+  if (err instanceof BaseError) return scrubSecrets(err.shortMessage);
+  return scrubSecrets(err instanceof Error ? err.message : String(err));
 }

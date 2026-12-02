@@ -33,6 +33,7 @@ import {
   totp,
   uid,
   type TestApp,
+  tamperFlags,
 } from './helpers';
 
 let t: TestApp;
@@ -110,11 +111,11 @@ describe('power#1: a reader without system.read gets the last audit-chain result
 describe('power#2: while the global games switch is off, G1 / G3 / the catalogue do not say "live"', () => {
   const FLAG = 'games.simulation.enabled';
   const setFlag = async (enabled: boolean) => {
-    await t.prisma.featureFlag.upsert({
+    await tamperFlags(t.prisma, (db) => db.featureFlag.upsert({
       where: { key: FLAG },
       create: { key: FLAG, enabled, description: 'Games run as non-monetary simulations' },
       update: { enabled },
-    });
+    }));
     t.app.get(FeatureFlagsService).invalidate();
     t.app.get(GameConfigService).invalidate();
   };

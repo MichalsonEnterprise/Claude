@@ -86,3 +86,31 @@ configuration is never re-offered by the migration. No follow-up SQL guard is sh
 every read, including cached ones (feature flags, geo rules, game configuration): a second connection from inside a transaction deadlocks the pool under a burst. If you run a small instance, a pool timeout shows up as `500` with
 `Timed out fetching a new connection from the connection pool` in the log and the request path of whatever was waiting.
 
+
+**Migration of the fourth wave-3 fix round (fx16)** (additive, run by `db:migrate:deploy`): `20261203190000_game_four_eyes_flag_audit` — deferred constraint triggers on `game_status_events` and `game_config_activations`
+(an approved four-eyes request decided by a DIFFERENT admin in the same transaction, for exactly this game / version) and on `feature_flags` (an audit row of an admin for this key and this value in the same transaction).
+Nothing in the API, the seeds or the e2e global setup needs a manual step. A script or a psql session that writes one of these tables directly now fails at COMMIT (`23514`): use the admin consoles (flag requests, game status and
+configuration requests, the circuit breaker). Existing rows are not re-checked (the triggers fire on new writes). Operators who must repair `feature_flags` by hand can `ALTER TABLE feature_flags DISABLE TRIGGER feature_flags_require_audit` inside ONE
+transaction and re-enable it before the commit (what `test/helpers.ts → tamperFlags` does) — and should expect the audit-chain verification to be the only record of it.
+
+**Logs and secrets (fx16, verify4 security#3 / #8).** Error messages of viem / fetch carry the full request URL; the API's logger scrubs every logged string and error (`common/redact.ts`: URLs become `[url]`, `?apikey=` style parameters and `Bearer …` are
+replaced) and logs only an allow-list of query keys (`page`, `view`, `kind`, `status` …). Put RPC provider keys in `ARBITRUM_SEPOLIA_RPC_URL` as before; they no longer reach the log. Intentional refusals (`503 GAMES_PAUSED | GAME_PAUSED | GAME_DISABLED |
+GAME_MAINTENANCE`, a switched-off service) are logged at `info` / `warn` without a stack: alert on `error`, not on 503. A malformed compressed body is a 400, not a 500.
+
+## Hardening backlog (decided deferrals)
+
+**Content-Security-Policy for the web app (verify4 security#9; DEFERRED, not built).** `apps/web/next.config.ts` sets only `X-Content-Type-Options`, `Referrer-Policy` and `X-Frame-Options`; the API sends a strict CSP of its own (helmet). The admin refresh
+token lives in `sessionStorage`, so any future XSS would be fully exploitable; no sink exists today (`dangerouslySetInnerHTML` is used only for the wallet QR, and all admin-authored text is rendered as React text, which the public-text guard of
+`@gp/shared` additionally keeps free of markup). A CSP needs a middleware pass and a full-site check, so it is not shipped in a fix round; the design for the follow-up:
+
+1. **Start `Content-Security-Policy-Report-Only`**, never enforcing first, with a report endpoint (or the browser console) watched for a full release cycle across the public site, the player app and the admin console.
+2. **`script-src 'self' 'nonce-<per-request>' 'strict-dynamic'`** — a nonce generated in `middleware.ts` for every request and passed to the root layout (`headers().get('x-nonce')`) so Next's inline bootstrap scripts carry it; no `'unsafe-inline'`, no
+   `'unsafe-eval'` in production (development needs `'unsafe-eval'` for React refresh: a separate dev value). Third-party scripts (Privy, analytics if any) are listed by origin only after they are proven necessary.
+3. **`connect-src 'self' <NEXT_PUBLIC_API_URL origin> <NEXT_PUBLIC_WS_URL origin>`** plus the auth provider's endpoints (Privy) and the RPC / WalletConnect hosts the wallet UI really uses; derived from the same environment variables the app reads, so a deploy
+   cannot drift from its own API.
+4. **`default-src 'self'`, `img-src 'self' data: blob:` (wallet QR is a data URL), `font-src 'self'`, `style-src 'self' 'unsafe-inline'`** (Tailwind / Radix inline styles; tightened with hashes later), `frame-src` the auth provider only, `object-src 'none'`,
+   `base-uri 'self'`, `form-action 'self'`, **`frame-ancestors 'none'`** (the app sets `X-Frame-Options: SAMEORIGIN` today and frames none of its own pages; keep the header beside the directive for old browsers) and `upgrade-insecure-requests` outside local development.
+5. **Enforce** (`Content-Security-Policy`) only after the report-only period is clean; keep `Report-Only` with a stricter candidate beside it for the next tightening. A page that needs an exception is fixed, not allow-listed wholesale.
+6. The admin console may later get its own, stricter policy (no third-party origins at all) through a path-matched header, and the refresh token should move out of `sessionStorage` to an httpOnly cookie when the API supports it.
+
+Checks for the follow-up: Playwright loads every route with the header on and fails on a CSP violation in the console; a unit test asserts the nonce differs per request and appears in the header. Owner decision recorded: **CSP is a decided deferral.**

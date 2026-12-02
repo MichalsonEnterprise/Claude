@@ -32,6 +32,7 @@ import {
   uid,
   type TestApp,
   type TestPlayer,
+  tamperFlags,
 } from './helpers';
 
 let t: TestApp;
@@ -70,11 +71,11 @@ const key = () => `k-${uid()}`;
 /** The S6 "Switch off Games" flag, written like its approval would (the four-eyes flow itself is covered in admin-compliance). */
 const GAMES_FLAG = 'games.simulation.enabled';
 const setGamesFlag = async (enabled: boolean) => {
-  await t.prisma.featureFlag.upsert({
+  await tamperFlags(t.prisma, (db) => db.featureFlag.upsert({
     where: { key: GAMES_FLAG },
     create: { key: GAMES_FLAG, enabled, description: 'Games run as non-monetary simulations' },
     update: { enabled },
-  });
+  }));
   t.app.get(FeatureFlagsService).invalidate();
 };
 const post = (p: TestPlayer, path: string, body: object) =>

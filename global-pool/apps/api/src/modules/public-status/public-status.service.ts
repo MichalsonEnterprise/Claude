@@ -5,6 +5,7 @@ import type { PlatformIncident } from '@prisma/client';
 import { AppConfig } from '../../config/app-config';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { BlockchainService } from '../blockchain/blockchain.service';
+import { errorSummary } from '../blockchain/chain-errors';
 import { FeatureFlagsService } from '../feature-flags/feature-flags.service';
 import { SETTING_KEYS } from './settings.schemas';
 import {
@@ -142,7 +143,7 @@ export class PublicStatusService {
         };
       })
       .catch((err: unknown) => {
-        this.logger.warn(`status: chain probe failed: ${err instanceof Error ? err.message : String(err)}`);
+        this.logger.warn(`status: chain probe failed: ${errorSummary(err)}`);
         return { ...base, latencyMs: Math.round(performance.now() - started) };
       });
   }

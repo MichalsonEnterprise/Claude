@@ -13,6 +13,7 @@ import {
   uid,
   type TestApp,
   tamperApprovals,
+  tamperFlags,
 } from './helpers';
 
 /**
@@ -330,11 +331,11 @@ describe('R51 AML alert resolution: one transaction with its audit row, never re
 
 describe('R54 circuit-breaker request expiry is guarded and audited', () => {
   const repair = async () => {
-    await t.prisma.featureFlag.upsert({
+    await tamperFlags(t.prisma, (db) => db.featureFlag.upsert({
       where: { key: ENTRIES_FLAG },
       create: { key: ENTRIES_FLAG, enabled: true, description: 'Players can buy Global Pool entries' },
       update: { enabled: true },
-    });
+    }));
     await t.prisma.adminApproval.updateMany({
       where: { targetType: 'feature_flag', targetId: ENTRIES_FLAG, status: 'pending' },
       data: { status: 'expired' },

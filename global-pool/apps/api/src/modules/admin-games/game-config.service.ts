@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import {
   checkStakeAgainstSettings,
   defaultGameSettings,
@@ -10,6 +11,7 @@ import type { Request } from 'express';
 
 import { AppError } from '../../common/errors';
 import { PrismaService, type Db } from '../../infra/prisma/prisma.service';
+import { utcTs } from '../../infra/prisma/utc';
 import { GeoService } from '../compliance/geo.service';
 import { FeatureFlagsService } from '../feature-flags/feature-flags.service';
 
@@ -103,6 +105,53 @@ export function resolveStatus(
   return { state: 'live', since: null, until: null, ref: null, publicMessage: null, upcoming };
 }
 
+interface StatusEventRow {
+  game_slug: string;
+  state: string;
+  starts_at: Date;
+  ends_at: Date | null;
+  ref_number: number;
+  public_message: string | null;
+  created_at: Date;
+}
+type StatusEvent = Parameters<typeof resolveStatus>[0][number];
+const toEvent = (r: StatusEventRow): StatusEvent => ({
+  state: r.state,
+  startsAt: r.starts_at,
+  endsAt: r.ends_at,
+  refNumber: r.ref_number,
+  publicMessage: r.public_message,
+  createdAt: r.created_at,
+});
+
+/**
+ * The ONLY two events a status reading needs, per game, whatever the history holds (fx16, verify4 power#1): the event IN FORCE (the
+ * latest one that has started, a maintenance window that is over skipped so the state falls back to the one before it) and the NEXT
+ * window that has not started. The first version read the 50 newest events by `starts_at`: with 50 or more windows scheduled ahead the
+ * pause in force was cut out of the list, the gate answered "live" and a paused title took stakes while the console said Paused.
+ * Two `DISTINCT ON` queries, one row per game each, however many events exist.
+ */
+async function statusEventsFor(db: Db, slugs: readonly string[], now: Date): Promise<Map<string, StatusEvent[]>> {
+  const out = new Map<string, StatusEvent[]>();
+  if (slugs.length === 0) return out;
+  const list = Prisma.join(slugs);
+  const [inForce, upcoming] = await Promise.all([
+    db.$queryRaw<StatusEventRow[]>(Prisma.sql`
+      SELECT DISTINCT ON (game_slug) game_slug, state, starts_at, ends_at, ref_number, public_message, created_at
+        FROM game_status_events
+       WHERE game_slug IN (${list}) AND starts_at <= ${utcTs(now)}
+         AND NOT (state = 'maintenance' AND ends_at IS NOT NULL AND ends_at <= ${utcTs(now)})
+       ORDER BY game_slug, starts_at DESC, created_at DESC`),
+    db.$queryRaw<StatusEventRow[]>(Prisma.sql`
+      SELECT DISTINCT ON (game_slug) game_slug, state, starts_at, ends_at, ref_number, public_message, created_at
+        FROM game_status_events
+       WHERE game_slug IN (${list}) AND state = 'maintenance' AND starts_at > ${utcTs(now)}
+       ORDER BY game_slug, starts_at ASC, created_at DESC`),
+  ]);
+  for (const r of [...inForce, ...upcoming]) out.set(r.game_slug, [...(out.get(r.game_slug) ?? []), toEvent(r)]);
+  return out;
+}
+
 /**
  * The configuration and status in force for every game (ADM-G2 / ADM-G3). READ side only: versions and status events are
  * written by `GameConfigAdminService` after a second admin approved them. The games engine asks this service before it
@@ -118,6 +167,12 @@ export class GameConfigService {
     string,
     { at: number; config: EffectiveGameConfig; status: GameStatusView }
   >();
+  /**
+   * Bumped by `invalidate()`: a read that STARTED before it must not put its (older) rows back into the cache after the approval
+   * committed — the same pattern as `FeatureFlagsService` and `GeoService` (verify4 power#5). Without it "applies at once on this
+   * instance" held only within the 2 s cache bound.
+   */
+  private generation = 0;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -132,6 +187,7 @@ export class GameConfigService {
 
   /** Drop the short cache so an approval applies at once on this instance. */
   invalidate(slug?: string): void {
+    this.generation += 1;
     if (slug) this.cache.delete(slug);
     else this.cache.clear();
   }
@@ -153,10 +209,7 @@ export class GameConfigService {
         where: { gameSlug: { in: [...slugs] }, effectiveFrom: { lte: now } },
         orderBy: { version: 'desc' },
       }),
-      db.gameStatusEvent.findMany({
-        where: { gameSlug: { in: [...slugs] } },
-        orderBy: { startsAt: 'desc' },
-      }),
+      statusEventsFor(db, slugs, now),
     ]);
     const latest = new Map<string, (typeof activations)[number]>();
     for (const a of activations) if (!latest.has(a.gameSlug)) latest.set(a.gameSlug, a);
@@ -172,10 +225,7 @@ export class GameConfigService {
       const ver = act ? byId.get(act.versionId) : undefined;
       out.set(slug, {
         config: this.toConfig(slug, act, ver),
-        status: resolveStatus(
-          events.filter((e) => e.gameSlug === slug),
-          now,
-        ),
+        status: resolveStatus(events.get(slug) ?? [], now),
       });
     }
     return out;
@@ -186,6 +236,7 @@ export class GameConfigService {
     const now = at ?? new Date();
     const hit = at ? undefined : this.cache.get(slug);
     if (hit && Date.now() - hit.at < CACHE_MS) return hit;
+    const generation = this.generation;
     const activation = await db.gameConfigActivation.findFirst({
       where: { gameSlug: slug, effectiveFrom: { lte: now } },
       orderBy: { version: 'desc' },
@@ -193,17 +244,14 @@ export class GameConfigService {
     const version = activation
       ? await db.gameConfigVersion.findUnique({ where: { id: activation.versionId } })
       : null;
-    const events = await db.gameStatusEvent.findMany({
-      where: { gameSlug: slug },
-      orderBy: { startsAt: 'desc' },
-      take: 50,
-    });
+    const events = await statusEventsFor(db, [slug], now);
     const value = {
       at: Date.now(),
       config: this.toConfig(slug, activation ?? undefined, version ?? undefined),
-      status: resolveStatus(events, now),
+      status: resolveStatus(events.get(slug) ?? [], now),
     };
-    if (!at) this.cache.set(slug, value);
+    // an approval that committed while this read was running has invalidated the cache: its rows may be older than the commit
+    if (!at && generation === this.generation) this.cache.set(slug, value);
     return value;
   }
 

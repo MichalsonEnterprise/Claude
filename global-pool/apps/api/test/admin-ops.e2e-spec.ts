@@ -14,6 +14,7 @@ import {
   uid,
   type TestAdmin,
   type TestApp,
+  tamperFlags,
 } from './helpers';
 
 /**
@@ -223,7 +224,7 @@ const ENTRIES_FLAG = 'pool.entries.enabled';
  * resume) cannot leave every later entry purchase answering 503 or block the next pause request with 409.
  */
 async function forceEntriesOpen() {
-  await t.prisma.featureFlag.upsert({
+  await tamperFlags(t.prisma, (db) => db.featureFlag.upsert({
     where: { key: ENTRIES_FLAG },
     create: {
       key: ENTRIES_FLAG,
@@ -231,7 +232,7 @@ async function forceEntriesOpen() {
       description: 'Players can buy Global Pool entries',
     },
     update: { enabled: true },
-  });
+  }));
   await t.prisma.adminApproval.updateMany({
     where: { targetType: 'feature_flag', targetId: ENTRIES_FLAG, status: 'pending' },
     data: { status: 'expired' },

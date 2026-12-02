@@ -458,6 +458,17 @@ export class MarketingService {
         throw new AppError('FORBIDDEN', 'Only the author of a version can submit it', { reason: 'NOT_AUTHOR' });
       }
       const report = await this.report(kind, v.content, new Date(), tx);
+      // the public-text rule is not advisory wording: a draft whose copy holds a link, an address, markup or a request for credentials
+      // (stored before the schema refused them, or written by hand) cannot enter the review queue at all (verify4 security#0); the
+      // author edits the draft. Every other blocking finding still blocks APPROVAL only.
+      if (report.checks.some((c) => c.key === 'public_text' && c.state === 'fail')) {
+        const found = report.findings.filter((f) => f.check === 'public_text');
+        throw new AppError('VALIDATION_FAILED', `The text is not plain public text: ${found[0]?.detail ?? 'a link, contact detail, markup or request for credentials was found'}`, {
+          reason: 'PUBLIC_TEXT',
+          field: found[0]?.field,
+          issues: found.map((f) => ({ field: f.field, message: f.title })),
+        });
+      }
       const res = await tx.marketingVersion.updateMany({
         where: { id: v.id, status: 'draft' },
         data: { status: 'in_review', submittedAt: new Date(), submitNote: input.reason, findings: toJson(report) },

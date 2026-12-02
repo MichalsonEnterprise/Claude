@@ -273,6 +273,14 @@ handler; a doubled leading slash is a 404 that never reaches a controller). The 
 EARLY refusal for the same rule, on the normalised path. `GET /games/:slug` returns the limits in force, the `configVersion` and an
 `availability` object for the player UI.
 
+**The status reading and its limits (fx16, verify4 power#1 / power#5).** The status of a title is read from `game_status_events` as the ONE event in force (the latest that has started; a maintenance window that is over is skipped, so the state falls
+back to the one before it — a pause that came earlier is still a pause) and the NEXT window that has not started — two `DISTINCT ON` queries for all titles, used by the gate (`assertAcceptsNewBets`), the lobby list (`all()`) and the console, so
+the three always agree. The first version read the 50 newest events by start time: with 50 or more windows scheduled ahead the pause in force was cut out, the gate answered "live" and a paused title took stakes while G1 said Paused
+(reproduced with 55 events; the regression test seeds 60 windows plus a pause and gets `503 GAME_PAUSED`). A maintenance window may start at most 90 days ahead and a title may have at most 10 windows waiting to start
+(`409 TOO_MANY_WINDOWS`, checked when the request is made and again inside the approving transaction). The in-process cache has a generation counter: a read that began before `invalidate()` never puts its older rows back, so "applies at once on
+the instance that approved it" no longer holds only within the 2 s bound. Database: `game_status_events` and `game_config_activations` can only be committed together with an APPROVED request decided by a different admin in the same transaction
+(migration `20261203190000_game_four_eyes_flag_audit`; tamper-evident, not tamper-proof).
+
 **Multi-instance staleness (documented, accepted).** `GameConfigService` keeps the configuration and status of each title in a
 2-second in-process cache per API instance; an approval invalidates the cache of the instance that served it at once, other
 instances read the new version up to 2 s later. So for at most ~2 s after an approval another instance can still accept a bet
@@ -280,12 +288,19 @@ under the old limits or status (a pause never alters a bet that was accepted, so
 `proposeConfig` on that instance can pass the `STALE_BASE` check — the activation re-checks the base version, so a stale proposal can
 never apply. A Redis pub/sub invalidation would remove the window (owner question; DEPLOY.md lists it for multi-instance setups).
 
-**Twenty-One: add-stake actions are not re-checked against the configuration (documented, owner question).** Only STARTING a hand /
-round calls `assertAcceptsNewBets` and `assertStake`. Double, split and insurance on an already accepted hand add stake without a
-configuration check, so they stay possible while the title is paused or disabled (a pause "never alters an accepted hand"), and the
-total on a hand can exceed the configured `maxBet` (a double or a split can add up to the opening stake again; the player's loss
-limit and self-exclusion are still re-checked for every added stake). Behaviour is unchanged on purpose. Owner question: should a
-double / split stake be held to the configured maximum, or refused while the title is paused?
+**Twenty-One: the configured limits bound the OPENING stake only (documented, OWNER DECISION — behaviour unchanged, listed again by fx16 / verify4 power#3).** The configuration gate is called where a stake STARTS a hand or a round, and nowhere else:
+
+| Route | `assertAcceptsNewBets` (switch, enabled, pause, maintenance, region) | `assertStake` (min / max / table max) |
+| ----- | ----- | ----- |
+| `POST /games/{slug}/bets` (instant titles, Pool Roulette per spot and per table) · Orbit Rush bet (REST + socket) | yes | yes |
+| `POST /games/twenty-one/hands` (opens a hand) · `POST /games/vault-sweeper/rounds` · `POST /games/high-card/rounds` | yes | yes (the opening stake) |
+| Twenty-One `action` **double**, **split**, **insurance** | **no** | **no** |
+| Vault Sweeper / High Card step, cash-out, reveal, settle, history, seeds, verification | no (no stake is added) | no |
+
+So a configured `maxBet` of 100.00 bounds the opening stake, not the hand: a split plus a double can put up to 4× the opening stake at risk, and a title that is paused, disabled, switched off by S6 or region-blocked still takes the added stake of a hand
+that was already accepted ("an accepted hand can always be finished"; the player's loss limit and self-exclusion ARE re-checked for every added stake). This is the documented rule, not an oversight, but whether it is the
+RIGHT rule is a product decision: **owner question — should double / split be held to the configured maximum (on the hand total), and refused while the title is not offered?** The G2 page of the admin console should say "limits apply to the opening
+stake" next to a Twenty-One configuration (handed to the web owner).
 
 **RBAC.** `games.configure` is now policy `REASON_MFA_4EYES` (was reason + MFA), and the Compliance role gains
 `games.read` + `games.configure` (migration `20261203090000_admin_games`; the shared matrix is the source; the catch-up migration

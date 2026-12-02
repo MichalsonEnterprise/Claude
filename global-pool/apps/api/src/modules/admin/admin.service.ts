@@ -21,17 +21,34 @@ import { approvalViewPermission, FourEyesService } from './four-eyes.service';
  */
 /**
  * The audit feed is read by every role with `audit.read` (Finance, Compliance, Read-only, Super Admin), but some rows carry data that
- * the dedicated screens keep behind a narrower right (verify3 security#2). Rows are NEVER dropped (the chain and its counts stay
- * whole); a reader without the narrower right gets the row with those fields emptied:
+ * the dedicated screens keep behind a narrower right (verify3 security#2, widened by fx16 / verify4 security#7). Rows are NEVER dropped
+ * (the chain and its counts stay whole); a reader without the narrower right gets the row with those fields emptied:
  *  - sanctions and AML rows (`compliance.sanctions*`, `sanctions.*`, `aml.*`): the matched list entry (`from`, `title`), the free-text
  *    reasons (`reason`, `requestReason`) and the effect text need `aml.read`;
- *  - staff sign-in and session rows (`admin.login*`, `admin.session*`, `audit.chain*`): who signed in from where — the admin's name, the
- *    IP address and the session reference — need `system.config.manage`, the S5 rule: everybody else sees that it happened, not who/where.
+ *  - staff sign-in and session rows (`admin.login*`, `admin.session*`, `audit.chain*`): who signed in from where — the admin's id and
+ *    name, the IP address and the session reference — need `system.config.manage`, the S5 rule: everybody else sees that it happened,
+ *    not who/where (fx16: the ID went too — joined to the names of other rows it gave the name back, verify4 runner#0);
+ *  - FREE TEXT about a player's gambling, restrictions or identity checks (`user.restriction.*` needs users.restrict, aml.read or rg.read;
+ *    `kyc.*` needs kyc.read or kyc.review; `user.rg.*`, `rg.*`, `compliance.rg*` need rg.read): the reason and the note fields. A
+ *    Finance reader sees THAT a restriction was applied and by whom, not the sentence an agent wrote about the player;
+ *  - the per-type DELIVERED COUNTS of a `marketing.dispatched` row need rg.read AND aml.read: regulatory (every active account) minus
+ *    maintenance (active players) is the number of excluded / blocked / not-onboarded accounts, which Marketing and Finance may not read;
+ *  - the SOURCE IP of every row written by an ADMIN needs system.config.manage (staff reconnaissance, the S5 rule). The admin's NAME stays
+ *    on ordinary action rows: accountability ("who approved this withdrawal") is what the audit feed is for — whether the Read-only
+ *    auditor may also see staff names on every row is an OWNER DECISION (docs/API.md), the safer half is applied.
  */
 const SANCTIONS_ACTION = /^(?:compliance\.sanctions|sanctions\.|aml\.)/u;
 const STAFF_ACTION = /^(?:admin\.login|admin\.session|audit\.chain)/u;
 const SANCTIONS_METADATA_KEYS = ['from', 'title', 'requestReason', 'effect', 'reason', 'subject', 'query', 'match', 'matchedEntry', 'name', 'handle', 'note'];
 const STAFF_METADATA_KEYS = ['sessionRef', 'name', 'email', 'emailHash', 'ip', 'userAgent', 'adminName'];
+/** Rows whose reason / note describe a player's gambling, restrictions or identity checks → the permissions of which ANY one unlocks them. */
+const FREE_TEXT_RULES: readonly { re: RegExp; anyOf: readonly string[] }[] = [
+  { re: /^user\.restriction\./u, anyOf: ['users.restrict', 'aml.read', 'rg.read'] },
+  { re: /^kyc\./u, anyOf: ['kyc.read', 'kyc.review'] },
+  { re: /^(?:user\.rg\.|rg\.|compliance\.rg)/u, anyOf: ['rg.read'] },
+];
+const FREE_TEXT_METADATA_KEYS = ['reason', 'note', 'notes', 'requestReason', 'decisionReason', 'rejectionReason', 'comment', 'comments', 'message', 'text', 'explanation', 'details', 'context', 'narrative', 'summary'];
+const DISPATCH_COUNT_KEYS = ['delivered', 'batch'];
 
 function withoutKeys(metadata: unknown, keys: readonly string[]): unknown {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return metadata;
@@ -39,15 +56,38 @@ function withoutKeys(metadata: unknown, keys: readonly string[]): unknown {
 }
 
 export function redactAuditRow<
-  T extends { action: string; actorLabel: string | null; reason: string | null; ip: string | null; metadata: unknown },
+  T extends {
+    action: string;
+    actorLabel: string | null;
+    reason: string | null;
+    ip: string | null;
+    metadata: unknown;
+    actorType?: string;
+    actorId?: string | null;
+  },
 >(admin: Pick<AuthAdmin, 'permissions'>, row: T): T {
-  if (SANCTIONS_ACTION.test(row.action) && !admin.permissions.includes('aml.read')) {
-    return { ...row, reason: null, metadata: withoutKeys(row.metadata, SANCTIONS_METADATA_KEYS) };
+  const has = (p: string) => admin.permissions.includes(p);
+  let out = row;
+  if (SANCTIONS_ACTION.test(out.action) && !has('aml.read')) {
+    out = { ...out, reason: null, metadata: withoutKeys(out.metadata, SANCTIONS_METADATA_KEYS) };
   }
-  if (STAFF_ACTION.test(row.action) && !admin.permissions.includes('system.config.manage')) {
-    return { ...row, actorLabel: null, ip: null, metadata: withoutKeys(row.metadata, STAFF_METADATA_KEYS) };
+  if (STAFF_ACTION.test(out.action) && !has('system.config.manage')) {
+    // the admin id goes too (verify4 runner#0): with it a reader joined the id to the name on every other row of the same feed, so
+    // "everybody sees THAT a sign-in happened, only Compliance and Super Admin see who" was not true
+    out = { ...out, actorId: out.actorId === undefined ? undefined : null, actorLabel: null, ip: null, metadata: withoutKeys(out.metadata, STAFF_METADATA_KEYS) } as T;
   }
-  return row;
+  for (const rule of FREE_TEXT_RULES) {
+    if (rule.re.test(out.action) && !rule.anyOf.some(has)) {
+      out = { ...out, reason: null, metadata: withoutKeys(out.metadata, FREE_TEXT_METADATA_KEYS) };
+    }
+  }
+  if (out.action === 'marketing.dispatched' && !(has('rg.read') && has('aml.read'))) {
+    out = { ...out, metadata: withoutKeys(out.metadata, DISPATCH_COUNT_KEYS) };
+  }
+  if (out.actorType === 'admin' && out.ip !== null && !has('system.config.manage')) {
+    out = { ...out, ip: null };
+  }
+  return out;
 }
 
 @Injectable()

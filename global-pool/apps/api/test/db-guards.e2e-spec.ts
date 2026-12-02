@@ -609,43 +609,218 @@ describe('the deferred "audit row required" triggers also check WHO (forged-acto
     });
   });
 
-  it('game_config_activations and game_status_events cannot be written without their audit row (runner#13)', async () => {
+  it('game_config_activations and game_status_events cannot be written without their audit row (runner#13) — with a real approved request behind each', async () => {
     const a = await createAdmin(t, 'compliance', 'Guard E');
     const b = await createAdmin(t, 'compliance', 'Guard F');
+    const r = await createAdmin(t, 'super_admin', 'Guard R');
     const E = { id: a.id, name: 'Guard E' };
     const F = { id: b.id, name: 'Guard F' };
-    const activation = (tx: Tx) =>
-      tx.$executeRawUnsafe(
-        `INSERT INTO game_config_activations (id, version_id, game_slug, version, effective_from, approved_by_admin_id, approved_by_name, decision_reason)
-         VALUES (gen_random_uuid(), gen_random_uuid(), 'pool-dice', 9999, now(), $1::uuid, 'Guard E', 'fx8')`,
-        E.id,
-      );
-    const statusEvent = (tx: Tx) =>
+    const R = { id: r.id, name: 'Guard R' };
+    /** A four-eyes request of R decided (approved) by E, in THIS transaction — exactly what the approval path does. */
+    const approved = async (tx: Tx, action: string, targetType: string, slug: string) => {
+      const row = await tx.adminApproval.create({
+        data: { action, targetType, targetId: slug, requestedByAdminId: R.id, requestReason: 'fx16 guard test', payload: { expiresAt: '2030-01-01T00:00:00.000Z' } },
+      });
+      await tx.adminApproval.update({
+        where: { id: row.id },
+        data: { status: 'approved', decidedByAdminId: E.id, decisionReason: 'fx16 guard test', decidedAt: new Date() },
+      });
+      return row.id;
+    };
+    const statusEvent = (tx: Tx, approvalId: string) =>
       tx.$executeRawUnsafe(
         `INSERT INTO game_status_events (id, game_slug, state, starts_at, reason, requested_by_admin_id, requested_by_name, approved_by_admin_id, approved_by_name, approval_id)
-         VALUES (gen_random_uuid(), 'pool-dice', 'paused', now(), 'fx8', $1::uuid, 'R', $1::uuid, 'Guard E', gen_random_uuid())`,
+         VALUES (gen_random_uuid(), 'pool-dice', 'paused', now(), 'fx8', $1::uuid, 'R', $2::uuid, 'Guard E', $3::uuid)`,
+        R.id,
+        E.id,
+        approvalId,
+      );
+    const version = async (tx: Tx, approvalId: string, slug = 'pool-dice') =>
+      tx.gameConfigVersion.create({
+        data: { gameSlug: slug, version: 900_000 + Math.floor(Math.random() * 90_000), baseVersion: 0, settings: {}, changes: [], reason: 'fx16', requestedByAdminId: R.id, requestedByName: R.name, approvalId },
+      });
+    const activation = (tx: Tx, v: { id: string; gameSlug: string; version: number }) =>
+      tx.$executeRawUnsafe(
+        `INSERT INTO game_config_activations (id, version_id, game_slug, version, effective_from, approved_by_admin_id, approved_by_name, decision_reason)
+         VALUES (gen_random_uuid(), $1::uuid, $2, $3, now(), $4::uuid, 'Guard E', 'fx8')`,
+        v.id,
+        v.gameSlug,
+        v.version,
         E.id,
       );
-    for (const [write, action, targetType] of [
-      [activation, 'games.config.applied', 'game_config'],
-      [statusEvent, 'games.status.applied', 'game_status'],
-    ] as const) {
-      await refused(async (tx) => void (await write(tx))); // no audit row at all
-      await refused(async (tx) => {
-        await audit(tx, F, action, targetType, 'pool-dice'); // approved by E, audited as F
-        await write(tx);
-      });
-      await accepted(async (tx) => {
-        await audit(tx, E, action, targetType, 'pool-dice'); // the approving admin's own audit row — exactly what the service writes
-        await write(tx);
-      });
-    }
+    const none = /without a matching audit row/;
+    const fourEyes = /without an approved four-eyes request/;
+    const refusedWith = (re: RegExp, fn: (tx: Tx) => Promise<void>) => expect(inTx(fn)).rejects.toThrow(re);
+
+    // ── the audit requirement (runner#13) is unchanged ──
+    await refusedWith(none, async (tx) => void (await statusEvent(tx, await approved(tx, 'games.status.change', 'game_status', 'pool-dice')))); // no audit row at all
+    await refusedWith(none, async (tx) => {
+      await audit(tx, F, 'games.status.applied', 'game_status', 'pool-dice'); // approved by E, audited as F
+      await statusEvent(tx, await approved(tx, 'games.status.change', 'game_status', 'pool-dice'));
+    });
+    await refusedWith(none, async (tx) => {
+      const v = await version(tx, await approved(tx, 'games.config.change', 'game_config', 'pool-dice'));
+      await activation(tx, v);
+    });
+
+    // ── power#2: four-eyes in the database ──
+    // (1) an approval id that does not exist (the verifier forged 55 events like this, with one audit row)
+    await refusedWith(fourEyes, async (tx) => {
+      await audit(tx, E, 'games.status.applied', 'game_status', 'pool-dice');
+      await statusEvent(tx, randomUUID());
+    });
+    // (2) an approval that is still PENDING
+    await refusedWith(fourEyes, async (tx) => {
+      await audit(tx, E, 'games.status.applied', 'game_status', 'pool-dice');
+      const pending = await tx.adminApproval.create({ data: { action: 'games.status.change', targetType: 'game_status', targetId: 'pool-dice', requestedByAdminId: R.id, requestReason: 'fx16', payload: {} } });
+      await statusEvent(tx, pending.id);
+    });
+    // (3) the approval was decided by someone OTHER than the admin the event names
+    await refusedWith(fourEyes, async (tx) => {
+      await audit(tx, F, 'games.status.applied', 'game_status', 'pool-dice');
+      const id = await approved(tx, 'games.status.change', 'game_status', 'pool-dice'); // decided by E
+      await tx.$executeRawUnsafe(`INSERT INTO game_status_events (id, game_slug, state, starts_at, reason, requested_by_admin_id, requested_by_name, approved_by_admin_id, approved_by_name, approval_id)
+         VALUES (gen_random_uuid(), 'pool-dice', 'paused', now(), 'fx16', $1::uuid, 'R', $2::uuid, 'Guard F', $3::uuid)`, R.id, F.id, id);
+    });
+    // (4) an approval for ANOTHER game, or for a configuration change, or of another action
+    await refusedWith(fourEyes, async (tx) => {
+      await audit(tx, E, 'games.status.applied', 'game_status', 'pool-dice');
+      await statusEvent(tx, await approved(tx, 'games.status.change', 'game_status', 'skyline'));
+    });
+    await refusedWith(fourEyes, async (tx) => {
+      await audit(tx, E, 'games.status.applied', 'game_status', 'pool-dice');
+      await statusEvent(tx, await approved(tx, 'games.config.change', 'game_config', 'pool-dice'));
+    });
+    // (5) an event whose recorded requester is not the requester of the approval
+    await refusedWith(fourEyes, async (tx) => {
+      await audit(tx, E, 'games.status.applied', 'game_status', 'pool-dice');
+      const id = await approved(tx, 'games.status.change', 'game_status', 'pool-dice');
+      await tx.$executeRawUnsafe(`INSERT INTO game_status_events (id, game_slug, state, starts_at, reason, requested_by_admin_id, requested_by_name, approved_by_admin_id, approved_by_name, approval_id)
+         VALUES (gen_random_uuid(), 'pool-dice', 'paused', now(), 'fx16', $1::uuid, 'F', $2::uuid, 'Guard E', $3::uuid)`, F.id, E.id, id);
+    });
+    // the legitimate path: an approved request of R decided by E, the audit row of E, all in one transaction
+    await accepted(async (tx) => {
+      await audit(tx, E, 'games.status.applied', 'game_status', 'pool-dice');
+      await statusEvent(tx, await approved(tx, 'games.status.change', 'game_status', 'pool-dice'));
+    });
+
+    // configuration activations: the version must belong to THIS approval
+    await refusedWith(fourEyes, async (tx) => {
+      await audit(tx, E, 'games.config.applied', 'game_config', 'pool-dice');
+      await activation(tx, { id: randomUUID(), gameSlug: 'pool-dice', version: 123_456 }); // a version that does not exist
+    });
+    await refusedWith(fourEyes, async (tx) => {
+      await audit(tx, E, 'games.config.applied', 'game_config', 'pool-dice');
+      const pending = await tx.adminApproval.create({ data: { action: 'games.config.change', targetType: 'game_config', targetId: 'pool-dice', requestedByAdminId: R.id, requestReason: 'fx16', payload: {} } });
+      await activation(tx, await version(tx, pending.id)); // its request was never approved
+    });
+    await refusedWith(fourEyes, async (tx) => {
+      await audit(tx, E, 'games.config.applied', 'game_config', 'pool-dice');
+      const v = await version(tx, await approved(tx, 'games.config.change', 'game_config', 'pool-dice'));
+      await activation(tx, { ...v, version: v.version + 1 }); // the version number is not the one that was approved
+    });
+    await refusedWith(fourEyes, async (tx) => {
+      await audit(tx, E, 'games.config.applied', 'game_config', 'skyline');
+      const v = await version(tx, await approved(tx, 'games.config.change', 'game_config', 'pool-dice'));
+      await activation(tx, { ...v, gameSlug: 'skyline' }); // a version of another game
+    });
+    await accepted(async (tx) => {
+      await audit(tx, E, 'games.config.applied', 'game_config', 'pool-dice');
+      const v = await version(tx, await approved(tx, 'games.config.change', 'game_config', 'pool-dice'));
+      await activation(tx, v);
+    });
+  });
+
+  it('a stray INSERT with a forged audit row and an invented approval id is refused AT COMMIT (the constraint triggers are deferred)', async () => {
+    const [e] = await Promise.all([createAdmin(t, 'compliance', 'Guard H')]);
+    const E = { id: e.id, name: 'Guard H' };
+    const before = await t.prisma.gameStatusEvent.count();
+    await expect(
+      t.prisma.$transaction(async (tx) => {
+        await t.app.get(AuditService).record(
+          { actorType: 'admin', actorId: E.id, actorLabel: E.name, action: 'games.status.applied', targetType: 'game_status', targetId: 'pool-dice', reason: 'fx16 forged', metadata: {} },
+          tx,
+        );
+        // no SET CONSTRAINTS: the INSERT itself succeeds, the COMMIT is what refuses it
+        await tx.$executeRawUnsafe(
+          `INSERT INTO game_status_events (id, game_slug, state, starts_at, reason, requested_by_admin_id, requested_by_name, approved_by_admin_id, approved_by_name, approval_id)
+           VALUES (gen_random_uuid(), 'pool-dice', 'paused', now(), 'forged', $1::uuid, 'R', $1::uuid, 'Guard H', gen_random_uuid())`,
+          E.id,
+        );
+      }),
+    ).rejects.toThrow(/without an approved four-eyes request/);
+    expect(await t.prisma.gameStatusEvent.count()).toBe(before);
+  });
+
+  it('feature_flags: a change needs an audit row of an admin, in the same transaction, for THIS value (power#4)', async () => {
+    const [a] = await Promise.all([createAdmin(t, 'super_admin', 'Guard G')]);
+    const G = { id: a.id, name: 'Guard G' };
+    const key = `fx16.guard.${uid()}`;
+    const refusedWith = (fn: (tx: Tx) => Promise<void>) => expect(inTx(fn)).rejects.toThrow(/feature_flags ".*" changed without a matching audit row/);
+    const flag = (tx: Tx) => tx.$executeRawUnsafe(`INSERT INTO feature_flags (id, key, enabled, updated_at) VALUES (gen_random_uuid(), $1, true, now())`, key);
+    // an INSERT of an ENABLED flag (the default of every flag, what the seed writes) changes nothing and needs no audit row
+    await accepted(async (tx) => void (await flag(tx)));
+    // an INSERT that switches something OFF does
+    await refusedWith(async (tx) => void (await tx.$executeRawUnsafe(`INSERT INTO feature_flags (id, key, enabled, updated_at) VALUES (gen_random_uuid(), $1, false, now())`, key)));
+    // the informational, locked-off real_money flag is the one OFF row the seed writes
+    await accepted(async (tx) => {
+      await tx.$executeRawUnsafe(
+        `INSERT INTO feature_flags (id, key, enabled, updated_at) VALUES (gen_random_uuid(), 'real_money.enabled', false, now()) ON CONFLICT (key) DO NOTHING`,
+      );
+    });
+    // an UPDATE — even one that changes nothing (the verifier's probe) — needs one
+    await refusedWith(async (tx) => {
+      await flag(tx);
+      await tx.$executeRawUnsafe(`UPDATE feature_flags SET enabled = enabled WHERE key = $1`, key);
+    });
+    // …and so does a DELETE
+    await refusedWith(async (tx) => {
+      await flag(tx);
+      await tx.$executeRawUnsafe(`DELETE FROM feature_flags WHERE key = $1`, key);
+    });
+    // an audit row of a NON-admin, of ANOTHER key, of ANOTHER action or for ANOTHER value does not count
+    await refusedWith(async (tx) => {
+      const ghost = { id: randomUUID(), name: 'Ghost' };
+      await flag(tx);
+      await audit(tx, ghost, 'system.flag.changed', 'system_flag', key, { to: false });
+      await tx.$executeRawUnsafe(`UPDATE feature_flags SET enabled = false WHERE key = $1`, key);
+    });
+    await refusedWith(async (tx) => {
+      await flag(tx);
+      await audit(tx, G, 'system.flag.changed', 'system_flag', `${key}.other`, { to: false });
+      await tx.$executeRawUnsafe(`UPDATE feature_flags SET enabled = false WHERE key = $1`, key);
+    });
+    await refusedWith(async (tx) => {
+      await flag(tx);
+      await audit(tx, G, 'system.setting.updated', 'system_flag', key, { to: false });
+      await tx.$executeRawUnsafe(`UPDATE feature_flags SET enabled = false WHERE key = $1`, key);
+    });
+    await refusedWith(async (tx) => {
+      await flag(tx);
+      await audit(tx, G, 'system.flag.changed', 'system_flag', key, { to: true }); // the audit row says ON, the row goes OFF
+      await tx.$executeRawUnsafe(`UPDATE feature_flags SET enabled = false WHERE key = $1`, key);
+    });
+    // the S6 flag request: system.flag.changed with the new value; the entries breaker: pool.circuit_breaker.applied with its action
+    await accepted(async (tx) => {
+      await flag(tx);
+      await audit(tx, G, 'system.flag.changed', 'system_flag', key, { to: false });
+      await tx.$executeRawUnsafe(`UPDATE feature_flags SET enabled = false WHERE key = $1`, key);
+    });
+    await accepted(async (tx) => {
+      await flag(tx);
+      await audit(tx, G, 'pool.circuit_breaker.applied', 'feature_flag', key, { action: 'pause_new_entries' });
+      await tx.$executeRawUnsafe(`UPDATE feature_flags SET enabled = false WHERE key = $1`, key);
+      await audit(tx, G, 'system.flag.changed', 'system_flag', key, { to: true });
+      await tx.$executeRawUnsafe(`DELETE FROM feature_flags WHERE key = $1`, key);
+    });
+    await refusedWith(async (tx) => {
+      await flag(tx);
+      await audit(tx, G, 'pool.circuit_breaker.applied', 'feature_flag', key, { action: 'resume_new_entries' }); // says ON
+      await tx.$executeRawUnsafe(`UPDATE feature_flags SET enabled = false WHERE key = $1`, key);
+    });
   });
 });
 
-// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
-// fx12 (wave-3 verification pass 2, power#7): migration 20261203170000_approval_payout_guards
-// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
 describe('admin_approvals: the four-eyes decision record is guarded in the database (power#7)', () => {
   /** A pending request of admin A as a real row, inside the rolled-back scratch transaction. */
   async function pending(tx: Tx, requester: string, payload: Record<string, unknown> = { expiresAt: '2030-01-01T00:00:00.000Z', ref: 'GC-0001' }) {

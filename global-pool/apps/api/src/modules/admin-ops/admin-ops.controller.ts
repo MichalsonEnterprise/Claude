@@ -312,8 +312,8 @@ export class AdminComplianceController {
   @Get('kyc/:id')
   @RequirePermissions('kyc.read')
   @ApiOperation({ summary: 'KYC review detail (PII masked; provider result; history; risk)' })
-  kycDetail(@Param('id', ParseUUIDPipe) id: string) {
-    return this.compliance.kycDetail(id);
+  kycDetail(@CurrentAdmin() admin: AuthAdmin, @Param('id', ParseUUIDPipe) id: string) {
+    return this.compliance.kycDetail(admin, id);
   }
 
   @Post('kyc/:id/decision')

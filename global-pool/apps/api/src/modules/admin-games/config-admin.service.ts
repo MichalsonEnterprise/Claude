@@ -14,7 +14,13 @@ import {
   type GameSettings,
   type SettingChange,
 } from '@gp/shared/fair';
-import type { GameConfigChange, GameRequestDecision, GameStatusRequest } from '@gp/shared/schemas';
+import {
+  GAME_STATUS_MAX_AHEAD_DAYS,
+  GAME_STATUS_MAX_OPEN_WINDOWS,
+  type GameConfigChange,
+  type GameRequestDecision,
+  type GameStatusRequest,
+} from '@gp/shared/schemas';
 import type { AdminApproval } from '@prisma/client';
 
 import { AppError, notFound } from '../../common/errors';
@@ -539,6 +545,30 @@ export class GameConfigAdminService {
     };
   }
 
+  /**
+   * A maintenance window may start at most GAME_STATUS_MAX_AHEAD_DAYS ahead and a title may have at most GAME_STATUS_MAX_OPEN_WINDOWS
+   * windows waiting to start (fx16, verify4 power#1). The status reading no longer depends on either number (it asks for the one event
+   * in force and the next window), so these are limits on what two admins can pile up, not a correctness condition. Checked when the
+   * request is made and again inside the approving transaction.
+   */
+  private async assertWindowAllowed(slug: string, name: string, startsAt: Date, now: Date, db: Tx | PrismaService) {
+    if (startsAt.getTime() - now.getTime() > GAME_STATUS_MAX_AHEAD_DAYS * 86_400_000) {
+      throw new AppError('CONFLICT', `A maintenance window can start at most ${GAME_STATUS_MAX_AHEAD_DAYS} days ahead`, {
+        reason: 'WINDOW_TOO_FAR',
+        maxDays: GAME_STATUS_MAX_AHEAD_DAYS,
+      });
+    }
+    if (startsAt.getTime() <= now.getTime()) return; // a window that starts now is not "waiting"
+    const waiting = await db.gameStatusEvent.count({ where: { gameSlug: slug, state: 'maintenance', startsAt: { gt: now } } });
+    if (waiting >= GAME_STATUS_MAX_OPEN_WINDOWS) {
+      throw new AppError(
+        'CONFLICT',
+        `${name} already has ${waiting} maintenance windows waiting to start (at most ${GAME_STATUS_MAX_OPEN_WINDOWS}) — wait for one to start or ask for it to be replaced`,
+        { reason: 'TOO_MANY_WINDOWS', waiting, max: GAME_STATUS_MAX_OPEN_WINDOWS },
+      );
+    }
+  }
+
   private async assertNoOpenRequest(
     slug: string,
     action: string,
@@ -599,6 +629,10 @@ export class GameConfigAdminService {
       throw new AppError('CONFLICT', `${title.name} is already accepting new bets`, {
         reason: 'ALREADY_LIVE',
       });
+    }
+    if (input.action === 'maintenance') {
+      // checked BEFORE the code is spent: how far ahead a window may start and how many may wait (verify4 power#1)
+      await this.assertWindowAllowed(slug, title.name, input.startsAt ? new Date(input.startsAt) : new Date(), new Date(), this.prisma);
     }
     await this.assertNoOpenRequest(slug, STATUS_ACTION, 'status request');
     await this.security.assertSensitive(admin, 'games.configure', {
@@ -845,6 +879,7 @@ export class GameConfigAdminService {
         reason: 'WINDOW_PAST',
       });
     }
+    if (state === 'maintenance') await this.assertWindowAllowed(a.targetId, a.targetId, startsAt, now, tx);
     const requester = await tx.adminUser.findUniqueOrThrow({
       where: { id: a.requestedByAdminId },
       select: { name: true },

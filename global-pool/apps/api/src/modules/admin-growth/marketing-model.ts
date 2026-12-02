@@ -10,6 +10,9 @@ import {
   contentSchedule,
   marketingRef,
   marketingTitle,
+  publicTextProblem,
+  unknownCmsTokens,
+  MARKETING_TEXT_SUBJECT,
   type AnnouncementType,
   type BannerPlacement,
   type CmsCategory,
@@ -30,6 +33,41 @@ export const KIND_PERMISSION = {
   notification: 'notifications.send',
   cms_page: 'marketing.cms.manage',
 } as const satisfies Record<MarketingKind, string>;
+
+/** The copy fields a PLAYER or a visitor actually reads, per kind (what the public routes and the dispatcher serve). */
+const SERVED_TEXT_KEYS: Record<MarketingKind, readonly string[]> = {
+  banner: ['eyebrow', 'headline', 'body', 'ctaLabel'],
+  promotion: ['headline', 'body', 'ctaLabel'],
+  announcement: ['title', 'message'],
+  notification: ['title', 'body', 'ctaLabel'],
+  referral_campaign: ['headline', 'body'],
+  cms_page: [],
+};
+
+/**
+ * The first public-text problem of a STORED content object, restricted to the fields that are served, or null (fx16, verify4
+ * security#0). Defence in depth: the schema refuses such text when it is written and the M6 check `public_text` blocks it at approval,
+ * but an item stored and approved BEFORE those rules existed (or written by hand) is still live. Every public route and the in-app
+ * dispatcher call this on read and withhold what fails, so a link, a wallet address, markup or a credential request never reaches a
+ * player from old content. A CMS page also fails on a token other than {key_terms_block} / {rg_link}.
+ */
+export function servedTextProblem(kind: MarketingKind, content: unknown): string | null {
+  const c = (content ?? {}) as Record<string, unknown>;
+  const texts: unknown[] =
+    kind === 'cms_page'
+      ? (['en', 'pt'] as const).flatMap((lang) => {
+          const tr = (c.translations as Record<string, { title?: unknown; body?: unknown } | null | undefined> | undefined)?.[lang];
+          return [tr?.title, tr?.body];
+        })
+      : SERVED_TEXT_KEYS[kind].map((k) => c[k]);
+  for (const v of texts) {
+    if (typeof v !== 'string') continue;
+    const problem = publicTextProblem(v, MARKETING_TEXT_SUBJECT);
+    if (problem) return problem;
+    if (kind === 'cms_page' && unknownCmsTokens(v).length > 0) return 'A page may use only the tokens {key_terms_block} and {rg_link}';
+  }
+  return null;
+}
 
 export const itemRef = (item: Pick<MarketingItem, 'kind' | 'number'>) =>
   marketingRef(item.kind as MarketingKind, item.number);

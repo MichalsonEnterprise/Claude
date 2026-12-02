@@ -109,27 +109,35 @@ export class AdminAuthService {
     }
     const passwordOk = await argon2.verify(admin.passwordHash, input.password).catch(() => false);
     let totpOk = false;
+    /** The password is right and the code is a valid one of an ALREADY ACCEPTED step: a double click or a retry, not a guess (verify4 security#5). */
+    let replay = false;
     if (passwordOk) {
       const secret = await this.totp.find({ adminUserId: admin.id });
       if (secret?.status === 'active') {
         // A locked TOTP factor is a plain failure here (generic 401), never a 423 that would confirm the password.
-        totpOk = (await this.totp.verifyRow(secret, input.totpCode, { allowBackup: false })).ok;
+        const outcome = await this.totp.verifyRow(secret, input.totpCode, { allowBackup: false });
+        totpOk = outcome.ok;
+        replay = outcome.replay === true;
       }
     }
     if (!passwordOk || !totpOk) {
+      // A replay needs the right password AND a code that was valid for this very factor, so it tells a guesser nothing and is not a guess:
+      // the attempt it reserved is given back (exactly), and the failure is answered like any other 401
+      const refunded = replay ? await this.refundAdminAttempt(admin.id, slot, now) : null;
+      const lockedNow = refunded ? refunded.lockedNow : slot.lockedNow;
       await this.audit.record({
         actorType: 'admin',
         actorId: admin.id,
         actorLabel: admin.name,
-        action: slot.lockedNow ? 'admin.login.locked' : 'admin.login.failed',
-        reason: passwordOk ? 'invalid_totp' : 'invalid_password',
+        action: lockedNow ? 'admin.login.locked' : 'admin.login.failed',
+        reason: passwordOk ? (replay ? 'replayed_totp' : 'invalid_totp') : 'invalid_password',
         outcome: 'failure',
         ip: meta.ip,
         userAgent: meta.userAgent,
         requestId: meta.requestId,
-        metadata: { attempts: slot.attempts },
+        metadata: { attempts: refunded ? refunded.attempts : slot.attempts },
       });
-      throw new AppError('UNAUTHENTICATED', INVALID, slot.lockedNow ? { locked: true } : undefined);
+      throw new AppError('UNAUTHENTICATED', INVALID, lockedNow ? { locked: true } : undefined);
     }
     await this.prisma.adminUser.update({
       where: { id: admin.id },
@@ -167,7 +175,11 @@ export class AdminAuthService {
     );
   }
 
-  /** One login attempt against an admin row (see login). The 5th attempt sets the lock and still gets checked. */
+  /**
+   * One login attempt against an admin row (see login). The max-th attempt sets the lock and is still checked. The counter is KEPT at
+   * its value while the lock is on (it used to be reset to 0 at the trip) so that giving an attempt back is a plain, exact decrement in
+   * every order; a lock that has expired starts a new cycle from 0 (fx16, verify4 security#5).
+   */
   private reserveAdminAttempt(
     adminId: string,
     now: Date,
@@ -182,15 +194,48 @@ export class AdminAuthService {
       if (fresh.lockedUntil && fresh.lockedUntil > now) {
         return { attempts: 0, lockedUntil: fresh.lockedUntil, lockedNow: false };
       }
-      const attempts = fresh.failedLoginAttempts + 1;
+      // an expired lock (the row keeps its counter and its old `lockedUntil`) starts a new cycle
+      const base = fresh.lockedUntil ? 0 : fresh.failedLoginAttempts;
+      const attempts = base + 1;
       const lockedUntil = attempts >= max ? addMinutes(now, minutes) : null;
       await tx.adminUser.update({
         where: { id: adminId },
-        data: lockedUntil
-          ? { failedLoginAttempts: 0, lockedUntil }
-          : { failedLoginAttempts: attempts, lockedUntil: null },
+        data: { failedLoginAttempts: attempts, lockedUntil },
       });
       return { attempts, lockedUntil, lockedNow: lockedUntil !== null };
+    });
+  }
+
+  /**
+   * Give back the attempt THIS request reserved (see `reserveAdminAttempt`), under the same row lock: the counter goes down by one
+   * (never below zero: a successful sign-in in between already reset it), and when this very request set the lock, that lock is lifted
+   * again (only while it is still the lock this request set). Exact for any order of up to STEP_UP-many simultaneous requests: nothing
+   * is re-counted and nothing is written as "max − 1". Only a replay of an accepted code gets here (password right, code valid for an
+   * already accepted step), never a wrong password or a wrong code.
+   */
+  private refundAdminAttempt(
+    adminId: string,
+    slot: { lockedUntil: Date | null; lockedNow: boolean },
+    now: Date,
+  ): Promise<{ attempts: number; lockedNow: boolean }> {
+    const { ADMIN_LOGIN_MAX_ATTEMPTS: max } = this.config.env;
+    return this.prisma.tx(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM admin_users WHERE id = ${adminId}::uuid FOR UPDATE`;
+      const fresh = await tx.adminUser.findUniqueOrThrow({
+        where: { id: adminId },
+        select: { failedLoginAttempts: true, lockedUntil: true },
+      });
+      const next = Math.max(0, fresh.failedLoginAttempts - 1);
+      const mine = slot.lockedNow && fresh.lockedUntil !== null && slot.lockedUntil !== null && fresh.lockedUntil.getTime() === slot.lockedUntil.getTime();
+      const lift = mine && next < max;
+      if (next !== fresh.failedLoginAttempts || lift) {
+        await tx.adminUser.update({
+          where: { id: adminId },
+          data: { failedLoginAttempts: next, ...(lift ? { lockedUntil: null } : {}) },
+        });
+      }
+      const stillLocked = lift ? false : fresh.lockedUntil !== null && fresh.lockedUntil > now;
+      return { attempts: next, lockedNow: slot.lockedNow && stillLocked };
     });
   }
 

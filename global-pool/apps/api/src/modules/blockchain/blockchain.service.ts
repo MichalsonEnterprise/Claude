@@ -116,7 +116,7 @@ export class BlockchainService {
     try {
       return await client.getBlockNumber();
     } catch (err) {
-      this.logger.warn(`getBlockNumber(${network}) failed: ${String(err)}`);
+      this.logger.warn(`getBlockNumber(${network}) failed: ${errorSummary(err)}`);
       return null;
     }
   }

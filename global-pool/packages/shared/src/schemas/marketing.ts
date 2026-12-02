@@ -633,6 +633,8 @@ export interface MarketingFinding {
   title: string;
   detail: string;
   blocking: boolean;
+  /** The key of the check that raised it, when the finding belongs to one of the hard text rules (`public_text`). */
+  check?: string;
 }
 export interface MarketingCheckReport {
   checks: MarketingCheck[];
@@ -787,8 +789,8 @@ export function runMarketingChecks(
       result: check.result ?? (check.state === 'pass' ? 'ok' : check.state === 'warn' ? 'warning' : 'found'),
       detail: check.detail ?? null,
     });
-  const find = (field: string, title: string, detail: string, blocking = true) =>
-    findings.push({ n: findings.length + 1, field, title, detail, blocking });
+  const find = (field: string, title: string, detail: string, blocking = true, check?: string) =>
+    findings.push({ n: findings.length + 1, field, title, detail, blocking, ...(check ? { check } : {}) });
 
   // 1. prohibited copy: an ADVISORY word-list scan of the normalised text (links included). The reviewer's checklist is the
   // control; a scan without a match is shown as "no match", never as "verified".
@@ -853,10 +855,10 @@ export function runMarketingChecks(
       BLOCKING_MEANING,
   });
   for (const p of textProblems) {
-    find(p.field, `${PUBLIC_TEXT_FINDING_TITLE[p.issue]}`, `${fieldLabel(p.field)} — ${p.problem}. Rewrite it as plain text.`);
+    find(p.field, `${PUBLIC_TEXT_FINDING_TITLE[p.issue]}`, `${fieldLabel(p.field)} — ${p.problem}. Rewrite it as plain text.`, true, 'public_text');
   }
   for (const t of strayTokens) {
-    find(t.field, 'Unknown token in a page body', `${fieldLabel(t.field)} — ${t.tokens.join(', ')} is not a token. Only ${CMS_TOKENS.join(' and ')} are filled in.`);
+    find(t.field, 'Unknown token in a page body', `${fieldLabel(t.field)} — ${t.tokens.join(', ')} is not a token. Only ${CMS_TOKENS.join(' and ')} are filled in.`, true, 'public_text');
   }
 
   // 2. key terms (promotion: derived and compared with the programme; banner: from the linked promotion)

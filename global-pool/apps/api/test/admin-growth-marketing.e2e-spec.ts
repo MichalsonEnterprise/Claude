@@ -1123,7 +1123,7 @@ describe('fx12 (runner#2): "blocking" blocks APPROVAL, not SUBMISSION', () => {
     const marketing = await actor('marketing');
     const alone = await create(marketing, 'announcement', announcement({ type: 'info', title: 'A short notice', message: 'Ends soon' }));
     expect((await submit(marketing, alone.id).expect(200)).body.blocking).toBeGreaterThan(0);
-    for (const message of ['Ends soon: scheduled maintenance window', 'Limited time maintenance window', 'Hurry up and check your inbox', 'Today only the lobby is closed for scheduled maintenance']) {
+    for (const message of ['Ends soon: scheduled maintenance window', 'Limited time maintenance window', 'Hurry up and check your inbox', 'Today only the status page is closed for scheduled maintenance']) {
       const item = await create(marketing, 'announcement', announcement({ message }));
       const res = await submit(marketing, item.id).expect(200);
       expect(res.body.blocking, message).toBe(0);

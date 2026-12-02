@@ -57,6 +57,13 @@ export const gameConfigChangeSchema = z.object({
 export type GameConfigChange = z.infer<typeof gameConfigChangeSchema>;
 
 export const GAME_STATUS_ACTIONS = ['pause', 'resume', 'maintenance'] as const;
+/**
+ * How far ahead a maintenance window may START and how many windows of one title may be waiting to start (fx16, verify4 power#1). A
+ * window is already limited to 24 hours; without these two limits a pair of admins could stack windows far into the future and the
+ * status reading had to carry all of them. Enforced when the request is made AND again when it is approved.
+ */
+export const GAME_STATUS_MAX_AHEAD_DAYS = 90;
+export const GAME_STATUS_MAX_OPEN_WINDOWS = 10;
 export type GameStatusAction = (typeof GAME_STATUS_ACTIONS)[number];
 
 /** POST /admin/games/status/:slug/requests — pause NEW bets, resume, or schedule a maintenance window. */
@@ -88,6 +95,9 @@ export const gameStatusRequestSchema = z
       }
       if (end - start > 24 * 3_600_000) {
         ctx.addIssue({ code: 'custom', path: ['endsAt'], message: 'A window is at most 24 hours — request another to extend it' });
+      }
+      if (start - Date.now() > GAME_STATUS_MAX_AHEAD_DAYS * 86_400_000) {
+        ctx.addIssue({ code: 'custom', path: ['startsAt'], message: `A window can start at most ${GAME_STATUS_MAX_AHEAD_DAYS} days ahead` });
       }
     } else if (v.startsAt || v.endsAt) {
       ctx.addIssue({ code: 'custom', path: ['startsAt'], message: 'Only a maintenance window has a start and an end' });

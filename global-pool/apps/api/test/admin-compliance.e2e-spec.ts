@@ -35,6 +35,7 @@ import {
   uid,
   type TestApp,
   tamperApprovals,
+  tamperFlags,
 } from './helpers';
 
 let t: TestApp;
@@ -153,7 +154,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await t.prisma.geoRule.deleteMany({ where: { countryCode: { in: ['NZ', 'IS', 'US'] } } });
   t.app.get(GeoService).invalidate();
-  await t.prisma.featureFlag.updateMany({ where: { key: { in: ['deposits.enabled', 'games.simulation.enabled'] } }, data: { enabled: true } });
+  await tamperFlags(t.prisma, (db) => db.featureFlag.updateMany({ where: { key: { in: ['deposits.enabled', 'games.simulation.enabled'] } }, data: { enabled: true } }));
   t.app.get(FeatureFlagsService).invalidate();
   await wipeSettings();
   await wipeIncidents();
