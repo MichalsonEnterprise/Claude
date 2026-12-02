@@ -241,3 +241,16 @@ describe('games#3: the published edge is the exact range where a multiplier is t
     expect(pinfall.play.rules.join(' ')).not.toMatch(/98\.98–99\.00/);
   });
 });
+
+describe('catalogue-only titles: GET /games/:slug answers 200, not 500 (wave-4 verification, fx20)', () => {
+  it('a title without engine rules and the pool itself are served as not playable, with no configuration, status or edge object', async () => {
+    for (const slug of ['baccarat-lounge', 'global-pool']) {
+      await ensureGameRow(t.prisma, slug);
+      const res = await t.http().get(`/games/${slug}`).expect(200);
+      expect(res.body.slug).toBe(slug);
+      expect(res.body.play).toEqual({ playable: false });
+      expect(res.body.edge).toBeNull();
+      expect(res.body.realMoney).toBe(false);
+    }
+  });
+});

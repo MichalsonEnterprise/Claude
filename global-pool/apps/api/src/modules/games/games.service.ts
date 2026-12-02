@@ -41,6 +41,9 @@ export class GamesService {
   async bySlug(slug: string) {
     const game = await this.prisma.game.findUnique({ where: { slug } });
     if (!game || !game.enabled) throw notFound('Game');
+    // catalogue-only titles and the pool have no engine rules, hence no configuration or status of their own (the list does the same):
+    // asking the configuration service for them used to answer 500 INTERNAL_ERROR (wave-4 verification, fx20)
+    if (fairGame(slug) === null) return this.view(game, undefined, await this.gameConfig.gamesSwitchedOff());
     const [config, status, switchedOff] = await Promise.all([
       this.gameConfig.effective(slug),
       this.gameConfig.status(slug),
