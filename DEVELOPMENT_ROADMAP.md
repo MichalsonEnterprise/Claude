@@ -2,8 +2,8 @@
 
 Code: `global-pool/` (pnpm monorepo). Conventions: `global-pool/docs/DEV_CONVENTIONS.md`. Guardrails: DEMO/testnet only, real money disabled.
 
-## Status (1 Dec 2026)
-Phase 0 ✅ and Phase 1 (P0 product) ✅ built and independently verified through close-out pass 6. Phase 2 (P1): games engine + 11 playable originals ✅; **interfaces wave 2 ✅** (promotions, VIP, referrals, winners/leaderboard, public pages — DEMO credits only, two verification rounds + fix rounds); **wave 3 admin P1 consoles next**, then wave 4 (design-system/tablet + full independent verification). Phase 3 hardening and every real-money step stay blocked by the owner decisions in `NEXT_TASKS.md`.
+## Status (2 Dec 2026)
+Phase 0 ✅ and Phase 1 (P0 product) ✅ built and independently verified through close-out pass 6. Phase 2 (P1): games engine + 11 playable originals ✅; **interfaces wave 2 ✅** (promotions, VIP, referrals, winners/leaderboard, public pages — DEMO credits only); **interfaces wave 3 ✅** (34 admin P1 consoles: games, blockchain, compliance, system, affiliates, marketing; four verification passes + four fix rounds; no admin route can change an outcome, seed, balance, reward or commission). **Wave 4 next** (design-system / tablet sections + a full independent verification, including a pass over wave-3 fix round 4 and wave 2 after its fix round 3). Then the hosted API redeploy (waits for the owner's go-ahead) and Phase 3 hardening. Phase 3 and every real-money step stay blocked by the owner decisions in `NEXT_TASKS.md`.
 
 ## Phase 0 — Foundation (done)
 Monorepo tooling, CI, docker-compose · `@gp/tokens` · `@gp/shared` (money/fees/chains/schemas/DEMO) · web design system + casino shell · API core (NestJS, Prisma schema, auth, ledger, wallet, pool, admin, audit, compliance stubs) · homepage.

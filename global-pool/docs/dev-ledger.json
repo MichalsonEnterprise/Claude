@@ -2711,6 +2711,346 @@
    "module": "community",
    "note": "Leaderboard /leaderboard: day, week, month and all-time boards of wagered, biggest multiplier and biggest win (DEMO credits) over opted-in players only; real reset countdown (none for all time); Your standing; play CTA hidden on break, self-exclusion, region or hold. Added to the sidebar and the footer. Verified like PUB-05.",
    "report": "reports-p1-interfaces-web-part2.json"
+  },
+  {
+   "id": "ADM-G1",
+   "name": "Games List",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "PARTIAL",
+   "module": "adm-games",
+   "note": "Not built: rows-per-page selector and density toggle; Export CSV exports the catalogue list only. Titles without an engine are catalogue entries with no house edge, RTP or provider. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-G2",
+   "name": "Game Configuration (versioned, dual-approved)",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "PARTIAL",
+   "module": "adm-games",
+   "note": "Not built: server-side drafts; round timing, payout caps and the rules-text version are not editable by design (certified engine values). Admins can only narrow stake limits inside the engine bounds, switch a title off or in more regions, or pause/resume. Every change is an immutable version approved by a DIFFERENT admin with reason + fresh 2FA. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-G3",
+   "name": "Game Status",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-games",
+   "note": "Health comes from real engine checks (no invented uptime/p95); pause / resume / maintenance windows are four-eyes (90-day horizon, 10 waiting per title); the S6 global games switch is shown. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-G4",
+   "name": "Game Statistics",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-games",
+   "note": "Realised vs published edge by z-test on exact decimal sums; DEMO credits, not USDT. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-G5",
+   "name": "Round Management (monitor + permitted controls)",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "PARTIAL",
+   "module": "adm-games",
+   "note": "Monitoring plus an audited note; retry-settlement and rule-refund do not exist in the engine and were not invented. No admin control can change a round, a seed, a crash point or a result. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-G6",
+   "name": "Game History",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "PARTIAL",
+   "module": "adm-games",
+   "note": "Not built: saved views. Append-only history with filters and signed bet details; handles masked in exports. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-G7",
+   "name": "Provably Fair Logs",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "PARTIAL",
+   "module": "adm-games",
+   "note": "Route /admin/games/pf-logs. Not built: the player-verified counter (the app does not track one); shows an API re-derivation sample instead. Unrevealed seeds are never returned. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-B1",
+   "name": "Supported networks",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-chain",
+   "note": "Arbitrum Sepolia live; BNB, Polygon, Ethereum and Solana shown as Coming soon without fake data. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-B2",
+   "name": "Smart contracts",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-chain",
+   "note": "GlobalPoolRounds card with an UNAUDITED badge; chain-read values at a stated block. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-B3",
+   "name": "Contract addresses",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-chain",
+   "note": "Read-only address book (public addresses, no keys); address changes are four-eyes with a different role and only record the decision (rollout is by deployment config). Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-B4",
+   "name": "Transaction monitoring",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-chain",
+   "note": "Deposits, withdrawal transfers and round operations; server-side audited export. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-B5",
+   "name": "Blockchain events",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-chain",
+   "note": "Decoded stream with drawer; one-provider honesty note. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-B6",
+   "name": "Network health",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-chain",
+   "note": "RPC status, head block, latency; amounts shown as test USDT. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-B7",
+   "name": "Failed transactions",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-chain",
+   "note": "Needs-attention / system-handled views; a retry is a four-eyes request executed by the broadcaster, never a manual transfer. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-B8",
+   "name": "Gas statistics",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-chain",
+   "note": "Fee shown as an upper bound (gas used x fee cap), test ETH; exact native cost would need effectiveGasPrice stored on receipts (owner decision). Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-C3",
+   "name": "Cases (AML alerts)",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-compliance",
+   "note": "Notes are append-only; escalation only marks the alert escalated (no MLRO queue exists, nobody is notified; STR/regulator filing not built). Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-C4",
+   "name": "Sanctions screening",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-compliance",
+   "note": "Provider interface plus a DEMO list adapter; \"No live provider connected\"; \"No match in DEMO list\" is never worded as clear; confirmation is four-eyes. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-C5",
+   "name": "Restricted countries",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-compliance",
+   "note": "Four-eyes; ISO codes only; permitting a country needs a legal-basis category and an approver in a different role; no hard floor for embargoed countries (owner decision). Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-C6",
+   "name": "Self-exclusion register",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-compliance",
+   "note": "View + audited regulator export; no endpoint can end, shorten or edit an exclusion; handle shown only with users.pii.read; national register import not built. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-C7",
+   "name": "Responsible-gaming reports",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-compliance",
+   "note": "Aggregates only, small cells masked for roles without aml.read; indicators not measured in this build are listed as such. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-S4",
+   "name": "API settings",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-compliance",
+   "note": "Secrets never listed; four-eyes proposals for non-secret values; approval records the decision, rollout is by deployment config. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-S5",
+   "name": "Security",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "PARTIAL",
+   "module": "adm-compliance",
+   "note": "Sessions, MFA coverage, failed-login log, audit-chain check (cooldown + cache). Not configured / not built: admin IP allow-list, FIDO keys, session revocation (shown as \"Not configured\"). Staff lists only for system.config.manage. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-S6",
+   "name": "System configuration",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-compliance",
+   "note": "Maintenance mode (announces only; enforcement is an owner decision), feature flags (the games switch is enforced on NEW stakes only), status banners and incidents; audit cannot be skipped (deferred DB triggers). Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-A1",
+   "name": "Affiliates",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-growth",
+   "note": "Marketing and Compliance can hold/suspend (reason); lifting a suspension, releasing a hold or dismissing a fraud case needs affiliates.release + fresh 2FA; a suspension books permanent zero skipped rounds (owner question). Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-A2",
+   "name": "Referral statistics",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-growth",
+   "note": "Funnel, channels, daily chart; DEMO credits. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-A3",
+   "name": "Commissions",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-growth",
+   "note": "Read-only accrual ledger with per-row recomputation; no edit route exists. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-A4",
+   "name": "Payouts",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-growth",
+   "note": "Per request (not a monthly batch); propose + a different admin decides, each with reason + 2FA; approval only marks the request approved - execution is disabled while REAL_MONEY_ENABLED=false. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-A5",
+   "name": "Fraud cases",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-growth",
+   "note": "Cases opened by a DB trigger; the rule catalogue is read-only; escalate marks the case only. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-M1",
+   "name": "Banners",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-growth",
+   "note": "Linked approved promotion, visible terms, 18+ badge; plain text only (public-text guard). Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-M2",
+   "name": "Promotions",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-growth",
+   "note": "Programme-derived key terms (no free-typed bonus terms); review queue; author cannot approve. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-M3",
+   "name": "Announcements",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-growth",
+   "note": "Service notices: maintenance and warning skip self-excluded, cooling-off, suspended and not-onboarded accounts, only regulatory reaches every active account; sixth checklist item required. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-M4",
+   "name": "Notifications",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-growth",
+   "note": "Opted-in players only, exclusions and opt-in report as counts; in-app delivery only (email/push not connected). Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-M5",
+   "name": "Referral campaigns",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-growth",
+   "note": "A campaign adds no reward; real funnel stats. Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
+  },
+  {
+   "id": "ADM-M6",
+   "name": "CMS pages",
+   "pri": "P1",
+   "figma": "VERIFIED",
+   "dev": "IMPLEMENTED",
+   "module": "adm-growth",
+   "note": "Compliance review step; plain text with two tokens only; reserved legal paths; the copy scan is advisory (a reviewer reads every item). Independently verified through four passes (runner + read-only skeptics: reports-p1-interfaces-web-admin-verify1..4.json) and four fix rounds (reports-p1-interfaces-web-admin-fix1..4.json); merged tree green on a fresh database. Fix round 4 is covered by tests that fail without the change but was not re-checked by a fifth independent pass (scheduled for the wave-4 full verification).",
+   "report": "reports-p1-interfaces-web-admin.json"
   }
  ]
 }
