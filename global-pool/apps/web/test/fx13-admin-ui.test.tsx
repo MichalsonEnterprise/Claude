@@ -104,7 +104,7 @@ describe('truth#0 — no reason category is pre-selected', () => {
   it('the dialog requires the choice (schema) and disables confirm until it is made', () => {
     const src = readFileSync(join(SRC, 'components/admin-b/reason-dialog.tsx'), 'utf8');
     expect(src).toMatch(/Choose a reason category/);
-    expect(src).toMatch(/disabled=\{needsCategory\}/);
+    expect(src).toMatch(/disabled=\{needsCategory \|\| Boolean\(blockedBecause\)\}/);
     expect(src).toMatch(/placeholder="Choose a category"/);
   });
 });

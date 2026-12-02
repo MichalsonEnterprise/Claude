@@ -1,12 +1,13 @@
 import type { MarketingItem, MarketingVersion } from '@prisma/client';
 import {
+  ANNOUNCEMENT_TIER_LABEL,
   ANNOUNCEMENT_TYPE_LABEL,
   BANNER_PLACEMENT_LABEL,
   CMS_CATEGORY_LABEL,
   MARKETING_SEGMENT_LABEL,
+  announcementAudienceTier,
   approvedPhase,
   contentSchedule,
-  isEssentialAnnouncement,
   marketingRef,
   marketingTitle,
   type AnnouncementType,
@@ -91,8 +92,8 @@ export function describeContent(kind: MarketingKind, content: unknown): { summar
       return {
         summary: ANNOUNCEMENT_TYPE_LABEL[c.type as AnnouncementType] ?? str(c.type),
         detail: clip(str(c.message), 90),
-        // info notices are not essential: only the opted-in, never-excluded group; the other types reach every active account
-        audience: isEssentialAnnouncement(c.type) ? 'All active accounts (service notice)' : 'Opted-in players only (info notice)',
+        // who gets which type (verify3 security#0): regulatory = every active account; maintenance / warning = active players; info = opted-in
+        audience: ANNOUNCEMENT_TIER_LABEL[announcementAudienceTier(c.type)],
       };
     case 'notification':
       return {

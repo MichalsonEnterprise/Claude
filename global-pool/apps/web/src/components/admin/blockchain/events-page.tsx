@@ -21,7 +21,7 @@ import {
   Pagination,
   Panel,
   Pill,
-  QueryError,
+  QueryView,
   count,
   time,
   type Column,
@@ -170,33 +170,36 @@ function EventTable({
 
 function EventDrawerBody({ id }: { id: string }) {
   const q = useChainEvent(id);
-  if (q.isPending)
-    return (
-      <div className="flex flex-col gap-3" aria-busy="true">
-        <span className="sr-only">Loading…</span>
-        <Skeleton className="h-8" />
-        <Skeleton className="h-48" />
-      </div>
-    );
-  if (q.isError || !q.data) return <QueryError error={q.error} onRetry={() => void q.refetch()} />;
-  const d = q.data;
   return (
-    <div className="flex flex-col gap-4">
-      <EventStatus row={d.row} />
-      <KeyValues
-        items={d.fields.map((f) => ({
-          k: f.k,
-          v: f.mono ? <MonoWrap value={f.v} /> : f.v,
-          mono: false,
-        }))}
-      />
-      <ExplorerLink
-        href={d.row.explorerUrl}
-        label="Open transaction in the explorer"
-        none="No public explorer (local devnet or DEMO)"
-      />
-      <SourceNote>{d.note}</SourceNote>
-    </div>
+    <QueryView
+      query={q}
+      skeleton={
+        <div className="flex flex-col gap-3" aria-busy="true">
+          <span className="sr-only">Loading…</span>
+          <Skeleton className="h-8" />
+          <Skeleton className="h-48" />
+        </div>
+      }
+    >
+      {(d) => (
+        <div className="flex flex-col gap-4">
+          <EventStatus row={d.row} />
+          <KeyValues
+            items={d.fields.map((f) => ({
+              k: f.k,
+              v: f.mono ? <MonoWrap value={f.v} /> : f.v,
+              mono: false,
+            }))}
+          />
+          <ExplorerLink
+            href={d.row.explorerUrl}
+            label="Open transaction in the explorer"
+            none="No public explorer (local devnet or DEMO)"
+          />
+          <SourceNote>{d.note}</SourceNote>
+        </div>
+      )}
+    </QueryView>
   );
 }
 
@@ -238,13 +241,8 @@ export function EventsPage() {
           </>
         }
       />
-      {ev.isPending ? (
-        <PageSkeleton tiles={4} rows={8} />
-      ) : ev.isError || !ev.data ? (
-        <QueryError error={ev.error} onRetry={() => void ev.refetch()} />
-      ) : (
-        (() => {
-          const data = ev.data;
+      <QueryView query={ev} skeleton={<PageSkeleton tiles={4} rows={8} />}>
+        {(data) => {
           const i = data.indexer;
           return (
             <>
@@ -356,8 +354,8 @@ export function EventsPage() {
               </Panel>
             </>
           );
-        })()
-      )}
+        }}
+      </QueryView>
       <DetailSheet
         open={open !== null}
         onOpenChange={(o) => !o && setOpen(null)}

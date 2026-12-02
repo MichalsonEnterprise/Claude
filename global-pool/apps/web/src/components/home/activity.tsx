@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { ErrorState } from '@/components/ui/error-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ROUTES } from '@/components/shell/nav-config';
@@ -142,7 +143,18 @@ function RecentWinsStrip() {
         </div>
       </div>
       <FeedNote />
-      {wins.data && items.length === 0 ? (
+      {wins.isError && !wins.data ? (
+        // A failed feed (429, offline, 5xx) says so and can be retried — never 10 skeletons forever (verify3 runner#4).
+        <div data-testid="recent-wins-error">
+          <ErrorState
+            variant="inline"
+            error={wins.error}
+            onRetry={() => wins.refetch()}
+            retrying={wins.isFetching}
+            what="the recent wins"
+          />
+        </div>
+      ) : wins.data && items.length === 0 ? (
         <p className="text-body-s text-text-secondary" data-testid="recent-wins-empty">
           {REAL_FEEDS
             ? 'No settled wins in this period yet. Wins appear here once a round settles or a DEMO game bet pays more than its stake.'
@@ -348,17 +360,37 @@ function LiveBetsTable() {
                       </tr>
                     );
                   })
-                : Array.from({ length: 6 }, (_, i) => (
-                    <tr key={i}>
-                      <td colSpan={5} className="px-2 py-1.5">
-                        <Skeleton className="h-10 w-full" />
-                      </td>
-                    </tr>
-                  ))}
+                : bets.isError
+                  ? (
+                      <tr>
+                        <td colSpan={5} className="px-2 py-3">
+                          <ErrorState
+                            variant="inline"
+                            error={bets.error}
+                            onRetry={() => bets.refetch()}
+                            retrying={bets.isFetching}
+                            what="the latest wins"
+                          />
+                        </td>
+                      </tr>
+                    )
+                  : Array.from({ length: 6 }, (_, i) => (
+                      <tr key={i}>
+                        <td colSpan={5} className="px-2 py-1.5">
+                          <Skeleton className="h-10 w-full" />
+                        </td>
+                      </tr>
+                    ))}
             </tbody>
           </table>
         </div>
-        <p className="mt-3 flex items-start gap-2 px-4 text-caption text-text-tertiary">
+        {/* the sentence counts rows: it is not printed for a feed that failed to load (it would say "0 settled wins") */}
+        <p
+          className={cn(
+            'mt-3 flex items-start gap-2 px-4 text-caption text-text-tertiary',
+            bets.isError && !bets.data && 'hidden',
+          )}
+        >
           <Activity aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-brand" />
           <span data-testid="activity-table-note">
             {!REAL_FEEDS

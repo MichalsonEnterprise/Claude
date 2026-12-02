@@ -11,6 +11,7 @@ import { BarChart3, Info } from 'lucide-react';
 import * as React from 'react';
 
 import {
+  ChartTwinTable,
   DataTable,
   FilterChips,
   KeyValues,
@@ -36,7 +37,7 @@ const dayLabel = (iso: string) => {
   return `${d.getUTCDate()} ${d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })}`;
 };
 
-function DailyChart({ daily }: { daily: ChainGasResponse['daily'] }) {
+export function DailyChart({ daily }: { daily: ChainGasResponse['daily'] }) {
   const max = Math.max(1, ...daily.map((d) => d.txCount));
   const total = daily.reduce((a, d) => a + d.txCount, 0);
   return (
@@ -79,6 +80,12 @@ function DailyChart({ daily }: { daily: ChainGasResponse['daily'] }) {
         <span>{dayLabel(daily[0]?.date ?? '')}</span>
         <span>{dayLabel(daily.at(-1)?.date ?? '')}</span>
       </div>
+      <ChartTwinTable
+        testId="gas-daily-table"
+        caption="Signed transactions with a recorded receipt per UTC day — one row per day"
+        columns={['Day (UTC)', 'Transactions', 'Withdrawals (hot wallet)', 'Round mirroring']}
+        rows={daily.map((d) => [d.date, d.txCount, d.withdrawal, d.roundOp])}
+      />
       <figcaption className="text-caption text-text-tertiary">
         Number of signed transactions with a recorded receipt per UTC day. Peak {max} per day.
       </figcaption>

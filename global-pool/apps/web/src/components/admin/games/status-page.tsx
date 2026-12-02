@@ -13,7 +13,15 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import * as React from 'react';
 
-import { Panel, PageSkeleton, Pill, QueryView } from '@/components/admin-b/primitives';
+import {
+  Panel,
+  PageSkeleton,
+  Pill,
+  QueryView,
+  RequesterNotice,
+  requesterBlocksApproval,
+} from '@/components/admin-b/primitives';
+import { useResetOnOpen } from '@/components/admin-b/use-open-reset';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Textarea } from '@/components/ui/input';
 import { OtpInput } from '@/components/ui/otp-input';
@@ -53,6 +61,7 @@ import {
   FourEyesHint,
   GameThumb,
   GamesHeader,
+  GlobalSwitchNotice,
   OutcomesNote,
   ReasonQuote,
   RequestFacts,
@@ -78,6 +87,17 @@ export function cardAction(state: StatusPage['cards'][number]['state']): Action 
   return null;
 }
 
+/**
+ * What the G3 request dialog opens with: NOTHING chosen unless the person already clicked a card (or arrived with `?game=`) —
+ * never the first title and never "Pause new bets" (verify3 truth#14).
+ */
+export function statusDialogInitial(
+  initialGame: string | null,
+  initialAction: Action | null,
+): { slug: string; action: Action | '' } {
+  return { slug: initialGame ?? '', action: initialAction ?? '' };
+}
+
 function StatusRequestDialog({
   data,
   open,
@@ -91,8 +111,10 @@ function StatusRequestDialog({
   initialGame: string | null;
   initialAction: Action | null;
 }) {
-  const [slug, setSlug] = React.useState(initialGame ?? data.cards[0]?.slug ?? '');
-  const [action, setAction] = React.useState<Action>(initialAction ?? 'pause');
+  // Nothing is pre-selected (verify3 truth#14): the title and the action are CHOSEN. A card button or `?game=` passes what the
+  // person already clicked; the header button opens an empty choice.
+  const [slug, setSlug] = React.useState(() => statusDialogInitial(initialGame, initialAction).slug);
+  const [action, setAction] = React.useState<Action | ''>(() => statusDialogInitial(initialGame, initialAction).action);
   const [start, setStart] = React.useState('');
   const [end, setEnd] = React.useState('');
   const [message, setMessage] = React.useState('');
@@ -102,20 +124,21 @@ function StatusRequestDialog({
   const [codeError, setCodeError] = React.useState<string | undefined>();
   const [touched, setTouched] = React.useState(false);
   const propose = useProposeStatus(slug);
-  React.useEffect(() => {
-    if (open) {
-      setSlug(initialGame ?? data.cards[0]?.slug ?? '');
-      setAction(initialAction ?? 'pause');
-      setStart('');
-      setEnd('');
-      setMessage('');
-      setReason('');
-      setCode('');
-      setError(null);
-      setCodeError(undefined);
-      setTouched(false);
-    }
-  }, [open, initialGame, initialAction, data.cards]);
+  // Re-initialised when the dialog OPENS — never because the page data refreshed (every 15 s `data.cards` is a new array, which
+  // used to wipe the reason, the code and the chosen game; verify3 runner#0).
+  useResetOnOpen(open, () => {
+    const initial = statusDialogInitial(initialGame, initialAction);
+    setSlug(initial.slug);
+    setAction(initial.action);
+    setStart('');
+    setEnd('');
+    setMessage('');
+    setReason('');
+    setCode('');
+    setError(null);
+    setCodeError(undefined);
+    setTouched(false);
+  });
 
   const card = data.cards.find((c) => c.slug === slug);
   const startIso = start ? utcInputToIso(start) : null;
@@ -125,20 +148,21 @@ function StatusRequestDialog({
     (endIso !== null &&
       (startIso === null ? true : endIso > startIso) &&
       endIso > new Date().toISOString());
-  const stateOk = card
-    ? action === 'resume'
-      ? card.state !== 'live'
-      : card.state === 'live'
-    : false;
+  const stateOk =
+    card && action
+      ? action === 'resume'
+        ? card.state !== 'live'
+        : card.state === 'live'
+      : false;
   const reasonOk = reason.trim().length >= 5;
   const codeOk = /^\d{6}$/.test(code);
   const canSubmit =
-    Boolean(card) && stateOk && windowOk && reasonOk && codeOk && !propose.isPending;
+    Boolean(card) && Boolean(action) && stateOk && windowOk && reasonOk && codeOk && !propose.isPending;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (!canSubmit) return;
+    if (!canSubmit || !action) return;
     setError(null);
     setCodeError(undefined);
     try {
@@ -183,17 +207,26 @@ function StatusRequestDialog({
       <DialogContent size="m" busy={propose.isPending}>
         <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
           <DialogHeader>
-            <DialogTitle>{ACTION_LABEL[action]}</DialogTitle>
+            <DialogTitle>{action ? ACTION_LABEL[action] : 'Request a status change'}</DialogTitle>
             <DialogDescription>
               Needs a reason, your authenticator code and a second approver. It only affects NEW
               bets — bets and rounds already accepted are never cancelled, altered or re-run.
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="flex flex-col gap-4 overflow-y-auto">
-            <Field label="Game">
+            <Field
+              label="Game"
+              error={
+                touched && !slug
+                  ? 'Choose a game.'
+                  : touched && slug && !card
+                    ? 'This title is no longer listed.'
+                    : undefined
+              }
+            >
               <Select value={slug} onValueChange={setSlug}>
                 <SelectTrigger aria-label="Game">
-                  <SelectValue />
+                  <SelectValue placeholder="Choose a game" />
                 </SelectTrigger>
                 <SelectContent>
                   {data.cards.map((c) => (
@@ -207,16 +240,18 @@ function StatusRequestDialog({
             <Field
               label="Action"
               error={
-                touched && !stateOk
-                  ? action === 'resume'
-                    ? 'This title is already accepting new bets.'
-                    : 'This title is not live right now.'
-                  : undefined
+                touched && !action
+                  ? 'Choose an action.'
+                  : touched && card && action && !stateOk
+                    ? action === 'resume'
+                      ? 'This title is already accepting new bets.'
+                      : 'This title is not live right now.'
+                    : undefined
               }
             >
               <Select value={action} onValueChange={(v) => setAction(v as Action)}>
                 <SelectTrigger aria-label="Action">
-                  <SelectValue />
+                  <SelectValue placeholder="Choose an action" />
                 </SelectTrigger>
                 <SelectContent>
                   {(Object.keys(ACTION_LABEL) as Action[]).map((a) => (
@@ -354,6 +389,9 @@ function RequestCard({
         <RequestFacts request={request} />
         <ReasonQuote label={`Reason · ${request.requestedBy.name}`}>{request.reason}</ReasonQuote>
         <EffectNote>{request.effectNote}</EffectNote>
+        {request.status === 'pending' ? (
+          <RequesterNotice state={request.requesterState} note={request.requesterNote} />
+        ) : null}
         {request.yourRole === 'requester' ? (
           <FourEyesHint>
             You raised this request, so a different admin must approve it.
@@ -366,7 +404,12 @@ function RequestCard({
         <div className="flex flex-wrap gap-2">
           {request.yourRole === 'can_decide' ? (
             <>
-              <Button variant="primary" onClick={() => onDecide('approve')} className="flex-1">
+              <Button
+                variant="primary"
+                onClick={() => onDecide('approve')}
+                disabled={requesterBlocksApproval(request.requesterState)}
+                className="flex-1"
+              >
                 <CircleCheck aria-hidden />
                 Approve {request.statusAction?.action === 'resume' ? 'resume' : 'request'}
               </Button>
@@ -415,9 +458,12 @@ export function StatusPageView() {
           // `acceptingNewBets` (fx8) replaces the old "operational" count: playable titles that are not paused, in maintenance or
           // disabled. It says nothing about uptime.
           const acceptingNewBets = d.health.acceptingNewBets ?? d.health.operational;
+          // titles that would accept new bets but the S6 global switch refuses them (fx14, verify3 power#2): 0 on an older server
+          const pausedByGlobal = d.health.pausedByGlobalSwitch ?? 0;
           const seg = [
             { key: 'accepting', n: acceptingNewBets, cls: 'bg-brand' },
             { key: 'paused', n: d.health.paused, cls: 'bg-status-info' },
+            { key: 'global', n: pausedByGlobal, cls: 'bg-status-warning' },
             { key: 'maintenance', n: d.health.maintenance, cls: 'bg-text-tertiary' },
             { key: 'disabled', n: d.health.disabled, cls: 'bg-status-danger' },
             {
@@ -448,11 +494,13 @@ export function StatusPageView() {
                       onClick={() => setDialog({ slug: focus, action: null })}
                     >
                       <CirclePause aria-hidden />
-                      Request pause of new bets
+                      Request a status change
                     </Button>
                   </>
                 }
               />
+
+              <GlobalSwitchNotice banner={d.banner} />
 
               <Panel
                 title="Catalogue health"
@@ -462,7 +510,7 @@ export function StatusPageView() {
                 <div className="flex flex-col gap-4">
                   <div
                     role="img"
-                    aria-label={`${acceptingNewBets} accepting new bets, ${d.health.paused} paused, ${d.health.maintenance} in maintenance, ${d.health.disabled} disabled`}
+                    aria-label={`${acceptingNewBets} accepting new bets, ${d.health.paused} paused, ${pausedByGlobal} paused by the global switch, ${d.health.maintenance} in maintenance, ${d.health.disabled} disabled`}
                     className="flex h-2.5 overflow-hidden rounded-full bg-surface-raised"
                   >
                     {seg.map((s) =>
@@ -484,6 +532,12 @@ export function StatusPageView() {
                       <CirclePause aria-hidden className="size-4 text-text-info" />
                       Paused for new bets · {d.health.paused}
                     </li>
+                    {pausedByGlobal > 0 ? (
+                      <li className="inline-flex items-center gap-1.5" data-testid="health-paused-global">
+                        <TriangleAlert aria-hidden className="size-4 text-text-warning" />
+                        Paused by the global switch · {pausedByGlobal}
+                      </li>
+                    ) : null}
                     <li className="inline-flex items-center gap-1.5">
                       <Wrench aria-hidden className="size-4 text-icon-muted" />
                       Maintenance · {d.health.maintenance}

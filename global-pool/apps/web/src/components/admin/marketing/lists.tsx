@@ -74,6 +74,8 @@ export function ItemsTable({
       rowKey={(r) => r.id}
       selectedKey={selectedId ?? null}
       onRowClick={onSelect}
+      // the phone card carries its own "Open →" link: it is a plain card, not a <button> around a link (verify3 truth#4)
+      mobileRowAction="none"
       empty={<EmptyState type="no-data" title={`No ${noun}s yet`} description={`Create the first ${noun}: it starts as a draft and needs a second admin’s approval before players see it.`} actions={<NewItemButton kind={kind} />} />}
       mobileCard={(r) => (
         <div className="flex flex-col gap-2">

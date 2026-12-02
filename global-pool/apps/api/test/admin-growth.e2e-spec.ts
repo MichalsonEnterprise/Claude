@@ -288,6 +288,21 @@ describe('A1 affiliates: approve / hold / suspend with a reason', () => {
     await expect(t.prisma.$executeRaw`DELETE FROM affiliate_admin_states WHERE user_id = ${R.userId}::uuid`).rejects.toThrow();
   });
 
+  it('fx14 (verify3 security#5): the accruals of a user who is not an affiliate are a 404 (never a handle), like the history route', async () => {
+    const marketing = await actor('marketing');
+    const player = await signUp(undefined, { ip: '198.51.100.77' }); // signed up, never opened the referral page: not an affiliate
+    for (const id of [player.userId, '00000000-0000-0000-0000-000000000000', randomUUID()]) {
+      const res = await get(marketing, `/admin/affiliates/commissions/${id}`);
+      expect(res.status, id).toBe(404);
+      expect(JSON.stringify(res.body)).not.toContain(player.handle);
+      expect((await get(marketing, `/admin/affiliates/${id}/history`)).status, id).toBe(404); // the sibling route answers the same
+    }
+    // an affiliate still answers 200 with their own handle
+    const R = await referrer();
+    const ok = await get(marketing, `/admin/affiliates/commissions/${R.userId}`).expect(200);
+    expect(ok.body.affiliate.userId).toBe(R.userId);
+  });
+
   it('under review: commission WAITS and is caught up on approval; suspended: rounds are SKIPPED with the reason; nothing else changes', async () => {
     const R = await referrer();
     const A = await invited(R.code); // clean sign-up
@@ -497,6 +512,25 @@ describe('A4 payouts: two admins, reason + 2FA each; approval only marks the req
     expect(inbox.body.items.map((i: { action: string }) => i.action)).toContain('affiliates.payout.approve');
   });
 
+  it('fx14 (verify3 power#3): a payout proposal whose proposer was disabled cannot be applied (409 REQUESTER_DISABLED); declining it works and the request stays requested', async () => {
+    const R = await referrer();
+    const req = await payoutRequest(R.userId, '12.00');
+    const finance = await actor('finance');
+    const superAdmin = await actor('super_admin');
+    const proposed = await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON, mfaCode: await finance.code() }).expect(201);
+    const rowOf = async () => ((await get(superAdmin, '/admin/affiliates/payouts?status=requested&pageSize=100').expect(200)).body.items as { id: string; proposal: { requesterState: string; requesterNote: string | null } | null }[]).find((i) => i.id === req.id)!;
+    expect((await rowOf()).proposal).toMatchObject({ requesterState: 'active', requesterNote: null });
+    await t.prisma.adminUser.update({ where: { id: finance.id }, data: { status: 'disabled' } });
+    expect((await rowOf()).proposal?.requesterState).toBe('disabled');
+    const refused = await post(superAdmin, `/admin/affiliates/payouts/proposals/${proposed.body.approvalId}/decision`, { decision: 'approve', reason: 'Trying to apply a stale proposal', mfaCode: await superAdmin.code() });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.details).toMatchObject({ reason: 'REQUESTER_DISABLED' });
+    expect((await t.prisma.referralPayoutRequest.findUniqueOrThrow({ where: { id: req.id } })).status).toBe('requested');
+    const second = await actor('super_admin');
+    await post(second, `/admin/affiliates/payouts/proposals/${proposed.body.approvalId}/decision`, { decision: 'reject', reason: 'The proposer is disabled: propose again', mfaCode: await second.code() }).expect(200);
+    expect((await t.prisma.referralPayoutRequest.findUniqueOrThrow({ where: { id: req.id } })).status).toBe('requested');
+  });
+
   it('a rejection needs the second admin too, carries the category to the player, and an open fraud case or a suspension blocks an APPROVAL only', async () => {
     const R = await referrer();
     const req = await payoutRequest(R.userId, '30.00');
@@ -563,8 +597,10 @@ describe('A4 payouts: two admins, reason + 2FA each; approval only marks the req
       ((await get(who, '/admin/affiliates/payouts?status=requested&pageSize=100').expect(200)).body.items as { id: string; prechecks: { key: string; ok: boolean; label: string; detail: string }[] }[]).find((i) => i.id === req.id)!;
     for (const who of [await actor('marketing'), finance]) {
       const row = await rowOf(who);
-      expect(row.prechecks.find((c) => !c.ok), who.name).toMatchObject({ key: 'eligibility', label: 'Eligible for payout', detail: 'Eligibility check failed' });
+      expect(row.prechecks.find((c) => !c.ok), who.name).toMatchObject({ key: 'eligibility', label: 'Payout eligibility', detail: 'Eligibility check failed' });
       expect(JSON.stringify(row.prechecks)).not.toMatch(/exclu|cooling/i);
+      // fx14 (verify3 security#1): no row exists for the self-exclusion fact alone — the other rows are ok, so nothing attributes the failure
+      expect(row.prechecks.map((c) => c.key), who.name).toEqual(['open', 'affiliate', 'kyc', 'eligibility']);
     }
     for (const who of [await actor('compliance'), await actor('read_only'), superAdmin]) {
       expect((await rowOf(who)).prechecks.find((c) => !c.ok), who.name).toMatchObject({ key: 'rg', detail: 'excluded' });
@@ -890,12 +926,18 @@ describe('A4: the player is only told a category a reviewer CHOSE (power#8 / tru
     await invited(R.code, { ip: REFERRER_IP }); // shared network address → a review flag → an open case
     const req = await payoutRequest(R.userId);
     const finance = await actor('finance');
+    // Finance holds neither rg.read nor aml.read (fx14, security#1): the open case is folded into the neutral eligibility row
     const res = await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'approve', reason: REASON, mfaCode: await finance.code() });
     expect(res.status).toBe(409);
-    expect(res.body.error.message).toBe(`${req.reference} cannot be approved while a fraud case is open`);
-    expect(res.body.error.details).toMatchObject({ reason: 'PRECHECK_FAILED', failed: ['cases'] });
+    expect(res.body.error.message).toBe(`${req.reference} cannot be approved while the affiliate is not eligible for payout`);
+    expect(res.body.error.details).toMatchObject({ reason: 'PRECHECK_FAILED', failed: ['eligibility'] });
     const row = (await get(finance, '/admin/affiliates/payouts').expect(200)).body.items.find((i: { id: string }) => i.id === req.id);
-    expect(row.prechecks.find((c: { key: string }) => c.key === 'cases')).toMatchObject({ ok: false, detail: '1 open', blocker: 'a fraud case is open' });
+    expect(row.prechecks.find((c: { key: string }) => c.key === 'cases')).toBeUndefined();
+    expect(row.prechecks.find((c: { key: string; ok: boolean }) => !c.ok)).toMatchObject({ key: 'eligibility', detail: 'Eligibility check failed' });
+    // Compliance (rg.read + aml.read) sees the cause
+    const compliance = await actor('compliance');
+    const detailed = (await get(compliance, '/admin/affiliates/payouts').expect(200)).body.items.find((i: { id: string }) => i.id === req.id);
+    expect(detailed.prechecks.find((c: { key: string }) => c.key === 'cases')).toMatchObject({ ok: false, detail: '1 open', blocker: 'a fraud case is open' });
     // a rejection is always possible
     await post(finance, `/admin/affiliates/payouts/${req.id}/proposals`, { decision: 'reject', reason: REASON, reasonCategory: 'Affiliate review open', mfaCode: await finance.code() }).expect(201);
   });

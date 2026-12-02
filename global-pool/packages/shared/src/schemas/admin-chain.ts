@@ -362,6 +362,13 @@ export interface ChainChangeRow {
   /** The calling admin could decide it now, or why not. */
   canDecide: boolean;
   cannotDecideBecause: string | null;
+  /**
+   * fx14 (verify3 power#3): is the admin who asked still active and still holding one of the chain-change roles? `disabled` or
+   * `lost_permission`: the request can be DECLINED but not approved (409 REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION).
+   * Absent on an older server: read it as `active`.
+   */
+  requesterState?: 'active' | 'disabled' | 'lost_permission';
+  requesterNote?: string | null;
 }
 
 export interface ChainTxRow {

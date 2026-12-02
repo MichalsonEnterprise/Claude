@@ -4,11 +4,11 @@ import type { MarketingItem, MarketingVersion } from '@prisma/client';
 import {
   MARKETING_CONTENT_SCHEMAS,
   MARKETING_KINDS,
-  REVIEW_CHECKLIST,
   contentSchedule,
   keyTermsLine,
   keyTermsSchema,
   programmeKeyTerms,
+  reviewChecklistFor,
   runMarketingChecks,
   type CheckContext,
   type CommentView,
@@ -295,6 +295,7 @@ export class MarketingService {
       versions: item.versions.map(view),
       report,
       comments: commentViews,
+      reviewChecklist: [...reviewChecklistFor(kind)],
       you: {
         canEdit: canManage && !item.retiredAt && latest.status !== 'in_review' && (latest.status !== 'draft' || isAuthor),
         canSubmit: canManage && !item.retiredAt && latest.status === 'draft' && isAuthor,
@@ -505,7 +506,7 @@ export class MarketingService {
       throw new AppError('FORBIDDEN', 'Four-eyes rule: the author cannot review their own version', { reason: 'self_review' });
     }
     if (input.decision === 'approve') {
-      const missing = REVIEW_CHECKLIST.filter((c) => !input.checklist.includes(c.key));
+      const missing = reviewChecklistFor(kind).filter((c) => !input.checklist.includes(c.key));
       if (missing.length > 0) {
         throw new AppError('VALIDATION_FAILED', `Tick every checklist item before approving (${missing.length} left)`, {
           field: 'checklist',

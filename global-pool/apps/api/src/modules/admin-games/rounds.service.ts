@@ -73,7 +73,10 @@ export class RoundsService {
 
     const names = new Map(games.map((g) => [g.slug, toTitle(g)]));
     const liveRound = live.round && live.round.status !== 'crashed' ? live.round : null;
-    const effective = await this.config.all(['orbit-rush', ...open.map((o) => o.slug)], now);
+    const [effective, switchedOff] = await Promise.all([
+      this.config.all(['orbit-rush', ...open.map((o) => o.slug)], now),
+      this.config.gamesSwitchedOff(),
+    ]);
 
     const rows: {
       key: string;
@@ -117,6 +120,7 @@ export class RoundsService {
               t!,
               effective.get('orbit-rush')?.config.settings.enabled ?? true,
               effective.get('orbit-rush')?.status.state ?? 'live',
+              switchedOff,
             )
           ],
       });
@@ -135,7 +139,7 @@ export class RoundsService {
         staked: credits(o.staked),
         seedCommit: { short: null, label: 'Per-player seeds' },
         status:
-          STATE_LABEL[titleState(t, e?.config.settings.enabled ?? true, e?.status.state ?? 'live')],
+          STATE_LABEL[titleState(t, e?.config.settings.enabled ?? true, e?.status.state ?? 'live', switchedOff)],
       });
     }
 

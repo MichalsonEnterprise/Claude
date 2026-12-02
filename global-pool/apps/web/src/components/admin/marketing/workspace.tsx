@@ -13,6 +13,7 @@ import * as React from 'react';
 
 import { PageSkeleton, Panel, QueryView } from '@/components/admin-b/primitives';
 import { ReasonDialog } from '@/components/admin-b/reason-dialog';
+import { useResetOnOpen } from '@/components/admin-b/use-open-reset';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { CheckboxField } from '@/components/ui/checkbox';
@@ -35,6 +36,7 @@ import { dt } from '../affiliates/format';
 import { diffContent, fieldLabel } from './diff';
 import { ContentForm, defaultContent, fieldsFor, validateContent, type Content } from './forms';
 import { tabOf } from './nav';
+import { retireImpact } from './retire';
 import {
   AnnouncementPreview,
   BannerPreview,
@@ -435,21 +437,52 @@ function WorkspaceBody({ d, embedded }: { d: MarketingItemDetail; embedded?: boo
           toast({ type: 'success', title: `${res.ref} submitted`, description: `${res.blocking} blocking · ${res.warnings} warning${res.warnings === 1 ? '' : 's'}` });
         }}
       />
-      <ReasonDialog
-        open={dialog === 'retire'}
-        onOpenChange={(o) => !o && setDialog(null)}
-        title={`Retire ${d.ref}`}
-        description="Takes the item down for players. Removing content never needs a review; the history stays."
-        mfa={false}
-        confirmLabel="Retire"
-        confirmVariant="danger"
-        reasonPlaceholder="Why is it taken down?"
-        onSubmit={async (v) => {
-          await retire.mutateAsync({ reason: v.reason });
-          toast({ type: 'success', title: `${d.ref} retired` });
-        }}
-      />
+      <RetireDialog d={d} open={dialog === 'retire'} onOpenChange={(o) => !o && setDialog(null)} onRetire={(reason) => retire.mutateAsync({ reason })} />
     </div>
+  );
+}
+
+/**
+ * Retire = take the item down for players. It needs a reason only (no second admin reviews it in this build), so the dialog says
+ * WHAT is removed and WHO sees it now, and for a service / regulatory notice or a legal page asks for an explicit tick first
+ * (never pre-ticked): those carry information players may rely on (verify3 truth#9).
+ */
+function RetireDialog({ d, open, onOpenChange, onRetire }: { d: MarketingItemDetail; open: boolean; onOpenChange: (o: boolean) => void; onRetire: (reason: string) => Promise<unknown> }) {
+  const impact = retireImpact(d);
+  const [ack, setAck] = React.useState(false);
+  useResetOnOpen(open, () => setAck(false));
+  const needsAck = impact.essential && impact.live;
+  return (
+    <ReasonDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={`Retire ${d.ref}`}
+      description={`Takes this ${impact.what} down. The history stays and the audit log records your reason. Retiring needs your reason only — no second admin reviews it in this build.`}
+      mfa={false}
+      confirmLabel="Retire"
+      confirmVariant="danger"
+      reasonPlaceholder="Why is it taken down?"
+      blockedBecause={needsAck && !ack ? 'Tick the box above to confirm you checked that players no longer need it.' : null}
+      summary={
+        <dl className="grid gap-1 text-body-s">
+          <div className="flex flex-wrap gap-x-2"><dt className="text-text-tertiary">Removing</dt><dd className="text-text-primary">{d.title} · {impact.what}</dd></div>
+          <div className="flex flex-wrap gap-x-2"><dt className="text-text-tertiary">Seen now by</dt><dd className="min-w-0 text-text-primary">{impact.who}</dd></div>
+        </dl>
+      }
+      onSubmit={async (v) => {
+        await onRetire(v.reason);
+        toast({ type: 'success', title: `${d.ref} retired` });
+      }}
+    >
+      {needsAck ? (
+        <CheckboxField
+          label="This notice or page is no longer needed"
+          description="It is a service or regulatory notice, or a legal page: players lose it the moment you confirm."
+          checked={ack}
+          onCheckedChange={(c) => setAck(c === true)}
+        />
+      ) : null}
+    </ReasonDialog>
   );
 }
 

@@ -22,7 +22,7 @@ import {
   Pagination,
   Panel,
   Pill,
-  QueryError,
+  QueryView,
   Timeline,
   count,
   dt,
@@ -246,19 +246,28 @@ function TxTable({
   );
 }
 
+type TxDetail = NonNullable<ReturnType<typeof useChainTransaction>['data']>;
+
 function TxDrawerBody({ kind, id }: { kind: string; id: string }) {
   const q = useChainTransaction(kind, id);
-  if (q.isPending)
-    return (
-      <div className="flex flex-col gap-3" aria-busy="true">
-        <span className="sr-only">Loading…</span>
-        <Skeleton className="h-8" />
-        <Skeleton className="h-40" />
-        <Skeleton className="h-32" />
-      </div>
-    );
-  if (q.isError || !q.data) return <QueryError error={q.error} onRetry={() => void q.refetch()} />;
-  const d = q.data;
+  return (
+    <QueryView
+      query={q}
+      skeleton={
+        <div className="flex flex-col gap-3" aria-busy="true">
+          <span className="sr-only">Loading…</span>
+          <Skeleton className="h-8" />
+          <Skeleton className="h-40" />
+          <Skeleton className="h-32" />
+        </div>
+      }
+    >
+      {(d) => <TxDrawerContent d={d} />}
+    </QueryView>
+  );
+}
+
+function TxDrawerContent({ d }: { d: TxDetail }) {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center gap-2">
@@ -357,13 +366,8 @@ export function TransactionsPage() {
         description="Every transfer the platform recorded in or out of its addresses — deposits, withdrawal transfers and round-mirroring steps — with its confirmations and explorer link. Read-only: nothing here can send, hold, edit or reverse a transfer. Times are UTC."
         actions={<LiveToggle on={auto} onChange={setAuto} />}
       />
-      {tx.isPending ? (
-        <PageSkeleton tiles={3} rows={8} />
-      ) : tx.isError || !tx.data ? (
-        <QueryError error={tx.error} onRetry={() => void tx.refetch()} />
-      ) : (
-        (() => {
-          const data = tx.data;
+      <QueryView query={tx} skeleton={<PageSkeleton tiles={3} rows={8} />}>
+        {(data) => {
           const s = data.summary;
           return (
             <>
@@ -462,8 +466,8 @@ export function TransactionsPage() {
               </Panel>
             </>
           );
-        })()
-      )}
+        }}
+      </QueryView>
 
       <DetailSheet
         open={open !== null}

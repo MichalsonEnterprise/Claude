@@ -54,6 +54,15 @@ async function visit(page: Page, route: string, heading: string, shot: string, e
 }
 
 test.describe('ADMIN › Compliance and System', () => {
+  // verify3 runner#3: a test that fails half-way must not leave a restricted country, a pending request or a maintenance setting
+  // behind for the specs that run after it. Scratch / dev database only: the same fixture resets the tests already run first
+  // (the replica role skips the audit constraint trigger on purpose; the app itself can never write without an audit row).
+  test.afterAll(() => {
+    psql(`delete from geo_rules where country_code = 'IS'`);
+    psql(`update admin_approvals set status = 'cancelled' where status = 'pending' and (action like 'system.%' or action like 'compliance.geo%')`);
+    psql(`set session_replication_role = replica; delete from system_settings where key = 'status.maintenance'`);
+  });
+
   test('compliance walks the eight screens, screens a name, notes and escalates a case', async ({ page, browser }) => {
     test.setTimeout(300_000);
     const osei = admin('k.osei');
@@ -214,16 +223,20 @@ test.describe('ADMIN › Compliance and System', () => {
     await page.getByRole('button', { name: 'Propose change' }).first().click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText(/A different admin who holds the permission must approve this/)).toBeVisible();
-    // validation first: not an ISO code
+    // validation first: not an ISO code — checked BEFORE anything is sent (verify3 truth#10): the confirm button waits and says
+    // why, and the typed authenticator code is not cleared
     await dialog.getByLabel('Country (ISO code)').fill('X');
     await chooseCategory(dialog);
     await dialog.getByLabel('Reason (required)').fill('E2E: new national rules for prize-pool products');
     await dialog.getByLabel('Authenticator code').fill('123456');
-    await dialog.getByRole('button', { name: 'Send for approval', exact: true }).click();
-    await expect(dialog.getByText(/two-letter ISO country code/)).toBeVisible();
+    await expect(dialog.getByTestId('reason-dialog-blocked')).toContainText(/two-letter ISO country code/);
+    await expect(dialog.getByRole('button', { name: 'Send for approval', exact: true })).toBeDisabled();
+    await dialog.getByLabel('Country (ISO code)').fill('ZZ');
+    await expect(dialog.getByTestId('reason-dialog-blocked')).toContainText(/not an officially assigned ISO/);
+    await expect(dialog.getByRole('button', { name: 'Send for approval', exact: true })).toBeDisabled();
+    await expect(dialog.getByLabel('Authenticator code')).toHaveValue('123456');
     await dialog.getByLabel('Country (ISO code)').fill('IS');
-    await chooseCategory(dialog);
-    await dialog.getByLabel('Reason (required)').fill('E2E: new national rules for prize-pool products');
+    await expect(dialog.getByTestId('reason-dialog-blocked')).toHaveCount(0);
     await dialog.getByLabel('Authenticator code').fill(await adminCode(osei));
     await dialog.getByRole('button', { name: 'Send for approval', exact: true }).click();
     await expect(dialog).toBeHidden();

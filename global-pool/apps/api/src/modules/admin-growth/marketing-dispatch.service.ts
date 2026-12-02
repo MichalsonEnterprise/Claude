@@ -3,6 +3,7 @@ import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common'
 import { Prisma } from '@prisma/client';
 import type { Job, Queue } from 'bullmq';
 import {
+  announcementAudienceTier,
   isAnnouncementLinkAllowed,
   isEssentialAnnouncement,
   type AnnouncementContent,
@@ -23,6 +24,12 @@ const BATCH = 500;
 const RUN_COMPLETE = 'run_complete';
 const NOBODY = '00000000-0000-0000-0000-000000000000';
 const MAX_BATCHES_PER_RUN = 40;
+/** The audit label of who an announcement reached (kept stable: reports read it). */
+const AUDIENCE_LABEL = {
+  every_account: 'all_active_accounts',
+  active_players: 'active_players_not_excluded',
+  opted_in: 'opted_in_not_excluded',
+} as const;
 
 export interface DispatchResult {
   campaigns: number;
@@ -34,9 +41,10 @@ export interface DispatchResult {
  * Delivery of APPROVED marketing content that goes to inboxes:
  *  · notification campaigns (kind `notification`) reach ONLY players with a recorded marketing opt-in who are not self-excluded,
  *    on a cooling-off break, in a restricted region, suspended or gaming-blocked, and who belong to the chosen segment;
- *  · announcements (kind `announcement`, in-app channel) split by TYPE (verify wave 3, security#1): MAINTENANCE, WARNING and
- *    REGULATORY notices are essential service notices and reach every active account (self-excluded players too); an INFO notice
- *    is delivered like marketing — only to players with the recorded in-app opt-in, never to self-excluded or cooling-off players.
+ *  · announcements (kind `announcement`, in-app channel) split by TYPE (verify3 security#0): a REGULATORY notice reaches every
+ *    active account (self-excluded and cooling-off players too, the only type that may); MAINTENANCE and WARNING notices reach active
+ *    players who finished onboarding and are NOT self-excluded, cooling off, suspended or gaming-blocked; an INFO notice is
+ *    delivered like marketing — only to players with the recorded in-app opt-in, never to self-excluded or cooling-off players.
  * Delivery is idempotent per (version, player, channel): a unique key in the append-only `marketing_dispatches` table, so a
  * second run, a parallel worker or a retry can never deliver twice. A send is ONE-TIME: when it has reached everyone eligible at
  * send time it is marked complete, so a player who opts in (or signs up) later never receives an old campaign. In-app only — email and push are not connected.
@@ -162,7 +170,7 @@ export class MarketingDispatchService {
                 batch: i + 1,
                 channel: 'in_app',
                 service,
-                ...('type' in c ? { notice: c.type, audience: service ? 'all_active_accounts' : 'opted_in_not_excluded' } : {}),
+                ...('type' in c ? { notice: c.type, audience: AUDIENCE_LABEL[announcementAudienceTier(c.type)] } : {}),
               },
             },
             tx,

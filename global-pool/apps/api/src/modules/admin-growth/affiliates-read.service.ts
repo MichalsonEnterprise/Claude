@@ -11,6 +11,7 @@ import {
 import { money } from '@gp/shared/money';
 import type { AffiliateAdminStatus, AffiliatesListQuery } from '@gp/shared/schemas';
 
+import { notFound } from '../../common/errors';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { utcTs } from '../../infra/prisma/utc';
 import {
@@ -526,6 +527,13 @@ export class AffiliatesReadService {
 
   /** The accrual lines of one affiliate in a month (read-only ledger rows) and a worked recomputation of the newest one. */
   async accruals(userId: string, month: string | undefined, now = new Date()) {
+    // verify3 security#5: only an AFFILIATE (a user with a referral code) can be looked up here, exactly like `history()` — any other
+    // user id (a player who never referred anybody, a random uuid) is a 404, never a handle
+    const affiliate = await this.prisma.referralCode.findUnique({
+      where: { userId },
+      select: { user: { select: { handle: true, publicId: true } } },
+    });
+    if (!affiliate) throw notFound('Affiliate');
     const m = utcMonthRange(month, now);
     const rows = await this.prisma.$queryRaw<
       {
@@ -550,10 +558,7 @@ export class AffiliatesReadService {
          AND c.round_settled_at >= ${utcTs(m.start)} AND c.round_settled_at < ${utcTs(m.end)}
        ORDER BY c.round_settled_at DESC, c.round_number DESC
        LIMIT 100`);
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { handle: true, publicId: true },
-    });
+    const user = affiliate.user;
     const items = rows.map((r) => {
       const fee = r.fee_amount?.toString() ?? '0';
       const stored = r.amount?.toString() ?? '0';
@@ -576,7 +581,7 @@ export class AffiliatesReadService {
     });
     const first = rows.find((r) => r.status === 'accrued');
     return {
-      affiliate: { userId, handle: user?.handle ?? null, publicId: user?.publicId ?? '—' },
+      affiliate: { userId, handle: user.handle ?? null, publicId: user.publicId ?? '—' },
       month: m.label,
       items,
       example: first

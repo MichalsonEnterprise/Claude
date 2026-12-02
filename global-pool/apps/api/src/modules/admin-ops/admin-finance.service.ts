@@ -21,7 +21,7 @@ import { addDays, addHours } from '../../common/time';
 import { AppConfig } from '../../config/app-config';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import type { AuthAdmin, RequestMeta } from '../../common/request';
-import { AuditChainCheckService } from '../audit/audit-chain-check.service';
+import { AuditChainCheckService, canRunChainCheck } from '../audit/audit-chain-check.service';
 import { LedgerService } from '../ledger/ledger.service';
 import { WithdrawalsService } from '../withdrawals/withdrawals.service';
 
@@ -876,8 +876,9 @@ export class AdminFinanceService {
           FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
          WHERE NOT t.tgisinternal AND t.tgname = ANY(${[...APPEND_ONLY_TRIGGERS]}::text[])`,
       this.ledger.reconcile(),
-      // the shared gate (fx12): never an unbounded O(N) recomputation per page view; inside the cool-down the last run is shown
-      this.chainCheck.check(admin, meta, now),
+      // the shared gate (fx12): never an unbounded O(N) recomputation per page view; inside the cool-down the last run is shown.
+      // A reader who may not run a check (Finance, Compliance: no system.read) only READS the last result (fx14, power#1).
+      canRunChainCheck(admin) ? this.chainCheck.check(admin, meta, now) : this.chainCheck.lastReadOnly(now),
       this.journalDigest(),
     ]);
     return {
@@ -898,9 +899,11 @@ export class AdminFinanceService {
         headHash: auditChain.headHash,
         firstBrokenSeq: auditChain.firstBrokenSeq,
         problem: auditChain.problem,
-        computedAt: auditChain.computedAt ?? auditChain.at,
+        computedAt: auditChain.state === 'never_checked' ? null : (auditChain.computedAt ?? auditChain.at),
         cached: auditChain.cached ?? false,
         nextRunAt: auditChain.nextRunAt ?? null,
+        // `never_checked`: nobody has run a check and this reader may not (ok is false, read it as "not checked")
+        state: auditChain.state ?? 'checked',
       },
       generatedAt: now.toISOString(),
     };

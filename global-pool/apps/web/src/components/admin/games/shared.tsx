@@ -22,11 +22,13 @@ import { Pill, type Tone } from '@/components/admin-b/primitives';
 import { ReasonDialog } from '@/components/admin-b/reason-dialog';
 import { GameArt, GAME_TILE_GRADIENT, TILE_GRADIENT_CLASS } from '@/components/brand/game-art';
 import { tileArtFor } from '@/components/games/lobby/tile-art';
+import { Alert } from '@/components/ui/alert';
 import { toast } from '@/components/ui/sonner';
 import {
   useDecideRequest,
   useWithdrawRequest,
   type RequestView,
+  type GlobalSwitchBanner,
   type TitleState,
 } from '@/lib/api/admin-games';
 import { apiRequest } from '@/lib/api/client';
@@ -178,11 +180,43 @@ export function GameThumb({
   );
 }
 
+/**
+ * The Games console while the global games switch (S6) is OFF: every title refuses NEW stakes, whatever its own state says (fx14,
+ * verify3 power#2). The console cannot flip the switch — it is a four-eyes request in System > Configuration — so it only says what
+ * the switch does and where it is changed. Renders nothing while games are on (and on an older server that sends no banner).
+ */
+export function GlobalSwitchNotice({ banner }: { banner: GlobalSwitchBanner | null | undefined }) {
+  if (!banner) return null;
+  return (
+    <Alert
+      type="warning"
+      title={banner.title}
+      data-testid="global-switch-banner"
+      actions={
+        <Link
+          href="/admin/system/config"
+          className="inline-flex min-h-11 items-center text-label-m text-text-brand outline-none hover:underline focus-visible:shadow-focus-ring tablet:min-h-6"
+        >
+          Open System configuration
+        </Link>
+      }
+    >
+      {banner.detail}
+    </Alert>
+  );
+}
+
 /** Status pill: icon + words (colour is never the only signal). */
 export function StatePill({ state, label }: { state: TitleState; label?: string }) {
   const tone: Tone = STATE_TONE[state];
   const Icon =
-    state === 'live' ? Check : state === 'paused' ? Clock3 : state === 'disabled' ? Ban : undefined;
+    state === 'live'
+      ? Check
+      : state === 'paused' || state === 'paused_global'
+        ? Clock3
+        : state === 'disabled'
+          ? Ban
+          : undefined;
   return (
     <Pill tone={tone} icon={Icon}>
       {label ?? STATE_LABEL[state]}

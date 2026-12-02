@@ -53,7 +53,7 @@ import {
   providerText,
   relativeTime,
 } from './format';
-import { GameThumb, GamesHeader, OutcomesNote, StatePill } from './shared';
+import { GameThumb, GamesHeader, GlobalSwitchNotice, OutcomesNote, StatePill } from './shared';
 
 const PAGE_SIZE = 12;
 
@@ -121,6 +121,24 @@ function RowMenu({ item }: { item: CatalogueItem }) {
     </DropdownMenu>
   );
 }
+
+/**
+ * The sub-line of the "Paused for new bets" tile: the titles paused one by one, and — while the global switch is off — how many
+ * more refuse new stakes because of it (fx14, verify3 power#2). Never "None" while the switch holds titles back.
+ */
+export function pausedSub(k: { pausedTitles: string[]; pausedByGlobalSwitch?: number }): string {
+  const own = k.pausedTitles.length ? k.pausedTitles.join(' · ') : null;
+  const global = k.pausedByGlobalSwitch ?? 0;
+  if (global > 0) {
+    const g = `${global} ${global === 1 ? 'title' : 'titles'} paused by the global switch`;
+    return own ? `${own} · ${g}` : g;
+  }
+  return own ?? 'None';
+}
+
+/** "the 11 engine titles" once the count is known, "the engine titles" until then — never a dash standing in for a number (verify3 runner#6). */
+export const engineTitlesPhrase = (playable: number | null | undefined): string =>
+  typeof playable === 'number' ? `the ${playable} engine titles` : 'the engine titles';
 
 export function GamesListPage() {
   // Deciding a change request is `games.configure`; a role that can only read gets a secondary "View" link (verify2 truth#7).
@@ -259,8 +277,7 @@ export function GamesListPage() {
         title="Games"
         description={
           <>
-            Live status, published house edge and bet limits for the{' '}
-            {query.data?.kpis.playable ?? '—'} engine titles; other titles are catalogue entries
+            Live status, published house edge and bet limits for {engineTitlesPhrase(query.data?.kpis.playable)}; other titles are catalogue entries
             without an engine (Global Pool is managed separately). Limits are changed in
             Configuration and need a second approver; house edge, RNG and paytables are the engine’s
             published rules and read-only.
@@ -285,6 +302,7 @@ export function GamesListPage() {
       <QueryView query={query} skeleton={<PageSkeleton tiles={4} rows={8} />}>
         {(d) => (
           <>
+            <GlobalSwitchNotice banner={d.banner} />
             <div className="grid grid-cols-2 gap-3 laptop:grid-cols-4">
               <KpiTile
                 label="Titles live"
@@ -311,7 +329,7 @@ export function GamesListPage() {
                     </span>
                   </>
                 }
-                sub={d.kpis.pausedTitles.length ? d.kpis.pausedTitles.join(' · ') : 'None'}
+                sub={pausedSub(d.kpis)}
               />
               <KpiTile
                 label="In maintenance"

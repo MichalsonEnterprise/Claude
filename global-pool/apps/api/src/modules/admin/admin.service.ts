@@ -19,6 +19,37 @@ import { approvalViewPermission, FourEyesService } from './four-eyes.service';
  * Admin back-office. By design there is NO capability to edit round results, choose winners, move funds
  * arbitrarily, edit ledger rows or silently adjust balances — only reviewed, audited workflow actions.
  */
+/**
+ * The audit feed is read by every role with `audit.read` (Finance, Compliance, Read-only, Super Admin), but some rows carry data that
+ * the dedicated screens keep behind a narrower right (verify3 security#2). Rows are NEVER dropped (the chain and its counts stay
+ * whole); a reader without the narrower right gets the row with those fields emptied:
+ *  - sanctions and AML rows (`compliance.sanctions*`, `sanctions.*`, `aml.*`): the matched list entry (`from`, `title`), the free-text
+ *    reasons (`reason`, `requestReason`) and the effect text need `aml.read`;
+ *  - staff sign-in and session rows (`admin.login*`, `admin.session*`, `audit.chain*`): who signed in from where — the admin's name, the
+ *    IP address and the session reference — need `system.config.manage`, the S5 rule: everybody else sees that it happened, not who/where.
+ */
+const SANCTIONS_ACTION = /^(?:compliance\.sanctions|sanctions\.|aml\.)/u;
+const STAFF_ACTION = /^(?:admin\.login|admin\.session|audit\.chain)/u;
+const SANCTIONS_METADATA_KEYS = ['from', 'title', 'requestReason', 'effect', 'reason', 'subject', 'query', 'match', 'matchedEntry', 'name', 'handle', 'note'];
+const STAFF_METADATA_KEYS = ['sessionRef', 'name', 'email', 'emailHash', 'ip', 'userAgent', 'adminName'];
+
+function withoutKeys(metadata: unknown, keys: readonly string[]): unknown {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return metadata;
+  return Object.fromEntries(Object.entries(metadata as Record<string, unknown>).filter(([k]) => !keys.includes(k)));
+}
+
+export function redactAuditRow<
+  T extends { action: string; actorLabel: string | null; reason: string | null; ip: string | null; metadata: unknown },
+>(admin: Pick<AuthAdmin, 'permissions'>, row: T): T {
+  if (SANCTIONS_ACTION.test(row.action) && !admin.permissions.includes('aml.read')) {
+    return { ...row, reason: null, metadata: withoutKeys(row.metadata, SANCTIONS_METADATA_KEYS) };
+  }
+  if (STAFF_ACTION.test(row.action) && !admin.permissions.includes('system.config.manage')) {
+    return { ...row, actorLabel: null, ip: null, metadata: withoutKeys(row.metadata, STAFF_METADATA_KEYS) };
+  }
+  return row;
+}
+
 @Injectable()
 export class AdminService {
   constructor(
@@ -398,6 +429,7 @@ export class AdminService {
   }
 
   async auditLogs(
+    admin: Pick<AuthAdmin, 'permissions'>,
     query: PaginationQuery & {
       action?: string;
       actorId?: string;
@@ -421,24 +453,26 @@ export class AdminService {
       this.prisma.auditLog.count({ where }),
     ]);
     return paginate(
-      rows.map((r) => ({
-        id: r.id,
-        seq: r.seq.toString(),
-        actorType: r.actorType,
-        actorId: r.actorId,
-        actorLabel: r.actorLabel,
-        action: r.action,
-        targetType: r.targetType,
-        targetId: r.targetId,
-        reason: r.reason,
-        outcome: r.outcome,
-        ip: r.ip,
-        requestId: r.requestId,
-        metadata: r.metadata,
-        prevHash: r.prevHash,
-        hash: r.hash,
-        createdAt: r.createdAt.toISOString(),
-      })),
+      rows.map((r) =>
+        redactAuditRow(admin, {
+          id: r.id,
+          seq: r.seq.toString(),
+          actorType: r.actorType,
+          actorId: r.actorId,
+          actorLabel: r.actorLabel,
+          action: r.action,
+          targetType: r.targetType,
+          targetId: r.targetId,
+          reason: r.reason,
+          outcome: r.outcome,
+          ip: r.ip,
+          requestId: r.requestId,
+          metadata: r.metadata,
+          prevHash: r.prevHash,
+          hash: r.hash,
+          createdAt: r.createdAt.toISOString(),
+        }),
+      ),
       total,
       query,
     );

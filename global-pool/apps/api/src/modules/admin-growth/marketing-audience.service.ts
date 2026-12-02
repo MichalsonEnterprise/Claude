@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { isEssentialAnnouncement, type MarketingSegment } from '@gp/shared/schemas';
+import {
+  ANNOUNCEMENT_AUDIENCE_BY_TYPE,
+  announcementAudienceTier,
+  type AnnouncementAudienceTier,
+  type MarketingSegment,
+} from '@gp/shared/schemas';
 
 import { AppConfig } from '../../config/app-config';
 import { PrismaService } from '../../infra/prisma/prisma.service';
@@ -57,9 +62,12 @@ export const canSeeSelfExclusion = (permissions: readonly string[]) =>
  * Who a marketing item can reach. The exclusions are fixed and cannot be switched off by an author or an admin: accounts that
  * did not finish onboarding / confirm 18+, self-excluded and cooling-off players, players in a restricted region, players with
  * a suspended or gaming-blocked account. Marketing (notifications, targeted placements) additionally needs the player's own
- * recorded opt-in. Service notices (announcements) split by type (security#1): MAINTENANCE / WARNING / REGULATORY notices are
- * essential and reach every active account (self-excluded players included); an INFO notice is not essential, so it is
- * delivered like marketing — only to players with the recorded in-app opt-in who are not self-excluded or cooling off.
+ * recorded opt-in. Service notices (announcements) split by TYPE (verify3 security#0; the author picks the type, so the type
+ * decides how far a notice may travel):
+ *   - REGULATORY: every active account, self-excluded and cooling-off players included (the only type that may reach them);
+ *   - MAINTENANCE / WARNING: players who finished onboarding and are NOT self-excluded, cooling off, suspended or gaming-blocked —
+ *     a player who cannot play has nothing to act on (restricted-region players are still reached: they can sign in and withdraw);
+ *   - INFO: like marketing — only players with the recorded in-app opt-in who are not self-excluded or cooling off.
  */
 @Injectable()
 export class MarketingAudienceService {
@@ -79,18 +87,58 @@ export class MarketingAudienceService {
       AND ${segmentCondition(segment, now)} ${opts.marketing ? Prisma.sql`AND ${MARKETING_CONSENT}` : Prisma.empty}`;
   }
 
-  /** Accounts an ESSENTIAL service notice reaches: every active account (self-excluded and cooling-off players included). */
+  /** Accounts a REGULATORY notice reaches: every active account (self-excluded and cooling-off players included). */
   serviceWhere(): Prisma.Sql {
     return Prisma.sql`u.status = 'active'`;
   }
 
   /**
-   * Accounts an in-app announcement of `type` reaches: essential types (maintenance, warning, regulatory) every active account;
-   * an `info` notice only the opted-in, never-excluded group (the notification preference is respected, self-excluded and
-   * cooling-off players are skipped).
+   * Accounts a MAINTENANCE / WARNING notice reaches: active, onboarded and 18+ confirmed accounts that are not self-excluded or
+   * cooling off and have no suspension or gaming block. The region rule of marketing does NOT apply (a restricted-region player
+   * can still sign in and withdraw, so an operational notice about that matters to them) — owner question.
    */
+  operationalWhere(): Prisma.Sql {
+    return Prisma.sql`u.status = 'active' AND u.onboarded_at IS NOT NULL AND p.age_confirmed_at IS NOT NULL
+      AND NOT ${EXCLUDED_NOW} AND NOT ${RESTRICTED_ACCOUNT}`;
+  }
+
+  /** Accounts an in-app announcement of `type` reaches (see the class comment): an unknown type gets the narrowest rule. */
   announcementWhere(type: string, now = new Date()): Prisma.Sql {
-    return isEssentialAnnouncement(type) ? this.serviceWhere() : this.eligibleWhere('members', { marketing: true }, now);
+    switch (announcementAudienceTier(type)) {
+      case 'every_account':
+        return this.serviceWhere();
+      case 'active_players':
+        return this.operationalWhere();
+      case 'opted_in':
+        return this.eligibleWhere('members', { marketing: true }, now);
+    }
+  }
+
+  /**
+   * "Who gets which type" for the audience preview: the four announcement types with their tier, the exact sentence, and — only for
+   * roles that may read the self-exclusion register — how many accounts each reaches NOW. A role without that right gets the
+   * sentences but no counts: regulatory minus maintenance would give the number of excluded accounts by subtraction.
+   */
+  async announcementReach(opts: { seeSelfExclusion?: boolean } = {}, now = new Date()) {
+    const see = opts.seeSelfExclusion ?? false;
+    const counts = new Map<AnnouncementAudienceTier, number>();
+    if (see) {
+      const count = async (where: Prisma.Sql) => {
+        const [r] = await this.prisma.$queryRaw<{ n: number }[]>(Prisma.sql`
+          SELECT count(*)::int AS n FROM users u JOIN user_profiles p ON p.user_id = u.id WHERE ${where}`);
+        return r?.n ?? 0;
+      };
+      counts.set('every_account', await count(this.serviceWhere()));
+      counts.set('active_players', await count(this.operationalWhere()));
+      counts.set('opted_in', await count(this.eligibleWhere('members', { marketing: true }, now)));
+    }
+    return ANNOUNCEMENT_AUDIENCE_BY_TYPE.map((t) => ({
+      type: t.type,
+      tier: t.tier,
+      who: t.label,
+      note: t.note,
+      recipients: see ? (counts.get(t.tier) ?? 0) : null,
+    }));
   }
 
   /** The numbers behind "Recipients": every exclusion counted separately, so the total is explainable line by line. */
@@ -143,6 +191,7 @@ export class MarketingAudienceService {
       outsideSegment: r!.outside_segment,
       noConsent: marketing ? r!.no_consent : 0,
       recipients: r!.recipients,
+      announcements: await this.announcementReach({ seeSelfExclusion: see }, now),
       note: marketing
         ? 'Only players with a recorded marketing opt-in are counted. Signed-out visitors are never counted.'
         : 'Signed-in accounts only. Visitors are served by placement rules, not counted here.',

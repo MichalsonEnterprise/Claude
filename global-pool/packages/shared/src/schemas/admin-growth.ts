@@ -341,6 +341,11 @@ export interface MarketingItemDetail extends MarketingItemRow {
   /** Live checks of the latest version (recomputed on every read). */
   report: MarketingCheckReport;
   comments: CommentView[];
+  /**
+   * The checklist the reviewer must tick in full to approve THIS kind of item (the server's own list: an announcement has one item
+   * more than the other kinds — "this really is a service notice, not a promotion"). Older servers omit it: use `REVIEW_CHECKLIST`.
+   */
+  reviewChecklist?: { key: string; label: string }[];
   /** What this admin can do with the latest version right now. */
   you: {
     canEdit: boolean;

@@ -220,6 +220,13 @@ export interface ApprovalItem {
   /** 'external' = owned by another module, decided at `decideAt` (e.g. the pool circuit breaker). */
   yourRole: 'can_decide' | 'requester' | 'not_eligible' | 'decided' | 'external';
   decideAt: string | null;
+  /**
+   * Is the admin who asked still active and still holding what the action needs? (fx14, verify3 power#3.) `disabled` /
+   * `lost_permission`: the request can be declined but not approved (409 REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION).
+   * Absent on an older server: read it as `active`.
+   */
+  requesterState?: 'active' | 'disabled' | 'lost_permission';
+  requesterNote?: string | null;
 }
 
 export interface ApprovalDetail extends ApprovalItem {

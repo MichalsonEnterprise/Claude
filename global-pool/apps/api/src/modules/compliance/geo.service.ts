@@ -3,7 +3,7 @@ import type { Request } from 'express';
 
 import { AppError } from '../../common/errors';
 import { AppConfig } from '../../config/app-config';
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService, type Db } from '../../infra/prisma/prisma.service';
 
 /** Display names for the most common codes (UI copy; unknown codes fall back to the code). */
 const COUNTRY_NAMES: Record<string, string> = {
@@ -81,6 +81,8 @@ export interface RegionCheck {
 @Injectable()
 export class GeoService {
   private cache: { at: number; rules: Map<string, 'blocked' | 'allowed'> } | null = null;
+  /** Bumped by `invalidate()`: a refresh that started before it must not put its (older) rows back into the cache. */
+  private generation = 0;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -109,14 +111,18 @@ export class GeoService {
     return { country: null, source: 'unknown' };
   }
 
-  async isPermitted(country: string): Promise<boolean> {
-    const rules = await this.rules();
+  /**
+   * `db`: a caller INSIDE a database transaction passes the transaction client so a cache refresh runs on the connection it
+   * already holds (a second pool connection from inside a transaction can deadlock the pool under a burst — verify3 power#0).
+   */
+  async isPermitted(country: string, db: Db = this.prisma): Promise<boolean> {
+    const rules = await this.rules(db);
     const rule = rules.get(country.toUpperCase());
     if (rule) return rule === 'allowed';
     return !this.config.env.RESTRICTED_COUNTRIES.includes(country.toUpperCase());
   }
 
-  async checkRequest(req: Request): Promise<RegionCheck> {
+  async checkRequest(req: Request, db: Db = this.prisma): Promise<RegionCheck> {
     const { country, source } = this.requestCountry(req);
     if (!country) {
       return { country: null, countryName: null, permitted: !this.config.isProduction, source };
@@ -124,7 +130,7 @@ export class GeoService {
     return {
       country,
       countryName: this.countryName(country),
-      permitted: await this.isPermitted(country),
+      permitted: await this.isPermitted(country, db),
       source,
     };
   }
@@ -179,15 +185,17 @@ export class GeoService {
 
   invalidate(): void {
     this.cache = null;
+    this.generation += 1;
   }
 
-  private async rules(): Promise<Map<string, 'blocked' | 'allowed'>> {
+  private async rules(db: Db): Promise<Map<string, 'blocked' | 'allowed'>> {
     if (this.cache && Date.now() - this.cache.at < 60_000) return this.cache.rules;
-    const rows = await this.prisma.geoRule.findMany({
+    const generation = this.generation;
+    const rows = await db.geoRule.findMany({
       select: { countryCode: true, status: true },
     });
     const rules = new Map(rows.map((r) => [r.countryCode.toUpperCase(), r.status]));
-    this.cache = { at: Date.now(), rules };
+    if (generation === this.generation) this.cache = { at: Date.now(), rules };
     return rules;
   }
 }

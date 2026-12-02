@@ -1287,7 +1287,7 @@ describe('ADM-G3 Game status', () => {
         ],
       ],
     });
-    expect(html).toMatch(disabledButton('Request pause of new bets'));
+    expect(html).toMatch(disabledButton('Request a status change'));
     expect(text(html)).toContain('INC-12');
     expect(text(html)).not.toContain('Request resume');
   });
@@ -1842,6 +1842,104 @@ describe('fx13 · the export button of the games console (truth#7)', () => {
       const src = readFileSync(path.join(__dirname, '../src', f), 'utf8');
       expect(src, f).not.toMatch(/title=\{allowed/);
       expect(src, f).toMatch(/Needs the “Export reports” permission/);
+    }
+  });
+});
+
+// ── verify3 power#2 · the global games switch (S6) is said on G1 and G3; power#3 · a request whose requester is invalid ──
+
+describe('verify3 power#2 — the Games console says when the global switch refuses every new stake', () => {
+  const BANNER = {
+    tone: 'warning' as const,
+    flag: 'games.simulation.enabled',
+    title: 'All games are paused by the global switch',
+    detail:
+      'New stakes are refused for every title (503 GAMES_PAUSED). Rounds already in progress can be finished and history stays available.',
+  };
+  it('G3: a banner, "Accepting new bets · 0", the global-switch count and the state of each card', () => {
+    const page = statusPage({
+      health: {
+        titles: 33,
+        playable: 11,
+        operational: 0,
+        acceptingNewBets: 0,
+        paused: 0,
+        pausedByGlobalSwitch: 9,
+        maintenance: 1,
+        disabled: 0,
+        catalogueOnly: 21,
+      },
+      globalSwitch: { off: true, flag: 'games.simulation.enabled' },
+      banner: BANNER,
+      cards: statusPage().cards.map((c) => (c.state === 'live' ? { ...c, state: 'paused_global' as const, stateLabel: 'Paused · global switch' } : c)),
+    });
+    const html = render(<StatusPageView />, { data: [[gamesKeys.status(), page]] });
+    const t = text(html);
+    expect(html).toMatch(/data-testid="global-switch-banner"/);
+    expect(t).toContain('All games are paused by the global switch');
+    expect(t).toContain('Open System configuration');
+    expect(t).toContain('Accepting new bets · 0');
+    expect(t).toContain('Paused by the global switch · 9');
+    expect(t).toContain('Paused · global switch');
+    // a title held back by the switch offers no per-title pause / resume of its own (the switch decides)
+    expect(t).not.toContain('Request pause of new bets');
+    guard(html);
+  });
+  it('G3: no banner and no extra line while games are on (an older server sends neither)', () => {
+    const html = render(<StatusPageView />, { data: [[gamesKeys.status(), statusPage()]] });
+    expect(html).not.toMatch(/data-testid="global-switch-banner"/);
+    expect(html).not.toMatch(/data-testid="health-paused-global"/);
+  });
+  it('G1: the same banner above the KPIs; the paused tile says how many titles the switch holds back', () => {
+    const key = gamesKeys.catalogue({ page: 1, pageSize: 12, q: undefined, category: undefined, status: undefined });
+    const cat = catalogue(
+      {
+        banner: BANNER,
+        globalSwitch: { off: true, flag: 'games.simulation.enabled' },
+      },
+      [item({ state: 'paused_global', stateLabel: 'Paused · global switch' })],
+    );
+    cat.kpis = { ...cat.kpis, live: 0, pausedByGlobalSwitch: 9, pausedTitles: [] };
+    const html = render(<GamesListPage />, { data: [[key, cat]] });
+    const t = text(html);
+    expect(html).toMatch(/data-testid="global-switch-banner"/);
+    expect(t).toContain('9 titles paused by the global switch');
+    expect(t).toContain('Paused · global switch');
+  });
+  it('pausedSub joins the titles paused one by one with the switch count, and never says "None" while the switch holds titles back', async () => {
+    const { pausedSub } = await import('@/components/admin/games/list-page');
+    expect(pausedSub({ pausedTitles: [] })).toBe('None');
+    expect(pausedSub({ pausedTitles: ['Double Side'] })).toBe('Double Side');
+    expect(pausedSub({ pausedTitles: [], pausedByGlobalSwitch: 1 })).toBe('1 title paused by the global switch');
+    expect(pausedSub({ pausedTitles: ['Double Side'], pausedByGlobalSwitch: 8 })).toBe('Double Side · 8 titles paused by the global switch');
+  });
+});
+
+describe('verify3 power#3 — a request whose requester was disabled or lost the permission cannot be approved', () => {
+  it('G3 request card: the notice shows, Approve is disabled, Reject stays enabled', () => {
+    const page = statusPage({
+      requests: [
+        request({
+          kind: 'status',
+          yourRole: 'can_decide',
+          requesterState: 'disabled',
+          requesterNote: 'The admin who asked for this is no longer active.',
+        }),
+      ],
+    });
+    const html = render(<StatusPageView />, { data: [[gamesKeys.status(), page]] });
+    expect(html).toMatch(/data-testid="requester-notice"/);
+    expect(text(html)).toContain('Requester disabled');
+    expect(text(html)).toContain('The admin who asked for this is no longer active.');
+    expect(html).toMatch(disabledButton('Approve'));
+    expect(html).not.toMatch(disabledButton('Reject'));
+  });
+  it('an active requester (or an older server that sends no state) shows no notice and an enabled Approve', () => {
+    for (const over of [{}, { requesterState: 'active' as const, requesterNote: null }]) {
+      const page = statusPage({ requests: [request({ kind: 'status', yourRole: 'can_decide', ...over })] });
+      const html = render(<StatusPageView />, { data: [[gamesKeys.status(), page]] });
+      expect(html).not.toMatch(/data-testid="requester-notice"/);
+      expect(html).not.toMatch(disabledButton('Approve'));
     }
   });
 });

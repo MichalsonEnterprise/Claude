@@ -85,6 +85,7 @@ import {
 import { ApiRequestError, isOutcomeUnknown } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 
+import { RequesterNotice, requesterBlocksApproval } from '../admin-b/primitives';
 import { adminWriteErrorMessage, adminWriteErrorToast } from '../admin-b/reason-logic';
 import { approvalSummaryTitle } from './approval-titles';
 import { useApproval } from './hooks';
@@ -1058,6 +1059,8 @@ export function ApprovalReviewDialog({
                     <p className="text-overline uppercase text-text-brand">
                       Your decision · second approver
                     </p>
+                    {/* the requester was switched off or lost the permission: this can be declined, not approved (verify3 power#3) */}
+                    <RequesterNotice state={a.requesterState} note={a.requesterNote} />
                     <ReasonFields
                       categories={ADMIN_CONSOLE_REASON_CATEGORIES.approval_decision}
                       control={form.control}
@@ -1147,7 +1150,7 @@ export function ApprovalReviewDialog({
                   </Button>
                   <Button
                     leadingIcon={<ShieldCheck aria-hidden />}
-                    disabled={!ready || busy !== null}
+                    disabled={!ready || busy !== null || requesterBlocksApproval(a.requesterState)}
                     loading={busy === 'approve'}
                     onClick={() => void decide('approve')}
                     data-testid="approve-request"

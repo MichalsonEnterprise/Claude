@@ -45,7 +45,9 @@ import {
   useRunScreening,
   useSanctions,
 } from '@/lib/api/admin-compliance';
-import { ApiRequestError, newIdempotencyKey } from '@/lib/api/client';
+import { newIdempotencyKey } from '@/lib/api/client';
+import { PreflightError } from '@/components/admin-b/reason-logic';
+import { useResetOnOpen } from '@/components/admin-b/use-open-reset';
 
 import { SCREENING_STATUS_TONE } from './format';
 import { FOUR_EYES_NOTICE, RequestList } from './shared';
@@ -58,8 +60,15 @@ export const SANCTIONS_VIEW_OPTIONS: { value: SanctionsView; label: string }[] =
   { value: 'all', label: 'All screenings' },
 ];
 
-const invalid = (message: string, field: string) =>
-  new ApiRequestError(400, '/admin/compliance/sanctions/screenings', message, 'VALIDATION_FAILED', undefined, undefined, { field });
+/** A rule found before anything is sent: shown on the form, the typed authenticator code is kept (verify3 truth#10). */
+const invalid = (message: string) => new PreflightError(message, 'form');
+
+/** The shortest subject the screening accepts (the API refuses less). */
+export const SCREENING_SUBJECT_MIN = 3;
+
+/** Why the screening cannot run yet — known from the subject field alone, so the confirm button waits. */
+export const screeningBlockedBecause = (subject: string): string | null =>
+  subject.trim().length < SCREENING_SUBJECT_MIN ? `Enter at least ${SCREENING_SUBJECT_MIN} characters to screen.` : null;
 
 function RunScreeningDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const run = useRunScreening();
@@ -67,24 +76,24 @@ function RunScreeningDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const [subject, setSubject] = React.useState('');
   const [player, setPlayer] = React.useState('');
   const [idem, setIdem] = React.useState(() => newIdempotencyKey());
-  React.useEffect(() => {
-    if (open) {
-      setType('name');
-      setSubject('');
-      setPlayer('');
-      setIdem(newIdempotencyKey());
-    }
-  }, [open]);
+  useResetOnOpen(open, () => {
+    setType('name');
+    setSubject('');
+    setPlayer('');
+    setIdem(newIdempotencyKey());
+  });
   return (
     <ReasonDialog
       open={open}
       onOpenChange={onOpenChange}
+      blockedBecause={screeningBlockedBecause(subject)}
       title="Run a screening"
       description="Checks ONE name or address against the DEMO list. A result of “no match in DEMO list” does not clear anyone — no live sanctions provider is connected."
       confirmLabel="Run screening"
       reasonPlaceholder="Why this screening is being run (for the audit log)."
       onSubmit={async (v: ReasonValues) => {
-        if (subject.trim().length < 3) throw invalid('Enter at least 3 characters to screen.', 'subject');
+        const blocked = screeningBlockedBecause(subject);
+        if (blocked) throw invalid(blocked);
         const res = await run.mutateAsync({
           subjectType: type,
           subject: subject.trim(),

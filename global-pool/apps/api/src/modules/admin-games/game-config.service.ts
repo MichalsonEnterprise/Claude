@@ -126,8 +126,8 @@ export class GameConfigService {
   ) {}
 
   /** true when the global games switch (S6) is OFF: new stakes are refused for every title; reads and open rounds are untouched. */
-  async gamesSwitchedOff(): Promise<boolean> {
-    return !(await this.flags.isEnabled(GAMES_SIMULATION_FLAG));
+  async gamesSwitchedOff(db: Db = this.prisma): Promise<boolean> {
+    return !(await this.flags.isEnabled(GAMES_SIMULATION_FLAG, db));
   }
 
   /** Drop the short cache so an approval applies at once on this instance. */
@@ -255,7 +255,7 @@ export class GameConfigService {
     const name = fairGame(slug)!.name;
     // The global switch of S6 (fx12, power#0): checked HERE because every new stake already passes this gate, and ONLY here — a
     // settle, cash-out, step, reveal, history or any read never calls it, so a player can always finish and read what they started.
-    if (await this.gamesSwitchedOff()) {
+    if (await this.gamesSwitchedOff(db)) {
       throw new AppError(
         'SERVICE_UNAVAILABLE',
         'Games are paused by an operator control right now. Rounds already in progress can be finished and your history stays available.',

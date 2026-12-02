@@ -16,7 +16,7 @@
  */
 import { randomUUID } from 'node:crypto';
 
-import { programmeKeyTerms, REVIEW_CHECKLIST } from '@gp/shared/schemas';
+import { programmeKeyTerms, REVIEW_CHECKLIST, SERVICE_NOTICE_CHECK } from '@gp/shared/schemas';
 import { Test } from '@nestjs/testing';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
@@ -144,7 +144,8 @@ async function approve(id: string, version = 1, reason = 'Terms, dates and audie
     version,
     decision: 'approve',
     reason,
-    checklist: REVIEW_CHECKLIST.map((c) => c.key),
+    // the five common items plus the announcement's service-notice item (extra ticks are harmless for the other kinds)
+    checklist: [...REVIEW_CHECKLIST.map((c) => c.key), SERVICE_NOTICE_CHECK.key],
     mfaCode: await reviewer.code(),
   });
 }
@@ -633,17 +634,17 @@ describe('notification campaigns reach opted-in players only; service notices re
     if (!hasOpen) expect(run.waiting).toContain(waiting.ref);
   });
 
-  it('a service announcement with the in-app channel reaches every active account, self-excluded players included', async () => {
+  it('a REGULATORY announcement with the in-app channel reaches every active account, self-excluded players included (the only type that does)', async () => {
     const marketing = await actor('marketing');
     const quiet = await newPlayer(t); // no marketing opt-in
     const excluded = await newPlayer(t);
     await t.prisma.rgSelfExclusion.create({ data: { userId: excluded.userId, duration: '30d', startsAt: new Date(Date.now() - 3_600_000), endsAt: new Date(Date.now() + 30 * 86_400_000) } });
-    const item = await publish(marketing, 'announcement', announcement({ channels: { siteBanner: false, inApp: true } }));
+    const item = await publish(marketing, 'announcement', announcement({ type: 'regulatory', title: `Terms of service update ${uid()}`, message: 'We updated our terms of service. Read the legal notice.', statusHref: '/legal/terms', channels: { siteBanner: false, inApp: true } }));
     await dispatch.dispatchDue();
     for (const p of [quiet, excluded]) {
       const n = (await t.prisma.notification.findMany({ where: { userId: p.userId, type: 'account.announcement' } })).filter((x) => (x.data as { ref?: string }).ref === item.ref);
       expect(n, p.handle).toHaveLength(1);
-      expect(n[0]!.data).toMatchObject({ ref: item.ref, href: '/status', marketing: false });
+      expect(n[0]!.data).toMatchObject({ ref: item.ref, href: '/legal/terms', marketing: false });
     }
   });
 });
@@ -850,7 +851,7 @@ describe('service notices: informational links only; who receives which type (se
     }
   });
 
-  it('an INFO notice reaches only opted-in players who are not excluded; a MAINTENANCE notice reaches every active account', async () => {
+  it('each announcement TYPE reaches its own audience: regulatory every active account, maintenance and warning active players, info the opted-in (verify3 security#0)', async () => {
     const mk = async (optIn: boolean, selfExcluded: boolean) => {
       const p = await newPlayer(t);
       if (optIn) await t.http().put('/me/notification-preferences').set(bearer(p.token)).send({ categories: { offers_promotions: { inApp: true } } }).expect(200);
@@ -863,27 +864,73 @@ describe('service notices: informational links only; who receives which type (se
     const excludedQuiet = await mk(false, true);
     const onBreak = await mk(true, false);
     await t.prisma.rgSelfExclusion.create({ data: { userId: onBreak.userId, duration: '24h', startsAt: new Date(Date.now() - 600_000), endsAt: new Date(Date.now() + 86_400_000) } });
+    const [admin] = await t.prisma.adminUser.findMany({ take: 1 });
+    const suspended = await mk(false, false);
+    await t.prisma.userRestriction.create({ data: { userId: suspended.userId, type: 'account_suspended', reason: 'e2e', appliedByAdminId: admin!.id } });
+    const gamingBlocked = await mk(false, false);
+    await t.prisma.userRestriction.create({ data: { userId: gamingBlocked.userId, type: 'gaming_blocked', reason: 'e2e', appliedByAdminId: admin!.id } });
+    const notOnboarded = await newPlayer(t, { onboard: false });
+    const restrictedRegion = await mk(false, false);
+    await t.prisma.userProfile.update({ where: { userId: restrictedRegion.userId }, data: { country: 'KP' } }); // default-restricted list
     const marketing = await actor('marketing');
-    const info = await publish(marketing, 'announcement', announcement({ type: 'info', title: `A new help page ${uid()}`, message: 'The help centre has a new page about account security.', statusHref: '/support', channels: { siteBanner: false, inApp: true } }));
-    const maintenance = await publish(marketing, 'announcement', announcement({ type: 'maintenance', channels: { siteBanner: false, inApp: true } }));
+    const inApp = { channels: { siteBanner: false, inApp: true } };
+    const info = await publish(marketing, 'announcement', announcement({ type: 'info', title: `A new help page ${uid()}`, message: 'The help centre has a new page about account security.', statusHref: '/support', ...inApp }));
+    const maintenance = await publish(marketing, 'announcement', announcement({ type: 'maintenance', ...inApp }));
+    const warning = await publish(marketing, 'announcement', announcement({ type: 'warning', title: `Security notice ${uid()}`, message: 'Please review your security settings and never share your authenticator code.', ...inApp }));
+    const regulatory = await publish(marketing, 'announcement', announcement({ type: 'regulatory', title: `Privacy policy update ${uid()}`, message: 'We updated our privacy policy and the legal notice.', statusHref: '/legal/privacy', ...inApp }));
     await dispatch.dispatchDue();
     const got = async (p: TestPlayer, item: Created) =>
       (await t.prisma.notification.findMany({ where: { userId: p.userId, type: 'account.announcement' } })).filter((x) => (x.data as { ref?: string }).ref === item.ref);
+    const reached = async (item: Created) => {
+      const out: string[] = [];
+      for (const [name, p] of Object.entries({ optedIn, quiet, excludedOptedIn, excludedQuiet, onBreak, suspended, gamingBlocked, notOnboarded, restrictedRegion })) {
+        if ((await got(p, item)).length > 0) out.push(name);
+      }
+      return out.sort();
+    };
     // info: the notification preference is respected, excluded and cooling-off players are skipped
-    expect(await got(optedIn, info)).toHaveLength(1);
-    for (const p of [quiet, excludedOptedIn, excludedQuiet, onBreak]) expect(await got(p, info), `info → ${p.handle}`).toHaveLength(0);
-    // maintenance: a service notice for every active account
-    for (const p of [optedIn, quiet, excludedOptedIn, excludedQuiet, onBreak]) expect(await got(p, maintenance), `maintenance → ${p.handle}`).toHaveLength(1);
-    // the audience preview says so
+    expect(await reached(info)).toEqual(['optedIn']);
+    // maintenance and warning: active, onboarded players — NEVER self-excluded, cooling-off, suspended, gaming-blocked or not-onboarded accounts
+    const activePlayers = ['optedIn', 'quiet', 'restrictedRegion'].sort();
+    expect(await reached(maintenance)).toEqual(activePlayers);
+    expect(await reached(warning)).toEqual(activePlayers);
+    // regulatory: every active account (the not-onboarded one included; self-excluded and cooling-off players included)
+    expect(await reached(regulatory)).toEqual(['excludedOptedIn', 'excludedQuiet', 'gamingBlocked', 'notOnboarded', 'onBreak', 'optedIn', 'quiet', 'restrictedRegion', 'suspended']);
+    // the audience preview says exactly who gets which type
     const rows = (await get(marketing, '/admin/marketing/items?kind=announcement').expect(200)).body as { id: string; audience: string }[];
     expect(rows.find((r) => r.id === info.id)?.audience).toMatch(/Opted-in players only/);
-    expect(rows.find((r) => r.id === maintenance.id)?.audience).toMatch(/All active accounts/);
+    expect(rows.find((r) => r.id === maintenance.id)?.audience).toMatch(/Active players/);
+    expect(rows.find((r) => r.id === warning.id)?.audience).toMatch(/Active players/);
+    expect(rows.find((r) => r.id === regulatory.id)?.audience).toMatch(/Every active account/);
     const view = await detail(marketing, info.id);
     expect(view.report.checks.find((c: { key: string }) => c.key === 'service_audience')).toMatchObject({ policy: true, result: 'opted-in players only' });
-    // the delivery is audited per batch
-    const audits = await t.prisma.auditLog.findMany({ where: { action: 'marketing.dispatched', targetId: info.id } });
-    expect(audits.length).toBeGreaterThanOrEqual(1);
-    expect(audits[0]!.metadata).toMatchObject({ ref: info.ref, notice: 'info', audience: 'opted_in_not_excluded', service: false });
+    expect((await detail(marketing, maintenance.id)).report.checks.find((c: { key: string }) => c.key === 'service_audience').detail).toContain('Self-excluded and cooling-off players never receive it');
+    expect((await detail(marketing, regulatory.id)).report.checks.find((c: { key: string }) => c.key === 'service_audience')).toMatchObject({ result: 'every active account' });
+    // the delivery is audited per batch with the tier it used
+    const audit = async (item: Created) => (await t.prisma.auditLog.findMany({ where: { action: 'marketing.dispatched', targetId: item.id } }))[0]!.metadata;
+    expect(await audit(info)).toMatchObject({ ref: info.ref, notice: 'info', audience: 'opted_in_not_excluded', service: false });
+    expect(await audit(maintenance)).toMatchObject({ notice: 'maintenance', audience: 'active_players_not_excluded', service: true });
+    expect(await audit(warning)).toMatchObject({ notice: 'warning', audience: 'active_players_not_excluded', service: true });
+    expect(await audit(regulatory)).toMatchObject({ notice: 'regulatory', audience: 'all_active_accounts', service: true });
+  });
+
+  it('the audience endpoint lists who gets which announcement type; counts only for roles that may read the self-exclusion register', async () => {
+    const marketing = await actor('marketing');
+    const compliance = await actor('compliance');
+    const ofMarketing = (await get(marketing, '/admin/marketing/audience?segment=members&marketing=true').expect(200)).body;
+    expect(ofMarketing.announcements.map((a: { type: string; tier: string }) => [a.type, a.tier])).toEqual([
+      ['regulatory', 'every_account'],
+      ['maintenance', 'active_players'],
+      ['warning', 'active_players'],
+      ['info', 'opted_in'],
+    ]);
+    // no counts for Marketing: regulatory minus maintenance would give the number of excluded accounts by subtraction
+    expect(ofMarketing.announcements.every((a: { recipients: number | null }) => a.recipients === null)).toBe(true);
+    const ofCompliance = (await get(compliance, '/admin/marketing/audience?segment=members&marketing=true').expect(200)).body;
+    const n = (type: string) => ofCompliance.announcements.find((a: { type: string }) => a.type === type).recipients as number;
+    expect(n('regulatory')).toBeGreaterThanOrEqual(n('maintenance'));
+    expect(n('maintenance')).toBeGreaterThanOrEqual(n('info'));
+    expect(ofCompliance.announcements[0].note).toContain('self-excluded and cooling-off players included');
   });
 
   it('a link outside the allow-list that was approved earlier is never rendered or delivered', async () => {
@@ -1061,7 +1108,7 @@ describe('fx12 (runner#2): "blocking" blocks APPROVAL, not SUBMISSION', () => {
       version: 1,
       decision: 'approve',
       reason: 'Trying to approve a blocked item',
-      checklist: REVIEW_CHECKLIST.map((c) => c.key),
+      checklist: [...REVIEW_CHECKLIST.map((c) => c.key), SERVICE_NOTICE_CHECK.key],
       mfaCode: await reviewer.code(),
     });
     expect(refused.status).toBe(409);
@@ -1072,9 +1119,11 @@ describe('fx12 (runner#2): "blocking" blocks APPROVAL, not SUBMISSION', () => {
     await post(reviewer2, `/admin/marketing/items/${item.id}/review`, { version: 1, decision: 'request_changes', reason: 'Plain service wording only' , checklist: [], mfaCode: await reviewer2.code() }).expect(200);
   });
 
-  it('ordinary service copy ("Ends soon", "Limited time maintenance window", "Hurry up and check your inbox") is not blocked in a service notice', async () => {
+  it('ordinary service copy ("Limited time maintenance window", "Hurry up and check your inbox") is not blocked in a service notice; "Ends soon" alone is (no service topic)', async () => {
     const marketing = await actor('marketing');
-    for (const message of ['Ends soon', 'Limited time maintenance window', 'Hurry up and check your inbox', 'Today only the lobby is closed for scheduled maintenance']) {
+    const alone = await create(marketing, 'announcement', announcement({ type: 'info', title: 'A short notice', message: 'Ends soon' }));
+    expect((await submit(marketing, alone.id).expect(200)).body.blocking).toBeGreaterThan(0);
+    for (const message of ['Ends soon: scheduled maintenance window', 'Limited time maintenance window', 'Hurry up and check your inbox', 'Today only the lobby is closed for scheduled maintenance']) {
       const item = await create(marketing, 'announcement', announcement({ message }));
       const res = await submit(marketing, item.id).expect(200);
       expect(res.body.blocking, message).toBe(0);
@@ -1165,5 +1214,88 @@ describe('fx12 (security#8): the audience excludes players of a default-restrict
     // and the breakdown counts the KP player as "restricted region"
     const b = await audience.breakdown('members', false, { seeSelfExclusion: true });
     expect(b.restrictedRegion).toBeGreaterThanOrEqual(1);
+  });
+});
+
+// ── fx14 (verify3 security#0): the verifier's inducement notice, the checklist item ──────────────────────────────────────────
+
+describe('fx14 (security#0): an essential notice cannot invite anyone to play, and the reviewer confirms it is a service notice', () => {
+  const INDUCEMENT = 'Round closes tonight. Your seat is waiting - return to the tables today and take your place.';
+
+  it('the verifier\'s "warning" notice is now blocking (it delivered to 9 excluded players with 0 findings) for every essential type', async () => {
+    const marketing = await actor('marketing');
+    for (const type of ['warning', 'maintenance', 'regulatory']) {
+      const item = await create(marketing, 'announcement', announcement({ type, title: `Service update ${uid()}`, message: INDUCEMENT }));
+      const d = await detail(marketing, item.id);
+      expect(d.report.ok, type).toBe(false);
+      expect(d.report.blocking, type).toBeGreaterThan(0);
+      expect(d.report.checks.find((c: { key: string }) => c.key === 'essential_notice'), type).toMatchObject({ state: 'fail', result: 'play or offer wording' });
+      await submit(marketing, item.id).expect(200);
+      const refused = await approve(item.id);
+      expect(refused.status, type).toBe(409);
+      expect(refused.body.error.details.reason).toBe('BLOCKING_FINDINGS');
+    }
+    // the same inducement as an INFO notice is blocked by the offer scan too ("claim your seat", "return to the tables")
+    const info = await create(marketing, 'announcement', announcement({ type: 'info', title: `Service update ${uid()}`, message: INDUCEMENT }));
+    expect((await detail(marketing, info.id)).report.ok).toBe(false);
+  });
+
+  it('an essential notice must name a service topic', async () => {
+    const marketing = await actor('marketing');
+    const item = await create(marketing, 'announcement', announcement({ type: 'warning', title: 'Important', message: 'Please read this notice carefully.' }));
+    const d = await detail(marketing, item.id);
+    expect(d.report.ok).toBe(false);
+    expect(d.report.findings.map((f: { title: string }) => f.title)).toContain('Essential notice names no service topic');
+  });
+
+  it('approving an announcement needs the sixth checklist item "this really is a service notice"; the detail serves the list the reviewer must tick', async () => {
+    const marketing = await actor('marketing');
+    const item = await create(marketing, 'announcement', announcement({ type: 'maintenance' }));
+    await submit(marketing, item.id).expect(200);
+    const reviewer = await actor('compliance');
+    const d = await detail(reviewer, item.id);
+    expect(d.reviewChecklist.map((c: { key: string }) => c.key)).toEqual([...REVIEW_CHECKLIST.map((c) => c.key), 'service_notice']);
+    expect(d.reviewChecklist.at(-1).label).toMatch(/service notice/);
+    const without = await post(reviewer, `/admin/marketing/items/${item.id}/review`, {
+      version: 1,
+      decision: 'approve',
+      reason: 'Everything but the service-notice confirmation ticked',
+      checklist: REVIEW_CHECKLIST.map((c) => c.key),
+      mfaCode: await reviewer.code(),
+    });
+    expect(without.status).toBe(400);
+    expect(without.body.error.details).toMatchObject({ field: 'checklist', missing: ['service_notice'] });
+    expect((await detail(reviewer, item.id)).versions[0].status).toBe('in_review'); // nothing was decided
+    const reviewer2 = await actor('compliance');
+    const ok = await post(reviewer2, `/admin/marketing/items/${item.id}/review`, {
+      version: 1,
+      decision: 'approve',
+      reason: 'A plain maintenance notice, confirmed as a service notice',
+      checklist: [...REVIEW_CHECKLIST.map((c) => c.key), SERVICE_NOTICE_CHECK.key],
+      mfaCode: await reviewer2.code(),
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    // every other kind keeps the five items: no sixth tick is asked for
+    const promotion = await create(marketing, 'promotion', promo());
+    expect((await detail(reviewer, promotion.id)).reviewChecklist).toEqual(REVIEW_CHECKLIST);
+    await submit(marketing, promotion.id).expect(200);
+    const reviewer3 = await actor('compliance');
+    const approved = await post(reviewer3, `/admin/marketing/items/${promotion.id}/review`, {
+      version: 1,
+      decision: 'approve',
+      reason: 'Terms, dates and audience checked',
+      checklist: REVIEW_CHECKLIST.map((c) => c.key),
+      mfaCode: await reviewer3.code(),
+    });
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+  });
+
+  it('a banner or promotion with one service word and urgency wording is blocking (verify3 truth#0), through the API too', async () => {
+    const marketing = await actor('marketing');
+    const promotion = await publish(marketing, 'promotion', promo());
+    const item = await create(marketing, 'banner', banner(promotion.ref, { headline: 'Hurry! Only 5 seats left at the live table, now with a security upgrade' }));
+    const d = await detail(marketing, item.id);
+    expect(d.report.checks.find((c: { key: string }) => c.key === 'prohibited_terms').state).toBe('fail');
+    expect(d.report.findings.some((f: { title: string; blocking: boolean }) => f.title.startsWith('Fake urgency') && f.blocking)).toBe(true);
   });
 });

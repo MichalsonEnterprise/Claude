@@ -15,7 +15,14 @@ import type { AuthAdmin, RequestMeta } from '../../common/request';
 import { addHours } from '../../common/time';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { approvalRef } from '../admin/four-eyes.service';
-import { expireLapsedApprovals, lockProposal } from '../admin/four-eyes-support';
+import {
+  REQUESTER_NOTE,
+  assertRequesterStillValid,
+  expireLapsedApprovals,
+  lockProposal,
+  requesterStatesOf,
+  type RequesterState,
+} from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import { errorSummary } from '../blockchain/chain-errors';
 import { TotpService } from '../security/totp.service';
@@ -96,7 +103,12 @@ export class AdminChainChangesService {
     return a.status;
   }
 
-  toRow(a: ApprovalWithNames, admin: AuthAdmin | null, now = new Date()): ChainChangeRow {
+  toRow(
+    a: ApprovalWithNames,
+    admin: AuthAdmin | null,
+    now = new Date(),
+    requesterState: RequesterState = 'active',
+  ): ChainChangeRow {
     const p = payloadOf(a);
     const status = this.statusOf(a, now);
     const kind = a.action === APPROVAL_ACTION.addressChange ? 'address_change' : 'broadcast_retry';
@@ -154,6 +166,8 @@ export class AdminChainChangesService {
         : null,
       canDecide: status === 'pending' && admin !== null && cannot === null,
       cannotDecideBecause: cannot,
+      requesterState,
+      requesterNote: requesterState === 'active' ? null : REQUESTER_NOTE[requesterState],
     };
   }
 
@@ -178,7 +192,8 @@ export class AdminChainChangesService {
       take: opts.take ?? 30,
       include: { requestedBy: { select: { name: true } }, decidedBy: { select: { name: true } } },
     });
-    return rows.map((a) => this.toRow(a, admin));
+    const states = await requesterStatesOf(this.prisma, rows, () => ({ anyRole: CHAIN_CONFIG_ROLES }));
+    return rows.map((a) => this.toRow(a, admin, new Date(), states.get(a.id) ?? 'active'));
   }
 
   async countRetryRequests(sinceDays: number): Promise<number> {
@@ -573,10 +588,13 @@ export class AdminChainChangesService {
       if (!this.broadcaster.enabled)
         throw refuse('The withdrawal broadcaster is switched off in this environment.');
     }
+    // verify3 power#3: approving needs a requester who is still active and still holds a chain-change role (declining stays open)
+    if (input.decision === 'approve') await assertRequesterStillValid(this.prisma, approval, { anyRole: CHAIN_CONFIG_ROLES });
     await this.verifyMfa(admin, input.mfaCode);
     const approve = input.decision === 'approve';
     const cutoff = addHours(new Date(), -CHANGE_REQUEST_TTL_HOURS);
     const done = await this.prisma.tx(async (tx) => {
+      if (approve) await assertRequesterStillValid(tx, approval, { anyRole: CHAIN_CONFIG_ROLES });
       const claimed = await tx.adminApproval.updateMany({
         where: { id: approval.id, status: 'pending', createdAt: { gt: cutoff } },
         data: {

@@ -42,20 +42,31 @@ import { ApiRequestError } from '@/lib/api/client';
 import { useCan, useExport, type ExportResult } from '@/lib/api/admin-b';
 
 import { CopyHash, count, dt } from './primitives';
+import { useResetOnOpen } from './use-open-reset';
 
-const formSchema = z
+export const exportFormSchema = z
   .object({
     from: z.string().optional(),
     to: z.string().optional(),
     includePersonalData: z.boolean(),
-    reasonCategory: z.string().optional(),
+    // Nothing is pre-selected: the purpose is chosen by the person (verify3 security#9, same rule as every reason dialog).
+    reasonCategory: z.string().min(1, { error: 'Choose a purpose' }),
     reason: adminReasonSchema,
   })
   .refine((v) => !v.from || !v.to || v.from <= v.to, {
     message: 'The start date must be before the end date',
     path: ['to'],
   });
-type FormValues = z.infer<typeof formSchema>;
+type FormValues = z.infer<typeof exportFormSchema>;
+
+/** What the dialog opens with. The purpose is EMPTY: it is chosen by the person, never the first entry of the list. */
+export const EXPORT_FORM_DEFAULTS: FormValues = {
+  from: '',
+  to: '',
+  includePersonalData: false,
+  reasonCategory: '',
+  reason: '',
+};
 
 type Phase =
   | { kind: 'configure' }
@@ -116,22 +127,15 @@ export function ExportCsvDialog({
   const mutation = useExport();
   const [phase, setPhase] = React.useState<Phase>({ kind: 'configure' });
   const form = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
-    defaultValues: {
-      from: '',
-      to: '',
-      includePersonalData: false,
-      reasonCategory: ADMIN_REASON_CATEGORIES.export[0],
-      reason: '',
-    },
+    resolver: zodResolver(exportFormSchema),
+    defaultValues: EXPORT_FORM_DEFAULTS,
   });
 
-  React.useEffect(() => {
-    if (open) {
-      setPhase({ kind: 'configure' });
-      form.reset();
-    }
-  }, [open, form]);
+  useResetOnOpen(open, () => {
+    setPhase({ kind: 'configure' });
+    form.reset();
+  });
+  const chosenPurpose = form.watch('reasonCategory');
 
   const submit = form.handleSubmit(async (v) => {
     setPhase({ kind: 'generating' });
@@ -212,10 +216,14 @@ export function ExportCsvDialog({
                 control={form.control}
                 name="reasonCategory"
                 render={({ field }) => (
-                  <Field label="Purpose">
-                    <Select value={field.value} onValueChange={field.onChange}>
+                  <Field
+                    label="Purpose (required)"
+                    helper={errors.reasonCategory ? undefined : 'Required. There is no default; the purpose is stored with the audit entry.'}
+                    error={errors.reasonCategory?.message}
+                  >
+                    <Select value={field.value ?? ''} onValueChange={field.onChange}>
                       <SelectTrigger>
-                        <SelectValue />
+                        <SelectValue placeholder="Choose a purpose" />
                       </SelectTrigger>
                       <SelectContent>
                         {ADMIN_REASON_CATEGORIES.export.map((c) => (
@@ -333,6 +341,7 @@ export function ExportCsvDialog({
                 type="submit"
                 form="admin-b-export"
                 leadingIcon={<FileSpreadsheet aria-hidden />}
+                disabled={!chosenPurpose}
               >
                 Generate CSV
               </Button>

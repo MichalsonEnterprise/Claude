@@ -40,7 +40,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { toast } from '@/components/ui/sonner';
 import { regulatoryCopy } from '@/components/compliance/regulatory-copy';
 import { useGeo, useProposeGeo } from '@/lib/api/admin-compliance';
-import { ApiRequestError, newIdempotencyKey } from '@/lib/api/client';
+import { newIdempotencyKey } from '@/lib/api/client';
+import { PreflightError } from '@/components/admin-b/reason-logic';
+import { useResetOnOpen } from '@/components/admin-b/use-open-reset';
 import { cn } from '@/lib/utils';
 
 import { ORIGIN_LABEL } from './format';
@@ -53,10 +55,20 @@ export const GEO_VIEW_OPTIONS: { value: GeoView; label: string }[] = [
   { value: 'pending', label: 'Pending changes' },
 ];
 
-const invalid = (message: string) =>
-  new ApiRequestError(400, '/admin/compliance/restricted-countries/changes', message, 'VALIDATION_FAILED', undefined, undefined, {
-    field: 'countryCode',
-  });
+/** A rule found before anything is sent: shown on the form, the typed authenticator code is kept (verify3 truth#10). */
+const invalid = (message: string) => new PreflightError(message, 'form');
+
+/** Why the proposal cannot be sent yet — known from the country field alone, so the confirm button waits (no code is typed in vain). */
+export function geoBlockedBecause(code: string): string | null {
+  const c = code.trim().toUpperCase();
+  if (c.length !== 2) return 'Type a two-letter ISO country code (for example PT) to continue.';
+  if (!isIsoCountryCode(c)) return `“${c}” is not an officially assigned ISO 3166-1 country code.`;
+  return null;
+}
+
+/** The reason categories a proposal offers: removing a restriction needs a documented legal basis, so only those are listed. */
+export const geoCategoriesFor = (change: 'restrict' | 'permit'): readonly string[] =>
+  change === 'permit' ? GEO_PERMIT_REASON_CATEGORIES : GEO_REASON_CATEGORIES;
 
 /** English name of a region code (client ICU data); the code itself when the runtime has no name for it. */
 export function regionName(code: string): string {
@@ -114,13 +126,12 @@ function ProposeDialog({
   const [code, setCode] = React.useState('');
   const [change, setChange] = React.useState<'restrict' | 'permit'>('restrict');
   const [idem, setIdem] = React.useState(() => newIdempotencyKey());
-  React.useEffect(() => {
-    if (open) {
-      setCode(initial?.code ?? '');
-      setChange(initial?.change ?? 'restrict');
-      setIdem(newIdempotencyKey());
-    }
-  }, [open, initial]);
+  // Re-initialised when the dialog OPENS, never because the parent handed in a new `initial` object.
+  useResetOnOpen(open, () => {
+    setCode(initial?.code ?? '');
+    setChange(initial?.change ?? 'restrict');
+    setIdem(newIdempotencyKey());
+  });
   return (
     <ReasonDialog
       open={open}
@@ -129,7 +140,8 @@ function ProposeDialog({
       description="Creates a request for a second admin. Nothing changes until it is approved; then the server applies it to every gaming and deposit route."
       // no empty box until a two-letter code is typed (TargetSummary renders nothing before that)
       summary={code.trim().length === 2 ? <TargetSummary code={code} change={change} /> : undefined}
-      categories={GEO_REASON_CATEGORIES}
+      categories={geoCategoriesFor(change)}
+      blockedBecause={geoBlockedBecause(code)}
       fourEyes={change === 'permit' ? FOUR_EYES_PERMIT_NOTICE : FOUR_EYES_NOTICE}
       confirmLabel="Send for approval"
       onSubmit={async (v: ReasonValues) => {
@@ -138,7 +150,8 @@ function ProposeDialog({
         const category = (GEO_REASON_CATEGORIES as readonly string[]).includes(v.reasonCategory ?? '')
           ? (v.reasonCategory as (typeof GEO_REASON_CATEGORIES)[number])
           : undefined;
-        // The server refuses to lift a restriction without a documented legal basis (same list); say it before the request.
+        // The server refuses to lift a restriction without a documented legal basis (same list). The dialog only OFFERS those
+        // categories for a permit, so this is a backstop that keeps the typed code if it is ever reached.
         if (change === 'permit' && !(GEO_PERMIT_REASON_CATEGORIES as readonly string[]).includes(category ?? ''))
           throw invalid(
             `Removing a restriction needs a legal basis: choose ${GEO_PERMIT_REASON_CATEGORIES.join(' or ')} as the reason category. A second admin of a different role must approve it.`,
@@ -175,6 +188,13 @@ function ProposeDialog({
           </SelectContent>
         </Select>
       </Field>
+      {change === 'permit' ? (
+        <p data-testid="geo-permit-basis" className="rounded-md bg-surface-raised p-3 text-body-s text-text-secondary">
+          Removing a restriction needs a documented legal basis, so only{' '}
+          <span className="text-text-primary">{GEO_PERMIT_REASON_CATEGORIES.join(' or ')}</span> can be chosen as the reason
+          category. A second admin of a different role must approve it.
+        </p>
+      ) : null}
     </ReasonDialog>
   );
 }

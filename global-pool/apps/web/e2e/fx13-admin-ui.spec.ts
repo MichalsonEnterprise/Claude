@@ -18,6 +18,7 @@
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 
 import { admin, adminCode, adminSignIn, adminToken, API, type DemoAdmin } from './integration/_journey';
+import { ensureGameLive } from './helpers/game-status';
 
 const json = { 'content-type': 'application/json' };
 const SHOTS = 'test-results/visual/fx13';
@@ -381,33 +382,38 @@ test.describe('ADMIN › fx13 UI fixes', () => {
     test.setTimeout(300_000);
     const iyer = admin('s.iyer');
     const osei = admin('k.osei');
-    const ta = await adminToken(request, iyer);
-    const proposed = await call(request, ta, 'POST', '/admin/games/status/orbit-rush/requests', {
-      action: 'pause',
-      reason: 'E2E fx13: pause so the inbox has a module row',
-      mfaCode: await adminCode(iyer),
-    });
-    expect(proposed.status, JSON.stringify(proposed.body)).toBe(201);
-    const tb = await adminToken(request, osei);
-    const decided = await call(request, tb, 'POST', `/admin/games/requests/${String(proposed.body.approvalId)}/decision`, {
-      decision: 'approve',
-      reason: 'E2E fx13: second approver',
-      mfaCode: await adminCode(osei),
-    });
-    expect(decided.status, JSON.stringify(decided.body)).toBe(200);
-    // put it back
-    const again = await call(request, await adminToken(request, iyer), 'POST', '/admin/games/status/orbit-rush/requests', {
-      action: 'resume',
-      reason: 'E2E fx13: resume again',
-      mfaCode: await adminCode(iyer),
-    });
-    expect(again.status).toBe(201);
-    const back = await call(request, await adminToken(request, osei), 'POST', `/admin/games/requests/${String(again.body.approvalId)}/decision`, {
-      decision: 'approve',
-      reason: 'E2E fx13: second approver',
-      mfaCode: await adminCode(osei),
-    });
-    expect(back.status).toBe(200);
+    try {
+      const ta = await adminToken(request, iyer);
+      const proposed = await call(request, ta, 'POST', '/admin/games/status/orbit-rush/requests', {
+        action: 'pause',
+        reason: 'E2E fx13: pause so the inbox has a module row',
+        mfaCode: await adminCode(iyer),
+      });
+      expect(proposed.status, JSON.stringify(proposed.body)).toBe(201);
+      const tb = await adminToken(request, osei);
+      const decided = await call(request, tb, 'POST', `/admin/games/requests/${String(proposed.body.approvalId)}/decision`, {
+        decision: 'approve',
+        reason: 'E2E fx13: second approver',
+        mfaCode: await adminCode(osei),
+      });
+      expect(decided.status, JSON.stringify(decided.body)).toBe(200);
+      // put it back
+      const again = await call(request, await adminToken(request, iyer), 'POST', '/admin/games/status/orbit-rush/requests', {
+        action: 'resume',
+        reason: 'E2E fx13: resume again',
+        mfaCode: await adminCode(iyer),
+      });
+      expect(again.status).toBe(201);
+      const back = await call(request, await adminToken(request, osei), 'POST', `/admin/games/requests/${String(again.body.approvalId)}/decision`, {
+        decision: 'approve',
+        reason: 'E2E fx13: second approver',
+        mfaCode: await adminCode(osei),
+      });
+      expect(back.status).toBe(200);
+    } finally {
+      // verify3 runner#3: a failure after the pause was approved must not leave Orbit Rush paused for every later spec
+      await ensureGameLive(request, 'orbit-rush', iyer, osei, 'fx13');
+    }
 
     const { context, page } = await signedIn(browser, iyer);
     await page.goto('/admin/approvals?view=decided_today');

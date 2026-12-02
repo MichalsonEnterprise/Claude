@@ -16,6 +16,7 @@ import type { AuthAdmin, RequestMeta } from '../../common/request';
 import { addHours, addMinutes } from '../../common/time';
 import { AppConfig } from '../../config/app-config';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
+import { assertRequesterStillValid, lockProposal } from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import { FeatureFlagsService } from '../feature-flags/feature-flags.service';
 import { LedgerService } from '../ledger/ledger.service';
@@ -726,9 +727,29 @@ export class AdminPoolService {
     }
     await this.verifyMfa(admin, input.mfaCode);
     return this.prisma.tx(async (tx) => {
-      if (existing && !(await this.expireRequest(tx, existing))) {
-        // It was decided (or expired) concurrently: never overwrite that outcome.
-        throw new AppError('CONFLICT', 'The previous circuit-breaker request just changed — reload');
+      // verify3 power#4: like every other proposing path, take the proposal lock FIRST and repeat the open-request lookup INSIDE the
+      // transaction. The look-up above is only a cheap early refusal: without the lock six parallel proposals all passed it and
+      // left six pending breaker rows.
+      await lockProposal(tx, 'pool.entries.breaker', 'feature_flag', ENTRIES_FLAG);
+      const open = await tx.adminApproval.findFirst({
+        where: {
+          targetType: 'feature_flag',
+          targetId: ENTRIES_FLAG,
+          status: 'pending',
+          action: { in: ['pool.entries.pause', 'pool.entries.resume'] },
+        },
+      });
+      if (open) {
+        if (expiryOf(open.createdAt) > new Date()) {
+          throw new AppError(
+            'CONFLICT',
+            'A circuit-breaker request is already waiting for a second approver',
+          );
+        }
+        if (!(await this.expireRequest(tx, open))) {
+          // It was decided (or expired) concurrently: never overwrite that outcome.
+          throw new AppError('CONFLICT', 'The previous circuit-breaker request just changed — reload');
+        }
       }
       const approval = await tx.adminApproval.create({
         data: {
@@ -820,9 +841,14 @@ export class AdminPoolService {
       await this.prisma.tx((tx) => this.expireRequest(tx, approval));
       throw new AppError('CONFLICT', 'This request expired — ask for a new one');
     }
+    // verify3 power#3: approving needs a requester who is still active and still holds a breaker role (declining stays open)
+    if (input.decision === 'approve')
+      await assertRequesterStillValid(this.prisma, approval, { anyRole: BREAKER_ROLES });
     await this.verifyMfa(admin, input.mfaCode);
     const pause = approval.action === 'pool.entries.pause';
     const result = await this.prisma.tx(async (tx) => {
+      if (input.decision === 'approve')
+        await assertRequesterStillValid(tx, approval, { anyRole: BREAKER_ROLES });
       // The claim re-checks the TTL at decision time (the MFA check above takes time): a request created more
       // than BREAKER_REQUEST_TTL_MINUTES ago can never be approved.
       const updated = await tx.adminApproval.updateMany({

@@ -16,6 +16,7 @@ import {
   CHAIN_CHECK_ACTION,
   CHAIN_VERIFY_COOLDOWN_MS,
   AuditChainCheckService,
+  canRunChainCheck,
   chainCheckCooldown,
 } from '../audit/audit-chain-check.service';
 
@@ -239,7 +240,7 @@ export class SecurityService {
 
   /** Running a recomputation needs MORE than reading the log: `audit.read` + `system.read` (Super Admin, Read-only auditor). */
   private canVerify(admin: AuthAdmin): boolean {
-    return admin.permissions.includes('audit.read') && admin.permissions.includes('system.read');
+    return canRunChainCheck(admin);
   }
 
   /**

@@ -5,7 +5,7 @@
  * A case adds append-only notes and the existing escalate / dismiss / close decision (reason + 2FA, audited). Nothing here
  * freezes an account, holds or moves funds, or tells the player: a restriction is the existing four-eyes flow.
  */
-import type { CaseDetail, CaseRow, CaseView } from '@gp/shared/schemas';
+import { caseNoteSchema, type CaseDetail, type CaseRow, type CaseView } from '@gp/shared/schemas';
 import { CircleHelp, EyeOff, Flag, Gauge, ShieldAlert, ShieldCheck, Wallet } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
@@ -90,6 +90,13 @@ function FlagPills({ flags }: { flags: CaseRow['flags'] }) {
   );
 }
 
+/**
+ * The note floor comes from the shared schema the API validates with (`caseNoteSchema`, min 5): the button enables exactly when
+ * the API would accept the text, so a 3-4 character note is never sent just to answer 400 (verify3 truth#11).
+ */
+export const caseNoteAccepted = (note: string): boolean => caseNoteSchema.safeParse({ note }).success;
+export const CASE_NOTE_MIN = 5;
+
 function NotesBox({ detail }: { detail: CaseDetail }) {
   const add = useAddCaseNote(detail.case.id);
   const [note, setNote] = React.useState('');
@@ -133,7 +140,7 @@ function NotesBox({ detail }: { detail: CaseDetail }) {
         <form onSubmit={submit} className="flex flex-col gap-2" noValidate>
           <Field
             label="Add a note"
-            helper="Notes are appended to the case file and can never be edited or deleted. The note text is not copied into the audit log."
+            helper={`At least ${CASE_NOTE_MIN} characters. Notes are appended to the case file and can never be edited or deleted. The note text is not copied into the audit log.`}
             error={error ?? undefined}
           >
             <Textarea
@@ -145,7 +152,7 @@ function NotesBox({ detail }: { detail: CaseDetail }) {
             />
           </Field>
           <div>
-            <Button type="submit" size="s" loading={add.isPending} disabled={note.trim().length < 3}>
+            <Button type="submit" size="s" loading={add.isPending} disabled={!caseNoteAccepted(note)}>
               Add note
             </Button>
           </div>

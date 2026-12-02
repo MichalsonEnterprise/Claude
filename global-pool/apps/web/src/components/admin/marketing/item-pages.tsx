@@ -38,7 +38,7 @@ export function NewItemRoute() {
       <div className="flex flex-col gap-5">
         <MarketingHeader crumb="New item" title="New item" />
         <Panel title="Your role cannot author this">
-          <EmptyState type="error" title="Your role can’t create this" description="Marketing content is authored by Marketing and reviewed by Compliance. Ask a Super Admin if you need the permission. Nothing was changed." />
+          <EmptyState type="error" title="Your role can’t create this" description="Marketing content is authored by Marketing and reviewed by Compliance. Ask a Super Admin if you need the permission." />
         </Panel>
       </div>
     );

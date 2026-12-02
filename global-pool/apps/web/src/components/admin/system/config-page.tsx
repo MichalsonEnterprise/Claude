@@ -53,14 +53,16 @@ import {
   useWriteNotices,
   useWriteWebComponent,
 } from '@/lib/api/admin-compliance';
-import { ApiRequestError, newIdempotencyKey } from '@/lib/api/client';
+import { PreflightError } from '@/components/admin-b/reason-logic';
+import { useResetOnOpen } from '@/components/admin-b/use-open-reset';
+import { newIdempotencyKey } from '@/lib/api/client';
 
 import { isoToUtcInput, utcInputToIso } from '../compliance/format';
 import { FOUR_EYES_NOTICE, RequestList } from '../compliance/shared';
 import { SystemHeader } from './header';
 
-const invalid = (path: string, message: string) =>
-  new ApiRequestError(400, path, message, 'VALIDATION_FAILED', undefined, undefined, { field: 'form' });
+/** A rule found before anything is sent: shown on the form, the typed authenticator code is kept (verify3 truth#10). */
+const invalid = (_path: string, message: string) => new PreflightError(message, 'form');
 const COMPONENT_LABEL: Record<string, string> = {
   web: 'Web app',
   api: 'API',
@@ -111,8 +113,7 @@ function MaintenanceDialog({
   const [endsAt, setEndsAt] = React.useState('');
   const [affects, setAffects] = React.useState<MaintenanceAffect[]>([]);
   const [idem, setIdem] = React.useState(() => newIdempotencyKey());
-  React.useEffect(() => {
-    if (!open) return;
+  useResetOnOpen(open, () => {
     setActive(current?.active ?? true);
     setTitle(current?.title ?? '');
     setMessage(current?.message ?? '');
@@ -120,7 +121,7 @@ function MaintenanceDialog({
     setEndsAt(isoToUtcInput(current?.endsAt));
     setAffects(current?.affects ?? []);
     setIdem(newIdempotencyKey());
-  }, [open, current]);
+  });
   return (
     <ReasonDialog
       open={open}
@@ -198,9 +199,8 @@ function NoticesDialog({
 }) {
   const write = useWriteNotices();
   const [rows, setRows] = React.useState<NoticeValue[]>([]);
-  React.useEffect(() => {
-    if (open) setRows(current.map((n) => ({ ...n })));
-  }, [open, current]);
+  // Re-initialised when the dialog OPENS, not whenever the status data refreshes (a new `current` array).
+  useResetOnOpen(open, () => setRows(current.map((n) => ({ ...n }))));
   const update = (i: number, patch: Partial<NoticeValue>) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   return (
     <ReasonDialog
@@ -287,12 +287,10 @@ function WebStateDialog({ open, onOpenChange, current, version }: { open: boolea
   const write = useWriteWebComponent();
   const [status, setStatus] = React.useState('operational');
   const [note, setNote] = React.useState('');
-  React.useEffect(() => {
-    if (open) {
-      setStatus(current.status);
-      setNote(current.note ?? '');
-    }
-  }, [open, current]);
+  useResetOnOpen(open, () => {
+    setStatus(current.status);
+    setNote(current.note ?? '');
+  });
   return (
     <ReasonDialog
       open={open}
@@ -342,16 +340,14 @@ function IncidentCreateDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const [impact, setImpact] = React.useState<(typeof INCIDENT_IMPACTS)[number]>('minor');
   const [components, setComponents] = React.useState<string[]>([]);
   const [idem, setIdem] = React.useState(() => newIdempotencyKey());
-  React.useEffect(() => {
-    if (open) {
-      setTitle('');
-      setSummary('');
-      setMessage('');
-      setImpact('minor');
-      setComponents([]);
-      setIdem(newIdempotencyKey());
-    }
-  }, [open]);
+  useResetOnOpen(open, () => {
+    setTitle('');
+    setSummary('');
+    setMessage('');
+    setImpact('minor');
+    setComponents([]);
+    setIdem(newIdempotencyKey());
+  });
   return (
     <ReasonDialog
       open={open}
@@ -409,12 +405,10 @@ function IncidentUpdateDialog({ incident, open, onOpenChange }: { incident: Inci
   const update = useUpdateIncident(incident.id);
   const [status, setStatus] = React.useState<(typeof INCIDENT_STATUSES)[number]>('monitoring');
   const [message, setMessage] = React.useState('');
-  React.useEffect(() => {
-    if (open) {
-      setStatus(incident.status === 'resolved' ? 'monitoring' : incident.status);
-      setMessage('');
-    }
-  }, [open, incident]);
+  useResetOnOpen(open, () => {
+    setStatus(incident.status === 'resolved' ? 'monitoring' : incident.status);
+    setMessage('');
+  });
   return (
     <ReasonDialog
       open={open}
@@ -487,9 +481,7 @@ function IncidentCard({ incident, canManage }: { incident: IncidentRowView; canM
 function FlagDialog({ flag, open, onOpenChange }: { flag: FeatureFlagRow | null; open: boolean; onOpenChange: (o: boolean) => void }) {
   const request = useRequestFlag();
   const [idem, setIdem] = React.useState(() => newIdempotencyKey());
-  React.useEffect(() => {
-    if (open) setIdem(newIdempotencyKey());
-  }, [open]);
+  useResetOnOpen(open, () => setIdem(newIdempotencyKey()));
   if (!flag) return null;
   const to = !flag.enabled;
   return (

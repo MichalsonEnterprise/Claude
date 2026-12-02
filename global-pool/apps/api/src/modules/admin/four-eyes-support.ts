@@ -1,6 +1,7 @@
 import type { AdminApproval } from '@prisma/client';
 
-import type { Tx } from '../../infra/prisma/prisma.service';
+import { AppError } from '../../common/errors';
+import type { Db, Tx } from '../../infra/prisma/prisma.service';
 import type { AuditService } from '../audit/audit.service';
 
 /** Human reference for an approval request (AR-XXXXXX, derived from the UUID — display only). */
@@ -138,4 +139,97 @@ export async function claimUnexpiredApproval(
      WHERE id = ${claim.id}::uuid
        AND status = 'pending'
        AND COALESCE((payload ->> 'expiresAt')::timestamptz, created_at + (${claim.ttlHours}::int * interval '1 hour')) > ${now.toISOString()}::timestamptz`;
+}
+
+// ── the requester must still be valid when the request is decided (verify3 power#3) ─────────────────────────────
+
+/**
+ * Is the admin who asked for a change still somebody who could ask for it? `active`: the account is active and still holds the
+ * action's permission (or one of its roles); `disabled`: the account was disabled (for example after a suspected compromise);
+ * `lost_permission`: the role no longer carries the action's permission. A request of a requester who is not `active` cannot be
+ * APPROVED (409); it can still be declined, withdrawn or left to lapse.
+ */
+export type RequesterState = 'active' | 'disabled' | 'lost_permission';
+
+/** What the requester needed to hold to ask: a permission key, or (chain changes) one of these role keys. Neither = only "active". */
+export interface RequesterRequirement {
+  permission?: string | null;
+  anyRole?: readonly string[] | null;
+}
+
+export const REQUESTER_NOTE: Record<Exclude<RequesterState, 'active'>, string> = {
+  disabled:
+    'The admin who made this request has been disabled. It cannot be approved — decline it and ask for a new request from an active admin.',
+  lost_permission:
+    'The admin who made this request no longer holds the permission it needs. It cannot be approved — decline it and ask for a new request.',
+};
+
+interface RequesterFacts {
+  status: string;
+  roles: string[];
+  permissions: Set<string>;
+}
+
+async function loadRequesters(db: Db, ids: readonly string[]): Promise<Map<string, RequesterFacts>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const admins = await db.adminUser.findMany({
+    where: { id: { in: unique } },
+    select: {
+      id: true,
+      status: true,
+      roles: {
+        select: { role: { select: { key: true, permissions: { select: { permission: { select: { key: true } } } } } } },
+      },
+    },
+  });
+  return new Map(
+    admins.map((a) => [
+      a.id,
+      {
+        status: a.status,
+        roles: a.roles.map((r) => r.role.key),
+        permissions: new Set(a.roles.flatMap((r) => r.role.permissions.map((p) => p.permission.key))),
+      },
+    ]),
+  );
+}
+
+function stateOf(facts: RequesterFacts | undefined, need: RequesterRequirement): RequesterState {
+  if (!facts || facts.status !== 'active') return 'disabled';
+  if (need.permission && !facts.permissions.has(need.permission)) return 'lost_permission';
+  if (need.anyRole && need.anyRole.length > 0 && !facts.roles.some((r) => need.anyRole!.includes(r)))
+    return 'lost_permission';
+  return 'active';
+}
+
+/** The state of the requester of each request (keyed by approval id), for the inbox views: ONE query for all requesters. */
+export async function requesterStatesOf<T extends { id: string; requestedByAdminId: string }>(
+  db: Db,
+  rows: readonly T[],
+  requirementOf: (row: T) => RequesterRequirement,
+): Promise<Map<string, RequesterState>> {
+  const facts = await loadRequesters(
+    db,
+    rows.map((r) => r.requestedByAdminId),
+  );
+  return new Map(rows.map((r) => [r.id, stateOf(facts.get(r.requestedByAdminId), requirementOf(r))]));
+}
+
+/**
+ * Decide-time guard: refuse to APPROVE a request whose requester is no longer active or no longer holds what the action needs
+ * (`409 CONFLICT`, `details.reason` `REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION`, `details.requesterState`). Call it for the
+ * approving branch only — declining stays possible so a stale request can be cleaned up. Never changes anything.
+ */
+export async function assertRequesterStillValid(
+  db: Db,
+  request: { id: string; requestedByAdminId: string },
+  need: RequesterRequirement,
+): Promise<void> {
+  const state: RequesterState = (await requesterStatesOf(db, [request], () => need)).get(request.id) ?? 'disabled';
+  if (state === 'active') return;
+  throw new AppError('CONFLICT', REQUESTER_NOTE[state], {
+    reason: state === 'disabled' ? 'REQUESTER_DISABLED' : 'REQUESTER_LOST_PERMISSION',
+    requesterState: state,
+  });
 }

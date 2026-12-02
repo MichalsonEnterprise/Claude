@@ -22,6 +22,7 @@ import { ZodValidationException } from 'nestjs-zod';
 import { ZodError } from 'zod';
 
 import { AppError } from './errors';
+import { pathOnly } from '../infra/logging';
 import { requestIdOf } from './request';
 
 const STATUS_CODE: Partial<Record<number, ErrorCode>> = {
@@ -37,6 +38,17 @@ const STATUS_CODE: Partial<Record<number, ErrorCode>> = {
   451: 'GEO_RESTRICTED',
   503: 'SERVICE_UNAVAILABLE',
 };
+
+/** An error thrown by the body parser (`http-errors`): a string `type` such as `entity.too.large` and an HTTP `status`. */
+function bodyParserError(
+  exception: unknown,
+): { type: string; status: number; limit?: unknown } | null {
+  if (!exception || typeof exception !== 'object') return null;
+  const e = exception as { type?: unknown; status?: unknown; statusCode?: unknown; limit?: unknown };
+  const status = typeof e.status === 'number' ? e.status : typeof e.statusCode === 'number' ? e.statusCode : null;
+  if (typeof e.type !== 'string' || status === null || !/^[a-z]+(?:\.[a-z]+)+$/u.test(e.type)) return null;
+  return { type: e.type, status, limit: e.limit };
+}
 
 /**
  * Global exception filter: every error leaves the API as the shared error envelope
@@ -61,7 +73,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     envelope.error.requestId = requestId;
     if (envelope.error.statusCode >= 500) {
       this.logger.error(
-        { err: exception, requestId, path: req.url },
+        { err: exception, requestId, path: pathOnly(req.originalUrl ?? req.url) },
         exception instanceof Error ? exception.message : 'Unhandled error',
       );
     }
@@ -112,6 +124,19 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
     if (exception instanceof SyntaxError && 'body' in exception) {
       return makeErrorEnvelope('BAD_REQUEST', 'Malformed JSON body');
+    }
+    // body-parser errors (they carry `type` and `status`): a JSON body over the limit is 413, not a server error (verify3 security#7)
+    const bodyParser = bodyParserError(exception);
+    if (bodyParser?.type === 'entity.too.large') {
+      return makeErrorEnvelope('PAYLOAD_TOO_LARGE', 'The request body is too large', {
+        details: typeof bodyParser.limit === 'number' ? { limitBytes: bodyParser.limit } : undefined,
+      });
+    }
+    if (bodyParser && (bodyParser.type === 'charset.unsupported' || bodyParser.type === 'encoding.unsupported')) {
+      return makeErrorEnvelope('BAD_REQUEST', 'Unsupported request encoding', { statusCode: 415 });
+    }
+    if (bodyParser && bodyParser.status >= 400 && bodyParser.status < 500) {
+      return makeErrorEnvelope('BAD_REQUEST', 'The request body could not be read', { statusCode: bodyParser.status });
     }
     return makeErrorEnvelope('INTERNAL_ERROR', 'Something went wrong. Please try again.', {
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,

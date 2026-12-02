@@ -27,7 +27,12 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { useVerifyChain, useSecurity } from '@/lib/api/admin-compliance';
 import { describeError } from '@/lib/api/errors';
 
+import { roleLabel } from '@/components/admin-a/primitives';
+
 import { SystemHeader } from './header';
+
+/** Role keys as the labels used everywhere else ("Super Admin", "Read-only auditor"), never raw `super_admin` / `read_only`. */
+export const roleLabels = (roles: readonly string[]): string => roles.map((r) => roleLabel(r)).join(', ');
 
 const KIND_TONE: Record<FailedLoginRow['kind'], 'warning' | 'danger' | 'neutral'> = {
   failed: 'warning',
@@ -79,7 +84,7 @@ export function SecurityBody({ d }: { d: SecurityResponse }) {
       cell: (s) => (
         <span className="flex flex-col">
           <span className="text-body-s-strong">{s.admin}</span>
-          <span className="text-caption text-text-tertiary">{s.roles.join(', ')}</span>
+          <span className="text-caption text-text-tertiary">{roleLabels(s.roles)}</span>
         </span>
       ),
     },
@@ -98,7 +103,7 @@ export function SecurityBody({ d }: { d: SecurityResponse }) {
   ];
   const adminCols: Column<SecurityAdminRow>[] = [
     { key: 'name', header: 'Admin', cell: (a) => <span className="flex flex-col"><span className="text-body-s-strong">{a.name}</span><span className="text-caption text-text-tertiary">{a.email}</span></span> },
-    { key: 'roles', header: 'Roles', hideBelow: 'laptop', cell: (a) => a.roles.join(', ') },
+    { key: 'roles', header: 'Roles', hideBelow: 'laptop', cell: (a) => roleLabels(a.roles) },
     { key: 'mfa', header: 'Authenticator', cell: (a) => <Pill tone={a.mfa === 'active' ? 'success' : 'danger'}>{a.mfa === 'active' ? 'Active' : 'Missing'}</Pill> },
     { key: 'lock', header: 'Lock', cell: (a) => (a.locked ? <Pill tone="danger">Locked</Pill> : <span className="text-caption text-text-tertiary">—</span>) },
     { key: 'login', header: 'Last sign-in', hideBelow: 'laptop', cell: (a) => <span className="text-caption text-text-secondary">{a.lastLoginAt ? dt(a.lastLoginAt) : '—'}</span> },
@@ -230,7 +235,7 @@ export function SecurityBody({ d }: { d: SecurityResponse }) {
           rowKey={(a) => a.id}
           mobileCard={(a) => (
             <div className="flex items-center justify-between gap-2">
-              <span className="flex flex-col"><span className="text-body-s-strong">{a.name}</span><span className="text-caption text-text-tertiary">{a.roles.join(', ')}</span></span>
+              <span className="flex flex-col"><span className="text-body-s-strong">{a.name}</span><span className="text-caption text-text-tertiary">{roleLabels(a.roles)}</span></span>
               <Pill tone={a.mfa === 'active' ? 'success' : 'danger'}>{a.mfa === 'active' ? '2FA active' : '2FA missing'}</Pill>
             </div>
           )}

@@ -726,3 +726,44 @@ describe('referral_payout_requests: `paid` needs an explicit opt-in nothing in t
     expect(hits.trim()).toBe('');
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+// fx14 (wave-3 verification pass 3, runner#9): migration 20261203180000_approval_insert_guard
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+describe('admin_approvals: a four-eyes request can only be CREATED pending, with no decision (runner#9)', () => {
+  const INSERT = `INSERT INTO admin_approvals (id, action, target_type, target_id, requested_by_admin_id, request_reason, status, decided_by_admin_id, decision_reason, decided_at, payload, created_at, updated_at)
+    VALUES (gen_random_uuid(), 'games.config.change', 'game_config', $1, $2::uuid, 'fx14 insert guard', $3::"ApprovalStatus", $4::uuid, $5, $6::timestamptz, '{}'::jsonb, now(), now())`;
+
+  it('an INSERT that is already decided, names a decider, or makes the requester their own approver is refused; a pending INSERT is fine', async () => {
+    const [a, b] = await Promise.all([createAdmin(t, 'super_admin', 'Guard I-A'), createAdmin(t, 'compliance', 'Guard I-B')]);
+    await scratch(async (tx) => {
+      const target = `g-${uid()}`;
+      // the decision-by-the-requester row the finding described: approved, decided_by = requested_by
+      expect(await fails(tx, INSERT, target, a.id, 'approved', a.id, 'self approved', new Date().toISOString())).toMatch(/GP_APPEND_ONLY/);
+      // approved by somebody else is still not a way to create a row: a decision is an UPDATE of a pending row
+      expect(await fails(tx, INSERT, target, a.id, 'approved', b.id, 'forged decision', new Date().toISOString())).toMatch(/GP_APPEND_ONLY/);
+      // every other terminal status, and decision columns on a pending row
+      for (const status of ['rejected', 'cancelled', 'expired'])
+        expect(await fails(tx, INSERT, target, a.id, status, null, null, null), status).toMatch(/GP_APPEND_ONLY/);
+      expect(await fails(tx, INSERT, target, a.id, 'pending', b.id, null, null)).toMatch(/GP_APPEND_ONLY/);
+      expect(await fails(tx, INSERT, target, a.id, 'pending', null, 'sneaky', null)).toMatch(/GP_APPEND_ONLY/);
+      expect(await fails(tx, INSERT, target, a.id, 'pending', null, null, new Date().toISOString())).toMatch(/GP_APPEND_ONLY/);
+      // the normal path: a pending row with no decision, then the UPDATE rules of 20261203170000 apply to it
+      await tx.$executeRawUnsafe(INSERT, target, a.id, 'pending', null, null, null);
+      const row = await tx.adminApproval.findFirstOrThrow({ where: { targetId: target } });
+      expect(row.status).toBe('pending');
+      await tx.$executeRawUnsafe(`UPDATE admin_approvals SET status = 'approved', decided_by_admin_id = $2::uuid, decision_reason = 'ok', decided_at = now() WHERE id = $1::uuid`, row.id, b.id);
+    });
+  });
+
+  it('every service path still creates pending rows (the prisma create used everywhere is accepted)', async () => {
+    const a = await createAdmin(t, 'super_admin', 'Guard I-C');
+    await scratch(async (tx) => {
+      const row = await tx.adminApproval.create({
+        data: { action: 'games.config.change', targetType: 'game_config', targetId: `g-${uid()}`, requestedByAdminId: a.id, requestReason: 'fx14 insert guard', payload: { expiresAt: '2030-01-01T00:00:00.000Z' } },
+      });
+      expect(row.status).toBe('pending');
+      expect(row.decidedByAdminId).toBeNull();
+    });
+  });
+});

@@ -271,6 +271,11 @@ export interface AuditChainCheck {
   computedAt?: string;
   cached?: boolean;
   nextRunAt?: string;
+  /**
+   * fx14 (verify3 power#1): `never_checked` = nobody has run a check yet and THIS caller may not run one (it only reads); `ok` is
+   * then `false` and `checked` 0 — read it as "not checked", never as "broken". Absent / `checked` on every real result.
+   */
+  state?: 'checked' | 'never_checked';
 }
 
 export interface SecurityResponse {

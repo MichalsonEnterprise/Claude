@@ -9,6 +9,7 @@ import { ADMIN_APPROVAL_VIEWS, type AdminApprovalView } from '@gp/shared/schemas
 import { PERMISSION_LABEL } from '@gp/shared/enums';
 import { formatTimeUTC } from '@gp/shared/format';
 import {
+  AlertTriangle,
   Ban,
   CircleCheck,
   ExternalLink,
@@ -41,7 +42,14 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { ApprovalItem } from '@/lib/api/admin-a';
 import { cn } from '@/lib/utils';
 
-import { isAuthFailure, OfflinePanel, StaleBanner } from '@/components/admin-b/primitives';
+import {
+  isAuthFailure,
+  OfflinePanel,
+  REQUESTER_STATE_LABEL,
+  RequesterNotice,
+  requesterBlocksApproval,
+  StaleBanner,
+} from '@/components/admin-b/primitives';
 
 import { approvalSummaryTitle } from './approval-titles';
 
@@ -86,7 +94,7 @@ export function timeLeft(iso: string | null, now: number) {
   return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`;
 }
 
-function YourRole({ a }: { a: ApprovalItem }) {
+export function YourRole({ a }: { a: ApprovalItem }) {
   if (opensInModule(a))
     return (
       <Link
@@ -99,6 +107,16 @@ function YourRole({ a }: { a: ApprovalItem }) {
     );
   switch (a.yourRole) {
     case 'can_decide':
+      // a request whose requester is no longer valid cannot be approved — it can be declined (fx14, verify3 power#3)
+      if (requesterBlocksApproval(a.requesterState) && a.requesterState && a.requesterState !== 'active')
+        return (
+          <span
+            data-testid="inbox-requester-state"
+            className="inline-flex items-center gap-1.5 text-label-m text-text-warning"
+          >
+            <AlertTriangle aria-hidden className="size-4" /> {REQUESTER_STATE_LABEL[a.requesterState]} · decline only
+          </span>
+        );
       return (
         <span className="inline-flex items-center gap-1.5 text-label-m text-text-success">
           <CircleCheck aria-hidden className="size-4" /> You can decide
@@ -330,6 +348,7 @@ export function ApprovalsPage() {
                   <RoleChip role={a.requestedBy.roles[0] ?? 'read_only'} />
                   <DemoBadge size="xs" className="ml-auto" />
                 </div>
+                <RequesterNotice state={a.requesterState} note={a.requesterNote} className="text-caption" />
                 {a.yourRole === 'requester' && (
                   <p className="flex items-start gap-2 rounded-md bg-surface-raised px-3 py-2.5 text-caption text-text-secondary">
                     <Ban aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />

@@ -26,13 +26,15 @@ import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/sonner';
 import { useApiSettings, useProposeApiSetting } from '@/lib/api/admin-compliance';
-import { ApiRequestError, newIdempotencyKey } from '@/lib/api/client';
+import { PreflightError } from '@/components/admin-b/reason-logic';
+import { useResetOnOpen } from '@/components/admin-b/use-open-reset';
+import { newIdempotencyKey } from '@/lib/api/client';
 
 import { FOUR_EYES_NOTICE, RequestList } from '../compliance/shared';
 import { SystemHeader } from './header';
 
-const invalid = (message: string) =>
-  new ApiRequestError(400, '/admin/system/api-settings/changes', message, 'VALIDATION_FAILED', undefined, undefined, { field: 'newValue' });
+/** A rule found before anything is sent: shown on the form, the typed authenticator code is kept (verify3 truth#10). */
+const invalid = (message: string) => new PreflightError(message, 'form');
 
 function ProposeDialog({
   open,
@@ -46,15 +48,14 @@ function ProposeDialog({
   const propose = useProposeApiSetting();
   const [value, setValue] = React.useState('');
   const [idem, setIdem] = React.useState(() => newIdempotencyKey());
-  React.useEffect(() => {
-    if (open && target) {
-      setValue(target.value);
-      setIdem(newIdempotencyKey());
-    }
-  }, [open, target]);
+  useResetOnOpen(open && target !== null, () => {
+    setValue(target?.value ?? '');
+    setIdem(newIdempotencyKey());
+  });
   return (
     <ReasonDialog
       open={open && target !== null}
+      blockedBecause={!value.trim() ? 'Enter the new value to continue.' : null}
       onOpenChange={onOpenChange}
       title={target ? `Propose a change · ${target.label}` : 'Propose a change'}
       description="Creates a request for a second admin. Approving records the decision; the running value changes only when the deployment configuration is rolled out. Never enter a secret here."

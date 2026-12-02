@@ -96,6 +96,7 @@ export function relativeTime(iso: string | null | undefined, now: number = Date.
 export const STATE_LABEL: Readonly<Record<TitleState, string>> = {
   live: 'Live',
   paused: 'Paused · new bets',
+  paused_global: 'Paused · global switch',
   maintenance: 'Maintenance',
   disabled: 'Disabled',
   catalogue_only: 'Catalogue only',
@@ -107,6 +108,7 @@ export type PillTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info' | '
 export const STATE_TONE: Readonly<Record<TitleState, PillTone>> = {
   live: 'success',
   paused: 'info',
+  paused_global: 'warning',
   maintenance: 'neutral',
   disabled: 'danger',
   catalogue_only: 'neutral',

@@ -401,6 +401,10 @@ test.describe('ADMIN › Marketing', () => {
     await expect(page).toHaveURL(/\/admin\/marketing\/items\/new\?kind=promotion$/);
     // the key terms are derived from the programme: there is no field to type an amount, wagering or expiry
     await expect(page.getByLabel(/^(Wagering|Expiry|Amount|Eligibility)/i)).toHaveCount(0);
+    // no programme is pre-selected (verify3 truth#14): the author chooses it
+    await expect(page.getByRole('combobox', { name: 'Programme' })).toContainText('Choose');
+    await page.getByRole('combobox', { name: 'Programme' }).click();
+    await page.getByRole('option', { name: 'Weekly cashback' }).click();
     await page.getByLabel('Headline').fill(headline);
     await page.getByLabel('Body').fill('10% of your net DEMO losses of the week come back as DEMO credits.');
     await expect(page.getByText(/Terms apply/).first()).toBeVisible();

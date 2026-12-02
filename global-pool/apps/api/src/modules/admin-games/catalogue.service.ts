@@ -9,6 +9,7 @@ import {
   CATEGORY_LABEL,
   STATE_LABEL,
   edgeDisplay,
+  globalSwitchBanner,
   titleState,
   toTitle,
   type TitleState,
@@ -64,22 +65,26 @@ export class CatalogueService {
     private readonly requests: GameConfigAdminService,
   ) {}
 
-  /** Every title with its configuration + status in force. */
+  /** Every title with its configuration + status in force; `switchedOff` = the S6 global switch (a "live" title is then `paused_global`). */
   async titles(now = new Date()) {
     const games = await this.prisma.game.findMany({
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
     });
     const titles = games.map(toTitle);
-    const effective = await this.config.all(
-      titles.filter((t) => t.engine).map((t) => t.slug),
-      now,
-    );
-    return titles.map((title) => {
+    const [effective, switchedOff] = await Promise.all([
+      this.config.all(
+        titles.filter((t) => t.engine).map((t) => t.slug),
+        now,
+      ),
+      this.config.gamesSwitchedOff(),
+    ]);
+    const rows = titles.map((title) => {
       const e = effective.get(title.slug);
       const enabled = title.engine ? (e?.config.settings.enabled ?? true) : title.dbEnabled;
-      const state = titleState(title, enabled, e?.status.state ?? 'live');
+      const state = titleState(title, enabled, e?.status.state ?? 'live', switchedOff);
       return { title, config: e?.config ?? null, status: e?.status ?? null, state };
     });
+    return Object.assign(rows, { switchedOff });
   }
 
   async list(admin: AuthAdmin, query: GameCatalogueQuery) {
@@ -99,6 +104,8 @@ export class CatalogueService {
       live: count('live'),
       playable: rows.filter((r) => r.title.engine).length,
       paused: count('paused'),
+      /** Titles that would be live but refuse new stakes because the S6 global switch is off (fx14, power#2). */
+      pausedByGlobalSwitch: count('paused_global'),
       maintenance: count('maintenance'),
       disabled: count('disabled'),
       catalogueOnly: count('catalogue_only'),
@@ -113,7 +120,8 @@ export class CatalogueService {
     const q = query.q?.toLowerCase();
     const filtered = rows.filter((r) => {
       if (query.category && r.title.category !== query.category) return false;
-      if (query.status && r.state !== query.status) return false;
+      // "paused" also lists the titles paused by the global switch (they refuse new stakes just the same)
+      if (query.status && r.state !== query.status && !(query.status === 'paused' && r.state === 'paused_global')) return false;
       if (q) {
         const hay =
           `${r.title.name} ${r.title.provider ?? ''} ${r.title.mechanic} ${r.title.slug} v${r.config?.version ?? ''}`.toLowerCase();
@@ -133,6 +141,9 @@ export class CatalogueService {
     return {
       generatedAt: now.toISOString(),
       kpis,
+      /** The global games switch (S6): `banner` is non-null while it is OFF — every title then refuses new stakes. */
+      globalSwitch: { off: rows.switchedOff, flag: 'games.simulation.enabled' },
+      banner: globalSwitchBanner(rows.switchedOff),
       categories: categoryCounts.filter((c) => c.count > 0),
       items: page.map((r) => this.row(r, activity, pendingBySlug.get(r.title.slug) ?? [])),
       page: query.page,
@@ -194,6 +205,8 @@ export class CatalogueService {
         until: status?.until ?? null,
         ref: status?.ref ?? null,
         pending: pending.find((p) => p.kind === 'status')?.approvalRef ?? null,
+        /** true when this title would be live but the S6 global switch refuses its new stakes (state `paused_global`). */
+        pausedByGlobalSwitch: state === 'paused_global',
       },
     };
   }
@@ -215,6 +228,7 @@ export class CatalogueService {
     ]);
     const engine = rows.filter((r) => r.title.engine);
     const count = (s: TitleState) => rows.filter((r) => r.state === s).length;
+    const switchedOff = rows.switchedOff;
     const windows = engine
       .filter((r) => r.status && (r.status.state === 'maintenance' || r.status.upcoming))
       .map((r) => ({
@@ -237,14 +251,31 @@ export class CatalogueService {
         playable: engine.length,
         /** Alias of `acceptingNewBets` kept for older clients — it counts titles that accept NEW bets, not "uptime". */
         operational: engine.filter((r) => r.state === 'live').length,
-        /** Playable titles that are not paused, in maintenance or disabled (fx8, truth#9: the old label said "Operational"). */
+        /**
+         * Playable titles that are not paused, in maintenance or disabled (fx8, truth#9: the old label said "Operational"). 0 while the S6
+         * global switch is off: it refuses every new stake (fx14, power#2).
+         */
         acceptingNewBets: engine.filter((r) => r.state === 'live').length,
         paused: count('paused'),
+        /** Playable titles that would accept new bets but the S6 global switch refuses them. */
+        pausedByGlobalSwitch: count('paused_global'),
         maintenance: count('maintenance'),
         disabled: count('disabled'),
         catalogueOnly: count('catalogue_only'),
       },
-      checks: health,
+      globalSwitch: { off: switchedOff, flag: 'games.simulation.enabled' },
+      banner: globalSwitchBanner(switchedOff),
+      checks: [
+        {
+          key: 'global_switch',
+          label: 'Global games switch (S6)',
+          tone: switchedOff ? 'warning' : 'ok',
+          detail: switchedOff
+            ? 'OFF: every new stake is refused (503 GAMES_PAUSED); rounds in progress can be finished.'
+            : 'ON: titles accept new stakes unless their own status or configuration says otherwise.',
+        },
+        ...health,
+      ],
       incidents: incidents.map((i) => ({
         id: i.id,
         ref: `INC-${i.number}`,

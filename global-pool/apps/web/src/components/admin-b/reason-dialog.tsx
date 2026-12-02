@@ -52,6 +52,7 @@ import {
   adminWriteErrorToast,
   categoryRequired,
   createSubmitGuard,
+  isPreflightError,
   shouldResetOnOpen,
   submitFailureSurface,
 } from './reason-logic';
@@ -114,6 +115,7 @@ export function ReasonDialog({
   onSubmit,
   children,
   reasonPlaceholder = 'Explain the decision for the audit log (what you checked and why).',
+  blockedBecause,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -130,6 +132,13 @@ export function ReasonDialog({
   onSubmit: (values: ReasonValues) => Promise<unknown>;
   children?: React.ReactNode;
   reasonPlaceholder?: string;
+  /**
+   * A rule the form already knows is broken (no valid country code typed yet, a subject that is too short …). While it is
+   * set the confirm button is disabled and the sentence is printed above the audit notice, so nobody types a one-time code
+   * for a request that cannot be sent. Rules that depend on the form's own fields are checked by `onSubmit` throwing a
+   * `PreflightError` (the typed code is kept).
+   */
+  blockedBecause?: string | null;
 }) {
   const isTablet = useMediaQuery(MQ.tablet, true);
   // Nothing is pre-selected: a category is chosen by the person (dark pattern, wave-3 verify2 truth#0), and when the dialog
@@ -170,6 +179,15 @@ export function ReasonDialog({
     wasOpen.current = open;
   }, [open, form, guard]);
 
+  // The offered list can change while the dialog is open (a "permit" offers fewer categories than a "restrict"): a chosen
+  // category that is no longer offered is dropped, never silently kept.
+  const categoryKey = JSON.stringify(categories ?? []);
+  React.useEffect(() => {
+    const offered = JSON.parse(categoryKey) as string[];
+    const current = form.getValues('reasonCategory');
+    if (current && !offered.includes(current)) form.setValue('reasonCategory', '');
+  }, [categoryKey, form]);
+
   const submit = form.handleSubmit(async (values) => {
     const g = guard;
     if (g.inFlight || g.succeeded) return;
@@ -185,6 +203,12 @@ export function ReasonDialog({
         formGone: !mountedRef.current || !openRef.current,
       });
       if (surface === 'ignore') return;
+      if (isPreflightError(err) && surface === 'form') {
+        // A rule of the client, found before anything was sent: the code was not spent, so it stays (truth#10).
+        if (err.field === 'form') setServerError(err.message);
+        else if (err.field !== 'mfaCode' || mfa) form.setError(err.field, { message: err.message });
+        return;
+      }
       if (surface === 'toast') {
         // The form is gone (the parent closed it): there is nowhere to show the failure, so say it where it is seen.
         toast({
@@ -213,6 +237,7 @@ export function ReasonDialog({
     onOpenChange(next);
   };
   const formId = React.useId();
+  const blockedId = `${formId}-blocked`;
 
   const body = (
     <form id={formId} onSubmit={submit} noValidate className="flex flex-col gap-4">
@@ -295,6 +320,11 @@ export function ReasonDialog({
           edited.
         </span>
       </p>
+      {blockedBecause ? (
+        <p id={blockedId} data-testid="reason-dialog-blocked" className="text-caption text-text-secondary">
+          {blockedBecause}
+        </p>
+      ) : null}
       {serverError ? (
         <p
           role="alert"
@@ -321,7 +351,8 @@ export function ReasonDialog({
         form={formId}
         variant={confirmVariant}
         loading={busy}
-        disabled={needsCategory}
+        disabled={needsCategory || Boolean(blockedBecause)}
+        aria-describedby={blockedBecause ? blockedId : undefined}
         className={cn('max-tablet:flex-1')}
       >
         {confirmLabel}

@@ -24,7 +24,14 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import * as React from 'react';
 
 import { useAdminSession } from '@/components/admin-a/session';
-import { Panel, PageSkeleton, Pill, QueryView } from '@/components/admin-b/primitives';
+import {
+  Panel,
+  PageSkeleton,
+  Pill,
+  QueryView,
+  RequesterNotice,
+  requesterBlocksApproval,
+} from '@/components/admin-b/primitives';
 import { SCROLL_REGION_FOCUS, scrollRegionAttrs, useScrollRegion } from '@/components/ui/scroll-region';
 import { adminWriteErrorMessage } from '@/components/admin-b/reason-logic';
 import { Button } from '@/components/ui/button';
@@ -285,6 +292,9 @@ function PendingCard({
         <RequestFacts request={request} />
         <ReasonQuote>{request.reason}</ReasonQuote>
         <EffectNote>{request.effectNote}</EffectNote>
+        {request.status === 'pending' ? (
+          <RequesterNotice state={request.requesterState} note={request.requesterNote} />
+        ) : null}
         {request.yourRole === 'requester' ? (
           <FourEyesHint>
             You raised this request, so a different admin must approve it.
@@ -302,7 +312,12 @@ function PendingCard({
           ) : null}
           {request.yourRole === 'can_decide' ? (
             <>
-              <Button variant="primary" onClick={() => onDecide('approve')} className="flex-1">
+              <Button
+                variant="primary"
+                onClick={() => onDecide('approve')}
+                disabled={requesterBlocksApproval(request.requesterState)}
+                className="flex-1"
+              >
                 <ShieldCheck aria-hidden />
                 Approve
               </Button>

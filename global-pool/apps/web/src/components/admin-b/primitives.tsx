@@ -572,6 +572,105 @@ export function ScrollX({
 
 // ── query states ──────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The table twin of a chart (wave-3 verify3 truth#3): a chart is a picture (`role="img"`), so the exact value of every bucket,
+ * day or hour lives in this visually hidden table for screen-reader, keyboard and touch users — a `title` tooltip reaches none
+ * of them. Place it NEXT to the picture, never inside the `role="img"` element (its children are presentational). The clipped
+ * wrapper matters: a bare `.sr-only` table is as wide as its content and widens the page.
+ */
+export function ChartTwinTable({
+  caption,
+  columns,
+  rows,
+  testId,
+}: {
+  caption: string;
+  columns: readonly string[];
+  rows: readonly (readonly (string | number)[])[];
+  testId?: string;
+}) {
+  return (
+    <div className="sr-only">
+      <table data-testid={testId}>
+        <caption>{caption}</caption>
+        <thead>
+          <tr>
+            {columns.map((c) => (
+              <th key={c} scope="col">
+                {c}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={`${i}-${r[0]}`}>
+              {r.map((cell, j) =>
+                j === 0 ? (
+                  <th key={j} scope="row">
+                    {cell}
+                  </th>
+                ) : (
+                  <td key={j}>{cell}</td>
+                ),
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
+ * The state of the admin who ASKED for a four-eyes request (fx14 / verify3 power#3): still `active`, `disabled` (the account was
+ * switched off, for example after a suspected compromise) or `lost_permission` (no longer holds what the action needs). The API
+ * refuses to APPROVE such a request (409 REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION) but it can still be declined, so every
+ * approve control is disabled with the note and every decline stays. Absent (an older server) reads as `active`.
+ */
+export type RequesterState = 'active' | 'disabled' | 'lost_permission';
+export const REQUESTER_STATE_LABEL: Record<Exclude<RequesterState, 'active'>, string> = {
+  disabled: 'Requester disabled',
+  lost_permission: 'Requester lost permission',
+};
+const REQUESTER_STATE_FALLBACK_NOTE: Record<Exclude<RequesterState, 'active'>, string> = {
+  disabled: 'The admin who asked for this is no longer active, so it cannot be approved. You can decline it.',
+  lost_permission: 'The admin who asked for this no longer holds the permission it needs, so it cannot be approved. You can decline it.',
+};
+/** True when the request must NOT be offered for approval (it can still be declined). */
+export const requesterBlocksApproval = (state: RequesterState | null | undefined): boolean =>
+  state === 'disabled' || state === 'lost_permission';
+/** The sentence to print next to such a request (the API's own note when it sent one). */
+export const requesterNoteFor = (state: RequesterState | null | undefined, note?: string | null): string | null =>
+  state === 'disabled' || state === 'lost_permission' ? (note ?? REQUESTER_STATE_FALLBACK_NOTE[state]) : null;
+
+/** The visible warning on a request whose requester is no longer valid; renders nothing for an active requester. */
+export function RequesterNotice({
+  state,
+  note,
+  className,
+}: {
+  state: RequesterState | null | undefined;
+  note?: string | null;
+  className?: string;
+}) {
+  const text = requesterNoteFor(state, note);
+  if (!text || (state !== 'disabled' && state !== 'lost_permission')) return null;
+  return (
+    <p
+      role="status"
+      data-testid="requester-notice"
+      data-requester-state={state}
+      className={cn('flex items-start gap-2 rounded-md bg-status-warning-tint p-3 text-body-s text-text-warning', className)}
+    >
+      <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <span>
+        <span className="text-label-m">{REQUESTER_STATE_LABEL[state]}.</span> {text}
+      </span>
+    </p>
+  );
+}
+
 export function PageSkeleton({ tiles = 4, rows = 6 }: { tiles?: number; rows?: number }) {
   return (
     <div className="flex flex-col gap-4" aria-busy="true" aria-live="polite">
@@ -602,7 +701,8 @@ export function errorText(error: unknown): {
     if (error.status === 403)
       return {
         title: 'Your role can’t open this page',
-        description: 'Ask a Super Admin for the permission if you need it. Nothing was changed.',
+        // a READ denial: nothing was attempted, so "Nothing was changed" would mean nothing (verify3 runner#6)
+        description: 'Ask a Super Admin for the permission if you need it.',
         reference: error.requestId,
       };
     return {
@@ -885,6 +985,7 @@ export function DataTable<T>({
   mobileCard,
   onRowClick,
   rowAction = 'button',
+  mobileRowAction = 'button',
   rowLabel,
   rowHref,
   selectedKey,
@@ -910,6 +1011,12 @@ export function DataTable<T>({
    * per-row button (the chain tables' "Decode" / "Open details", the rounds table's "View") — no second tab stop.
    */
   rowAction?: 'button' | 'none';
+  /**
+   * Phone layout (< 768): `button` (default) makes the whole card one <button> that opens the row. `none` renders a plain card
+   * — for a card that carries its OWN link or button (a link inside a button is invalid HTML, is not reliably focusable and a tap
+   * can fire both; verify3 truth#4). The card's own control is then the way to open the item.
+   */
+  mobileRowAction?: 'button' | 'none';
   /** Accessible name of the row button when the first cell's text is not enough ("Open sanctions screening SCR-12"). */
   rowLabel?: (row: T) => string;
   rowHref?: (row: T) => string;
@@ -946,7 +1053,7 @@ export function DataTable<T>({
                   <Link href={href} className={item}>
                     {inner}
                   </Link>
-                ) : onRowClick ? (
+                ) : onRowClick && mobileRowAction === 'button' ? (
                   <button
                     type="button"
                     onClick={() => onRowClick(r)}

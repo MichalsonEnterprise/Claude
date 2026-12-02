@@ -4,7 +4,7 @@ import { Filter, Globe2, Hash, ShieldOff } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
-import { DataTable, PageSkeleton, Panel, QueryView, type Column } from '@/components/admin-b/primitives';
+import { ChartTwinTable, DataTable, PageSkeleton, Panel, QueryView, type Column } from '@/components/admin-b/primitives';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { useAffiliateStats, type StatsResponse } from '@/lib/api/admin-growth';
@@ -19,7 +19,7 @@ const RANGES = [
   { value: '90d', label: '90 d' },
 ] as const;
 
-/** Two bars per day (referral clicks, sign-ups) on one count axis; the table below carries the exact values. */
+/** Two bars per day (referral clicks, sign-ups) on one count axis; a visually hidden table twin right below carries the exact value of every day. */
 export function DailyChart({ daily }: { daily: StatsResponse['daily'] }) {
   const max = Math.max(1, ...daily.flatMap((d) => [d.clicks, d.signups]));
   const W = 720;
@@ -46,6 +46,12 @@ export function DailyChart({ daily }: { daily: StatsResponse['daily'] }) {
         <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-xs bg-brand" />Sign-ups</span>
         <span className="text-text-tertiary">Highest day: {max}</span>
       </div>
+      <ChartTwinTable
+        testId="daily-clicks-table"
+        caption="Daily referral clicks and sign-ups — one row per UTC day"
+        columns={['Day (UTC)', 'Referral clicks', 'Sign-ups']}
+        rows={daily.map((d) => [d.day, d.clicks, d.signups])}
+      />
     </div>
   );
 }

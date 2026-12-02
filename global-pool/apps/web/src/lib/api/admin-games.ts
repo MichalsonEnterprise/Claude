@@ -33,7 +33,30 @@ export type { GameSettings, SettingChange };
 // ── shared shapes ─────────────────────────────────────────────────────────────────────────────
 
 export type TitleState =
-  'live' | 'paused' | 'maintenance' | 'disabled' | 'catalogue_only' | 'managed_elsewhere';
+  | 'live'
+  | 'paused'
+  /** The S6 global games switch is OFF: a title that would be live refuses NEW stakes (fx14, verify3 power#2). */
+  | 'paused_global'
+  | 'maintenance'
+  | 'disabled'
+  | 'catalogue_only'
+  | 'managed_elsewhere';
+
+/** The banner the Games console shows while the global games switch is off (`null` / absent while games are on). */
+export interface GlobalSwitchBanner {
+  tone: 'warning';
+  flag: string;
+  title: string;
+  detail: string;
+}
+/** The state of the S6 "games.simulation.enabled" switch as the Games console reads it (absent on an older server = on). */
+export interface GlobalSwitchView {
+  off: boolean;
+  flag: string;
+}
+
+/** Is the title refusing new stakes only because the global switch is off? */
+export const isPausedByGlobalSwitch = (state: TitleState): boolean => state === 'paused_global';
 
 export interface GameStatusView {
   state: 'live' | 'paused' | 'maintenance';
@@ -76,6 +99,12 @@ export interface RequestView {
   decisionReason: string | null;
   decidedAt: string | null;
   yourRole: 'requester' | 'can_decide' | 'not_eligible' | 'decided';
+  /**
+   * Is the admin who asked still active and still holding games.configure? (fx14, verify3 power#3.) `disabled` / `lost_permission`:
+   * the request can be declined but not approved (409 REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION). Absent = `active`.
+   */
+  requesterState?: 'active' | 'disabled' | 'lost_permission';
+  requesterNote?: string | null;
   effectNote: string;
 }
 
@@ -141,6 +170,8 @@ export interface CatalogueResponse extends Paged {
     live: number;
     playable: number;
     paused: number;
+    /** Titles that would be live but the global switch refuses their new stakes (absent on an older server). */
+    pausedByGlobalSwitch?: number;
     maintenance: number;
     disabled: number;
     catalogueOnly: number;
@@ -151,6 +182,9 @@ export interface CatalogueResponse extends Paged {
     pendingRefs: string[];
     pendingTitles: string[];
   };
+  /** The global games switch (S6): `banner` is non-null while it is OFF. Absent on an older server = on. */
+  globalSwitch?: GlobalSwitchView;
+  banner?: GlobalSwitchBanner | null;
   categories: { key: string; label: string; count: number }[];
   items: CatalogueItem[];
   note: string;
@@ -241,10 +275,14 @@ export interface StatusPage {
     /** Playable titles that are not paused, in maintenance or disabled — they accept NEW bets; this is not an uptime figure. */
     acceptingNewBets?: number;
     paused: number;
+    /** Playable titles that would accept new bets but the global switch refuses them (absent on an older server). */
+    pausedByGlobalSwitch?: number;
     maintenance: number;
     disabled: number;
     catalogueOnly: number;
   };
+  globalSwitch?: GlobalSwitchView;
+  banner?: GlobalSwitchBanner | null;
   checks: { key: string; label: string; tone: 'ok' | 'warning' | 'neutral'; detail: string }[];
   incidents: {
     id: string;

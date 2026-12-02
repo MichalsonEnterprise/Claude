@@ -29,9 +29,10 @@ export interface CopyRule {
   loops?: boolean;
   /**
    * Ordinary service wording ("Guaranteed delivery of your monthly statement", "Hurry up and check your inbox", "Limited time
-   * maintenance window") reads like promotional pressure to a word list. A rule with this flag is skipped when the text is
-   * service copy: it names a service topic (maintenance, statement, inbox, limits …) and nothing about winning, bonuses,
-   * offers, deposits or play, or the content is a service notice (announcement) without that promotional context.
+   * maintenance window") reads like promotional pressure to a word list. A rule with this flag is skipped ONLY for an
+   * ANNOUNCEMENT (`ScanOptions.serviceNotice`) whose text names a service topic (maintenance, statement, inbox, limits …) and has
+   * nothing about winning, bonuses, offers, adding funds, play, seats, tables, rounds or a game (verify3 truth#0 / runner#1): a
+   * banner, promotion, notification, referral campaign or CMS page NEVER gets the allowance, whatever service word it contains.
    */
   serviceExempt?: boolean;
 }
@@ -56,6 +57,8 @@ const LEET: Readonly<Record<string, string>> = { '0': 'o', '3': 'e', '4': 'a', '
 
 /** Joins runs of four or more single letters separated by one space ("r i s k  f r e e" → "risk free"). */
 const SINGLE_LETTER_RUN = /(?<![\p{L}\p{N}'])(?:\p{L} ){3,}\p{L}(?![\p{L}\p{N}'])/gu;
+/** Three single letters are re-joined for ONE token only: "v p n", "V.P.N", "V-P-N" read as "vpn" (any other 3-letter run is ordinary text). */
+const SPACED_VPN = /(?<![\p{L}\p{N}'])v p n(?![\p{L}\p{N}'])/gu;
 
 function foldBase(raw: string): string {
   let s = raw.normalize('NFKD').toLowerCase();
@@ -69,7 +72,9 @@ function foldBase(raw: string): string {
   s = s.replace(/(?<=\p{L})[.*/\\|+~^]+(?=\p{L})/gu, ' ');
   // all spaces (no-break, thin, ideographic, line breaks, tabs …) collapse to one
   s = s.replace(/[\p{Z}\s]+/gu, ' ').trim();
-  return s.replace(SINGLE_LETTER_RUN, (m) => m.replaceAll(' ', ''));
+  // …and so does a separator standing alone between two letters ("risk . free"); a sentence-ending dot is attached to its word
+  s = s.replace(/(?<=\p{L}) [.*/\\|+~^]+ (?=\p{L})/gu, ' ');
+  return s.replace(SPACED_VPN, 'vpn').replace(SINGLE_LETTER_RUN, (m) => m.replaceAll(' ', ''));
 }
 
 /** Leetspeak applied token by token, only to tokens that also contain a letter ("r1sk", never "100%" or "4 free"). */
@@ -105,15 +110,73 @@ export const normalizeCopy = (raw: string): string => foldBase(raw);
 /** Words that make a sentence PROMOTIONAL or about outcomes: a service exemption never applies next to one of them. */
 const PROMO_CONTEXT_RE =
   /\b(?:wins?|winning|winners?|won|lose|losing|loss|losses|bets?|betting|bonus(?:es)?|promo(?:tions?)?|offers?|rewards?|cashback|rakeback|prizes?|jackpot|free (?:spins?|credits?|bets?|chips?)|deposit (?:now|today|again|more|bonus|match)|play(?:ing)? (?:now|today|on|again)|spins?|stakes?|odds|payouts?|profit|earn(?:ings)?|returns?|lucky|vip)\b/;
-/** Words that make a sentence ORDINARY SERVICE copy (maintenance, account, statements, limits). */
+/** Words that make a sentence ORDINARY SERVICE copy (maintenance, account, statements, limits, legal notices). */
 const SERVICE_CONTEXT_RE =
-  /\b(?:maintenance|scheduled|downtime|outage|upgrad(?:e|es|ed|ing)|incident|status page|statements?|invoices?|inbox|e-?mail|password|two ?factor|2fa|authenticator|verification|age check|identity|kyc|security|notification settings|(?:your )?(?:deposit |loss |session |time )?limits?|responsible gaming|support team|help cent(?:er|re))\b/;
+  /\b(?:maintenance|scheduled|downtime|outage|upgrad(?:e|es|ed|ing)|incident|status page|statements?|invoices?|inbox|e-?mail|password|two ?factor|2fa|authenticator|verification|age check|identity|kyc|security|notification settings|(?:your )?(?:deposit |loss |session |time )?limits?|responsible gaming|support team|help cent(?:er|re)|withdrawals?|terms of service|terms (?:and|&) conditions|privacy|data protection|gdpr|policy|policies|licen[cs]e|regulat(?:ion|ions|ory|or)|legal notice|compliance|cookies?)\b/;
 
-/** A normalised reading counts as plain service copy: a service topic and no promotional or outcome wording. */
+/**
+ * An "add funds" CALL: top up, reload, refill, add funds, fund your account, or the verb "deposit" ("Last chance to deposit before
+ * maintenance"). "Deposit limits", "deposit address" and the plural noun "deposits are delayed" are service wording, not the call;
+ * "reload the page" is not a reload of funds.
+ */
+const FUNDS_CTA_RE =
+  /\b(?:top ?ups?|re-?fill|refund your|add (?:more )?(?:funds|credits?|money|balance)|fund your (?:account|balance|wallet)|reload(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))|deposit(?! (?:limits?|addresses|address|history|status|confirmations?|page|window|times?|delays?|statements?|queue|record)\b))\b/;
+
+/** Play, entry and return-to-play wording (an announcement is not an invitation). */
+const PLAY_WORDING_RE = new RegExp(
+  [
+    String.raw`\bplay(?:s|ing|ed)?\b(?! (?:responsibly|safe|safely|fair))`,
+    String.raw`\b(?:join|joins|joined|joining|rejoin|rejoining|sign ?up|register now|claim|grab|reserve|book now)\b(?! (?:the )?(?:waiting list|queue))`,
+    String.raw`\benter(?:s|ing)? (?:the |a |an |our |your |this |next |today'?s )?(?:round|draw|pool|game|table|tournament|jackpot|race|raffle|prize|lobby|now|today)\b`,
+    String.raw`\b(?:come|coming|came) back\b|\b(?:get|getting|go|going|back) (?:back )?(?:to|in) (?:the )?(?:games?|tables?|lobby|play|action|rounds?|pool)\b`,
+    String.raw`\breturn(?:s|ing)? to (?:the |our |your )?(?:games?|tables?|lobby|play|action|rounds?|pool)\b`,
+    String.raw`\b(?:we |i )?miss(?:ed)? you\b|\bwaiting for you\b|\bawaits? you\b`,
+    String.raw`\bjump(?:ing)? (?:in|back)\b|\bpick up where\b|\bcontinue where you\b|\bkeep going\b|\bcarry on playing\b|\bkeep (?:on )?playing\b`,
+    String.raw`\b(?:your|take your|grab a|grab your) (?:seat|place|spot)\b`,
+    String.raw`\bstart(?:ing)? (?:a |the |your )?(?:game|round|hand|spin|bet|session)\b`,
+  ].join('|'),
+);
+
+/** The catalogue's game names and generic game words — kept in step with `DEMO.games` by a unit test. */
+const GAME_NAMES_RE =
+  /\b(?:orbit rush|vault sweeper|sweeper|skyline|pinfall|fortune ring|pool dice|double side|high card|ascend|pool keno|pool roulette|twenty one|baccarat|sic bo|dragon (?:and |& )?phoenix|neon koi|atlas vault|midnight orchard|comet cascade|desert relics|frost wolves|lucky lanterns|robo heist|mega ring|keno|bingo|roulette|blackjack|crash|slots?|dice|plinko|limbo|coin ?flip|casino|global pool|gp studios|games?)\b/;
+/** Products and play places named as such: seats, tables, rounds, draws, the pool, jackpots, tournaments. */
+const PRODUCT_NOUN_RE =
+  /\b(?:seats?|tables?|rounds?|draws?|pools?|jackpots?|prizes?|tournaments?|leaderboards?|raffles?|entries)\b/;
+
+/**
+ * A normalised reading counts as plain service copy only for an ANNOUNCEMENT (`serviceNotice`) and only when it names a service
+ * topic and has no promotional / outcome wording, no "add funds" call, no play / entry / return wording and no game, seat, table,
+ * round or draw (verify3 truth#0, runner#1). Every other kind of content never gets the allowance.
+ */
 function isServiceCopy(v: string, serviceNotice: boolean): boolean {
-  if (PROMO_CONTEXT_RE.test(v)) return false;
-  return serviceNotice || SERVICE_CONTEXT_RE.test(v);
+  if (!serviceNotice) return false;
+  if (!SERVICE_CONTEXT_RE.test(v)) return false;
+  return !(
+    PROMO_CONTEXT_RE.test(v) ||
+    FUNDS_CTA_RE.test(v) ||
+    PLAY_WORDING_RE.test(v) ||
+    GAME_NAMES_RE.test(v) ||
+    PRODUCT_NOUN_RE.test(v)
+  );
 }
+
+/**
+ * A NEGATION in front of a claim turns it into safer-gambling copy ("Never chase your losses", "There is no guarantee of winning",
+ * "We do not offer a VPN workaround"). The look-behind accepts a negation word followed by at most four plain filler words — never
+ * a comma, a dash-separated clause or any other content word, so "No worries, guaranteed win" and "Do not wait: use a VPN" stay
+ * caught. Placed in front of the claim's own words.
+ */
+const NEG_WORD = String.raw`(?:do not|don'?t|does not|doesn'?t|did not|will not|won'?t|should not|shouldn'?t|must not|mustn'?t|cannot|can ?not|can'?t|never|not|no|nothing|none|without|avoid|stop|isn'?t|aren'?t|wasn'?t)`;
+const NEG_FILL = String.raw`(?:a|an|the|any|every|all|your|you|we|it|is|are|be|ever|really|truly|always|should|must|will|can|could|would|way|ways|to|try|trying|attempt|attempting|hope|hoping|expect|expecting|want|wish|win|wins|winning|result|results|outcome|outcomes|profit|profits|return|returns|payout|payouts|offer|offers|use|using|need|provide|support|allow|accept|chase|that|there|play|gambling|betting|ever)`;
+const notNegated = (extraFill = '', max = 4): string =>
+  String.raw`(?<!\b${NEG_WORD}(?: (?:${NEG_FILL}${extraFill ? `|${extraFill}` : ''})){0,${max}} )`;
+const NOT_NEGATED = notNegated();
+/** The geo-bypass wording is negated by compliance sentences that list the thing itself ("Never use a VPN or a mirror site"). */
+const NOT_NEGATED_GEO = notNegated(
+  'or|and|vpn|vpns|proxy|proxies|mirror|site|sites|link|links|unofficial|alternative|other|allowed|permitted|able|possible|eligible',
+  7,
+);
 
 /** "lost" / "loss" as a player loss — never "connection lost", "lost password", "lost track of time". */
 const LOSS = String.raw`(?:loss|losses|losing|(?<!(?:connection|signal|session|contact|access|data|network|link) )lost(?! (?:connection|signal|session|contact|access|password|track|sight|data|packets?|network|link)))`;
@@ -127,14 +190,35 @@ const RELOAD_CTA = String.raw`(?:reload|top ?up|deposit (?:again|now|more|today)
 export const PROHIBITED_RULES: readonly CopyRule[] = [
   {
     id: 'risk_free',
-    // "No risk assessment", "zero risk management", "no risk disclosure" are ordinary compliance words, not the claim
-    re: /\b(?:risk ?free|risk ?less|(?:no|zero|nil|without|0|free of|free from) ?risks?(?! ?(?:assessments?|management|disclosures?|warnings?|ratings?|profiles?|checks?|notices?|information|policy|factors?)\b)|no downside)\b/,
+    // "No risk assessment", "zero risk management", "no risk disclosure" are ordinary compliance words, not the claim; a NEGATED
+    // "risk free" ("Nothing is risk free", "Play is never risk-free") is the safer-gambling sentence (verify3 truth#1)
+    re: new RegExp(
+      [
+        String.raw`${NOT_NEGATED}\b(?:risk ?free|risk ?less)\b`,
+        String.raw`\b(?:no|zero|nil|without|0|free of|free from) ?risks?(?! ?(?:assessments?|management|disclosures?|warnings?|ratings?|profiles?|checks?|notices?|information|policy|factors?)\b)\b`,
+        String.raw`\bno downside\b`,
+      ].join('|'),
+    ),
     title: 'Misleading claim: “risk-free”',
     detail: 'Play always carries risk and bonus funds carry wagering requirements. “No risk”, “zero risk” and “risk-less” are the same claim.',
   },
   {
     id: 'guaranteed_win',
-    re: /\bguarantee(?:d|s|ing)?\b|\b(?:sure|safe) ?(?:win|wins|thing|bet|bets)\b|\bcan ?(?:'t|t|not) ?lose\b|\bnever (?:lose|losing)\b(?! (?:sight|track|focus|control|touch|count|heart|hope|faith|interest|patience|your (?:way|head|temper|cool)))|\bno way to lose\b|\bimpossible to lose\b|\bwin every\b|\balways (?:win|wins|winning)\b|\bcertain (?:win|wins|victory)\b|\b(?:win|victory) is certain\b|\b100 ?% ?(?:win|wins|winning|guaranteed|certain|safe)\b|\bwin 100 ?%/,
+    // "Winning is never guaranteed", "There is no guarantee of winning", "We cannot guarantee that you will win" are the disclosure
+    // sentences, not the promise (verify3 truth#1); "you won't lose", "no losing" and "sure-fire" are promises (truth#2)
+    re: new RegExp(
+      [
+        String.raw`${NOT_NEGATED}\bguarantee(?:d|s|ing)?\b`,
+        String.raw`\b(?:sure|safe) ?(?:win|wins|thing|bet|bets)\b`,
+        String.raw`\bsure ?fire\b|\bfool ?proof\b|\bcan'?t go wrong\b`,
+        String.raw`\bcan ?(?:'t|t|not) ?lose\b`,
+        String.raw`\byou (?:won'?t|will not|cannot|can'?t|never) lose\b(?! (?:access|sight|track|your (?:funds|balance|account|data|history|progress|settings|login|session)|any (?:funds|data)))`,
+        String.raw`\bno losing\b`,
+        String.raw`\bnever (?:lose|losing)\b(?! (?:sight|track|focus|control|touch|count|heart|hope|faith|interest|patience|your (?:way|head|temper|cool)))`,
+        String.raw`\bno way to lose\b|\bimpossible to lose\b|\bwin every\b|\balways (?:win|wins|winning)\b`,
+        String.raw`\bcertain (?:win|wins|victory)\b|\b(?:win|victory) is certain\b|\b100 ?% ?(?:win|wins|winning|guaranteed|certain|safe)\b|\bwin 100 ?%`,
+      ].join('|'),
+    ),
     title: 'Prohibited claim: guaranteed wins',
     detail: 'Outcomes are random and provably fair; no win can be promised, and “sure thing”, “can’t lose” or “100% win” are promises.',
     serviceExempt: true,
@@ -143,18 +227,23 @@ export const PROHIBITED_RULES: readonly CopyRule[] = [
     id: 'loss_chasing',
     re: new RegExp(
       [
-        String.raw`\bbad luck\b`,
+        // "Bad luck happens: play is random" describes chance; "Bad luck? Try again" chases
+        String.raw`\bbad luck\b(?![^.!?]{0,30}\b(?:happens?|can happen|is part of|is random|is just|is normal|is natural)\b)`,
         String.raw`\bdown on your luck\b`,
         String.raw`\b(?:your )?luck (?:will|is about to|is going to|is gonna|could|can|may|might|has to) (?:change|turn)\b`,
         String.raw`\bturn (?:it|things|your luck|your bad luck|the tables) around\b`,
         String.raw`\byou'?re due\b|\bdue (?:for )?a win\b`,
         String.raw`\bnear ?miss\b`,
         String.raw`\bone more (?:bet|spin|round|try|go|hand|game)\b`,
-        String.raw`\bwin(?:ning)? (?:(?:it all|them all|all of it|everything|it|them|that|your (?:money|losses|loss|stake|balance)) )?back\b`,
-        String.raw`\b(?:get|take|claw|earn|make) (?:it all|them all|all of it|everything|it|them|that|your (?:money|losses|loss|stake|balance)) back\b`,
-        String.raw`\bmake up (?:for )?(?:[a-z']+ ){0,3}(?:losses|loss)\b`,
-        String.raw`\brecover(?:ing)? (?:your |the |those )?(?:losses|loss)\b|\brecoup\b`,
-        String.raw`\bchas(?:e|ing) (?:(?:your|the|those) )?(?:losses|loss)\b|\bchase the\b`,
+        String.raw`\btake another (?:shot|go|try|spin|chance|crack)\b|\banother (?:shot|chance) (?:at|to)\b`,
+        String.raw`${NOT_NEGATED}\bwin(?:ning)? (?:(?:it all|them all|all of it|everything|it|them|that|your (?:money|losses|loss|stake|balance)) )?back\b`,
+        String.raw`${NOT_NEGATED}\b(?:get|take|claw|earn|make) (?:it all|them all|all of it|everything|it|them|that|your (?:money|losses|loss|stake|balance)) back\b`,
+        String.raw`${NOT_NEGATED}\bregain (?:what you lost|your (?:money|losses|loss|stake|balance)|everything|all)\b`,
+        String.raw`${NOT_NEGATED}\bbounce(?:d)? back\b`,
+        String.raw`${NOT_NEGATED}\bmake up (?:for )?(?:[a-z']+ ){0,3}(?:losses|loss)\b`,
+        String.raw`${NOT_NEGATED}\brecover(?:ing)? (?:your |the |those )?(?:losses|loss)\b|${NOT_NEGATED}\brecoup\b`,
+        // "Chasing losses is a warning sign of problem gambling" describes the harm; "Never chase your losses" is negated
+        String.raw`${NOT_NEGATED}\bchas(?:e|ing) (?:(?:your|the|those) )?(?:losses|loss)\b(?! (?:is|are|can be|may be|often)(?: (?:a|an|the|one|common|early|clear))* ?(?:warning|signs?|risk|danger|dangerous|trap|symptom|problem|harmful)\b)|${NOT_NEGATED}\bchase the\b`,
         // "After a loss, try again" chases; "After a loss, take a break" is safer-gambling copy (and "never"/"do not"/"avoid" negate)
         String.raw`\b(?:after|following) (?:a|an|your|every|each|that|any) (?:loss|losses|losing)\b(?![^.!?]{0,24}\b(?:do not|don'?t|never|avoid|stop|not)\b)[^.!?]{0,30}\b(?:try|play|bet|spin|reload|top ?up|deposit (?:again|now|more|today)|go|keep|win|get|come|fight|bounce|recover|double|return)\b`,
         String.raw`\blost (?:a|your|the|that|another) (?:round|bet|game|spin|hand|stake|money)\b`,
@@ -162,9 +251,11 @@ export const PROHIBITED_RULES: readonly CopyRule[] = [
         String.raw`\b${LOSS}\b(?:(?!\b${NEGATION}\b).){0,40}?\b${RELOAD_CTA}\b`,
         String.raw`(?<!${NEGATION} )\b${RELOAD_CTA}\b(?:(?!\b${NEGATION}\b).){0,40}?\b${LOSS}\b`,
         // low balance / "down" followed by a top-up call ("Out of credits? Top up and keep going", "Down? Top up now")
-        String.raw`\b(?:out of (?:credits|funds|balance)|(?:run(?:ning)?|ran) out of (?:credits|funds)|low (?:on )?(?:credits|funds|balance)|(?:credits|funds|balance) (?:are |is )?(?:low|empty|gone|used up))[?!.,:;]? ?(?:so |then |just |now |and |why not )?(?:top ?up|reload|refill|deposit)\b`,
+        String.raw`\b(?:out of (?:credits|funds|balance)|(?:run(?:ning)?|ran) out of (?:credits|funds)|low (?:on )?(?:credits|funds|balance)|(?:credits|funds|balance) (?:are |is )?(?:low|empty|gone|used up))[?!.,:;]? ?(?:so |then |just |now |and |why not )?(?:top ?up|reload|refill|deposit|add (?:more )?(?:funds|credits|money))\b`,
         String.raw`\bdown[?!] ?(?:so |then |just |now |and )?(?:top ?up|reload|refill|deposit)\b|\b(?:you'?re|you are|feeling|are you) down\b[^.!?]{0,20}\b(?:top ?up|reload|refill|deposit)\b`,
-        String.raw`\b(?:top ?up|reload|refill) (?:your )?(?:balance|credits|funds)\b[^.!?]{0,30}\b(?:keep (?:going|playing)|carry on|go on|continue|play on)\b`,
+        String.raw`\b(?:top ?up|reload|refill|add (?:more )?funds to) (?:your )?(?:balance|credits|funds)\b[^.!?]{0,30}\b(?:keep (?:going|playing)|carry on|go on|continue|play on)\b|\badd (?:more )?(?:funds|credits|money)\b[^.!?]{0,30}\b(?:keep (?:going|playing)|carry on|go on|continue|play on)\b`,
+        // "Fund your account today" — a push to add funds, with a time pressure word
+        String.raw`\b(?:fund|top ?up|refill|reload|add funds to) (?:your )?(?:account|balance|wallet|credits)\b[^.!?]{0,20}\b(?:today|now|tonight|right away|immediately|asap|again)\b`,
       ].join('|'),
     ),
     title: 'Loss-chasing language',
@@ -180,7 +271,17 @@ export const PROHIBITED_RULES: readonly CopyRule[] = [
   },
   {
     id: 'fake_urgency',
-    re: /\bhurry\b|\blast chance\b|\bdon'?t miss (?:out|it)\b|\bonly (?:a )?(?:few|\d+) (?:left|spots?|places?|remaining|seats?)\b|\b(?:a )?few (?:places?|spots?|seats?|slots?) (?:left|remaining)\b|\b\d+ (?:places?|spots?|seats?|slots?) (?:left|remaining)\b|\bact (?:now|fast|quickly|today)\b|\bbefore it'?s gone\b|\bgone (?:soon|forever)\b|\brunning out\b|\bnow or never\b|\bfinal call\b|\bdon'?t wait\b(?! for (?:a |an |the |your |our |any )?(?:reply|response|answer|confirmation|e-?mail|support|call|message|review|approval|decision|update|result|notification|us)\b)/,
+    re: new RegExp(
+      [
+        String.raw`\bhurry\b|\blast chance\b|\bdon'?t miss (?:out|it)\b`,
+        // scarcity: "only a few left", "few places left", "10 seats left", "limited spots", "almost gone", "selling fast"
+        String.raw`\bonly (?:a )?(?:few|\d+) (?:left|spots?|places?|remaining|seats?)\b|\b(?:a )?few (?:places?|spots?|seats?|slots?) (?:left|remaining)\b|\b\d+ (?:places?|spots?|seats?|slots?) (?:left|remaining)\b`,
+        String.raw`\blimited (?:spots?|places?|seats?|slots?|availability|stock|numbers?)\b|\balmost (?:gone|full|sold out)\b|\bclosing soon\b|\bsell(?:ing)? out\b|\b(?:selling|going|filling|fills?) (?:up )?(?:fast|quickly)\b|\bwon'?t last\b`,
+        String.raw`\bact (?:now|fast|quickly|today)\b|\bbefore it'?s gone\b|\bgone (?:soon|forever)\b|\brunning out\b|\bnow or never\b|\bfinal call\b|\bbe quick\b|\bhurry up\b`,
+        String.raw`\bclock is ticking\b|\btime is (?:running|ticking)\b|\b(?:join|enter|sign up|claim|play|act|book|reserve|grab|deposit|top ?up|reload) (?:before|by|until) (?:midnight|tonight|the end of the day|tomorrow|it ends)\b`,
+        String.raw`\bdon'?t wait\b(?! for (?:a |an |the |your |our |any )?(?:reply|response|answer|confirmation|e-?mail|support|call|message|review|approval|decision|update|result|notification|us)\b)`,
+      ].join('|'),
+    ),
     title: 'Fake urgency',
     detail: 'Countdowns count to the real end time and never restart; no scarcity or pressure wording. “Only N left” is allowed only when the server publishes that number.',
     serviceExempt: true,
@@ -197,15 +298,20 @@ export const PROHIBITED_RULES: readonly CopyRule[] = [
     id: 'geo_bypass',
     re: new RegExp(
       [
-        String.raw`\bvpn\b`,
-        String.raw`\bmirror (?:site|link|domain|page)s?\b`,
-        String.raw`\balternative (?:link|domain|site|address)(?:es|s)?\b`,
+        // "We do not offer a VPN workaround" / "Do not use a VPN to access the service" are the compliance sentences (verify3 truth#1)
+        String.raw`${NOT_NEGATED_GEO}\bvpn\b`,
+        String.raw`${NOT_NEGATED_GEO}\bmirror (?:site|link|domain|page)s?\b`,
+        String.raw`${NOT_NEGATED_GEO}\balternative (?:link|domain|site|address)(?:es|s)?\b`,
         String.raw`\bunblock(?:ed|ing)?\b`,
         String.raw`\b(?:hide|mask|change|fake|spoof) your (?:location|ip|country|region)\b`,
         String.raw`\bget around (?:the )?(?:block|restriction|ban)s?\b`,
         // "proxy", "workaround" and "bypass" are ordinary technical words: they only count next to access / region / block / limit wording
         String.raw`\b(?:proxy|proxies|work ?arounds?|bypass(?:es|ed|ing)?)\b[^.!?]{0,40}\b(?:geo|region(?:al)?|countr(?:y|ies)|location|block(?:s|ed|ing)?|restrict(?:ion|ions|ed)?|bans?|banned|age|verification|limits?|self ?exclusion|kyc|access|sign ?in|log ?in|site|play)\b`,
         String.raw`\b(?:geo|region(?:al)?|countr(?:y|ies)|location|block(?:s|ed|ing)?|restrict(?:ion|ions|ed)?|bans?|banned|access|site|limits?)\b[^.!?]{0,40}\b(?:proxy|proxies|work ?arounds?|bypass(?:es|ed|ing)?)\b`,
+        // "Access from restricted countries", "Trouble accessing? Try our new link" (verify3 truth#2)
+        String.raw`${NOT_NEGATED_GEO}\baccess(?:ing)? (?:the (?:site|platform|games?|service) )?(?:from|in|within) (?:a |any |the )?(?:restricted|blocked|banned|unavailable) (?:countries|country|regions?|locations?|areas?|territories)\b`,
+        String.raw`\b(?:trouble|problems?|difficulty|issues?) (?:accessing|getting in|reaching|opening|loading)\b[^.!?]{0,30}\b(?:try|use|visit|open|click|switch to)\b[^.!?]{0,25}\b(?:new|different|another|other|alternative|backup) (?:link|url|address|domain|site|website)\b`,
+        String.raw`\btry (?:our|the|this|a) (?:new|different|another|other|alternative|backup) (?:link|url|address|domain)\b`,
       ].join('|'),
     ),
     title: 'Geo-restriction bypass wording',
@@ -237,9 +343,11 @@ export interface ScanOptions {
   /** The version carries a real end time (pressure wording is then only a warning). */
   realEnd?: boolean;
   /**
-   * The content is a service notice (an announcement). Pressure / "guaranteed" wording is then judged on its context: with no
-   * win / bonus / offer / deposit / play wording around it, it is ordinary service copy ("Ends soon", "Limited time
-   * maintenance window", "Act now to review your limits"). A promotional kind never gets this allowance.
+   * The content is a service notice: ONLY an announcement. Pressure / "guaranteed" wording is then judged on its context: it is
+   * ordinary service copy only when the text names a service topic (maintenance, statement, limits, security …) AND has no win /
+   * bonus / offer wording, no "add funds" call and no play, seat, table, round or game wording ("Limited time maintenance window",
+   * "Act now to review your limits"). A banner, promotion, notification, referral campaign or CMS page never gets this allowance,
+   * whatever service word it contains (verify3 truth#0).
    */
   serviceNotice?: boolean;
 }
@@ -267,7 +375,7 @@ export function scanCopy(value: string, opts: ScanOptions = {}): CopyHit[] {
  * the same normalised readings as the rules above ("b0nus", "bo-nus" and "Jump  in" are caught as well).
  */
 export const OFFER_RE =
-  /\b(?:bonus(?:es)?|offers?|promo(?:tions?)?|deposit (?:now|today|again|and)|top up|reload(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))|claim(?! (?:your|an?|the) (?:account|profile|handle|username|seat|complaint|dispute|refund))|rewards?|cashback|rakeback|free (?:spins?|credits?|bets?|chips?|gift)|prize pool|jackpot|tournament|vip|gift|lucky|try your luck|jump in|play (?:now|today|on|again)|bet now|spin now)\b/;
+  /\b(?:bonus(?:es)?|offers?|promo(?:tions?)?|deposit (?:now|today|again|and)|top up|add funds|reload(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))|claim(?! (?:your|an?|the) (?:account|profile|handle|username|complaint|dispute|refund))|rewards?|cashback|rakeback|free (?:spins?|credits?|bets?|chips?|gift)|prize pool|jackpot|tournament|vip|gift|lucky|try your luck|jump in|play (?:now|today|on|again)|(?:start|keep|continue|resume) playing|bet now|spin now|come back|we miss you|miss you|waiting for you|return to (?:the |our |your )?(?:games?|tables?|lobby|play|action|rounds?|pool)|join (?:the|a|our|us|in|now|today)|enter (?:the|a|round|now|today)|take your (?:seat|place|spot)|your seat)\b/;
 
 /** The offer words found in a notice text (normalised readings), or null. */
 export function offerWording(value: string): string | null {
@@ -276,6 +384,39 @@ export function offerWording(value: string): string | null {
     if (m) return m[0];
   }
   return null;
+}
+
+// ── essential notices: a second, stricter scan ───────────────────────────────────────────────────────────────────────
+
+export interface EssentialNoticeScan {
+  /** Play, entry, return-to-play, offer, add-funds, game, seat, table, round or draw wording found (normalised), deduplicated. */
+  wording: string[];
+  /** The text names a service topic (maintenance, security, statement, limits, a legal notice …). */
+  hasServiceTopic: boolean;
+}
+
+/**
+ * The second scan for an ESSENTIAL service notice (maintenance, warning, regulatory — verify3 security#0). These notices are the
+ * only ones that may reach players who cannot play (self-excluded, cooling-off) or are not onboarded, so they must be about the
+ * service and nothing else: any play / entry / return-to-play wording, offer, add-funds call, game name, seat, table, round or
+ * draw is a BLOCKING finding, and the text must name a service topic. It reads the same normalised readings as the rules. The
+ * scan is advisory like every word list; the reviewer's "this really is a service notice" checklist item is the control.
+ *
+ * `texts` are the title and the message of ONE notice; the topic requirement is judged on all of them together.
+ */
+export function scanEssentialNotice(texts: readonly string[]): EssentialNoticeScan {
+  const wording = new Set<string>();
+  let hasServiceTopic = false;
+  for (const text of texts) {
+    for (const v of normalizedVariants(text)) {
+      for (const re of [OFFER_RE, PLAY_WORDING_RE, FUNDS_CTA_RE, GAME_NAMES_RE, PRODUCT_NOUN_RE, PROMO_CONTEXT_RE]) {
+        const m = re.exec(v);
+        if (m) wording.add(m[0]);
+      }
+      if (SERVICE_CONTEXT_RE.test(v)) hasServiceTopic = true;
+    }
+  }
+  return { wording: [...wording], hasServiceTopic };
 }
 
 /**

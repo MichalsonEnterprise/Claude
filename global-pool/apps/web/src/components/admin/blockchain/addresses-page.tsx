@@ -39,7 +39,7 @@ function Verification({ e, now }: { e: ChainAddressEntry; now: number }) {
       </span>
       {v.nativeBalance !== null ? (
         <span className="text-caption text-text-secondary">
-          {v.nativeBalance} ETH{v.usdtBalance !== null ? ` · ${v.usdtBalance} test USDT` : ''} at
+          {v.nativeBalance} test ETH{v.usdtBalance !== null ? ` · ${v.usdtBalance} test USDT` : ''} at
           block {blockLabel(v.block)}
         </span>
       ) : null}

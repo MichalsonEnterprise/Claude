@@ -464,7 +464,11 @@ describe('content helpers', () => {
     for (const kind of ['banner', 'promotion', 'announcement', 'notification', 'referral_campaign', 'cms_page'] as const) {
       expect(Object.keys(validateContent(kind, defaultContent(kind))).length, kind).toBeGreaterThan(0);
     }
-    const ok = { ...defaultContent('promotion'), headline: 'Weekly cashback', body: 'Back as DEMO credits.' };
+    // verify3 truth#14: no programme is pre-selected — a blank promotion fails on the programme until the author chooses one
+    expect(defaultContent('promotion').programme).toBe('');
+    const noProgramme = { ...defaultContent('promotion'), headline: 'Weekly cashback', body: 'Back as DEMO credits.' };
+    expect(Object.keys(validateContent('promotion', noProgramme))).toContain('programme');
+    const ok = { ...noProgramme, programme: 'weekly_cashback' };
     expect(validateContent('promotion', ok)).toEqual({});
   });
   it('starts the compliance trio visible and consent never pre-selected for marketing', () => {

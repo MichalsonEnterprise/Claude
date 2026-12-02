@@ -54,7 +54,8 @@ export function defaultContent(kind: MarketingKind): Content {
     case 'banner':
       return { name: '', placement: 'lobby_side', slot: null, eyebrow: null, headline: '', body: null, ctaLabel: 'See details', ctaHref: '/promotions', linkedPromotionRef: '', ...TRIO, countdown: 'none', audience: 'members', schedule: { ...NO_SCHEDULE } };
     case 'promotion':
-      return { programme: 'weekly_cashback', headline: '', body: '', ctaLabel: 'See how it works', ctaHref: '/promotions', ...TRIO, countdown: 'none', audience: 'members', schedule: { ...NO_SCHEDULE } };
+      // NO programme is pre-selected (verify3 truth#14): the author chooses which programme the offer promotes.
+      return { programme: '', headline: '', body: '', ctaLabel: 'See how it works', ctaHref: '/promotions', ...TRIO, countdown: 'none', audience: 'members', schedule: { ...NO_SCHEDULE } };
     case 'announcement':
       return { type: 'info', title: '', message: '', statusHref: null, schedule: { ...NO_SCHEDULE }, channels: { siteBanner: true, inApp: false } };
     case 'notification':
@@ -226,9 +227,11 @@ export function ContentForm({
               </Field>
             );
           case 'select': {
-            const current = raw === null || raw === undefined || raw === '' ? NULL : typeof raw === 'number' || typeof raw === 'boolean' || typeof raw === 'string' ? String(raw) : NULL;
+            const empty = raw === null || raw === undefined || raw === '';
+            // an empty NON-nullable choice shows the placeholder ("Choose…"); only a nullable one has a "None" entry to stand on
+            const current = empty ? (f.nullable ? NULL : '') : typeof raw === 'number' || typeof raw === 'boolean' || typeof raw === 'string' ? String(raw) : NULL;
             return (
-              <Field key={f.path} label={f.label} helper={f.help} error={err} className={cell}>
+              <Field key={f.path} label={f.label} helper={f.help} error={empty && !f.nullable && err ? 'Choose an option.' : err} className={cell}>
                 <Select value={current} disabled={disabled} onValueChange={(v) => set(f.path, v === NULL ? (f.nullable ? null : '') : f.numeric ? Number(v) : v)}>
                   <SelectTrigger>
                     <SelectValue placeholder="Choose…" />

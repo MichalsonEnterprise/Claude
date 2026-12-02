@@ -22,6 +22,7 @@
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { chooseCategory } from './helpers/admin-dialog';
+import { ensureGameLive } from './helpers/game-status';
 
 import {
   API,
@@ -108,9 +109,18 @@ test.describe.serial('ADMIN › Game management', () => {
     await adminSignIn(S, iyer);
     await adminSignIn(K, osei);
   });
-  test.afterAll(async () => {
+  test.afterAll(async ({ playwright }) => {
+    test.setTimeout(240_000);
     await ctxS?.close();
     await ctxK?.close();
+    // verify3 runner#3: when the status test fails after the pause was approved, Pool Dice would stay paused and poison every
+    // later spec that bets on it. Put it back through the audited API (a resume proposed and approved by two different admins).
+    const request = await playwright.request.newContext();
+    try {
+      await ensureGameLive(request, SLUG, iyer, osei, 'admin-games');
+    } finally {
+      await request.dispose();
+    }
   });
 
   test('the seven screens are real, read-only and fit 1440 and 390; no screen offers an outcome control', async ({
@@ -372,7 +382,7 @@ test.describe.serial('ADMIN › Game management', () => {
       await page.goto('/admin/games/status');
       await expect(page.getByRole('heading', { name: 'Game status', level: 1 })).toBeVisible();
       // the page-level request button is there but disabled; no card offers an enabled pause / resume
-      const requestButtons = page.getByRole('button', { name: /^Request (pause|resume)/ });
+      const requestButtons = page.getByRole('button', { name: /^Request (a status change|pause|resume)/ });
       await expect(requestButtons.first()).toBeDisabled();
       expect(
         await requestButtons.evaluateAll(

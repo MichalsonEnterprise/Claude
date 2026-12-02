@@ -399,3 +399,20 @@ Tests: `test/fx9-admin-ui.test.tsx` (static markup + pure helpers), `e2e/fx9-adm
 | **A detail that opens elsewhere** (truth#14) | Focus moves to the named detail region (and it scrolls into view); the automatic first selection does not steal focus. | `RevealRegion` |
 
 Tests: `test/fx13-admin-ui.test.tsx` (markup + pure helpers), `e2e/fx13-admin-ui.spec.ts` (browser: double click, 500 / 422 / 403, offline, keyboard walks, layout at 4 widths, stale G2 draft).
+
+### Admin consoles: dialogs, offline lists and honest defaults (wave-3 verify3, fx15)
+
+| State | Rule | Where |
+| --- | --- | --- |
+| **Dialog while the page refreshes** (runner#0) | A form in a dialog is re-initialised when the dialog OPENS only. A 15 s refresh that changes a card, a rebuilt `initial` object or a new `entries` array never clears the typed reason, the authenticator code or the chosen game / action. | `admin-b/use-open-reset.ts`, `admin/games/status-page.tsx` and the geo / chain / system proposal dialogs |
+| **A rule the client already knows** (truth#10) | The confirm button is disabled with the sentence printed above the audit notice (`blockedBecause`); a rule found at submit time is a `PreflightError` shown on the form and the typed code stays. Never an `ApiRequestError` built in the browser, never a cleared code for a request that was not sent. | `admin-b/reason-dialog.tsx`, `admin-b/reason-logic.ts` |
+| **Offline at first load, a list page** (truth#5) | `QueryView`: "You are offline" (no skeleton forever); a failed or paused refresh keeps the rows under the banner. Events, Transactions and Failed transactions and their detail drawers follow the same rules as every other admin page. | `admin/blockchain/{events,transactions,failures}-page.tsx` |
+| **A chart** (truth#3) | A `role="img"` chart has a table twin with the exact value of each bucket, next to it, visually hidden. | `ChartTwinTable` |
+| **A request whose requester is gone** (power#3) | "Requester disabled" / "Requester lost permission" notice; Approve disabled, Decline / Reject available; the inbox row says "decline only". | `RequesterNotice` + every request card |
+| **The global games switch is off** (power#2) | Banner + "Accepting new bets · 0" + "Paused by the global switch · N" + per-title "Paused · global switch"; no per-title pause offered. | `admin/games/{list,status}-page.tsx`, `GlobalSwitchNotice` |
+| **No permission for a page of an open group** (truth#6) | The page names itself and its own permissions, and says the role can open other pages of the group. | `admin-a/no-access.tsx` |
+| **The API has not answered about the environment** (truth#13) | "Environment —", no version: nothing is assumed. | `admin-a/shell.tsx` (`envLabelFor`) |
+| **A read denial** (runner#6) | "Your role can't open this page … Ask a Super Admin for the permission if you need it." — no "Nothing was changed". | `admin-b/primitives.tsx` (`errorText`) |
+| **A public feed that failed** (runner#4) | `ErrorState` (inline) with Try again and the 429 countdown in both home strips; no skeletons forever. | `components/home/activity.tsx` |
+
+Tests: `test/fx15-admin-ui.test.tsx` (+ `admin-chain`, `admin-games`, `admin-compliance`, `admin-growth`), `e2e/fx15-admin-ui.spec.ts` (browser: the G3 dialog across a refresh, keyboard-only decision and export walks, offline chain pages, phone cards, the global switch, a disabled requester, the real 429).

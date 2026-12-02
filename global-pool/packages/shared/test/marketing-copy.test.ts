@@ -297,11 +297,15 @@ describe('service notices (announcements): links and wording', () => {
     expect(offerWording('Deposits and withdrawals are queued for up to 30 minutes.')).toBeNull();
   });
 
-  it('says who receives it: info = opted-in only, essential types = every active account', () => {
-    expect(run(notice({ type: 'info' })).checks.find((c) => c.key === 'service_audience')).toMatchObject({ policy: true, result: 'opted-in players only' });
-    for (const type of ['maintenance', 'warning', 'regulatory']) {
-      expect(run(notice({ type })).checks.find((c) => c.key === 'service_audience')).toMatchObject({ result: 'every active account' });
+  it('says exactly who receives each type (verify3 security#0): regulatory = every active account, maintenance / warning = active players, info = opted-in only', () => {
+    const audience = (type: string) => run(notice({ type })).checks.find((c) => c.key === 'service_audience');
+    expect(audience('info')).toMatchObject({ policy: true, result: 'opted-in players only' });
+    expect(audience('regulatory')).toMatchObject({ result: 'every active account' });
+    for (const type of ['maintenance', 'warning']) {
+      expect(audience(type)).toMatchObject({ result: 'active players (not excluded, cooling off or suspended)' });
+      expect(audience(type)?.detail).toContain('Self-excluded and cooling-off players never receive it');
     }
+    expect(audience('regulatory')?.detail).toContain('self-excluded and cooling-off players included');
   });
 });
 
@@ -440,12 +444,6 @@ describe('security#9 / truth#19 / runner#2: ordinary service and safer-gambling 
     'Loops in the release cycle',
     'Your weekly limit resets every Monday',
     'No risk assessment needed',
-    'A guaranteed 18+ age check applies',
-    'Guaranteed delivery of your monthly statement',
-    'Hurry up and check your inbox',
-    'Today only the lobby is closed for scheduled maintenance',
-    'Limited time maintenance window',
-    'Act now to review your limits',
     'Reload the page if the status looks wrong',
     'If you have lost track of time, take a break. Set a deposit limit.',
   ];
@@ -453,8 +451,29 @@ describe('security#9 / truth#19 / runner#2: ordinary service and safer-gambling 
     expect(scanCopy(s), s).toEqual([]);
   });
 
-  it('"Ends soon" with no promotional context is ordinary wording in a SERVICE NOTICE only; a promotion still blocks it', () => {
-    expect(scanCopy('Ends soon', { serviceNotice: true })).toEqual([]);
+  /** Ordinary service wording that only an ANNOUNCEMENT may use (verify3 truth#0): a service topic, no win / offer / play / funds wording. */
+  const SERVICE_ONLY = [
+    'A guaranteed 18+ age check applies',
+    'Guaranteed delivery of your monthly statement',
+    'Hurry up and check your inbox',
+    'Today only the lobby is closed for scheduled maintenance',
+    'Limited time maintenance window',
+    'Act now to review your limits',
+    'Scheduled maintenance starts at 20:00 UTC',
+    'We updated our security settings',
+    'Ends soon: scheduled maintenance window',
+  ];
+  it.each(SERVICE_ONLY)('clean as a service notice, blocked everywhere else: %j', (s) => {
+    expect(scanCopy(s, { serviceNotice: true }), s).toEqual([]);
+    if (!/^(?:Scheduled maintenance starts|We updated our security)/.test(s)) {
+      // the SAME words in a banner, promotion, CMS page, notification or referral campaign are never exempt (no `serviceNotice` option)
+      expect(scanCopy(s).length, s).toBeGreaterThan(0);
+    }
+  });
+
+  it('"Ends soon" needs a SERVICE TOPIC even in a service notice; a promotion never gets the allowance', () => {
+    expect(scanCopy('Ends soon: scheduled maintenance window', { serviceNotice: true })).toEqual([]);
+    expect(scanCopy('Ends soon', { serviceNotice: true }).length).toBeGreaterThan(0); // no service topic (verify3 truth#0)
     expect(scanCopy('Ends soon')).not.toEqual([]); // the existing table: promotional copy
     expect(scanCopy('Ends soon, win a bonus', { serviceNotice: true }).length).toBeGreaterThan(0);
     expect(scanCopy('Hurry, claim your bonus during maintenance').some((h) => h.blocking)).toBe(true);
@@ -516,7 +535,7 @@ describe('runner#2: "blocking" blocks approval, not submission (the report says 
   });
 
   it('a service notice with "Ends soon" or "Limited time maintenance window" has no blocking finding', () => {
-    for (const message of ['Ends soon', 'Limited time maintenance window', 'Today only the lobby is closed for scheduled maintenance', 'Hurry up and check your inbox']) {
+    for (const message of ['Ends soon: scheduled maintenance window', 'Limited time maintenance window', 'Today only the lobby is closed for scheduled maintenance', 'Hurry up and check your inbox']) {
       const r = runMarketingChecks(
         'announcement',
         { type: 'maintenance', title: 'Maintenance', message, statusHref: '/status', schedule: { startsAt: null, endsAt: null }, channels: { siteBanner: true, inApp: true } },

@@ -15,7 +15,14 @@ import type { AuthAdmin, RequestMeta } from '../../common/request';
 import { addHours } from '../../common/time';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { approvalRef } from '../admin/four-eyes.service';
-import { expireLapsedApprovals, lockProposal } from '../admin/four-eyes-support';
+import {
+  REQUESTER_NOTE,
+  assertRequesterStillValid,
+  expireLapsedApprovals,
+  lockProposal,
+  requesterStatesOf,
+  type RequesterState,
+} from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import { TotpService } from '../security/totp.service';
 
@@ -135,7 +142,12 @@ export class ChangeRequestsService {
 
   // ── views ────────────────────────────────────────────────────────────────────────────────────
 
-  toRow(a: ApprovalWithNames, admin: AuthAdmin | null, now = new Date()): ChangeRequestRow {
+  toRow(
+    a: ApprovalWithNames,
+    admin: AuthAdmin | null,
+    now = new Date(),
+    requesterState: RequesterState = 'active',
+  ): ChangeRequestRow {
     const def = this.def(a.action);
     const p = payloadOf(a);
     const status = this.statusOf(a, now);
@@ -176,6 +188,8 @@ export class ChangeRequestsService {
       rollout: d.rollout ?? null,
       canDecide: status === 'pending' && admin !== null && cannot === null,
       cannotDecideBecause: admin ? cannot : null,
+      requesterState,
+      requesterNote: requesterState === 'active' ? null : REQUESTER_NOTE[requesterState],
     };
   }
 
@@ -196,7 +210,8 @@ export class ChangeRequestsService {
       take: opts.take ?? 30,
       include: INCLUDE,
     });
-    return rows.map((a) => this.toRow(a, admin));
+    const states = await requesterStatesOf(this.prisma, rows, (a) => ({ permission: this.def(a.action).permission }));
+    return rows.map((a) => this.toRow(a, admin, new Date(), states.get(a.id) ?? 'active'));
   }
 
   /** target id → reference of the live pending request for it (for table rows). */
@@ -390,10 +405,13 @@ export class ChangeRequestsService {
       const block = def.approvalBlock?.({ payload: payloadOf(approval), approver: admin });
       if (block) throw new AppError('FORBIDDEN', block.message, { reason: 'approval_blocked', ...block.details });
     }
+    // verify3 power#3: approving needs a requester who is still active and still holds the action's permission (declining stays open)
+    if (input.decision === 'approve') await assertRequesterStillValid(this.prisma, approval, { permission: def.permission });
     await this.verifyMfa(admin, input.mfaCode);
     const approve = input.decision === 'approve';
     const cutoff = addHours(new Date(), -CHANGE_REQUEST_TTL_HOURS);
     const done = await this.prisma.tx(async (tx) => {
+      if (approve) await assertRequesterStillValid(tx, approval, { permission: def.permission });
       const claimed = await tx.adminApproval.updateMany({
         where: { id: approval.id, status: 'pending', createdAt: { gt: cutoff } },
         data: {

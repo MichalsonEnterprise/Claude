@@ -11,6 +11,7 @@ import { Activity, ExternalLink, KeyRound, Megaphone, Siren } from 'lucide-react
 import Link from 'next/link';
 
 import {
+  ChartTwinTable,
   DataTable,
   KeyValues,
   KpiGrid,
@@ -160,7 +161,7 @@ function HealthTable({ rows }: { rows: ChainHealthRow[] }) {
   );
 }
 
-function Throughput({ data }: { data: ChainHealthResponse['throughput'] }) {
+export function Throughput({ data }: { data: ChainHealthResponse['throughput'] }) {
   const max = Math.max(1, ...data.buckets.map((b) => b.deposits + b.withdrawals + b.roundOps));
   const total = data.totals.deposits + data.totals.withdrawals + data.totals.roundOps;
   return (
@@ -221,6 +222,18 @@ function Throughput({ data }: { data: ChainHealthResponse['throughput'] }) {
         <span>{time(data.buckets[0]?.at)} UTC</span>
         <span>now</span>
       </div>
+      <ChartTwinTable
+        testId="throughput-table"
+        caption={`Recorded transfers per ${data.bucketMinutes} minutes over the last ${data.windowMinutes} minutes — one row per bucket (UTC)`}
+        columns={['Bucket starts (UTC)', 'Deposits detected', 'Withdrawals sent', 'Round steps', 'Total']}
+        rows={data.buckets.map((b) => [
+          time(b.at),
+          b.deposits,
+          b.withdrawals,
+          b.roundOps,
+          b.deposits + b.withdrawals + b.roundOps,
+        ])}
+      />
       <figcaption className="text-caption text-text-tertiary">
         Counts of recorded rows per {data.bucketMinutes}-minute bucket (DEMO simulations excluded) —
         the platform’s records, not a live chain feed.

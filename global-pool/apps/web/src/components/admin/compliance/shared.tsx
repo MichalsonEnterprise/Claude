@@ -8,7 +8,7 @@ import type { ChangeRequestRow, RgExportResult } from '@gp/shared/schemas';
 import { CircleCheck, Clock, Download, Undo2, Users, X } from 'lucide-react';
 import * as React from 'react';
 
-import { Pill, dt } from '@/components/admin-b/primitives';
+import { Pill, RequesterNotice, dt, requesterBlocksApproval } from '@/components/admin-b/primitives';
 import { ReasonDialog, type ReasonValues } from '@/components/admin-b/reason-dialog';
 import { Button } from '@/components/ui/button';
 import { CheckboxField } from '@/components/ui/checkbox';
@@ -152,12 +152,14 @@ export function ChangeRequestCard({
       ) : null}
       {row.status === 'pending' ? (
         <div className="flex flex-col gap-2">
+          <RequesterNotice state={row.requesterState} note={row.requesterNote} />
           {row.canDecide ? (
             <div className="flex flex-wrap gap-2">
               <Button
                 size="s"
                 className="max-tablet:min-h-11"
                 onClick={() => setDecision('approve')}
+                disabled={requesterBlocksApproval(row.requesterState)}
                 leadingIcon={<CircleCheck aria-hidden />}
               >
                 Approve

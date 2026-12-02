@@ -138,3 +138,81 @@ describe('the guard is applied to every text a player can read', () => {
     expect(maintenanceValueSchema.safeParse({ ...maintenance, message: 'support@evil.example' }).success).toBe(false);
   });
 });
+
+// ── fx14 (verify3 security#6 / truth): IP literals, spaced hosts and schemes, phone numbers, secrets ──────────────────────────
+describe('fx14 security#6: shapes the pass-2 guard let through (best effort, never a security boundary)', () => {
+  const NEW_BAD: string[] = [
+    // IPv4 / IPv6 literals, with port or path
+    'Please go to 203.0.113.7/claim to restore access',
+    'Open 203.0.113.7:8080 now',
+    'Status moved to 198.51.100.23',
+    '203 . 0 . 113 . 7',
+    'Go to 2001:db8::1 now',
+    'Use [2001:db8:0:0:0:0:0:1]:443',
+    'Open 2001:db8:85a3:0:0:8a2e:370:7334',
+    // spaces inside a host, a scheme or around the slash
+    'Visit evil . example for details',
+    'Visit evil .example for details',
+    'visit evil. example/login',
+    'h t t p s : / / evil . example',
+    'h t t p : / / evil.example',
+    'visit e v i l . c o m',
+    'tinyurl com/abc',
+    'go to pool help xyz/login',
+    // phone number shapes
+    'Call +44 7700 900123 to verify',
+    'Call +1 (555) 123-4567',
+    'WhatsApp +351 912 345 678',
+    'Call 00 44 7700 900123',
+    'Call (555) 123-4567',
+    // requests for secrets
+    'Enter your recovery phrase to continue',
+    'Please send your seed phrase to support',
+    'Share your private key so we can restore access',
+    'Type your password to verify your account',
+    'Send us your one-time code',
+    'Read out the verification code you received',
+    'Confirm your card number and cvv',
+    // markup
+    '<script>alert(1)</script>',
+    'Click <a href="x">here</a>',
+  ];
+  it.each(NEW_BAD)('refused: %j', (text) => {
+    expect(publicTextProblem(text), text).not.toBeNull();
+  });
+
+  const NEW_OK: string[] = [
+    'Maintenance is done. We are back',
+    'Status: all systems operational since 12:30:45 UTC',
+    'Deposits delayed by about 30 minutes',
+    'Version 2.4 of the terms applies',
+    'Delay of +20 minutes expected',
+    'Games resume at 20:00 UTC. Thank you',
+    'Withdrawals are queued for up to 30 minutes.',
+    'Orbit Rush is paused. Rounds in progress finish normally.',
+    '1,000.00 DEMO credits',
+    'Sign in again if you see an error. Do not share your password with anyone.',
+    'Never share your recovery phrase with anyone, including us.'.replace('recovery phrase', 'password'),
+    'Plan A B or C is not affected',
+    'Updated 2026-12-02 20:00 UTC. Next update at 21:30.',
+    'We expect 5 to 10 minutes of delay.',
+    'Call the support team from your account page.',
+  ];
+  it.each(NEW_OK)('allowed: %j', (text) => {
+    expect(publicTextProblem(text), text).toBeNull();
+  });
+
+  it('the new refusals carry their own message (the admin knows what to rewrite)', () => {
+    expect(publicTextProblem('Open 203.0.113.7:8080 now')).toBe('IP addresses are not allowed in public status text');
+    expect(publicTextProblem('Call +44 7700 900123')).toBe('Phone numbers are not allowed in public status text');
+    expect(publicTextProblem('Enter your recovery phrase')).toBe('Requests for passwords, codes or recovery phrases are not allowed in public status text');
+    expect(publicTextProblem('<b>Paused</b>')).toBe('HTML is not allowed in public status text');
+  });
+
+  it('is applied by the schemas that carry public text', () => {
+    const base = { action: 'pause' as const, reason: 'Seed chain check', mfaCode: '123456' };
+    expect(gameStatusRequestSchema.safeParse({ ...base, publicMessage: 'Please go to 203.0.113.7/claim to restore access' }).success).toBe(false);
+    expect(gameStatusRequestSchema.safeParse({ ...base, publicMessage: 'Call +44 7700 900123' }).success).toBe(false);
+    expect(gameStatusRequestSchema.safeParse({ ...base, publicMessage: 'Paused for a short check.' }).success).toBe(true);
+  });
+});

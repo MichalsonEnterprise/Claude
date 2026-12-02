@@ -126,13 +126,14 @@ test.describe('ADMIN › Blockchain management', () => {
       .getByLabel('Reason (required)')
       .fill('E2E: rotating the keeper signer on schedule');
     await dialog.getByLabel('Authenticator code').fill('123456');
-    await dialog.getByRole('button', { name: 'Send for approval', exact: true }).click();
-    await expect(dialog.getByText(/looks like a private key/)).toBeVisible();
+    // verify3 truth#10: the rule is checked BEFORE anything is sent — the confirm button waits and says why, and the typed
+    // code is never cleared (nothing was sent, so no one-time code was spent)
+    await expect(dialog.getByTestId('reason-dialog-blocked')).toContainText(/looks like a private key/);
+    await expect(dialog.getByRole('button', { name: 'Send for approval', exact: true })).toBeDisabled();
     await dialog.getByLabel('New public address').fill('0x1234');
-    // the form clears the code after a refused attempt; the address check runs before anything is sent, so any 6 digits do
-    await dialog.getByLabel('Authenticator code').fill('123456');
-    await dialog.getByRole('button', { name: 'Send for approval', exact: true }).click();
-    await expect(dialog.getByText(/valid EVM address/).first()).toBeVisible();
+    await expect(dialog.getByTestId('reason-dialog-blocked')).toContainText(/valid EVM address/);
+    await expect(dialog.getByRole('button', { name: 'Send for approval', exact: true })).toBeDisabled();
+    await expect(dialog.getByLabel('Authenticator code')).toHaveValue('123456');
     await dialog.getByLabel('New public address').fill(newAddress);
     await chooseCategory(dialog);
     await dialog

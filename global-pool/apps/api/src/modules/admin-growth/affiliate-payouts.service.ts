@@ -22,7 +22,15 @@ import { addHours } from '../../common/time';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { AdminSecurityService } from '../admin/admin-security.service';
 import { approvalRef } from '../admin/four-eyes.service';
-import { claimUnexpiredApproval, expireLapsedApprovals, lockProposal } from '../admin/four-eyes-support';
+import {
+  REQUESTER_NOTE,
+  assertRequesterStillValid,
+  claimUnexpiredApproval,
+  expireLapsedApprovals,
+  lockProposal,
+  requesterStatesOf,
+  type RequesterState,
+} from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import { credits } from './growth-common';
 
@@ -102,8 +110,11 @@ export const canSeeRgDetail = (admin: Pick<AuthAdmin, 'permissions'>): boolean =
 
 /**
  * The checks an APPROVAL needs (a rejection needs none). Evaluated again inside the confirming transaction.
- * `rgDetail` = the reader may see WHY (self-exclusion / cooling-off); without it the row reads "Not eligible for payout" /
- * "Eligibility check failed" and says nothing about the reason. The server-side refusal itself does not depend on who asks.
+ * `rgDetail` = the reader may see WHY. A reader WITHOUT it (Marketing, Finance, the Read-only auditor) gets ONE combined row,
+ * "Payout eligibility", that folds the self-exclusion / cooling-off fact together with the open-fraud-case and suspended-account
+ * facts (fx14, verify3 security#1): when that row fails nobody can tell which of the three it is — a separate row existing only for
+ * the self-exclusion fact told a reader that a failure there meant "this affiliate is self-excluded". The server-side refusal does
+ * not depend on who asks, and its message for such a reader is the same neutral sentence.
  */
 export function prechecks(
   r: Pick<PayoutRow, 'status' | 'aff_status' | 'kyc_now' | 'open_cases' | 'excluded' | 'suspended'>,
@@ -118,7 +129,7 @@ export function prechecks(
     detail,
     blocker: ok ? null : blocker,
   });
-  return [
+  const head = [
     check('open', 'Request is open', r.status === 'requested', r.status === 'requested' ? 'requested' : r.status, `the request is already ${r.status}`),
     check(
       'affiliate',
@@ -128,10 +139,18 @@ export function prechecks(
       `the affiliate is ${r.aff_status.replace('_', ' ')}`,
     ),
     check('kyc', `KYC ${kycLevel}`, kycAtLeast(kyc, REFERRAL_PROGRAM.minKycToPayout), kyc.replace('_', ' '), `the affiliate's KYC is below ${kycLevel}`),
+  ];
+  if (!rgDetail) {
+    const eligible = r.open_cases === 0 && !r.excluded && !r.suspended;
+    return [
+      ...head,
+      check('eligibility', 'Payout eligibility', eligible, eligible ? 'clear' : 'Eligibility check failed', 'the affiliate is not eligible for payout'),
+    ];
+  }
+  return [
+    ...head,
     check('cases', 'No open fraud case', r.open_cases === 0, r.open_cases === 0 ? 'none' : `${r.open_cases} open`, 'a fraud case is open'),
-    rgDetail
-      ? check('rg', 'Not self-excluded or cooling off', !r.excluded, r.excluded ? 'excluded' : 'clear', 'the affiliate is self-excluded or cooling off')
-      : check('eligibility', 'Eligible for payout', !r.excluded, r.excluded ? 'Eligibility check failed' : 'clear', 'the affiliate is not eligible for payout'),
+    check('rg', 'Not self-excluded or cooling off', !r.excluded, r.excluded ? 'excluded' : 'clear', 'the affiliate is self-excluded or cooling off'),
     check('account', 'Account not suspended', !r.suspended, r.suspended ? 'suspended' : 'clear', 'the account is suspended'),
   ];
 }
@@ -191,6 +210,8 @@ export class AffiliatePayoutsService {
       : [];
     const byTarget = new Map<string, ApprovalWithPeople[]>();
     for (const a of approvals) byTarget.set(a.targetId, [...(byTarget.get(a.targetId) ?? []), a]);
+    // verify3 power#3: is the admin who proposed each decision still active and still holding the payout permission?
+    const requesterStates = await requesterStatesOf(this.prisma, approvals, () => ({ permission: PERMISSION }));
     const [pendingCount, eligible] = await Promise.all([
       this.prisma.adminApproval.count({ where: { status: 'pending', action: { in: ACTIONS } } }),
       this.eligibleApprovers(),
@@ -244,11 +265,11 @@ export class AffiliatePayoutsService {
           prechecks: checks,
           canApprove: checks.every((c) => c.ok),
           isDemo: r.is_demo,
-          proposal: pending ? this.view(pending, admin, now) : null,
+          proposal: pending ? this.view(pending, admin, now, requesterStates.get(pending.id)) : null,
           history: list
             .filter((a) => a.id !== pending?.id)
             .slice(0, 4)
-            .map((a) => this.view(a, admin, now)),
+            .map((a) => this.view(a, admin, now, requesterStates.get(a.id))),
         };
       }),
     };
@@ -259,7 +280,7 @@ export class AffiliatePayoutsService {
     return a.status === 'pending' && typeof v === 'string' && new Date(v) <= now;
   }
 
-  private view(a: ApprovalWithPeople, admin: AuthAdmin, now: Date) {
+  private view(a: ApprovalWithPeople, admin: AuthAdmin, now: Date, requesterState: RequesterState = 'active') {
     const p = payloadOf(a);
     const lapsed = this.lapsed(a, now);
     const isRequester = a.requestedByAdminId === admin.id;
@@ -284,6 +305,9 @@ export class AffiliatePayoutsService {
           : canDecide
             ? 'can_decide'
             : 'not_eligible'),
+      /** fx14 (power#3): `disabled` / `lost_permission` = the proposal can be declined but not approved (409 REQUESTER_*). */
+      requesterState,
+      requesterNote: requesterState === 'active' ? null : REQUESTER_NOTE[requesterState],
     };
   }
 
@@ -425,11 +449,14 @@ export class AffiliatePayoutsService {
     if (approval.requestedByAdminId === admin.id) {
       throw new AppError('FORBIDDEN', 'Four-eyes rule: a different admin must decide this proposal', { reason: 'self_approval' });
     }
+    // verify3 power#3: applying a proposal needs a proposer who is still active and still holds the payout permission (declining stays open)
+    if (input.decision === 'approve') await assertRequesterStillValid(this.prisma, approval, { permission: PERMISSION });
     await this.security.assertSensitive(admin, PERMISSION, { reason: input.reason, mfaCode: input.mfaCode });
     const p = payloadOf(approval);
     const proposed = (approval.action === PAYOUT_APPROVE_ACTION ? 'approve' : 'reject');
     const now = new Date();
     return this.prisma.tx(async (tx) => {
+      if (input.decision === 'approve') await assertRequesterStillValid(tx, approval, { permission: PERMISSION });
       // the claim carries the expiry predicate too (fx12, power#9), like the chain and Compliance modules
       const claimed = await claimUnexpiredApproval(tx, {
         id: approval.id,

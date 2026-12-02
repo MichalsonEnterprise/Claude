@@ -19,3 +19,17 @@ describe('audit-chain verification cool-down (fx8 power#9 / security#5)', () => 
     expect(chainCheckCooldown(new Date(now.getTime() - 1_000), now).allowed).toBe(false);
   });
 });
+
+describe('fx14 (verify3 runner#7): a result that found a break is not shown for the full cool-down', () => {
+  const now = new Date('2026-12-01T12:00:00Z');
+  it('an intact result keeps the 5 minutes, a failed one only 30 seconds', () => {
+    const minuteAgo = new Date(now.getTime() - 60_000);
+    expect(chainCheckCooldown(minuteAgo, now, CHAIN_VERIFY_COOLDOWN_MS, true).allowed).toBe(false);
+    // the SAME age with a failed result: a new run is allowed at once
+    expect(chainCheckCooldown(minuteAgo, now, CHAIN_VERIFY_COOLDOWN_MS, false)).toEqual({ allowed: true, nextRunAt: null });
+    const tenSecondsAgo = new Date(now.getTime() - 10_000);
+    const r = chainCheckCooldown(tenSecondsAgo, now, CHAIN_VERIFY_COOLDOWN_MS, false);
+    expect(r.allowed).toBe(false);
+    expect(r.nextRunAt?.toISOString()).toBe(new Date(tenSecondsAgo.getTime() + 30_000).toISOString());
+  });
+});

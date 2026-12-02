@@ -1571,3 +1571,20 @@ describe('fx13 · C5 restricted countries (truth#18)', () => {
     );
   });
 });
+
+describe('verify3 power#3 — a compliance / system request whose requester is disabled cannot be approved', () => {
+  const card = (r: ChangeRequestRow) => render(<ChangeRequestCard row={r} scope="compliance" />);
+  const approveDisabled = (html: string) => /<button[^>]*\sdisabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Approve/.test(html);
+  it('Approve is disabled with the notice; Decline stays', () => {
+    const html = card(request({ requesterState: 'disabled', requesterNote: 'The admin who asked for this is no longer active.' }));
+    expect(html).toMatch(/data-requester-state="disabled"/);
+    expect(text(html)).toMatch(/Requester disabled/);
+    expect(approveDisabled(html)).toBe(true);
+    expect(buttons(html)).toContain('Decline');
+  });
+  it('an active requester shows no notice and an enabled Approve', () => {
+    const html = card(request({ requesterState: 'active' }));
+    expect(html).not.toMatch(/data-requester-state/);
+    expect(approveDisabled(html)).toBe(false);
+  });
+});

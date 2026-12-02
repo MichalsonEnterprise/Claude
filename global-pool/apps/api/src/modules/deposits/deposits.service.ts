@@ -259,7 +259,7 @@ export class DepositsService {
         return 'a break or self-exclusion is active';
       throw err;
     }
-    if (!(await this.flags.isEnabled('deposits.enabled')))
+    if (!(await this.flags.isEnabled('deposits.enabled', tx)))
       return 'deposits are paused by the operator';
     const limits = await tx.rgLimit.findMany({
       where: { userId: deposit.userId, type: 'deposit' },

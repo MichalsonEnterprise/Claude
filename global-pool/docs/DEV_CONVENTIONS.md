@@ -65,6 +65,15 @@ Repository: `/home/user/Claude` (branch `claude/keen-wozniak-q8eb3p`). The platf
   (admin TOTP / passwords of that database; default: the shared `apps/api/.dev/demo-admins.json`). The QA crawler
   (`apps/web/scripts/qa-crawler.mjs`) reads the same variable, plus `QA_CRAWL_OUT` for its output directory.
 
+## Database connections inside a transaction (fx14, verify3 power#0)
+- **Never touch the root `PrismaService` (or any service that defaults to it) from inside a `prisma.tx(...)` / `idempotency.run(...)` callback.** The pool is small; a transaction that waits for a SECOND
+  connection while holding its own deadlocks the pool under a burst (`P2024` after the pool timeout, `500`). Pass the transaction client (`tx`) to every helper — including the cached ones: `FeatureFlagsService.isEnabled(key, tx)`,
+  `GeoService.isPermitted(country, tx)`, `GameConfigService.assertAcceptsNewBets(..., tx)`, `RestrictionsService.active(id, tx)`. A cache that refreshes must accept a `db` argument.
+- **Prove it with a small pool.** The e2e helper pattern in `test/fx14-pool-burst.e2e-spec.ts` boots the whole app with `connection_limit=1` (any second connection from inside a transaction then times out at once) and with
+  `connection_limit=4` plus a burst of 4× the pool, right after dropping the caches (`FeatureFlagsService.invalidate()`, `GameConfigService.invalidate()`, `GeoService.invalidate()`).
+- **A refusal for an admin whose requester is no longer valid** (`REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION`) is a rule of every four-eyes module: use `assertRequesterStillValid(db, approval, { permission | anyRole })` from
+  `admin/four-eyes-support.ts` in the APPROVING branch (before the fresh code is spent, and again inside the decision transaction); declining stays open.
+
 ## Stack & layout
 ```
 global-pool/

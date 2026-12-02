@@ -1,10 +1,10 @@
 import type { Request } from 'express';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { AppError } from '../../common/errors';
 import { AppConfig } from '../../config/app-config';
 import { parseEnv } from '../../config/env';
-import type { PrismaService } from '../../infra/prisma/prisma.service';
+import type { Db, PrismaService } from '../../infra/prisma/prisma.service';
 import { GeoService } from './geo.service';
 
 const base = {
@@ -157,5 +157,38 @@ describe('GeoService — decision against geo_rules + RESTRICTED_COUNTRIES', () 
       ].sort(),
     );
     expect(JSON.stringify(d)).not.toMatch(/vpn|proxy|bypass/i);
+  });
+});
+
+describe('GeoService — verify3 power#0 (no second connection inside a transaction)', () => {
+  it('a rule refresh runs on the client the caller passes (a transaction), not on the root client', async () => {
+    const rootRead = vi.fn(() => Promise.resolve([{ countryCode: 'GB', status: 'blocked' }]));
+    const txRead = vi.fn(() => Promise.resolve([{ countryCode: 'PT', status: 'blocked' }]));
+    const g = new GeoService(
+      { geoRule: { findMany: rootRead } } as unknown as PrismaService,
+      new AppConfig(parseEnv(base)),
+    );
+    const tx = { geoRule: { findMany: txRead } } as unknown as Db;
+    expect(await g.isPermitted('PT', tx)).toBe(false);
+    expect(txRead).toHaveBeenCalledTimes(1);
+    expect(rootRead).not.toHaveBeenCalled();
+    // the refreshed rules are cached for everybody
+    expect(await g.isPermitted('PT')).toBe(false);
+    expect(rootRead).not.toHaveBeenCalled();
+  });
+
+  it('a refresh that started before invalidate() does not put its older rules back into the cache', async () => {
+    let release!: (v: unknown) => void;
+    const slow = vi.fn(() => new Promise((resolve) => (release = resolve)));
+    const g = new GeoService(
+      { geoRule: { findMany: slow } } as unknown as PrismaService,
+      new AppConfig(parseEnv(base)),
+    );
+    const pending = g.isPermitted('GB');
+    g.invalidate();
+    release([{ countryCode: 'GB', status: 'allowed' }]);
+    expect(await pending).toBe(true);
+    slow.mockImplementation(() => Promise.resolve([{ countryCode: 'GB', status: 'blocked' }]));
+    expect(await g.isPermitted('GB')).toBe(false); // read again from the database, not from the late result
   });
 });

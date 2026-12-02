@@ -18,6 +18,7 @@ import {
   offerWording,
   resolveLinkPath,
   scanCopy,
+  scanEssentialNotice,
   type CopyHit,
 } from './marketing-copy';
 
@@ -123,18 +124,62 @@ export const MARKETING_CONSENT_NOTE =
   'Marketing messages reach only players with a recorded opt-in, who can switch Promotions off any time in Account > Notifications; never sent to self-excluded, cooling-off, restricted or non-consenting players. Service notices are separate.';
 
 /**
- * Who a service notice (announcement) reaches, by type (verify wave 3, security#1). A notice of type INFO is not essential, so it
- * is treated like marketing for delivery: only players with the recorded in-app opt-in, never self-excluded or cooling-off
- * players. Only MAINTENANCE, WARNING and REGULATORY notices are service notices that reach every active account (self-excluded
- * and cooling-off players included). The site banner, when selected, is shown to every visitor either way.
+ * Who a service notice (announcement) reaches, by TYPE (verify wave 3 security#1, verify3 security#0). The author picks the type,
+ * so the type decides how far a notice may travel, and only the one that must reach everybody goes everywhere:
+ *
+ *  - REGULATORY (a legal / licence / terms notice): every ACTIVE account, self-excluded and cooling-off players included — the only
+ *    type that reaches players who cannot play;
+ *  - MAINTENANCE and WARNING (operational notices): signed-in players who finished onboarding and 18+ confirmation and who are NOT
+ *    self-excluded, cooling off, suspended or gaming-blocked — a player who cannot play has nothing to act on, so these never
+ *    reach them. Restricted-region players are still reached (they can sign in and withdraw; owner question);
+ *  - INFO: like marketing — only players with the recorded in-app opt-in, never self-excluded or cooling-off players.
+ *
+ * The site banner, when selected, is shown to every visitor whatever the type. All three non-info types are "essential": they get
+ * the stricter second scan (no play / return wording, a service topic is required) and a checklist item of their own.
  */
 export const ANNOUNCEMENT_ESSENTIAL_TYPES = ['maintenance', 'warning', 'regulatory'] as const;
 export const isEssentialAnnouncement = (type: unknown): boolean =>
   (ANNOUNCEMENT_ESSENTIAL_TYPES as readonly unknown[]).includes(type);
+export type AnnouncementAudienceTier = 'every_account' | 'active_players' | 'opted_in';
+/** Delivery tier of an announcement type; an unknown type is the narrowest tier (fail closed). */
+export function announcementAudienceTier(type: unknown): AnnouncementAudienceTier {
+  if (type === 'regulatory') return 'every_account';
+  if (type === 'maintenance' || type === 'warning') return 'active_players';
+  return 'opted_in';
+}
+export const ANNOUNCEMENT_TIER_NOTE: Record<AnnouncementAudienceTier, string> = {
+  every_account:
+    'In-app: every active account, self-excluded and cooling-off players included (a regulatory notice is the only type that may reach them). Site banner: every visitor.',
+  active_players:
+    'In-app: signed-in players who finished onboarding and are not self-excluded, cooling off, suspended or gaming-blocked. Self-excluded and cooling-off players never receive it. Site banner: every visitor.',
+  opted_in:
+    'In-app: only players with a recorded opt-in (Promotions switched on in Account > Notifications) who are not self-excluded or cooling off. Site banner: every visitor.',
+};
+export const ANNOUNCEMENT_TIER_LABEL: Record<AnnouncementAudienceTier, string> = {
+  every_account: 'Every active account',
+  active_players: 'Active players (not excluded, cooling off or suspended)',
+  opted_in: 'Opted-in players only',
+};
+/** What the audience preview says for ONE type (exactly who gets it). */
+export const announcementAudienceNote = (type: unknown): string => ANNOUNCEMENT_TIER_NOTE[announcementAudienceTier(type)];
+/** Every announcement type with who receives it (the audience preview lists all four). */
+export const ANNOUNCEMENT_AUDIENCE_BY_TYPE: readonly {
+  type: AnnouncementType;
+  tier: AnnouncementAudienceTier;
+  label: string;
+  note: string;
+}[] = (['regulatory', 'maintenance', 'warning', 'info'] as const).map((type) => {
+  const tier = announcementAudienceTier(type);
+  return { type, tier, label: ANNOUNCEMENT_TIER_LABEL[tier], note: ANNOUNCEMENT_TIER_NOTE[tier] };
+});
+/**
+ * Kept for older readers: `essential` is the maintenance / warning / regulatory sentence, `info` the opt-in one. New code uses
+ * `announcementAudienceNote(type)` — a maintenance notice and a regulatory notice do NOT reach the same accounts.
+ */
 export const ANNOUNCEMENT_AUDIENCE_NOTE = {
   essential:
-    'In-app: every active account, self-excluded and cooling-off players included, because a maintenance, warning or regulatory notice is a service notice. Site banner: every visitor.',
-  info: 'In-app: only players with a recorded opt-in (Promotions switched on in Account > Notifications) who are not self-excluded or cooling off. Info notices never reach excluded players. Site banner: every visitor.',
+    'Regulatory notice: every active account, self-excluded and cooling-off players included. Maintenance and warning notices: active players only (never self-excluded, cooling-off, suspended or not-onboarded accounts). Site banner: every visitor.',
+  info: ANNOUNCEMENT_TIER_NOTE.opted_in,
 } as const;
 
 export const scheduleSchema = z.strictObject({
@@ -891,14 +936,44 @@ export function runMarketingChecks(
     });
     if (!channels) find('channels', 'No channel selected', 'Choose the site banner, the in-app notification, or both.');
     const essential = isEssentialAnnouncement(a.type);
+    if (essential) {
+      // verify3 security#0: an essential notice (maintenance, warning, regulatory) may reach players who cannot play, so it is
+      // scanned a second time — no play / entry / return wording, offer, add-funds call, game, seat, table, round or draw — and it
+      // must name a service topic. Advisory like every scan: the reviewer's "this really is a service notice" item is the control.
+      const scan = scanEssentialNotice([a.title ?? '', a.message ?? '']);
+      const bad = scan.wording.length > 0;
+      const noTopic = !scan.hasServiceTopic;
+      add({
+        key: 'essential_notice',
+        label: 'Essential notice: service topic only, no play wording (advisory)',
+        state: bad || noTopic ? 'fail' : 'pass',
+        blocking: true,
+        result: bad ? 'play or offer wording' : noTopic ? 'no service topic' : 'service topic',
+        detail:
+          'Maintenance, warning and regulatory notices can reach players who cannot play, so they may only talk about the service: no “play”, “join”, “come back”, “we miss you”, game names, seats, tables, rounds, draws, the pool, prizes or offers, and the text must name what it is about (maintenance, security, a statement, limits, a legal notice …). ' +
+          BLOCKING_MEANING,
+      });
+      if (bad)
+        find(
+          'message',
+          'Play or return-to-play wording in an essential notice',
+          `“${scan.wording.slice(0, 4).join('”, “')}”: an essential notice can reach self-excluded and cooling-off players. It must not invite anyone to play, enter, join or come back — rewrite it as a plain service statement.`,
+        );
+      if (noTopic)
+        find(
+          'message',
+          'Essential notice names no service topic',
+          'Say what the notice is about: maintenance or downtime, security or account access, a statement, limits, or a legal / regulatory change.',
+        );
+    }
     add({
       key: 'service_audience',
       label: 'Who receives it',
       state: 'pass',
       blocking: false,
       policy: true,
-      result: essential ? 'every active account' : 'opted-in players only',
-      detail: essential ? ANNOUNCEMENT_AUDIENCE_NOTE.essential : ANNOUNCEMENT_AUDIENCE_NOTE.info,
+      result: ANNOUNCEMENT_TIER_LABEL[announcementAudienceTier(a.type)].toLowerCase(),
+      detail: announcementAudienceNote(a.type),
     });
   }
   if (kind === 'notification') {
@@ -984,5 +1059,22 @@ export const REVIEW_CHECKLIST: readonly { key: string; label: string }[] = [
   { key: 'audience', label: 'Excluded audiences are unchanged and no consent rule is bypassed' },
   { key: 'translation', label: 'Translations (where present) reviewed' },
 ];
+
+/**
+ * The item an ANNOUNCEMENT adds to the checklist (verify3 security#0): the scanner is advisory and the author chooses the type, so the
+ * reviewer confirms in so many words that this is a service notice and not a promotion — before it can reach anybody.
+ */
+export const SERVICE_NOTICE_CHECK = {
+  key: 'service_notice',
+  label: 'This really is a service notice (maintenance, safety or a legal notice) — not a promotion, an invitation to play or a way to bring players back',
+} as const;
+
+/**
+ * The checklist for one kind of item: the five common items, plus the service-notice confirmation for every announcement. Approval
+ * is refused (400 `VALIDATION_FAILED`, `field: checklist`) until each one is ticked.
+ */
+export function reviewChecklistFor(kind: string): readonly { key: string; label: string }[] {
+  return kind === 'announcement' ? [...REVIEW_CHECKLIST, SERVICE_NOTICE_CHECK] : REVIEW_CHECKLIST;
+}
 
 export { DEMO_CREDITS_LABEL as MARKETING_CREDITS_LABEL };

@@ -254,6 +254,13 @@ and checked. The S6 flag `games.simulation.enabled` ("Switch off Games") is enfo
 changes (`GET /games*` reports `availability.state = 'paused'`). Open question for the owner: whether a player should keep access to the existing rounds of a switched-off title — we keep reads
 and finishing open rounds and refuse only NEW stakes.
 
+**The global switch is read on the transaction's own connection, and the console says so (fx14, verify3 power#0 / power#2).** The S6 flag is read by the ONE gate every stake route calls
+(`GameConfigService.assertAcceptsNewBets(slug, where, now, tx)`) through `FeatureFlagsService.isEnabled(key, tx)`: a cache refresh runs on the connection the bet transaction already holds. Reading it
+through the root client from inside the transaction (fx12's first version) needed a SECOND pool connection, so a burst of about 2.5× the pool size right after the 15 s flag cache expired held every
+connection and failed with `500` after the pool timeout. `test/fx14-pool-burst.e2e-spec.ts` boots the API with a pool of 4 (a burst of 16 bets with cold caches, with the switch on and off) and with a pool
+of ONE connection (every stake route settles with every cache cold). While the switch is OFF the Game Management console no longer says "live": G1 / G3 / G5 show `Paused · global switch`
+(`state: 'paused_global'`), `acceptingNewBets` 0, a `banner` and a `global_switch` check; the console still cannot flip it.
+
 **Enforcement is server-side, inside the bet transaction.** `GameConfigService.assertAcceptsNewBets` / `assertStake`
 run in `BetsService.placeInstant`, the Twenty-One / Vault Sweeper / High Card open paths and the Orbit Rush bet (REST and
 socket). Refusals are typed: `503 SERVICE_UNAVAILABLE` with `details.reason` `GAMES_PAUSED | GAME_DISABLED | GAME_PAUSED |

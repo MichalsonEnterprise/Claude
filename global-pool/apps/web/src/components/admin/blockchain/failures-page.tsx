@@ -23,7 +23,7 @@ import {
   Pagination,
   Panel,
   Pill,
-  QueryError,
+  QueryView,
   count,
   type Column,
 } from '@/components/admin-b/primitives';
@@ -246,13 +246,8 @@ export function FailuresPage() {
         crumb="Failed transactions"
         description="On-chain operations that failed, got stuck or arrived in an unsupported form. When a transfer fails, the ledger returns the full amount to the player’s Available balance by itself — no admin can return, redirect or pay out funds. The one action is a request (reason, 2FA, second admin) to hand ONE stuck withdrawal to the existing broadcaster again; amounts and destinations can’t be edited."
       />
-      {f.isPending ? (
-        <PageSkeleton tiles={3} rows={5} />
-      ) : f.isError || !f.data ? (
-        <QueryError error={f.error} onRetry={() => void f.refetch()} />
-      ) : (
-        (() => {
-          const data: ChainFailuresResponse = f.data;
+      <QueryView query={f} skeleton={<PageSkeleton tiles={3} rows={5} />}>
+        {(data: ChainFailuresResponse) => {
           const current = open ? (data.items.find((r) => r.id === open.id) ?? open) : null;
           return (
             <>
@@ -416,8 +411,8 @@ export function FailuresPage() {
               ) : null}
             </>
           );
-        })()
-      )}
+        }}
+      </QueryView>
     </PageStack>
   );
 }

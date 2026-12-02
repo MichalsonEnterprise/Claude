@@ -454,6 +454,23 @@ describe('ADM-C4 · sanctions screening (DEMO list adapter, no live provider)', 
     expect(actions).toEqual(expect.arrayContaining(['sanctions.screening.run', 'compliance.sanctions_confirm.requested', 'sanctions.screening.confirmed', 'compliance.sanctions_confirm.approved']));
   });
 
+  it('fx14 (verify3 power#3): a confirm request whose requester was disabled cannot be approved (409 REQUESTER_DISABLED); declining it works and changes nothing', async () => {
+    const requester = await actor('compliance', 'K. Soon Disabled');
+    const fresh = (await postMfa(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Ines Velasco', reason: 'Second screening for the requester check', idempotencyKey: idem() }).expect(201)).body.screening;
+    expect(fresh).toMatchObject({ status: 'needs_review' });
+    const req = (await postMfa(requester, `/admin/compliance/sanctions/${fresh.id}/confirm-requests`, { reason: 'Name and year of birth both match', idempotencyKey: idem() }).expect(201)).body.request;
+    expect(req.requesterState).toBe('active');
+    await t.prisma.adminUser.update({ where: { id: requester.id }, data: { status: 'disabled' } });
+    const view = (await get(comp2, '/admin/compliance/sanctions').expect(200)).body.requests.find((r: { id: string }) => r.id === req.id);
+    expect(view).toMatchObject({ requesterState: 'disabled', canDecide: true });
+    expect(view.requesterNote).toMatch(/has been disabled/);
+    const refused = await postMfa(comp2, `/admin/compliance/changes/${req.id}/decision`, { decision: 'approve', reason: 'Trying to approve a stale request' }).expect(409);
+    expect(refused.body.error.details).toMatchObject({ reason: 'REQUESTER_DISABLED', requesterState: 'disabled' });
+    expect((await t.prisma.sanctionsScreening.findUniqueOrThrow({ where: { id: fresh.id } })).status).toBe('needs_review');
+    await postMfa(comp2, `/admin/compliance/changes/${req.id}/decision`, { decision: 'decline', reason: 'The requester is disabled: ask again' }).expect(200);
+    expect((await t.prisma.sanctionsScreening.findUniqueOrThrow({ where: { id: fresh.id } })).status).toBe('needs_review'); // nothing was confirmed
+  });
+
   it('a dismissal needs only one admin, and a declined confirmation changes nothing', async () => {
     const mk = async () =>
       (await postMfa(comp, '/admin/compliance/sanctions/screenings', { subjectType: 'name', subject: 'Demo Listed Person', reason: 'Routine check', idempotencyKey: idem() }).expect(201)).body.screening as { id: string };

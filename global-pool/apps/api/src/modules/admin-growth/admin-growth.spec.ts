@@ -122,7 +122,7 @@ describe('payout pre-checks (an approval needs all of them; a rejection needs no
   it('fx12 (security#2): a reader without rg.read + aml.read gets a neutral eligibility row that never names the self-exclusion', () => {
     const excluded = prechecks({ ...ok, excluded: true }, false);
     const row = excluded.find((c) => !c.ok)!;
-    expect(row).toMatchObject({ key: 'eligibility', label: 'Eligible for payout', detail: 'Eligibility check failed', blocker: 'the affiliate is not eligible for payout' });
+    expect(row).toMatchObject({ key: 'eligibility', label: 'Payout eligibility', detail: 'Eligibility check failed', blocker: 'the affiliate is not eligible for payout' });
     expect(JSON.stringify(excluded)).not.toMatch(/exclu|cooling/i);
     expect(approvalBlockedMessage('PO-1006', excluded)).toBe('PO-1006 cannot be approved while the affiliate is not eligible for payout');
     // the refusal itself is the same for everybody; only the words differ
@@ -131,6 +131,25 @@ describe('payout pre-checks (an approval needs all of them; a rejection needs no
     expect(JSON.stringify(prechecks(ok, false))).not.toMatch(/exclu|cooling/i);
     // the detail stays for Compliance and Super Admin
     expect(prechecks({ ...ok, excluded: true }, true).find((c) => !c.ok)).toMatchObject({ key: 'rg', detail: 'excluded' });
+  });
+  it('fx14 (verify3 security#1): for a reader without detail the self-exclusion, the open fraud case and the suspension are ONE row — a failure cannot be attributed to one cause', () => {
+    const rowsFor = (over: object) => prechecks({ ...ok, ...over }, false);
+    expect(rowsFor({}).map((c) => c.key)).toEqual(['open', 'affiliate', 'kyc', 'eligibility']);
+    const failing = (over: object) => rowsFor(over).filter((c) => !c.ok);
+    // each of the three causes produces the IDENTICAL row: nothing tells them apart
+    const sig = (over: object) => JSON.stringify(failing(over));
+    expect(failing({ excluded: true })).toHaveLength(1);
+    expect(sig({ excluded: true })).toBe(sig({ open_cases: 2 }));
+    expect(sig({ excluded: true })).toBe(sig({ suspended: true }));
+    expect(sig({ excluded: true })).toBe(sig({ excluded: true, open_cases: 1, suspended: true }));
+    // a separate row never exists for the self-exclusion fact: the other rows are ok when only it is true
+    expect(rowsFor({ excluded: true }).filter((c) => c.ok).map((c) => c.key)).toEqual(['open', 'affiliate', 'kyc']);
+    // the refusal sentence is the neutral one whichever it is
+    for (const over of [{ excluded: true }, { open_cases: 2 }, { suspended: true }]) {
+      expect(approvalBlockedMessage('PO-1006', rowsFor(over))).toBe('PO-1006 cannot be approved while the affiliate is not eligible for payout');
+    }
+    // Compliance / Super Admin keep every detail
+    expect(prechecks({ ...ok, open_cases: 2 }, true).map((c) => c.key)).toEqual(['open', 'affiliate', 'kyc', 'cases', 'rg', 'account']);
   });
   it('names the reason in plain words', () => {
     expect(prechecks({ ...ok, open_cases: 2 }, true).find((c) => c.key === 'cases')?.detail).toBe('2 open');

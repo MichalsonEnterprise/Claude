@@ -9,6 +9,12 @@
  * or a transaction / key hash (a hex run of 40 or more characters, a base58 run of 32 to 44 characters that looks random, a
  * Bitcoin / Tron address), after the text was normalised.
  *
+ * Also refused (fx14, verify3 security#6): a scheme-less IPv4 / IPv6 literal with an optional port or path, a host written with
+ * spaces around its dots or slashes (`evil . example`, `evil. example/login`, `tinyurl com/abc`, `e v i l . c o m`), a spaced-out
+ * scheme (`h t t p s : / / evil . example`), a phone number shape (`+44 7700 900123`, `00 44 …`, `(555) 123-4567`), an HTML tag, a
+ * request for a recovery phrase, private key, password, PIN or one-time code. Every one of these is a SHAPE check: BEST EFFORT, not a
+ * security boundary (a determined author can still phrase a lure the filter does not know; see the honest limit).
+ *
  * Normalisation (NFKC, then): format and control characters (zero-width space / joiner, soft hyphen, bidi marks, BOM) removed, the
  * dot look-alikes U+3002 / U+FF61 / U+FF0E / U+2024 turned into a full stop, bracketed `[.]` `(.)` `{.}` `[dot]` `(dot)` `[at]`
  * `(at)` `[:]` reread as the character they hide, `dot` between two word characters reread as a full stop, and — for the address
@@ -54,6 +60,45 @@ const DOTTED_HOST =
 const HANDLE = /(?<![\p{L}\p{N}_@])@(?=[\p{L}\p{N}_.]*\p{L})[\p{L}\p{N}_.]{3,}/u;
 const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/u;
 
+/** Runs of three or more single letters separated by one space ("e v i l"): joined for the HOST checks only. */
+const SPACED_LETTERS = /(?<![\p{L}\p{N}])(?:\p{L} ){2,}\p{L}(?![\p{L}\p{N}])/gu;
+
+/**
+ * The text re-read for the host / scheme / IP checks: single letters re-joined, spaces around a dot or a slash taken out when the
+ * shape says "address" — `evil . example`, `evil .example`, `evil. example/login` (a dot followed by a word and a path), a spaced
+ * scheme `h t t p s : / /`. Ordinary sentences ("Done. We are back") are left alone: a dot with no space before it and a word without
+ * a slash after it is a full stop.
+ */
+function addressReading(t: string): string {
+  let s = t.replace(SPACED_LETTERS, (m) => m.replaceAll(' ', ''));
+  s = s.replace(/\s*:\s*\/\s*\/\s*/gu, '://');
+  s = s.replace(/(?<=[\p{L}\p{N}])\s+\.\s*(?=[\p{L}\p{N}])/gu, '.');
+  s = s.replace(/(?<=[\p{L}\p{N}])\.\s+(?=[\p{L}\p{N}-]+\s?\/)/gu, '.');
+  return s;
+}
+
+/** `name tld/path` — a host written with a space where the dot belongs ("tinyurl com/abc"). */
+const SPACED_TLD_PATH =
+  /(?<![\p{L}\p{N}])[\p{L}\p{N}][\p{L}\p{N}-]{1,}\s(?:com|net|org|io|xyz|top|ly|co|me|app|info|biz|link|site|online|club|live|bet|vip|win|cc|tk|ml|ga|cf|gq|zip|support|help|casino)\s?\/[\p{L}\p{N}]/iu;
+const OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
+/** A scheme-less IPv4 address with an optional port and path ("203.0.113.7/claim", "203.0.113.7:8080"). */
+const IPV4 = new RegExp(`(?<![\\p{L}\\p{N}.])${OCTET}(?:\\.${OCTET}){3}(?![\\p{L}\\p{N}]|\\.\\p{N})`, 'u');
+/** An IPv6 literal: a full eight groups, or a compressed form with `::` (a clock time such as 12:30:45 is neither). */
+const IPV6 =
+  /(?<![\p{L}\p{N}:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}))(?![\p{L}\p{N}:])/iu;
+/** A phone number: an international `+` / `00` prefix with at least eight digits, or a bracketed area code. */
+const PHONE =
+  /(?<![\p{L}\p{N}])\+\s?\d[\d\s().-]{6,}\d|(?<![\p{L}\p{N}])00\s?\d{1,3}(?:[\s.-]?\d{2,6}){2,4}(?![\p{L}\p{N}])|\(\d{3}\)\s?\d{3}[\s.-]\d{4}/u;
+const HTML_TAG = /<\/?[a-z][^>]*>/iu;
+/** Secrets are never asked for in status text, in any verb: recovery phrase, seed phrase, private key, mnemonic. */
+const SECRET_NOUN = /\b(?:seed|recovery|secret|backup) (?:phrase|words?)\b|\bprivate key\b|\bmnemonic\b|\bkeystore\b/iu;
+/**
+ * A request (imperative verb within a few words) for a password, PIN, one-time code or card data. "Do not share your password" is
+ * the warning, not the request: a negation directly in front of the verb exempts it.
+ */
+const CREDENTIAL_REQUEST =
+  /(?<!\b(?:do not|don'?t|never|not|should not|must not|cannot|can ?not|won'?t) (?:ever |please |be |to )?)\b(?:enter|send|share|provide|type|paste|submit|give|reply with|confirm|verify|tell us|read out)\b[^.!?]{0,30}\b(?:password|passcode|pin|otp|one[- ]time (?:code|password)|authenticator|2fa|verification code|security code|login details|sign[- ]in details|card number|cvv)\b/iu;
+
 /** A base58 run of 32 to 44 characters that looks random: digits, upper and lower case, and frequent changes between them. */
 function hasBase58Address(compact: string): boolean {
   for (const m of compact.matchAll(/[1-9A-HJ-NP-Za-km-z]{32,}/g)) {
@@ -85,11 +130,22 @@ function hasHexRun(compact: string): boolean {
 /** Returns the problem, or null when the text is fine. Pure; never throws. */
 export function publicTextProblem(text: string): string | null {
   const t = normalizePublicText(text);
-  if (SCHEME_ALWAYS.test(t) || SCHEME_TIGHT.test(t) || ANY_SCHEME_SLASHES.test(t) || WWW.test(t))
-    return 'Links are not allowed in public status text';
-  if (EMAIL.test(t)) return 'E-mail addresses are not allowed in public status text';
+  // the same checks on the "address reading": spaces inside a host, a scheme or an IP address taken out (fx14, security#6)
+  const a = addressReading(t);
+  if (HTML_TAG.test(t)) return 'HTML is not allowed in public status text';
+  for (const r of t === a ? [t] : [t, a]) {
+    if (SCHEME_ALWAYS.test(r) || SCHEME_TIGHT.test(r) || ANY_SCHEME_SLASHES.test(r) || WWW.test(r))
+      return 'Links are not allowed in public status text';
+  }
+  if (EMAIL.test(t) || EMAIL.test(a)) return 'E-mail addresses are not allowed in public status text';
   if (HANDLE.test(t)) return 'Handles (@name) are not allowed in public status text';
-  if (DOTTED_HOST.test(t)) return 'Links and web addresses are not allowed in public status text';
+  if (DOTTED_HOST.test(t) || DOTTED_HOST.test(a) || SPACED_TLD_PATH.test(t))
+    return 'Links and web addresses are not allowed in public status text';
+  if (IPV4.test(t) || IPV4.test(a) || IPV6.test(t) || IPV6.test(a))
+    return 'IP addresses are not allowed in public status text';
+  if (PHONE.test(t)) return 'Phone numbers are not allowed in public status text';
+  if (SECRET_NOUN.test(t) || CREDENTIAL_REQUEST.test(t))
+    return 'Requests for passwords, codes or recovery phrases are not allowed in public status text';
   // address shapes, also on the text with white space and separators removed ("0x 5290 … EE7")
   const compact = t.replace(/[\s._:,-]+/gu, '');
   if (

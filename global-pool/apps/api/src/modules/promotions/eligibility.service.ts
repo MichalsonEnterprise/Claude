@@ -79,10 +79,10 @@ export class PromoEligibilityService {
       return block(ex.kind === 'cooling_off' ? 'cooling_off' : 'self_excluded', ex.endsAt);
     if (active.includes('gaming_blocked')) return block('gaming_blocked');
     if (req) {
-      const check = await this.geo.checkRequest(req);
+      const check = await this.geo.checkRequest(req, db);
       if (!check.permitted) return block('region');
     }
-    if (who.country && !(await this.geo.isPermitted(who.country))) return block('region');
+    if (who.country && !(await this.geo.isPermitted(who.country, db))) return block('region');
     return OK;
   }
 }

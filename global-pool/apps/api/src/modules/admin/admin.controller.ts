@@ -25,7 +25,7 @@ import { z } from 'zod';
 import { CurrentAdmin, ReqMeta, type AuthAdmin, type RequestMeta } from '../../common/request';
 import { createZodDto } from '../../common/zod';
 import { PrismaService } from '../../infra/prisma/prisma.service';
-import { AuditChainCheckService } from '../audit/audit-chain-check.service';
+import { AuditChainCheckService, canRunChainCheck } from '../audit/audit-chain-check.service';
 import { AuditService } from '../audit/audit.service';
 import { AmlService } from '../aml/aml.service';
 import { AffiliatesService } from '../affiliates/affiliates.service';
@@ -236,19 +236,26 @@ export class AdminController {
 
   @Get('audit-logs')
   @RequirePermissions('audit.read')
-  @ApiOperation({ summary: 'Hash-chained audit log (newest first)' })
-  auditLogs(@Query() query: AuditQueryDto) {
-    return this.admin.auditLogs(query);
+  @ApiOperation({
+    summary:
+      'Hash-chained audit log (newest first). Rows are never dropped, but a reader without `aml.read` gets sanctions / AML rows without their free-text reasons and matched entries, and a reader without `system.config.manage` gets staff sign-in / session rows without the admin name, IP address and session reference (fx14, security#2)',
+  })
+  auditLogs(@CurrentAdmin() admin: AuthAdmin, @Query() query: AuditQueryDto) {
+    return this.admin.auditLogs(admin, query);
   }
 
   @Get('audit-logs/verify')
   @RequirePermissions('audit.read')
   @ApiOperation({
     summary:
-      'Recompute the audit hash chain end-to-end — through the ONE shared gate (fx12): at most one recomputation per 5 minutes across every caller and every route (this one, S5 and the finance ledger panel); inside the window the last result comes back with `cached: true`, `computedAt` and `nextRunAt`, and no new audit row is written',
+      'Recompute the audit hash chain end-to-end — through the ONE shared gate (fx12): at most one recomputation per 5 minutes (30 s after a run that found a break) across every caller and every route (this one, S5 and the finance ledger panel); inside the window the last result comes back with `cached: true`, `computedAt` and `nextRunAt`, and no new audit row is written. Only a caller with `audit.read` AND `system.read` can start a run (fx14, power#1); every other `audit.read` holder (Finance, Compliance) gets the last recorded result, `cached: true`, and nothing is recomputed or written (`state: never_checked` when nobody ever ran one)',
   })
   async verifyAudit(@CurrentAdmin() admin: AuthAdmin, @ReqMeta() meta: RequestMeta) {
-    const r = await this.chainCheck.check(admin, meta);
+    // verify3 power#1: only a caller who may RUN a check (audit.read + system.read, as on S5) can start one; every other reader gets
+    // the last recorded result, flagged cached — a GET of a read-only role never writes an audit row under its name
+    const r = canRunChainCheck(admin)
+      ? await this.chainCheck.check(admin, meta)
+      : await this.chainCheck.lastReadOnly();
     return { ...r, total: r.checked };
   }
 

@@ -24,7 +24,15 @@ import { addHours } from '../../common/time';
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { AdminSecurityService } from '../admin/admin-security.service';
 import { approvalRef } from '../admin/four-eyes.service';
-import { claimUnexpiredApproval, expireLapsedApprovals, lockProposal } from '../admin/four-eyes-support';
+import {
+  REQUESTER_NOTE,
+  assertRequesterStillValid,
+  claimUnexpiredApproval,
+  expireLapsedApprovals,
+  lockProposal,
+  requesterStatesOf,
+  type RequesterState,
+} from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import {
   GameConfigService,
@@ -100,6 +108,13 @@ export interface RequestView {
   decidedAt: string | null;
   /** requester | can_decide | not_eligible | decided */
   yourRole: 'requester' | 'can_decide' | 'not_eligible' | 'decided';
+  /**
+   * Is the admin who asked still active and still holding `games.configure`? (fx14, verify3 power#3.) A request whose requester is
+   * `disabled` or `lost_permission` cannot be APPROVED (409 REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION); it can still be declined.
+   */
+  requesterState: RequesterState;
+  /** The sentence the page shows for a requester who is not active; null when they are. */
+  requesterNote: string | null;
   /** Takes effect: configuration limits apply to bets placed after approval. */
   effectNote: string;
 }
@@ -175,6 +190,7 @@ export class GameConfigAdminService {
     admin: AuthAdmin,
     names: Map<string, string>,
     now = new Date(),
+    requesterState: RequesterState = 'active',
   ): RequestView {
     const p = payloadOf(a);
     const kind = a.action === CONFIG_ACTION ? 'config' : 'status';
@@ -234,6 +250,8 @@ export class GameConfigAdminService {
             : canDecide
               ? 'can_decide'
               : 'not_eligible',
+      requesterState,
+      requesterNote: requesterState === 'active' ? null : REQUESTER_NOTE[requesterState],
       effectNote: this.effectNoteOf(kind),
     };
   }
@@ -264,7 +282,8 @@ export class GameConfigAdminService {
       take: opts.take ?? 50,
     });
     const names = await this.gameNames();
-    return rows.map((a) => this.view(a, admin, names));
+    const states = await requesterStatesOf(this.prisma, rows, () => ({ permission: 'games.configure' }));
+    return rows.map((a) => this.view(a, admin, names, new Date(), states.get(a.id) ?? 'active'));
   }
 
   async eligibleApprovers(excludeAdminId?: string) {
@@ -679,6 +698,10 @@ export class GameConfigAdminService {
         },
       );
     }
+    // verify3 power#3: the requester must still be active and hold `games.configure` when the request is APPROVED (declining stays open);
+    // checked before the fresh code is spent and again inside the decision transaction
+    if (input.decision === 'approve')
+      await assertRequesterStillValid(this.prisma, fresh, { permission: 'games.configure' });
     await this.security.assertSensitive(admin, 'games.configure', {
       reason: input.reason,
       mfaCode: input.mfaCode,
@@ -687,6 +710,8 @@ export class GameConfigAdminService {
     const slug = fresh.targetId;
     const p = payloadOf(fresh);
     const result = await this.prisma.tx(async (tx) => {
+      if (input.decision === 'approve')
+        await assertRequesterStillValid(tx, fresh, { permission: 'games.configure' });
       // the claim carries the expiry predicate too (fx12, power#9): a request that lapsed while the fresh code was being verified
       // can no longer be approved
       const claimed = await claimUnexpiredApproval(tx, {
@@ -916,7 +941,13 @@ export class GameConfigAdminService {
       },
     });
     return {
-      ...this.view(a, admin, names),
+      ...this.view(
+        a,
+        admin,
+        names,
+        new Date(),
+        (await requesterStatesOf(this.prisma, [a], () => ({ permission: 'games.configure' }))).get(a.id) ?? 'active',
+      ),
       eligibleApprovers: await this.eligibleApprovers(a.requestedByAdminId),
       auditTrail: trail.map((r) => ({
         seq: r.seq.toString(),

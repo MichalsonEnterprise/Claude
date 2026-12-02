@@ -19,7 +19,7 @@ import type {
   ChainRpcState,
   ChainTransactionsResponse,
 } from '@gp/shared/schemas';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -1074,7 +1074,7 @@ describe('B3 contract addresses', () => {
     expect(t).toMatch(/Contract code present/);
     expect(t).not.toMatch(/verified on-chain/i);
     expect(t).toMatch(/Not configured/);
-    expect(t).toMatch(/0\.5 ETH · 1250\.5 test USDT at block #274,121,406/);
+    expect(t).toMatch(/0\.5 test ETH · 1250\.5 test USDT at block #274,121,406/);
     expect(t).toMatch(/Export address book/);
     expect(t).toMatch(/Propose address change/);
     expect(t).toMatch(/Keys are never\s+displayed, entered or exported here/);
@@ -1662,5 +1662,107 @@ describe('dialogs keep what the admin typed (e2e finding)', () => {
     const src = readFileSync(join(dir, 'change-requests.tsx'), 'utf8');
     expect(src).toMatch(/const RETRY_REASON_CATEGORIES = \[/);
     expect(src).toMatch(/categories=\{RETRY_REASON_CATEGORIES\}/);
+  });
+});
+
+// ── verify3 truth#5 · the list pages and their drawers use QueryView ─────────────────────────────────────────────────────
+
+describe('events, transactions and failures: offline at first load and a failed refresh (verify3 truth#5)', () => {
+  /** A query in an arbitrary state: `data` + `error` = a failed background refetch; `paused` = the browser is offline. */
+  function renderState(
+    ui: React.ReactElement,
+    key: readonly unknown[],
+    s: { data?: unknown; error?: unknown; paused?: boolean },
+  ): string {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity, retryOnMount: false } },
+    });
+    if (s.data !== undefined) qc.setQueryData(key, s.data);
+    const q = qc.getQueryCache().build(qc, { queryKey: key });
+    q.setState({
+      ...q.state,
+      ...(s.error !== undefined ? { status: 'error', error: s.error, errorUpdateCount: 1 } : {}),
+      ...(s.data === undefined && s.paused ? { status: 'pending', data: undefined } : {}),
+      fetchStatus: s.paused ? 'paused' : 'idle',
+    } as never);
+    // a first load with nothing cached is PAUSED by TanStack while the browser is offline (that is what `onlineManager` reports)
+    const offlineFirstLoad = s.data === undefined && s.paused === true;
+    if (offlineFirstLoad) onlineManager.setOnline(false);
+    try {
+      return renderToStaticMarkup(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+    } finally {
+      if (offlineFirstLoad) onlineManager.setOnline(true);
+    }
+  }
+  const PAGES: [string, React.ReactElement, readonly unknown[], () => unknown, RegExp][] = [
+    ['events', <EventsPage key="e" />, K.events({ page: 1, pageSize: 20 }), () => events([event()]), /EntriesCommitted/],
+    ['transactions', <TransactionsPage key="t" />, K.transactions({ page: 1, pageSize: 20 }), () => transactions([tx()]), /DP-77412/],
+    [
+      'failures',
+      <FailuresPage key="f" />,
+      K.failures({ view: 'needs_action', page: 1, pageSize: 20 }),
+      () => failures([failure()]),
+      /WD-20918/,
+    ],
+  ];
+  for (const [name, ui, key, data, row] of PAGES) {
+    it(`${name}: a first load paused offline says "You are offline" — not a skeleton forever`, () => {
+      const out = renderState(ui, key, { paused: true });
+      expect(text(out)).toMatch(/You are offline/);
+      expect(out).toMatch(/data-testid="offline-panel"/);
+      expect(out).not.toMatch(/aria-busy="true"/);
+    });
+    it(`${name}: a failed refresh keeps the rows on screen under a "Could not refresh" banner (no full error panel)`, () => {
+      const out = renderState(ui, key, { data: data(), error: err(500, 'INTERNAL_ERROR') });
+      const t = text(out);
+      expect(t).toMatch(row);
+      expect(out).toMatch(/data-testid="stale-banner"/);
+      expect(t).toMatch(/Could not refresh/);
+    });
+    it(`${name}: a paused refresh keeps the rows and says the figures may be out of date`, () => {
+      const out = renderState(ui, key, { data: data(), paused: true });
+      expect(text(out)).toMatch(row);
+      expect(text(out)).toMatch(/You are offline/);
+    });
+    it(`${name}: a 403 on a refresh unmounts the rows (a role downgrade leaves no data on screen)`, () => {
+      const out = renderState(ui, key, { data: data(), error: err(403, 'FORBIDDEN') });
+      expect(text(out)).not.toMatch(row);
+      expect(text(out)).toMatch(/Your role can’t open this page/);
+    });
+  }
+  it('the three pages and their drawers no longer hand-roll the isPending / isError chain', () => {
+    const dir = join(__dirname, '../src/components/admin/blockchain');
+    for (const f of ['events-page.tsx', 'failures-page.tsx', 'transactions-page.tsx']) {
+      const src = readFileSync(join(dir, f), 'utf8');
+      expect(src, f).toMatch(/<QueryView/);
+      expect(src, f).not.toMatch(/\.isError \|\| !\w+\.data/);
+      expect(src, f).not.toMatch(/QueryError/);
+    }
+  });
+});
+
+describe('verify3 power#3 — a chain request whose requester is disabled or lost the role cannot be approved', () => {
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => text(m[0]).trim());
+  const approveDisabled = (html: string) => /<button[^>]*\sdisabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Approve — record decision/.test(html);
+  it('disabled: a notice names it, Approve is disabled, Decline stays', () => {
+    const html = render(
+      <ChangeRequestCard row={change({ requesterState: 'disabled', requesterNote: 'The admin who asked for this is no longer active.' })} />,
+    );
+    expect(html).toMatch(/data-requester-state="disabled"/);
+    expect(text(html)).toMatch(/Requester disabled/);
+    expect(approveDisabled(html)).toBe(true);
+    expect(buttons(html).some((b) => /^Decline/.test(b))).toBe(true);
+  });
+  it('lost_permission: the same, worded for the role', () => {
+    const html = render(<ChangeRequestCard row={change({ requesterState: 'lost_permission' })} />);
+    expect(text(html)).toMatch(/Requester lost permission/);
+    expect(approveDisabled(html)).toBe(true);
+  });
+  it('active (or an older server that sends no state): no notice and Approve is enabled', () => {
+    for (const over of [{}, { requesterState: 'active' as const, requesterNote: null }]) {
+      const html = render(<ChangeRequestCard row={change(over)} />);
+      expect(html).not.toMatch(/data-requester-state/);
+      expect(approveDisabled(html)).toBe(false);
+    }
   });
 });

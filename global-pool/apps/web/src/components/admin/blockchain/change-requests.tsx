@@ -15,7 +15,7 @@ import { ArrowRight, CircleCheck, Clock, Undo2, Users, X } from 'lucide-react';
 import * as React from 'react';
 
 import { ReasonDialog, type ReasonValues } from '@/components/admin-b/reason-dialog';
-import { Pill, dt } from '@/components/admin-b/primitives';
+import { Pill, RequesterNotice, dt, requesterBlocksApproval } from '@/components/admin-b/primitives';
 import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/input';
 import {
@@ -31,7 +31,9 @@ import {
   useRequestBroadcastRetry,
   useWithdrawChange,
 } from '@/lib/api/admin-chain';
-import { ApiRequestError, newIdempotencyKey } from '@/lib/api/client';
+import { PreflightError } from '@/components/admin-b/reason-logic';
+import { useResetOnOpen } from '@/components/admin-b/use-open-reset';
+import { newIdempotencyKey } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 
 import { CHANGE_STATUS_LABEL, CHANGE_STATUS_TONE, rolloutLabel, shortHex } from './format';
@@ -184,12 +186,14 @@ export function ChangeRequestCard({ row }: { row: ChainChangeRow }) {
       ) : null}
       {row.status === 'pending' ? (
         <div className="flex flex-col gap-2">
+          <RequesterNotice state={row.requesterState} note={row.requesterNote} />
           {row.canDecide ? (
             <div className="flex flex-wrap gap-2">
               <Button
                 size="s"
                 className="max-tablet:min-h-11"
                 onClick={() => setDecision('approve')}
+                disabled={requesterBlocksApproval(row.requesterState)}
                 leadingIcon={<CircleCheck aria-hidden />}
               >
                 {isRetry ? 'Approve — run broadcaster once' : 'Approve — record decision'}
@@ -276,10 +280,18 @@ export function ChangeRequestCard({ row }: { row: ChainChangeRow }) {
 }
 
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
-const validation = (path: string, message: string) =>
-  new ApiRequestError(400, path, message, 'VALIDATION_FAILED', undefined, undefined, {
-    field: 'newAddress',
-  });
+/** A rule found before anything is sent: shown on the form, the typed authenticator code is kept (verify3 truth#10). */
+const validation = (_path: string, message: string) => new PreflightError(message, 'form');
+
+/** Why the proposal cannot be sent yet — known from the address field alone, so the confirm button waits. */
+export function addressBlockedBecause(entryChosen: boolean, address: string): string | null {
+  const trimmed = address.trim();
+  if (!entryChosen) return 'Choose which address to change.';
+  if (/^(0x)?[0-9a-fA-F]{64}$/.test(trimmed))
+    return 'That looks like a private key. Never enter keys here — enter the new public address (0x + 40 hex characters).';
+  if (!ADDRESS_RE.test(trimmed)) return 'Enter a valid EVM address (0x + 40 hex characters) to continue.';
+  return null;
+}
 
 /** Propose a change to ONE configured public address (never a key). */
 export function ProposeAddressDialog({
@@ -297,13 +309,12 @@ export function ProposeAddressDialog({
   const [address, setAddress] = React.useState('');
   const [idem, setIdem] = React.useState(() => newIdempotencyKey());
   const propose = useProposeAddressChange();
-  React.useEffect(() => {
-    if (open) {
-      setKey(initialKey ?? entries[0]?.key ?? '');
-      setAddress('');
-      setIdem(newIdempotencyKey());
-    }
-  }, [open, initialKey, entries]);
+  // Re-initialised when the dialog OPENS; a refresh of the address list (`entries` is a new array) must not clear the typed address.
+  useResetOnOpen(open, () => {
+    setKey(initialKey ?? entries[0]?.key ?? '');
+    setAddress('');
+    setIdem(newIdempotencyKey());
+  });
   const entry = entries.find((e) => e.key === key);
   const trimmed = address.trim();
   const looksLikeKey = /^(0x)?[0-9a-fA-F]{64}$/.test(trimmed);
@@ -314,6 +325,7 @@ export function ProposeAddressDialog({
       title="Propose an address change"
       description="Creates a request for a second admin. The console never changes an address by itself and never accepts a private key — only the new PUBLIC address."
       categories={CHAIN_CHANGE_REASON_CATEGORIES}
+      blockedBecause={addressBlockedBecause(Boolean(entry), address)}
       fourEyes={FOUR_EYES}
       confirmLabel="Send for approval"
       summary={

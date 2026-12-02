@@ -71,3 +71,18 @@ NEW stake (it never changes a bet that was already accepted). The same pre-exist
 **Migrations of the second wave-3 fix round** (additive, run by `db:migrate:deploy`): `20261203160000_rbac_games_cleanup` (grants `aml.note` / `aml.screen` to every role that holds `aml.resolve`,
 removes the unused permission `system.feature_flags.manage`, gives `games.enabled` back to the titles an old approval had switched off) and `20261203170000_approval_payout_guards`
 (guard triggers on `admin_approvals` and `referral_payout_requests`; `paid` needs the session setting `gp.real_money_payouts = 'on'`, which nothing in this build sets).
+
+**Migrations of the third wave-3 fix round (fx14)** (additive, run by `db:migrate:deploy`): `20261203180000_approval_insert_guard` (the `admin_approvals` guard also fires on INSERT: a four-eyes request can only be created
+`pending`, with no decision columns; every service and seed already did so).
+
+**Check `games.enabled` after migrating a database whose titles were retired by direct SQL (verify3 power#7 / security#10).** Section 3 of the already applied migration `20261203160000_rbac_games_cleanup` sets
+`games.enabled = true` for EVERY row that is `false` and has any `game_config_activations` row — it cannot tell a flag written by the old configuration mirror from a catalogue retirement made by SQL, and an applied
+migration is never edited. No app path or seed retires a title, so this only matters where someone ran `UPDATE games SET enabled = false …` by hand. Before migrating such a database, list what the statement will flip:
+`SELECT slug FROM games WHERE enabled = false AND slug IN (SELECT game_slug FROM game_config_activations);` — and after migrating, set the retirements again (`UPDATE games SET enabled = false WHERE slug = '…'`) or, better,
+switch the title off in its configuration ("Not offered", four-eyes, `enabled: false`: a new stake then answers `503 GAME_DISABLED` and the lobby hides the tile). A title Compliance switched off through its
+configuration is never re-offered by the migration. No follow-up SQL guard is shipped: it could not know which rows the migration flipped.
+
+**Connections inside a transaction (fx14, power#0).** The API's database pool is small (Prisma default `2 × CPU + 1`, `connection_limit` in `DATABASE_URL`). Code that runs INSIDE a transaction must use the transaction client for
+every read, including cached ones (feature flags, geo rules, game configuration): a second connection from inside a transaction deadlocks the pool under a burst. If you run a small instance, a pool timeout shows up as `500` with
+`Timed out fetching a new connection from the connection pool` in the log and the request path of whatever was waiting.
+

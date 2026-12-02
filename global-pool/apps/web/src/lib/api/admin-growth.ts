@@ -188,6 +188,13 @@ export interface ProposalView {
   decisionReason: string | null;
   decidedAt: string | null;
   yourRole: 'requester' | 'can_decide' | 'not_eligible' | 'decided';
+  /**
+   * Is the admin who proposed still active and still holding `affiliates.payouts.approve`? (fx14, verify3 power#3.) `disabled` /
+   * `lost_permission`: the proposal can be declined but not confirmed (409 REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION).
+   * Absent on an older server: read it as `active`.
+   */
+  requesterState?: 'active' | 'disabled' | 'lost_permission';
+  requesterNote?: string | null;
 }
 export interface PayoutRow {
   id: string;

@@ -14,15 +14,34 @@ export const CHAIN_CHECK_ACTION = 'audit.chain.verified';
  * instances and restarts without any extra state.
  */
 export const CHAIN_VERIFY_COOLDOWN_MS = 5 * 60_000;
+/**
+ * After a run that FOUND a break the cool-down is short (verify3 runner#7): a headline "intact" must never outlive a tamper by minutes,
+ * and a failed result must be re-checkable at once after the cause is looked at. Bounded: one O(N) run per 30 s, and only for
+ * administrators who may run a check at all ({@link canRunChainCheck}).
+ */
+export const CHAIN_VERIFY_FAILED_COOLDOWN_MS = 30_000;
 
-/** Is a new recomputation allowed at `now` given when the last one ran? Pure (unit-tested). */
+/**
+ * Running a recomputation needs MORE than reading the log: `audit.read` + `system.read` (Super Admin, Read-only auditor). The two GET
+ * routes (`/admin/audit-logs/verify`, the finance ledger integrity panel) use the same rule: a caller WITHOUT it only reads the last
+ * recorded result (verify3 power#1) — a read-only role can no longer make the system append an `audit.chain.verified` row under its name.
+ */
+export function canRunChainCheck(admin: { permissions: readonly string[] }): boolean {
+  return admin.permissions.includes('audit.read') && admin.permissions.includes('system.read');
+}
+
+/**
+ * Is a new recomputation allowed at `now` given when the last one ran (and whether it found the chain intact)? Pure (unit-tested).
+ * A run that found a break is shown for 30 s only; an intact result for the full cool-down.
+ */
 export function chainCheckCooldown(
   lastRunAt: Date | null,
   now: Date,
   cooldownMs = CHAIN_VERIFY_COOLDOWN_MS,
+  lastOk = true,
 ): { allowed: boolean; nextRunAt: Date | null } {
   if (!lastRunAt) return { allowed: true, nextRunAt: null };
-  const next = new Date(lastRunAt.getTime() + cooldownMs);
+  const next = new Date(lastRunAt.getTime() + (lastOk ? cooldownMs : Math.min(cooldownMs, CHAIN_VERIFY_FAILED_COOLDOWN_MS)));
   return next > now ? { allowed: false, nextRunAt: next } : { allowed: true, nextRunAt: null };
 }
 
@@ -62,19 +81,51 @@ export class AuditChainCheckService {
     };
   }
 
-  /** A fresh result when the cool-down allows one, otherwise the last result flagged `cached: true`. */
+  /**
+   * The READ-ONLY answer for a caller who may not run a check: the last recorded result flagged `cached: true` (with when it ran and
+   * when the next run is allowed), or — when the chain was never checked — an honest "not checked yet" (`state: 'never_checked'`,
+   * `ok: false`, `checked: 0`). It never recomputes and never writes an audit row (verify3 power#1).
+   */
+  async lastReadOnly(now = new Date()): Promise<AuditChainCheck> {
+    const last = await this.last();
+    if (!last) {
+      return {
+        at: now.toISOString(),
+        by: 'nobody',
+        ok: false,
+        checked: 0,
+        headHash: '',
+        firstBrokenSeq: null,
+        problem:
+          'The audit chain has not been checked yet. An administrator with the System permission verifies it on the Security page.',
+        cached: true,
+        state: 'never_checked',
+      };
+    }
+    const gate = chainCheckCooldown(new Date(last.at), now, CHAIN_VERIFY_COOLDOWN_MS, last.ok);
+    return {
+      ...last,
+      computedAt: last.at,
+      cached: true,
+      state: 'checked',
+      ...(gate.nextRunAt ? { nextRunAt: gate.nextRunAt.toISOString() } : {}),
+    };
+  }
+
+  /** A fresh result when the cool-down allows one, otherwise the last result flagged `cached: true`. Callers check {@link canRunChainCheck} first. */
   async check(
     admin: { id: string; name: string },
     meta: RequestMeta,
     now = new Date(),
   ): Promise<AuditChainCheck> {
     const last = await this.last();
-    const gate = chainCheckCooldown(last ? new Date(last.at) : null, now);
+    const gate = chainCheckCooldown(last ? new Date(last.at) : null, now, CHAIN_VERIFY_COOLDOWN_MS, last?.ok ?? true);
     if (!gate.allowed && last) {
       return {
         ...last,
         computedAt: last.at,
         cached: true,
+        state: 'checked',
         nextRunAt: gate.nextRunAt!.toISOString(),
       };
     }
@@ -119,7 +170,10 @@ export class AuditChainCheckService {
       at: computedAt,
       computedAt,
       cached: false,
-      nextRunAt: new Date(new Date(computedAt).getTime() + CHAIN_VERIFY_COOLDOWN_MS).toISOString(),
+      state: 'checked',
+      nextRunAt: new Date(
+        new Date(computedAt).getTime() + (result.ok ? CHAIN_VERIFY_COOLDOWN_MS : CHAIN_VERIFY_FAILED_COOLDOWN_MS),
+      ).toISOString(),
       by: admin.name,
       ok: result.ok,
       checked: result.checked,

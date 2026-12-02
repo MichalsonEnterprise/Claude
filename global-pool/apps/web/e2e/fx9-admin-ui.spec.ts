@@ -19,6 +19,7 @@ import { expect, test, type APIRequestContext, type Browser, type Page } from '@
 import { chooseCategory } from './helpers/admin-dialog';
 
 import { admin, adminCode, adminSignIn, adminToken, API, type DemoAdmin } from './integration/_journey';
+import { ensureGameLive } from './helpers/game-status';
 
 const json = { 'content-type': 'application/json' };
 
@@ -95,8 +96,13 @@ test.describe('ADMIN › fx9 UI fixes', () => {
     const iyer = admin('s.iyer');
     const osei = admin('k.osei');
     // two decided wave-3 requests today: "Change game status (pause / resume / maintenance) · orbit-rush"
-    await decidedGameStatusRequest(request, iyer, osei, 'orbit-rush', 'pause');
-    await decidedGameStatusRequest(request, iyer, osei, 'orbit-rush', 'resume');
+    try {
+      await decidedGameStatusRequest(request, iyer, osei, 'orbit-rush', 'pause');
+      await decidedGameStatusRequest(request, iyer, osei, 'orbit-rush', 'resume');
+    } finally {
+      // verify3 runner#3: a failure between the two requests must not leave Orbit Rush paused for every later spec
+      await ensureGameLive(request, 'orbit-rush', iyer, osei, 'fx9');
+    }
 
     for (const who of [iyer, osei, admin('a.marin'), admin('r.duarte')]) {
       const { context, page } = await signedIn(browser, who);

@@ -87,14 +87,23 @@ function useAdminCounts(): AdminCounts {
   };
 }
 
+/**
+ * The environment the API REPORTS (`GET /admin/system/health`). Until it answers (loading, offline, failed) nothing is
+ * assumed: a dash, never "development" or a version number nobody reported (wave-3 verify3 truth#13).
+ */
+export function envLabelFor(health: { environment?: string | null; version?: string | null } | undefined) {
+  const env = health?.environment ?? null;
+  return {
+    known: env !== null,
+    short: env === null ? '—' : env === 'production' ? 'PROD' : 'DEMO',
+    long: env === null ? 'Environment —' : env === 'production' ? 'Production · testnet' : `DEMO · ${env} · testnet`,
+    version: health?.version ?? null,
+  };
+}
+
 function useEnvLabel() {
   const health = useSystemHealth();
-  const env = health.data?.environment ?? 'development';
-  return {
-    short: env === 'production' ? 'PROD' : 'DEMO',
-    long: env === 'production' ? 'Production · testnet' : `DEMO · ${env} · testnet`,
-    version: health.data?.version ?? '0.1.0',
-  };
+  return envLabelFor(health.data);
 }
 
 // ── sidebar ─────────────────────────────────────────────────────────────────────────────────────
@@ -235,6 +244,8 @@ function SidebarChild({
         href={allowed ? child.href : `/admin/no-access?page=${encodeURIComponent(child.href)}`}
         onClick={onNavigate}
         aria-current={active ? 'page' : undefined}
+        // a page the role cannot open is announced as such, like the group row (verify3 truth#12)
+        aria-label={allowed ? undefined : `${child.label} — no access for your role`}
         className={cn(
           'flex min-h-8 items-center gap-2 rounded-sm px-2 text-body-s transition-colors',
           !allowed
@@ -340,7 +351,8 @@ export function AdminSidebar({
         <SignedInCard />
         <p className="flex items-center gap-1.5 px-1 pb-1 text-caption text-text-tertiary">
           <span aria-hidden className="size-1.5 rounded-full bg-status-warning" />
-          {env.long} · v{env.version}
+          {env.long}
+          {env.version ? ` · v${env.version}` : ''}
         </p>
       </div>
     </nav>

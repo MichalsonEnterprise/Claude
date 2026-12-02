@@ -47,6 +47,14 @@ export interface ChangeRequestRow {
   rollout: 'waiting' | 'applied' | null;
   canDecide: boolean;
   cannotDecideBecause: string | null;
+  /**
+   * fx14 (verify3 power#3): is the admin who asked still active and still holding the permission the action needs? `disabled` or
+   * `lost_permission`: the request can be DECLINED but not approved (409 REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION). Absent on
+   * an older server: read it as `active`.
+   */
+  requesterState?: 'active' | 'disabled' | 'lost_permission';
+  /** The sentence to show next to such a request; null when the requester is active. */
+  requesterNote?: string | null;
 }
 
 /** Second approver: approve or decline a pending request (own reason + fresh 2FA code). */

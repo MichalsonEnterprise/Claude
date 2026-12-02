@@ -4,7 +4,7 @@ import { Check, CircleX, Lock, Users, X } from 'lucide-react';
 import * as React from 'react';
 
 import { useAdminSession } from '@/components/admin-a/session';
-import { DataTable, FilterChips, KeyValues, PageSkeleton, Pagination, Panel, Pill, QueryView, RevealRegion, useRevealToken, type Column } from '@/components/admin-b/primitives';
+import { DataTable, FilterChips, KeyValues, PageSkeleton, Pagination, Panel, Pill, QueryView, RequesterNotice, RevealRegion, requesterBlocksApproval, useRevealToken, type Column } from '@/components/admin-b/primitives';
 import { ReasonDialog } from '@/components/admin-b/reason-dialog';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -114,9 +114,10 @@ export function DecisionPanel({ row, canDecide }: { row: PayoutRow; canDecide: b
               { k: 'Expires', v: p.expiresAt ? dt(p.expiresAt) : '—' },
             ]}
           />
+          <RequesterNotice state={p.requesterState} note={p.requesterNote} />
           {p.yourRole === 'can_decide' ? (
             <div className="flex flex-wrap gap-2">
-              <Button variant="primary" onClick={() => setDialog('confirm')} className="max-tablet:min-h-11 max-tablet:flex-1">
+              <Button variant="primary" onClick={() => setDialog('confirm')} disabled={requesterBlocksApproval(p.requesterState)} className="max-tablet:min-h-11 max-tablet:flex-1">
                 Confirm {p.decision === 'approve' ? 'approval' : 'rejection'}
               </Button>
               <Button variant="secondary" onClick={() => setDialog('decline')} className="max-tablet:min-h-11 max-tablet:flex-1">

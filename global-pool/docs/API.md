@@ -54,7 +54,8 @@ pnpm --filter @gp/api start:dev                     # http://localhost:4000 · /
 
 - **Errors** always use the shared envelope (`errorEnvelopeSchema`):
   `{"error":{"code":"INSUFFICIENT_FUNDS","message":"…","statusCode":422,"requestId":"…","issues":[…],"details":{…}}}`.
-  Codes and HTTP statuses come from `ERROR_HTTP_STATUS` in `@gp/shared/schemas`.
+  Codes and HTTP statuses come from `ERROR_HTTP_STATUS` in `@gp/shared/schemas`. A JSON body over the 256 KB limit answers `413 PAYLOAD_TOO_LARGE`
+  (`details.limitBytes`) on every route, never a 500 (fx14, verify3 security#7); an unreadable body is `400` / `415`, a malformed JSON body `400 BAD_REQUEST`.
 - **Validation** uses the zod schemas from `@gp/shared/schemas` (nestjs-zod DTOs), so the web and the API validate
   with the same rules. Query strings are coerced (`?page=2&pageSize=20`).
 - **Money** is a decimal string with at most 6 decimals (`"351.75"`), never a float. Format it in the UI with
@@ -584,7 +585,7 @@ no-cache` + ETag, 20 s server cache whose key carries the opt-in fingerprint (a 
 | POST   | `/admin/aml/alerts/{id}/resolve`                      | admin | Resolve / dismiss / escalate an open / under-review (or escalated) alert (reason + MFA; decision + audit in one transaction; a closed alert → 409) |
 | GET    | `/admin/approvals`                                    | admin | Four-eyes approvals awaiting a second admin — only requests of modules you may read (same rule as the inbox) |
 | GET    | `/admin/audit-logs`                                   | admin | Hash-chained audit log (newest first)                                                         |
-| GET    | `/admin/audit-logs/verify`                            | admin | Recompute the audit hash chain end-to-end                                                     |
+| GET    | `/admin/audit-logs/verify`                            | admin | Recompute the audit hash chain end-to-end — only for `audit.read` + `system.read` (the S5 rule); every other `audit.read` holder gets the last recorded result, `cached: true`, with nothing recomputed or written (fx14, power#1) |
 | GET    | `/admin/dashboard`                                    | admin | KPIs (30 d) computed from the ledger + reconciliation status                                  |
 | GET    | `/admin/feature-flags`                                | admin |                                                                                               |
 | GET    | `/admin/ledger/balances`                              | admin | Balance per ledger account type (read-only — ledger rows can never be edited)                 |
@@ -1134,10 +1135,10 @@ decision transaction with its audit row. Requests are listed in the four-eyes in
 | GET | `/admin/system/api-settings` | `system.read` or `system.config.manage` | S4 — rate limits, CORS origins, webhooks (none), API keys (none), secret slots (configured / not set, always masked), integrations, requests |
 | POST | `/admin/system/api-settings/changes` | `system.config.manage` | propose a NON-secret value `{ settingKey THROTTLE_LIMIT\|THROTTLE_TTL_SECONDS\|ADMIN_LOGIN_THROTTLE_LIMIT\|CORS_ORIGINS, newValue, reason, mfaCode, idempotencyKey }` (four-eyes); approval records the decision, `rollout: waiting\|applied` says whether the running configuration already holds it |
 | GET | `/admin/system/security` | `system.read` or `audit.read` | S5 — MFA coverage, failed-login log (7 d), policies (an IP allowlist / FIDO is labelled "not configured" when it is; the policy texts state what the code enforces: approvals, restrictions and configuration changes ask for a fresh code, exports ask for a reason and are audited), the last audit-chain check. The admin list (e-mail, roles, MFA state), the live sessions (IP, device, last seen) and the failed sign-in rows (which account, from which IP) are served ONLY to holders of `system.config.manage` — Compliance and Super Admin (`controls.canSeePeople`); every other reader (Finance, the Read-only external auditor) gets the COUNTS of `kpis` only (fx12, security#7; before: `system.read`, which included the auditor — whether the auditor may see the lists is an owner question) |
-| POST | `/admin/system/security/audit-chain/verify` | `audit.read` + `system.read` | recompute the hash chain from the first row; read-only (never repairs); the result is itself recorded as an audit entry (`audit.chain.verified`). One recomputation per 5 minutes across all callers AND routes (fx12, power#2 / security#4: `GET /admin/audit-logs/verify` and the finance ledger-integrity panel go through the SAME gate, `AuditChainCheckService`; `AuditService.verify()` stays the raw O(N) primitive and is not called from a request path): inside the window the last result is returned unchanged with `cached: true`, `computedAt` and `nextRunAt`, and no new audit row is written. Allowed to Super Admin and the Read-only auditor; Finance and Compliance (audit.read only) can read the last result but not trigger a run (fx8, choice documented) |
+| POST | `/admin/system/security/audit-chain/verify` | `audit.read` + `system.read` | recompute the hash chain from the first row; read-only (never repairs); the result is itself recorded as an audit entry (`audit.chain.verified`). One recomputation per 5 minutes across all callers AND routes (fx12, power#2 / security#4: `GET /admin/audit-logs/verify` and the finance ledger-integrity panel go through the SAME gate, `AuditChainCheckService`; `AuditService.verify()` stays the raw O(N) primitive and is not called from a request path): inside the window the last result is returned unchanged with `cached: true`, `computedAt` and `nextRunAt`, and no new audit row is written. Allowed to Super Admin and the Read-only auditor; Finance and Compliance (audit.read only) can read the last result but not trigger a run (fx8, choice documented) — **and since fx14 (verify3 power#1) the two GET routes follow the same rule**: `GET /admin/audit-logs/verify` and `GET /admin/finance/ledger/integrity` start a run only for a caller with `audit.read` AND `system.read`; for any other reader they return the last recorded result flagged `cached: true` (`state: 'never_checked'`, `ok: false`, `checked: 0` when nobody ever ran one: read it as "not checked", never as "broken") and write no audit row. **A result that found a break is shown for 30 s, not 5 minutes** (runner#7: `CHAIN_VERIFY_FAILED_COOLDOWN_MS`; `nextRunAt` says so) so a headline "intact" cannot outlive a detected tamper by minutes. Not done: a failed AUDIT WRITE does not invalidate the cooldown — a tamper in the middle of the chain cannot be seen without the O(N) recomputation (a tail check would only catch a changed head row) |
 | GET | `/admin/system/config` | `system.read` or `system.config.manage` | S6 — `REAL_MONEY_ENABLED` (read-only, always false), maintenance, banner messages, web state, incidents, feature flags, requests, history |
 | POST | `/admin/system/config/maintenance-requests` | `system.config.manage` | maintenance mode on / off `{ value, reason, mfaCode, idempotencyKey }` (four-eyes; "on" needs a real end time and switches itself off then). `value.affects` may name `games`, `pool_entries`, `deposits`, `sign_in` — NOT `withdrawals` (400): the product never obstructs a withdrawal. Maintenance mode only INFORMS: no route reads it, so `GET /public/status` says "Maintenance is announced for X; X may be affected during this window", never "paused" (fx8); a stored value that still lists `withdrawals` is read without it. Whether maintenance should enforce server-side pauses is an owner question |
-| PUT | `/admin/system/config/notices` · `/config/web-component` | `system.config.manage` | status banner messages / web component state `{ …, expectedVersion, reason, mfaCode }` (reason + MFA, optimistic version, no second admin). Public free text (banner title / message, web note, incident title / summary / updates, maintenance title / message — and, since fx12, the public message of a game status request) goes through ONE shared best-effort guard (`publicTextProblem`, `@gp/shared/schemas` → `public-text.ts`): after NFKC and removal of invisible characters it refuses any dotted host name (any TLD, also `evil[.]example`, `evil dot example`, full-width and one-dot-leader dots), schemes (`https://`, `hxxps://`, `javascript:`), `@handles`, e-mail addresses, hex runs of 40+ characters, random-looking base58 runs of 32 to 44 characters and Bitcoin / Tron addresses, spaces and separators inside an address ignored — answers 400. It is documented as BEST EFFORT, not a security boundary. The web-component state is OPERATOR-REPORTED: `GET /admin/system/config` returns `webComponent.neverSet` and `sourceLabel` ("Operator-reported · never set …") so "operational" is never shown as a measurement |
+| PUT | `/admin/system/config/notices` · `/config/web-component` | `system.config.manage` | status banner messages / web component state `{ …, expectedVersion, reason, mfaCode }` (reason + MFA, optimistic version, no second admin). Public free text (banner title / message, web note, incident title / summary / updates, maintenance title / message — and, since fx12, the public message of a game status request) goes through ONE shared best-effort guard (`publicTextProblem`, `@gp/shared/schemas` → `public-text.ts`): after NFKC and removal of invisible characters it refuses any dotted host name (any TLD, also `evil[.]example`, `evil dot example`, full-width and one-dot-leader dots), schemes (`https://`, `hxxps://`, `javascript:`), `@handles`, e-mail addresses, hex runs of 40+ characters, random-looking base58 runs of 32 to 44 characters and Bitcoin / Tron addresses, spaces and separators inside an address ignored — answers 400. It is documented as BEST EFFORT, not a security boundary. Since fx14 (verify3 security#6) it also refuses a scheme-less IPv4 / IPv6 literal (with port or path), a host written with spaces around its dots or slashes (`evil . example`, `evil. example/login`, `tinyurl com/abc`, `e v i l . c o m`), a spaced-out scheme (`h t t p s : / / …`), phone shapes (`+44 7700 900123`, `00 44 …`, `(555) 123-4567`), HTML tags and a request for a recovery phrase, private key, password, PIN or one-time code ("Do not share your password" passes: the negated warning is not the request). A determined author can still phrase a lure the filter does not know. The web-component state is OPERATOR-REPORTED: `GET /admin/system/config` returns `webComponent.neverSet` and `sourceLabel` ("Operator-reported · never set …") so "operational" is never shown as a measurement |
 | POST | `/admin/system/config/flag-requests` | `system.config.manage` | switch an operational flag `{ key, enabled, reason, mfaCode, idempotencyKey }` (four-eyes); locked switches and flags owned by the circuit breaker / game status are not editable here. **`games.simulation.enabled` is enforced by the server (fx12, power#0):** once approved, every NEW stake (instant bet, roulette spin, Twenty-One hand, Vault Sweeper / High Card round, Orbit Rush bet over REST and socket) answers `503 SERVICE_UNAVAILABLE` `details.reason = GAMES_PAUSED` (`flag: games.simulation.enabled`); settle, cash-out, reveal, step, stand, history, seeds and every other read keep working, so a player can always finish what they started. The flag is read through `FeatureFlagsService` (15 s in-process cache; the instance that applied the change drops it at once, other instances read it up to 15 s later) |
 | POST | `/admin/system/config/incidents` · `/incidents/{id}/updates` | `system.config.manage` | open an incident (idempotency key) / append a timeline update or resolve it `{ …, reason, mfaCode }` |
 | GET | `/admin/system/requests` · POST `/requests/{id}/decision` · `/requests/{id}/withdraw` | per action | the System requests (maintenance, flags, API settings) |
@@ -1255,9 +1256,11 @@ screenings), `affiliates.release` is NOT granted to `affiliates.manage` holders;
 (power#3, power#10). `test/rbac-catchup.e2e-spec.ts` now builds the pre-wave-3 matrix from the 662b583 enums (checked-in fixture), not from "today minus what the migration restores".
 
 **Reads that name people.** (1) `GET /admin/system/security`: admins, sessions AND failed-sign-in rows only for `system.config.manage`; others get counts (security#7). (2) Payout
-pre-checks (`GET /admin/affiliates/payouts`, the refusal of a proposal / approval): a reader without `rg.read` AND `aml.read` (Marketing, Finance) gets a neutral row
-(`key: 'eligibility'`, "Eligible for payout", "Eligibility check failed", blocker "the affiliate is not eligible for payout") that never names a self-exclusion or cooling-off;
-Compliance, Super Admin and the Read-only auditor (who may read the register) keep `key: 'rg'` and the detail. The server-side refusal is the same for everybody (security#2).
+pre-checks (`GET /admin/affiliates/payouts`, the refusal of a proposal / approval): a reader without `rg.read` AND `aml.read` (Marketing, Finance) gets ONE combined row
+(`key: 'eligibility'`, **"Payout eligibility"**, "Eligibility check failed", blocker "the affiliate is not eligible for payout") that folds the self-exclusion / cooling-off fact
+together with the open-fraud-case and suspended-account facts, so a failure cannot be attributed to one cause (fx14, verify3 security#1; the fx12 row existed only for the
+self-exclusion fact and so still told a reader what a failure meant) — their rows are `open`, `affiliate`, `kyc`, `eligibility`, the refusal message is the same neutral sentence;
+Compliance, Super Admin and the Read-only auditor (who may read the register) keep `cases` / `rg` / `account` and the detail. The server-side refusal is the same for everybody (security#2).
 (3) `GET /admin/compliance/rg-reports` and its CSV: for a reader WITHOUT `aml.read` every aggregate cell of 1 to 4 players (threshold `RG_SMALL_CELL_THRESHOLD = 5`) is `null`
 (CSV: `<5`), a total that would give a masked cell back by subtraction is masked with it, the percentage of a masked count too; `suppression { applied, threshold, maskedCells }` says so;
 zero is never masked; roles with `aml.read` see exact counts (security#15).
@@ -1271,9 +1274,18 @@ segment, `//`, a backslash (raw or encoded), an encoded slash, `;`, a control / 
 keeps the whole bypass table blocked, with ordinary service / safer-gambling copy let through (security#9 / truth#19 / runner#2): "After a loss, take a break", "Never lose sight of
 your limits", "connection lost … try again", "the proxy server for the status page", "bypass the queue", "Dont wait for a reply", "Loops in the release cycle", "No risk assessment",
 "A guaranteed 18+ age check applies" are clean; "Win it all back", "Few places left", "Out of credits? Top up and keep going", "Down? Top up now" are caught. The urgency and "guaranteed" rules
-(`serviceExempt`) do not fire on plain service copy — a service topic (maintenance, statement, inbox, limits …) and no win / bonus / offer / deposit / play wording — and in a service NOTICE
-(announcement) pressure wording without such a context ("Ends soon", "Limited time maintenance window", "Act now to review your limits") passes; a promotional kind never gets that allowance
-("Ends soon!" in a banner still blocks). No reviewer override exists (owner decision). (3) **"Blocking" blocks APPROVAL, not SUBMISSION**: every report carries `blockingMeaning`; submit
+(`serviceExempt`) are skipped **only for an ANNOUNCEMENT** (`scanCopy(…, { serviceNotice: true })`, which `runMarketingChecks` sets for `kind === 'announcement'` and for nothing else) and
+only when the text names a service topic (maintenance, statement, inbox, limits, a legal notice …) AND has no win / bonus / offer wording, no "add funds" call (top up, reload,
+deposit, add funds), no play / entry / return wording (play, join, enter, come back, we miss you …) and no game name, seat, table, round, draw or pool. A banner, promotion, notification,
+referral campaign or CMS page NEVER gets that allowance, whatever service word it contains (fx14, verify3 truth#0 / runner#1: until then one service word such as "security upgrade" switched urgency
+blocking off for a banner — "Hurry! Only 5 seats left at the live table, now with a security upgrade" passed with 0 findings). So "Ends soon!" alone is blocking even in an announcement
+(no service topic), "Ends soon: scheduled maintenance window" is not, and "Maintenance tonight. Ends soon. Reload and keep playing" / "Last chance to deposit before maintenance" / "Hurry: top up
+now, maintenance starts at 20:00" are blocking in every kind. Safer-gambling and disclosure sentences with a NEGATION pass ("Never chase your losses", "There is no guarantee of winning",
+"We cannot guarantee that you will win", "Nothing is risk free", "We do not offer a VPN workaround", "Chasing losses is a warning sign of problem gambling"); the negation must stand within four
+plain filler words of the claim, so "No worries, guaranteed win" and "Do not worry, use a VPN" stay blocked (fx14, truth#1). The scan also catches "v p n" / "V.P.N", "risk . free",
+"Selling fast", "Almost gone", "Limited spots", "Be quick", "Join before midnight", "you won't lose", "no losing", "sure-fire", "Bounce back after a loss", "Take another shot", "Add funds to keep
+going", "Fund your account today", "Access from restricted countries" and "Trouble accessing? Try our new link" (truth#2) — **it is still ADVISORY: a word list cannot prove copy clean, and this
+table does not claim the whole bypass table stays blocked**. No reviewer override exists (owner decision). (3) **"Blocking" blocks APPROVAL, not SUBMISSION**: every report carries `blockingMeaning`; submit
 creates the `in_review` item with its findings; review refuses approval while one is open (`409 BLOCKING_FINDINGS`). (4) `GET /admin/marketing/summary` adds `reviewQueueTotal`,
 `reviewQueueLimit`, `reviewQueueTruncated` (the queue is capped at 50, oldest first: "showing 50 of N"). (5) CMS pages never take a path the player app owns (`CMS_RESERVED_PREFIXES`
 — `/legal`, `/responsible-gaming`, every first path segment of the web app — and the five existing `/promotions/*` pages): refused by the schema and as a blocking `cms_path` finding for old content; ONE live
@@ -1295,6 +1307,72 @@ person-only vs person+role four-eyes per module (power#6) · a resumable sweep f
 an M6 reviewer override · whether the Read-only auditor may see the staff lists of S5 and the self-exclusion register / RG aggregates · whether a player keeps access to the existing rounds
 of a switched-off title (we keep reads and finishing open rounds and refuse only NEW stakes) · confirming a fraud case with one admin plus a code (runner#8) · the exact wording of the
 restricted-region message.
+
+## Wave-3 verification hardening, pass 3 (fx14)
+
+Migration `20261203180000_approval_insert_guard` (additive). Tests: `test/fx14-pool-burst.e2e-spec.ts`, `test/fx14-wave3-pass3.e2e-spec.ts`, `packages/shared/test/fx14-scanner.test.ts`,
+`public-text.test.ts` (fx14 block), `admin-growth-marketing` / `admin-growth` / `admin-compliance` / `db-guards` e2e additions, API units `feature-flags.service.spec.ts`,
+`geo.service.spec.ts`, `infra/logging.spec.ts`, `admin/audit-redaction.spec.ts`.
+
+**A stake route never opens a second database connection inside its bet transaction (power#0).** `GameConfigService.assertAcceptsNewBets` reads the S6 flag
+`games.simulation.enabled` through `FeatureFlagsService.isEnabled(key, db)`; every stake route passes the TRANSACTION client it already holds (`placeInstant`, the
+Twenty-One / Vault Sweeper / High Card open path, Orbit Rush REST and socket all call the one gate with `tx`), so a refresh of the 15 s flag cache runs on that connection.
+Why not "warm the flag before `idempotency.run`": the cache can expire again while a request waits up to 10 s for a pool connection, so a synchronous in-transaction check would still need a
+fallback read — one gate that takes `db` is a single code path for all twelve routes and cannot be forgotten at a call site. Also fixed on the same pattern: the deposit credit hold read
+`deposits.enabled` through the root client inside its transaction, and `GeoService.isPermitted / checkRequest` (reached from the promotion claim transactions through `PromoEligibility`) now take the
+transaction client. A refresh that started before `invalidate()` no longer puts its older rows back into the flag / geo cache (generation counter). The regression test boots the API with a
+pool of 4 connections and fires 16 simultaneous bets right after the caches were dropped (instant, stateful and with the switch off): zero 5xx — against the previous code the same burst answered
+`500` for all 16 requests (pool timeout, P2024 on the flag read) — and with a pool of ONE connection every stake route (instant ×7, Twenty-One, Vault Sweeper, High Card, Orbit Rush) settles with every cache cold.
+Audit method: a TypeScript-AST scan of every transaction callback and every `Tx`-typed helper for `this.prisma`, `this.flags`, `this.geo`, `this.gameConfig` calls that do not pass the transaction
+(`apps/api` source: no direct `this.prisma` use inside a transaction callback remained; the two helper hits above were fixed; the rest are the `x ? run(x) : this.prisma.tx(run)` pattern).
+
+**Games console and the global switch (power#2).** While `games.simulation.enabled` is OFF, G1 / G3 / G5 no longer say "live": `GET /admin/games/catalogue` and `GET /admin/games/status` carry
+`globalSwitch { off, flag }` and `banner` (`null` when games are on; otherwise `{ tone: 'warning', title: 'All games are paused by the global switch', detail }`); a title that would be live has
+`state: 'paused_global'`, `stateLabel: 'Paused · global switch'` and `status.pausedByGlobalSwitch: true` (a title with its own pause / maintenance / disabled state keeps it; the `paused` filter lists both);
+`kpis.live` drops to 0 and `kpis.pausedByGlobalSwitch` counts them; `health.acceptingNewBets` / `operational` are 0 and `health.pausedByGlobalSwitch` counts them; `checks[0]` is a
+`global_switch` row (`tone: 'warning'` while off). The console cannot flip the switch (a four-eyes request in System > Configuration).
+
+**A request of a disabled requester cannot be approved (power#3).** In every four-eyes module (games, chain, compliance + system, affiliate payouts, the generic machine, the pool circuit breaker) the
+approving branch checks, before the fresh code is spent and again inside the decision transaction, that the admin who asked is still `status = active` and still holds the permission the action needs
+(chain / breaker: one of their roles): `409 CONFLICT`, `details.reason` `REQUESTER_DISABLED | REQUESTER_LOST_PERMISSION`, `details.requesterState`. DECLINING stays possible, so a stale request can be cleaned up;
+nothing is auto-cancelled. The inbox / request views serve `requesterState: 'active' | 'disabled' | 'lost_permission'` and `requesterNote` (`ChangeRequestRow`, `ChainChangeRow`, the games `RequestView`, the payout
+proposal and the generic inbox rows). `canDecide` / `yourRole` are unchanged on purpose (the second admin may still decline). Helper: `admin/four-eyes-support.ts`
+(`assertRequesterStillValid`, `requesterStatesOf`). AdminUser disabling has no API route in this build (an ops action); the exposure is the window between disablement and expiry.
+
+**One open circuit-breaker request, under concurrency (power#4).** `POST /admin/pool/circuit-breaker` takes the proposal lock (`lockProposal(tx, 'pool.entries.breaker', 'feature_flag', ENTRIES_FLAG)`)
+first and repeats the open-request lookup inside the transaction: six parallel proposals now give one `201` and five `409` (before: six `201` and six pending rows). The generic four-eyes approve and
+reject claim with `claimUnexpiredApproval` like every other module (power#6): a request that lapsed while the fresh code was being verified answers `409` and nothing is executed.
+
+**The audit-chain gate and the two GET routes (power#1 / runner#7)** — see the S5 row above.
+
+**The audit feed per role (security#2).** `GET /admin/audit-logs` never drops a row, but for a reader without `aml.read` the rows of `compliance.sanctions*`, `sanctions.*` and `aml.*` come without `reason`
+and without the metadata keys `from`, `title`, `requestReason`, `effect`, `reason`, `subject`, `query`, `match`, `matchedEntry`, `name`, `handle`, `note` (Finance and the other `audit.read`-only roles);
+for a reader without `system.config.manage` the rows of `admin.login*`, `admin.session*` and `audit.chain*` come with `actorLabel: null`, `ip: null` and without `sessionRef` / `name` / `email` /
+`emailHash` — the S5 rule: everybody sees THAT a sign-in happened, only Compliance and Super Admin see who and from where.
+
+**Logs (security#3).** The pino request log writes the PATH only (`/admin/users`, never `?q=jane%40example.org`); `query` keeps its keys with the VALUE of `q`, `query`, `search`, `term`, `text`, `email`, `handle`, `name`,
+`phone`, `address`, `wallet`, `account`, `subject`, `player`, `user`, `username`, `ip`, `token`, `code`, `secret`, `key`, `password` replaced by `[redacted]`; the 5xx log line uses the path too. Bodies and the
+`Authorization` header were never logged.
+
+**Affiliates (security#5).** `GET /admin/affiliates/commissions/{userId}` answers `404` for any user that is not an affiliate (no referral code) and for an unknown id, exactly like `/history`; it never returns a handle for a
+non-affiliate.
+
+**Authenticator replay (runner#8).** Two parallel requests with the same valid code: one succeeds, the other answers `401 STEP_UP_REQUIRED` `invalid_code` as before, but the attempt slot it reserved is given back
+(`TotpService.refundAttempt`, under the row lock), so a double submit (two tabs, a retry after a timeout) no longer moves the admin toward the 5-failure lockout; a SEQUENTIAL replay of an already accepted step is
+treated the same. A code that is not valid for this factor is counted exactly as before, so brute-force protection is unchanged: a replay is recognised only after the code proved valid for THIS admin's own secret.
+There is still no idempotency key on approve / decide routes (a retry of a decision that did succeed answers `409 already decided`).
+
+**Database (runner#9).** Migration `20261203180000_approval_insert_guard`: `admin_approvals_guard` now also fires on INSERT. A request is created `pending` with no decider, no decision reason and no decision time;
+a row inserted already decided, or approved by its own requester, is refused (`GP_APPEND_ONLY`). Every service, seed and test path already inserted pending rows. As before: tamper-evident, not tamper-proof.
+
+**Migration 20261203160000, section 3 (power#7 / security#10).** The applied statement `UPDATE games SET enabled = true WHERE enabled = false AND slug IN (SELECT game_slug FROM game_config_activations)` cannot tell a
+mirror-written `false` from a catalogue retirement made by direct SQL. It cannot be edited and no follow-up guard can know which rows it flipped, so the operator note is in `docs/DEPLOY.md` ("Migrations of the third
+wave-3 fix round"): check `games.enabled` after migrating a database whose titles were retired by SQL. A title switched off through its configuration stays refused (`GAME_DISABLED`) either way.
+
+**Open owner decisions added by this round:** whether any announcement type other than `regulatory` may reach self-excluded or cooling-off players (we now allow only that one) and whether those players should receive only
+allow-listed templates · whether `maintenance` / `warning` notices should also skip restricted-region players (they can still sign in and withdraw, so we reach them) · whether an essential notice that must name a game or a round
+("round #1250 was cancelled") needs an allow-listed template path (the stricter second scan blocks such wording today) · an M6 reviewer override for blocked safer-gambling sentences (still none) · a second admin for banners and
+incidents · whether Finance may learn why a payout is blocked (the pre-check now folds three causes into one row for readers without the register right).
 
 ## Admin back-office: Affiliates and Marketing (`admin-growth`, key adm-growth)
 
@@ -1358,10 +1436,20 @@ unless the version has a real end time (then a warning); copy urgency reads "urg
 and audience rows are POLICIES (`policy: true`, "enforced at dispatch"), not verified checks. There is NO loyalty-tier audience (`vip_members` is retired: the
 schemas refuse it, old content reaches nobody, a version naming it cannot be approved). **Service notices** (announcements): the link (`statusHref`) must be an
 informational page (`/status`, `/maintenance`, `/support`, `/security`, `/legal/…`, `/responsible-gaming…`, `/account/notifications` …) — never a game, the pool,
-deposits, a promotion or an outside address; offer wording is found through look-alike tricks too. By TYPE: `maintenance`, `warning` and `regulatory` notices reach
-every active account in-app (self-excluded and cooling-off players included); an `info` notice is not essential and reaches only players with the recorded in-app
-opt-in who are not self-excluded or cooling off (the site banner is shown to every visitor either way). Roles without `rg.read` + `aml.read` (Marketing) see one
-combined "excluded by safeguards" line in the audience preview and `null` self-exclusion counts in the consent report.
+deposits, a promotion or an outside address; offer wording is found through look-alike tricks too. **By TYPE (fx14, verify3 security#0 — the author picks the type, so the type decides how far
+a notice may travel):** a `regulatory` notice reaches every ACTIVE account in-app (self-excluded and cooling-off players included — the only type that may); `maintenance` and `warning`
+notices reach signed-in players who finished onboarding and 18+ confirmation and who are NOT self-excluded, cooling off, suspended or gaming-blocked (they cannot play, so there is nothing for
+them to act on; restricted-region players are still reached — they can sign in and withdraw, owner question); an `info` notice is not essential and reaches only players with the recorded in-app
+opt-in who are not self-excluded or cooling off (the site banner is shown to every visitor either way). The three non-info types ("essential") get a SECOND scan (`scanEssentialNotice`, check
+`essential_notice`): any play / entry / return-to-play wording, offer, add-funds call, game name, seat, table, round, draw or pool is a blocking finding, and the text must name a service
+topic — the verifier's "Round closes tonight. Your seat is waiting - return to the tables today and take your place." (delivered to 9 self-excluded players with 0 findings) is now blocked for every
+type, and `OFFER_RE` no longer exempts "claim … seat" (it also blocks "come back", "we miss you", "waiting for you", "return to the tables", "start / keep playing", "add funds", "join the next draw",
+"enter round …"). Every ANNOUNCEMENT has a sixth review-checklist item, `service_notice` ("This really is a service notice … not a promotion, an invitation to play or a way to bring players back"):
+approval without it is `400 VALIDATION_FAILED` (`details.field: 'checklist'`, `missing: ['service_notice']`); the item detail serves the checklist to tick (`reviewChecklist`). The audience preview
+(`GET /admin/marketing/audience`) lists `announcements[]`: each type with its tier, the exact sentence of who gets it and — only for a role that may read the self-exclusion register — how many
+accounts it reaches now (regulatory minus maintenance would give the excluded count by subtraction, so Marketing gets `recipients: null`). Roles without `rg.read` + `aml.read` (Marketing) see one
+combined "excluded by safeguards" line in the audience preview and `null` self-exclusion counts in the consent report. The scan stays advisory: the checklist item is the control. Owner question: may any
+type other than `regulatory` reach players who cannot play? (we allow only that one), and should self-excluded players receive only allow-listed templates instead of free text?
 
 | Method | Path | Permission | Description |
 | ------ | ---- | ---------- | ----------- |
@@ -1369,15 +1457,16 @@ combined "excluded by safeguards" line in the audience preview and `null` self-e
 | POST | `/admin/marketing/items` | author permission of the kind (`marketing.promotions.manage` / `marketing.cms.manage`) | `{ kind, content, reason }` → draft v1 (content validated per kind; programme terms filled server-side) |
 | POST | `/admin/marketing/items/{id}/versions` | author permission | `{ content, baseVersion, reason }` — updates a draft in place, otherwise creates the next draft |
 | POST | `/admin/marketing/items/{id}/submit` | author permission | `{ version, reason }` — runs and stores the checks; the version becomes read-only |
-| POST | `/admin/marketing/items/{id}/review` | `marketing.promotions.review` | `{ version, decision approve\|request_changes, reason, checklist, mfaCode? }` (approve: reason + fresh TOTP, a different admin than the author, no blocking finding, linked promotion approved) |
+| POST | `/admin/marketing/items/{id}/review` | `marketing.promotions.review` | `{ version, decision approve\|request_changes, reason, checklist, mfaCode? }` (approve: reason + fresh TOTP, a different admin than the author, no blocking finding, linked promotion approved, every item of `reviewChecklistFor(kind)` ticked — five for every kind, six for an announcement) |
 | POST | `/admin/marketing/items/{id}/retire` · `/comments` | author permission | take down `{ reason }` (never needs a review) / comment `{ version, body }` (append-only; audited as `marketing.commented` in the same transaction, without the text) |
-| GET | `/admin/marketing/audience?segment&marketing` · `/consent` | `marketing.promotions.read` | counts only (no player rows): who an audience reaches after the exclusions, and the opt-in report |
+| GET | `/admin/marketing/audience?segment&marketing` · `/consent` | `marketing.promotions.read` | counts only (no player rows): who an audience reaches after the exclusions, `announcements[]` (who gets which announcement TYPE; counts only for a role that may read the self-exclusion register), and the opt-in report |
 | GET | `/admin/marketing/programmes` · `/templates` · `/referral-campaigns/{id}/stats` | `marketing.promotions.read` | programme key terms, the (read-only) system templates, campaign funnel |
 | GET | `/marketing/announcements` · `/marketing/pages?path&lang` · `/marketing/banners?placement` | public | approved, in-force content only; banners are viewer-aware (`OptionalViewer`: audience, region, self-exclusion / cooling-off) |
 
 Delivery (`MarketingProcessor`, queue `marketing`, only with `JOBS_ENABLED=true`): notification campaigns reach only players with a recorded marketing
-opt-in who are not self-excluded, cooling off, in a restricted region, suspended or gaming-blocked; announcements split by type (see above: essential
-service notices reach every active account, an `info` notice only the opted-in, never-excluded group). Idempotent per (version, player, channel) in the
+opt-in who are not self-excluded, cooling off, in a restricted region, suspended or gaming-blocked; announcements split by type (see above: `regulatory` every active account,
+`maintenance` / `warning` the active players who are not excluded, cooling off, suspended or gaming-blocked, an `info` notice only the opted-in, never-excluded group; the audit row of a batch
+says which: `audience: all_active_accounts | active_players_not_excluded | opted_in_not_excluded`). Idempotent per (version, player, channel) in the
 append-only `marketing_dispatches`; a send is one-time (`run_complete`), so a player who opts in later never receives an old campaign. EVERY BATCH of
 notification inserts is one transaction that also writes its `marketing.dispatched` audit row (and, for the last batch, the completion marker): a crash cannot
 leave delivered notifications without an audit row, and migration `20261203150000_growth_audit_required` adds deferred constraint triggers that refuse an

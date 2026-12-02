@@ -61,11 +61,19 @@ export const ENGINE_SLUGS = Object.keys(FAIR_GAMES);
 
 /** Page-friendly state of a title: what the admin sees in the Status column. */
 export type TitleState =
-  'live' | 'paused' | 'maintenance' | 'disabled' | 'catalogue_only' | 'managed_elsewhere';
+  | 'live'
+  | 'paused'
+  /** The global games switch (S6 "Switch off Games") is OFF: every title that would be live refuses NEW stakes (fx14, verify3 power#2). */
+  | 'paused_global'
+  | 'maintenance'
+  | 'disabled'
+  | 'catalogue_only'
+  | 'managed_elsewhere';
 
 export const STATE_LABEL: Readonly<Record<TitleState, string>> = {
   live: 'Live',
   paused: 'Paused · new bets',
+  paused_global: 'Paused · global switch',
   maintenance: 'Maintenance',
   disabled: 'Disabled',
   catalogue_only: 'Catalogue only',
@@ -76,11 +84,29 @@ export function titleState(
   title: Title,
   enabled: boolean,
   status: 'live' | 'paused' | 'maintenance',
+  /** The S6 global switch is off: a title that would be "live" is `paused_global` (its own pause / maintenance / disabled state stays). */
+  switchedOff = false,
 ): TitleState {
   if (title.managedElsewhere) return 'managed_elsewhere';
   if (!title.engine) return 'catalogue_only';
   if (!enabled) return 'disabled';
+  if (switchedOff && status === 'live') return 'paused_global';
   return status;
+}
+
+/**
+ * The banner the Games console shows while the global switch is off (fx14, verify3 power#2). `null` when games are on. The console
+ * cannot flip the switch (it is a four-eyes request in System > Configuration); it only says what the switch does.
+ */
+export function globalSwitchBanner(switchedOff: boolean) {
+  if (!switchedOff) return null;
+  return {
+    tone: 'warning' as const,
+    flag: 'games.simulation.enabled',
+    title: 'All games are paused by the global switch',
+    detail:
+      'New stakes are refused for every title (503 GAMES_PAUSED). Rounds already in progress can be finished and history stays available. The switch is changed in System > Configuration with a second approver.',
+  };
 }
 
 /**

@@ -90,6 +90,23 @@ export function shouldResetOnOpen(wasOpen: boolean, open: boolean): boolean {
   return open && !wasOpen;
 }
 
+/**
+ * A rule the client checks BEFORE a request leaves (a two-letter ISO code, an address that is not a private key, a name of at
+ * least three characters …). Thrown from a dialog's `onSubmit`, it is shown on the form and — unlike a refusal that came back
+ * from the API — it leaves the typed authenticator code alone: nothing was sent, so the one-time code was not spent (wave-3
+ * verify3 truth#10). `field` says where it is shown; anything else goes to the form alert.
+ */
+export type PreflightField = 'reasonCategory' | 'reason' | 'mfaCode' | 'form';
+export class PreflightError extends Error {
+  readonly field: PreflightField;
+  constructor(message: string, field: PreflightField = 'form') {
+    super(message);
+    this.name = 'PreflightError';
+    this.field = field;
+  }
+}
+export const isPreflightError = (err: unknown): err is PreflightError => err instanceof PreflightError;
+
 /** A reason category must be CHOSEN whenever the dialog offers categories; nothing is pre-selected (dark pattern). */
 export function categoryRequired(categories: readonly string[] | undefined): boolean {
   return Boolean(categories && categories.length > 0);

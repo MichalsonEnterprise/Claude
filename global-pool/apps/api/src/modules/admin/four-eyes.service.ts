@@ -19,7 +19,18 @@ import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { WithdrawalsService } from '../withdrawals/withdrawals.service';
 import { AdminSecurityService } from './admin-security.service';
-import { approvalRef, expireLapsedApprovals, lockProposal, payloadExpiry } from './four-eyes-support';
+import {
+  REQUESTER_NOTE,
+  approvalRef,
+  assertRequesterStillValid,
+  claimUnexpiredApproval,
+  expireLapsedApprovals,
+  lockProposal,
+  payloadExpiry,
+  requesterStatesOf,
+  type RequesterRequirement,
+  type RequesterState,
+} from './four-eyes-support';
 
 export { approvalRef };
 
@@ -319,7 +330,9 @@ export class FourEyesService {
     ]);
     const visible = <T extends { action: string; targetType: string }>(rows: T[]) =>
       rows.filter((a) => canView(admin, a));
-    const pendingViews = visible(pending).map((a) => this.view(a, admin));
+    const visiblePending = visible(pending);
+    const requesterStates = await requesterStatesOf(this.prisma, visiblePending, (a) => this.requirementOf(a));
+    const pendingViews = visiblePending.map((a) => this.view(a, admin, requesterStates.get(a.id) ?? 'active'));
     const views = {
       open: pendingViews.filter((a) => a.status === 'pending'),
       decided_today: visible(decidedToday).map((a) => this.view(a, admin)),
@@ -379,7 +392,11 @@ export class FourEyesService {
       },
     });
     return {
-      ...this.view(a, admin),
+      ...this.view(
+        a,
+        admin,
+        (await requesterStatesOf(this.prisma, [a], (x) => this.requirementOf(x))).get(a.id) ?? 'active',
+      ),
       eligibleApprovers: eligible.filter((e) => e.id !== a.requestedByAdminId),
       auditTrail: auditTrail.map((r) => ({
         seq: r.seq.toString(),
@@ -402,6 +419,9 @@ export class FourEyesService {
   ) {
     const a = await this.assertDecidable(admin, id);
     const action = a.action as FourEyesAction;
+    // verify3 power#3: the requester must still be active and still hold the action's permission when the request is APPROVED
+    // (declining stays open); checked before the fresh code is spent and again inside the decision transaction
+    await assertRequesterStillValid(this.prisma, a, this.requirementOf(a));
     if (action === 'withdrawal.approve') {
       // Same path as POST /admin/withdrawals/:id/approve (its own four-eyes bookkeeping and audit rows).
       await this.security.assertSensitive(admin, 'withdrawals.approve', input);
@@ -410,16 +430,16 @@ export class FourEyesService {
     }
     await this.security.assertSensitive(admin, FOUR_EYES_ACTION_PERMISSION[action], input);
     return this.prisma.tx(async (tx) => {
-      const claimed = await tx.adminApproval.updateMany({
-        where: { id: a.id, status: 'pending' },
-        data: {
-          status: 'approved',
-          decidedByAdminId: admin.id,
-          decisionReason: input.reason,
-          decidedAt: new Date(),
-        },
+      await assertRequesterStillValid(tx, a, this.requirementOf(a));
+      // the claim carries the expiry predicate (fx14, power#6): a request that lapsed while the fresh code was being verified is not decided
+      const claimed = await claimUnexpiredApproval(tx, {
+        id: a.id,
+        status: 'approved',
+        decidedByAdminId: admin.id,
+        decisionReason: input.reason,
+        ttlHours: FOUR_EYES_EXPIRY_HOURS,
       });
-      if (claimed.count !== 1) throw new AppError('CONFLICT', 'This request was already decided');
+      if (claimed !== 1) throw await this.claimFailure(tx, a.id);
       const result = await this.execute(tx, a, admin, meta);
       const entry = await this.audit.record(
         {
@@ -470,16 +490,14 @@ export class FourEyesService {
     }
     await this.security.assertSensitive(admin, FOUR_EYES_ACTION_PERMISSION[action], input);
     return this.prisma.tx(async (tx) => {
-      const claimed = await tx.adminApproval.updateMany({
-        where: { id: a.id, status: 'pending' },
-        data: {
-          status: 'rejected',
-          decidedByAdminId: admin.id,
-          decisionReason: input.reason,
-          decidedAt: new Date(),
-        },
+      const claimed = await claimUnexpiredApproval(tx, {
+        id: a.id,
+        status: 'rejected',
+        decidedByAdminId: admin.id,
+        decisionReason: input.reason,
+        ttlHours: FOUR_EYES_EXPIRY_HOURS,
       });
-      if (claimed.count !== 1) throw new AppError('CONFLICT', 'This request was already decided');
+      if (claimed !== 1) throw await this.claimFailure(tx, a.id);
       const entry = await this.audit.record(
         {
           actorType: 'admin',
@@ -635,6 +653,20 @@ export class FourEyesService {
     return a;
   }
 
+  /** Why a claim matched no row: lapsed meanwhile (still pending, past its expiry) or decided / withdrawn by somebody else. */
+  private async claimFailure(tx: Tx, id: string): Promise<AppError> {
+    const now = await tx.adminApproval.findUnique({ where: { id }, select: { status: true } });
+    return now?.status === 'pending'
+      ? new AppError('CONFLICT', 'This request expired — nothing was changed', { status: 'expired' })
+      : new AppError('CONFLICT', 'This request was already decided');
+  }
+
+  /** What the requester had to hold to ask: the role rule of chain changes, otherwise the action's permission. */
+  private requirementOf(a: Pick<AdminApproval, 'action'>): RequesterRequirement {
+    if (ROLE_DUAL_CONTROL_ACTIONS.has(a.action)) return { anyRole: ROLE_DUAL_CONTROL_ROLES };
+    return { permission: this.permissionFor(a.action) ?? MODULE_DECISION_PERMISSION[a.action] ?? null };
+  }
+
   private permissionFor(action: string): Permission | null {
     return (FOUR_EYES_ACTION_PERMISSION as Record<string, Permission>)[action] ?? null;
   }
@@ -788,7 +820,7 @@ export class FourEyesService {
     }
   }
 
-  private view(a: ApprovalRow, admin: AuthAdmin) {
+  private view(a: ApprovalRow, admin: AuthAdmin, requesterState: RequesterState = 'active') {
     const p = payloadOf(a);
     const permission = this.permissionFor(a.action);
     const expiresAt = expiresAtOf(a);
@@ -829,6 +861,9 @@ export class FourEyesService {
       createdAt: a.createdAt.toISOString(),
       expiresAt: expiresAt?.toISOString() ?? null,
       decidedAt: a.decidedAt?.toISOString() ?? null,
+      /** fx14 (verify3 power#3): `disabled` / `lost_permission` = the request can be declined but not approved (409 REQUESTER_*). */
+      requesterState,
+      requesterNote: requesterState === 'active' ? null : REQUESTER_NOTE[requesterState],
       // fx8 (truth#19): the requester of a module request sees "You requested", an admin whose role cannot decide it "Not your
       // role"; only an ELIGIBLE approver is sent on to "Decide in its module" (`external`).
       yourRole:
