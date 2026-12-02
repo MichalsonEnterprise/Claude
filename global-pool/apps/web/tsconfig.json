@@ -37,7 +37,8 @@
     "src/**/*.tsx",
     "test/**/*.ts",
     "test/**/*.tsx",
-    "vitest.config.ts"
+    "vitest.config.ts",
+    ".next-fx15/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
