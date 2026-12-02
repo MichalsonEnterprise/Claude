@@ -21,6 +21,8 @@ import { GeoService } from '../compliance/geo.service';
 import { MarketingAudienceService } from './marketing-audience.service';
 import { itemRef, servedTextProblem } from './marketing-model';
 
+const VERDICT_CACHE_MAX = 5_000;
+
 type LiveRow = { id: string; kind: string; number: number; version: number; content: unknown; approved_at: Date | null };
 
 /**
@@ -34,6 +36,8 @@ export class MarketingPublicService {
   private readonly logger = new Logger(MarketingPublicService.name);
   /** `ref v<n>` already reported: a withheld item is logged once per version, not once per request. */
   private readonly reported = new Set<string>();
+  /** `itemId:version` → the public-text problem of that (immutable) version, or null when it is clean. */
+  private readonly verdicts = new Map<string, string | null>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -54,16 +58,24 @@ export class MarketingPublicService {
   /**
    * Live rows whose served text passes the public-text guard (fx16, verify4 security#0): content that was approved before the guard
    * existed, or written by hand, is withheld instead of served. Logged once per version at warn level with the problem (no text).
+   * An approved version's content is immutable (database guard), so the verdict is remembered per (item, version): these routes are
+   * public and the guard is a stack of regular expressions, so a request must not re-scan every live page.
    */
   private async liveClean(kind: MarketingKind, now: Date): Promise<LiveRow[]> {
     const rows = await this.live(kind, now);
     return rows.filter((r) => {
-      const problem = servedTextProblem(kind, r.content);
+      const key = `${r.id}:${r.version}`;
+      let problem = this.verdicts.get(key);
+      if (problem === undefined) {
+        problem = servedTextProblem(kind, r.content);
+        if (this.verdicts.size >= VERDICT_CACHE_MAX) this.verdicts.clear();
+        this.verdicts.set(key, problem);
+      }
       if (!problem) return true;
-      const key = `${itemRef(r)} v${r.version}`;
-      if (!this.reported.has(key)) {
-        this.reported.add(key);
-        this.logger.warn(`${key} is live but its text fails the public-text guard (${problem}): withheld from the public routes`);
+      const label = `${itemRef(r)} v${r.version}`;
+      if (!this.reported.has(label)) {
+        this.reported.add(label);
+        this.logger.warn(`${label} is live but its text fails the public-text guard (${problem}): withheld from the public routes`);
       }
       return false;
     });

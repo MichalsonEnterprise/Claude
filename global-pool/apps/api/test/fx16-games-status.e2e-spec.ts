@@ -91,12 +91,25 @@ async function seedStatusEvents(slug: string, events: Seed[]) {
   t.app.get(GameConfigService).invalidate();
 }
 
+/**
+ * A start instant for seeded history: just after the latest event of this title that has already started (events other specs left behind
+ * must not shadow ours), and at least `needMs` in the past so the seeded events have all started by the time they are read.
+ */
+async function historyStart(slug: string, needMs: number): Promise<number> {
+  const last = await t.prisma.gameStatusEvent.findFirst({ where: { gameSlug: slug, startsAt: { lte: new Date() } }, orderBy: [{ startsAt: 'desc' }, { createdAt: 'desc' }] });
+  const base = Math.max(Date.now() - 12 * H, (last?.startsAt.getTime() ?? 0) + 1000);
+  const wait = base + needMs - Date.now();
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  return base;
+}
+
 describe('power#1: a pause in force is never cut out of the status reading, however many windows are scheduled', () => {
   it('60 maintenance windows ahead + a pause in force: stakes answer 503 GAME_PAUSED, and the console, the list and the gate agree', async () => {
     const slug = 'skyline';
     const now = Date.now();
+    const base = await historyStart(slug, 1000);
     await seedStatusEvents(slug, [
-      { state: 'paused', startsAt: new Date(now - 2 * H) },
+      { state: 'paused', startsAt: new Date(base) },
       ...Array.from({ length: 60 }, (_, i) => ({ state: 'maintenance' as const, startsAt: new Date(now + (i + 2) * H), endsAt: new Date(now + (i + 2) * H + H / 2) })),
     ]);
     try {
@@ -128,21 +141,21 @@ describe('power#1: a pause in force is never cut out of the status reading, howe
 
   it('a maintenance window that is OVER falls back to the state before it (a pause that came earlier is still in force)', async () => {
     const slug = 'pinfall';
-    const now = Date.now();
+    const base = await historyStart(slug, 7000);
     await seedStatusEvents(slug, [
-      { state: 'paused', startsAt: new Date(now - 10 * H) },
-      { state: 'maintenance', startsAt: new Date(now - 6 * H), endsAt: new Date(now - 5 * H) },
-      { state: 'maintenance', startsAt: new Date(now - 4 * H), endsAt: new Date(now - 3 * H) },
+      { state: 'paused', startsAt: new Date(base) },
+      { state: 'maintenance', startsAt: new Date(base + 2000), endsAt: new Date(base + 3000) },
+      { state: 'maintenance', startsAt: new Date(base + 4000), endsAt: new Date(base + 5000) },
     ]);
     try {
       expect((await t.app.get(GameConfigService).status(slug)).state).toBe('paused');
       // …and a window in progress wins over the pause until it ends
-      await seedStatusEvents(slug, [{ state: 'maintenance', startsAt: new Date(now - H), endsAt: new Date(now + H) }]);
+      await seedStatusEvents(slug, [{ state: 'maintenance', startsAt: new Date(Date.now() - 1000), endsAt: new Date(Date.now() + H) }]);
       const s = await t.app.get(GameConfigService).status(slug);
       expect(s.state).toBe('maintenance');
       expect(s.until).not.toBeNull();
     } finally {
-      await seedStatusEvents(slug, [{ state: 'live', startsAt: new Date(Date.now() - 500) }]);
+      await seedStatusEvents(slug, [{ state: 'live', startsAt: new Date(Date.now() - 100) }]);
     }
     expect((await t.app.get(GameConfigService).status(slug)).state).toBe('live');
   }, 120_000);

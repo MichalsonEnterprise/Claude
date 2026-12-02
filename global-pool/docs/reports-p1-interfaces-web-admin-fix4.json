@@ -1,0 +1,210 @@
+{
+ "results": [
+  {
+   "key": "fx16",
+   "report": "fx16 fixed every finding assigned to it, except two that stay owner decisions: the CSP deferral and Twenty-One double/split. The whole API e2e suite passes on a freshly created `_test` database (57 files, 753 tests), and the shared and API static checks are clean. I did not build the web app or run Playwright, because I did not touch `apps/web` (fx17's). Every API-side fix has a test, and I confirmed the key tests fail on the previous code.\n\n**What changed, by finding (verify4 numbering):**\n- **security#0 and security#10, marketing text.**\n  - **Guard coverage:** every free-text field of all six marketing kinds now goes through the public-text guard.\n  - **Where it runs:** the zod schema (create and save answer 400), a new blocking M6 check `public_text` (re-run at approval), and `submit` (400 `PUBLIC_TEXT`). Public reads and the in-app dispatcher also withhold approved legacy content; a CMS page whose text fails answers 404.\n  - **New refusals:** \"verify / confirm / update your wallet / account / password\", markdown links, and entity-encoded markup are now refused in S5/S6 texts too.\n  - **CMS body:** plain text with only `{key_terms_block}` and `{rg_link}`.\n- **security#1 and security#2, essential-notice scan.** Reworked around inviting forms. Plain nouns (loss limits, winnings, payouts, odds, entries, \"round #N\") pass; welcome back, dive back in, another go, wager, spin, wheel, releases, titles, lobby, newest and new games block. An INFO announcement with the site banner on gets the same wording scan (`site_banner_notice`), and \"do not wait\" is fake urgency.\n- **security#3 and security#8, logs.**\n  - **Scrubbing:** `errorSummary` is used at the probe sites. A pino hook, an `err` serializer and a top-level string formatter scrub URLs and credentials from everything logged.\n  - **Query keys:** the request log uses an allow-list of query keys, and bracketed keys are handled.\n  - **Check:** I confirmed live that the RPC key and `q[]` values do not appear in the log.\n- **security#4.** Any exposed 4xx error (zlib/gzip/deflate/br) answers 400 \"The request body could not be read\".\n- **power#0 and security#5, replay.**\n  - **Step-up:** `TotpService.verifyRow` is now one row-locked transaction, so replays cost nothing, never give 423, and leave the counter exact (2 to 20 parallel replays tested).\n  - **Admin sign-in:** it gives a replayed code its attempt back (3 to 5 simultaneous sign-ins stay exact). Wrong codes and wrong passwords still count and lock at 5.\n- **security#6 and security#11.** The self-exclusion register returns the `@handle`, and searches by it, only with `users.pii.read`. KYC `canDecide` follows the caller's `kyc.review`.\n- **security#7.** The audit feed hides free text of restriction, KYC and RG rows from readers without the matching right, `marketing.dispatched` delivered counts unless `rg.read` and `aml.read`, and admin source IPs unless `system.config.manage`. Staff names stay on ordinary rows (owner decision below).\n- **power#1.** `GameConfigService` reads the one event in force plus the next window, so 60 scheduled windows can no longer hide a pause. Windows start at most 90 days ahead and a title may have at most 10 waiting, checked at request and again at approval.\n- **power#5.** The cache has a generation counter.\n- **power#2 and power#4, migration `20261203190000_game_four_eyes_flag_audit`.** Deferred triggers require an approved four-eyes request decided by a different admin in the same transaction for `game_status_events` and `game_config_activations`. A same-transaction audit row is required for `feature_flags`. I did not add foreign keys: the trigger checks both references and the tables are append-only.\n- **power#6 and security#12.** Typed 5xx refusals (`GAMES_PAUSED`, `GAME_PAUSED`, `GAME_DISABLED`, `GAME_MAINTENANCE`) log at info, other typed 5xx at warn, with no stack. The request-completion line is warn.\n- **security#9.** CSP is a decided deferral; the design is in `docs/DEPLOY.md` under \"Hardening backlog\".\n\n**Beyond the assigned list:** I also fixed the parts of runner#0, #1, #8, #9 and #2 that sit inside my own changes; see \"handoffs\" for what is left for fx18.\n\n**Existing tests I had to adjust, because of the stricter rules:**\n- Two pinned samples named \"the lobby\" in a maintenance notice (now blocked by design); I changed them to \"status page\" in `marketing-copy.test.ts` and `admin-growth-marketing.e2e-spec.ts`.\n- Eight test files wrote `feature_flags` directly, so they now use a `tamperFlags` helper. `global-setup.ts` does the same for its one repair.\n- `db-guards.e2e-spec.ts` was rewritten because its fake-id activation rows are now correctly refused.\n\n**Caveat on test state:** the games-status cap tests fill titles with windows, which is append-only, so they are not repeatable on the same `_test` database.",
+   "findings": [
+    {
+     "id": "security#0",
+     "status": "fixed",
+     "note": "Guard now covers every free-text field of every marketing kind: schema refinement (400 at create and save), blocking M6 check public_text (re-run at approval, 409 BLOCKING_FINDINGS), submit refusal (400 PUBLIC_TEXT), public reads withhold failing content (a CMS page answers 404), dispatcher never delivers it. CMS body: plain text with only {key_terms_block} and {rg_link}. Tests: fx16-public-text.test.ts (56 refused / 43 allowed texts in each of the 6 kinds, all 6 verifier attack texts); fx16-marketing-text.e2e-spec.ts (23 tests: create/save/submit/approve/public read/dispatch). Honest limit unchanged: best-effort shape check, obfuscations still pass."
+    },
+    {
+     "id": "security#1",
+     "status": "fixed",
+     "note": "Essential scan reworked around inviting forms. 40 clean samples (the verifier's evidence sentences plus safer-gambling disclosures) pass as maintenance, warning and regulatory; a reviewer override stays an owner decision."
+    },
+    {
+     "id": "security#2",
+     "status": "fixed",
+     "note": "39 blocked samples (welcome back, back in, dive back in, another go, wager, spin, wheel, releases, titles, lobby, newest, new games, the next round, specific titles) block for all three essential types and for an info announcement with siteBanner (new check site_banner_notice). 'do not wait' added to fake_urgency."
+    },
+    {
+     "id": "security#3",
+     "status": "fixed",
+     "note": "errorSummary scrubs and is used at public-status and blockchain probe sites; pino logMethod hook, err serializer and top-level string formatter scrub URLs, apikey/token parameters and bearer credentials. Tests with a real viem HttpRequestError and a booted API with a keyed RPC URL that is down (fails on the old service, passes now). Live check on a running instance: 0 hits for the key."
+    },
+    {
+     "id": "security#4",
+     "status": "fixed",
+     "note": "exposedClientError: integer 4xx status plus expose===true answers that status with 'The request body could not be read'. Unit tests plus e2e with gzip, deflate and br bodies of invalid data (400); typed 413/415 unchanged. Verified live with curl (gzip and br gave 400)."
+    },
+    {
+     "id": "security#5",
+     "status": "fixed",
+     "note": "(a) step-up: replaced reserve/refund with one row-locked transaction, so no refund exists to be wrong. (b) admin sign-in: replay detection (VerifyOutcome.replay) with an exact decrement; the counter is kept at its value while locked so the decrement is exact in any order. Exact for up to 5 simultaneous sign-ins of one admin; a 6th simultaneous request meets the lock (documented). 13 of 18 tests in test/fx16-totp-replay.e2e-spec.ts fail on the previous code."
+    },
+    {
+     "id": "power#0",
+     "status": "fixed",
+     "note": "Same change as security#5: 2, 5, 6, 8, 12 and 20 parallel replays give 401 invalid_code, no 423, counter unchanged; 8 over HTTP on PUT /admin/system/config/web-component; counter restored exactly with wrong codes mixed in; wrong codes still lock at the 5th; the lock-tripping attempt is still checked first. Also passes with a pool of ONE connection."
+    },
+    {
+     "id": "security#6",
+     "status": "fixed",
+     "note": "Handle returned and searchable only with users.pii.read; checked per role (compliance, super_admin see it; read_only gets null and an empty result for a handle search; GP- id search works for all)."
+    },
+    {
+     "id": "security#11",
+     "status": "fixed",
+     "note": "canDecide computed from the caller's kyc.review; per-role e2e (compliance/super true, support/read_only false, decision route 403 for support). The Support kyc.read question stays an owner decision."
+    },
+    {
+     "id": "security#7",
+     "status": "fixed",
+     "note": "redactAuditRow extended: free text of user.restriction.*, kyc.*, user.rg.*/rg.*/compliance.rg*, delivered counts of marketing.dispatched, source IP of every admin-actor row (needs system.config.manage). Unit tests per role and an e2e per role. Choice: actor NAMES stay on ordinary action rows (an audit feed without 'who' is not an audit feed); listed as an owner decision."
+    },
+    {
+     "id": "security#8",
+     "status": "fixed",
+     "note": "Query log is an allow-list (page, pageSize, limit, view, kind, type, sort, order, dir, status, state, category, period, days, placement, game, lang); bracket suffix cut; hostile key names logged as [key]; 30-key cap. Unit tests plus an end-to-end pino-http test; live check on a running instance."
+    },
+    {
+     "id": "power#1",
+     "status": "fixed",
+     "note": "Per-game DISTINCT ON reads for the in-force event and the next window, used by the gate, all() and the console. e2e seeds a pause plus 60 future windows: stakes answer 503 GAME_PAUSED (the same test returns 201 on the previous code). 90-day horizon and 10-window cap at request and approval; approval-time refusal rolls back and the request stays pending."
+    },
+    {
+     "id": "power#2",
+     "status": "fixed",
+     "note": "Deferred constraint triggers on game_status_events and game_config_activations: approved admin_approvals row, decider = approver, decider <> requester, same transaction (xmin), right action/target, and for activations the version's own approval. db-guards tests (forged event, pending, wrong decider, other game, other action, wrong requester, version mismatch) plus a commit-time refusal test; seeds and e2e approval paths unaffected. FKs deliberately not added (documented)."
+    },
+    {
+     "id": "power#4",
+     "status": "fixed",
+     "note": "Deferred constraint trigger on feature_flags INSERT/UPDATE/DELETE requiring an admin audit row for this key and this value (system.flag.changed or pool.circuit_breaker.applied); INSERT of an enabled flag or real_money.enabled is exempt (what the seed writes). db-guards test. The audit action named in the finding (pool.entries.*) does not exist; the real action is pool.circuit_breaker.applied."
+    },
+    {
+     "id": "power#5",
+     "status": "fixed",
+     "note": "Generation counter in GameConfigService (invalidate bumps it, load skips cache.set when it changed). Unit test fails without the guard and passes with it."
+    },
+    {
+     "id": "power#6",
+     "status": "fixed",
+     "note": "Filter logs typed 5xx refusals at info (the four operator reasons) or warn without the exception, marks res.locals.gpRefusal so requestLogLevel makes the request line warn; unexpected 5xx stays error. Unit tests for the level, the missing stack and the mark."
+    },
+    {
+     "id": "security#12",
+     "status": "fixed",
+     "note": "Same change as power#6."
+    },
+    {
+     "id": "security#9",
+     "status": "owner-decision",
+     "note": "CSP not built, as instructed. Design recorded in docs/DEPLOY.md under 'Hardening backlog' (nonces via middleware, connect-src for the API and WS origins, frame-ancestors none, report-only first). Listed as a decided deferral."
+    },
+    {
+     "id": "power#3",
+     "status": "owner-decision",
+     "note": "Behaviour unchanged. GAMES.md section 7.1 now has a route-by-route table of what the config gate covers (opening stakes only) and what it does not (Twenty-One double, split and insurance). Listed as an owner question; G2 page copy handed off."
+    },
+    {
+     "id": "runner#0 (verify4 runner)",
+     "status": "fixed",
+     "note": "Extra, overlaps security#7: actorId is now also nulled on admin.login*, admin.session* and audit.chain* rows for readers without system.config.manage (the id joined to the names of other rows gave the name back)."
+    },
+    {
+     "id": "runner#1, #8, #9 (verify4 runner)",
+     "status": "fixed",
+     "note": "Same code as security#5/power#0 (sign-in replay refund), security#8 (allow-list) and power#5 (generation counter)."
+    },
+    {
+     "id": "runner#2 (verify4 runner)",
+     "status": "partial",
+     "note": "Not assigned to me, but the same defect class as security#1: the listed sentences now publish (negated outcome words, 'deposit and loss limits', 'play stops being fun', RG/DEMO-credits/risk topics, 'games catalogue'). The CMS-scan, reviewer-override and template-path parts are untouched (runner#3, owner decisions)."
+    }
+   ],
+   "changedFiles": [
+    "/home/user/Claude/global-pool/apps/api/prisma/migrations/20261203190000_game_four_eyes_flag_audit/migration.sql",
+    "/home/user/Claude/global-pool/apps/api/src/common/redact.ts",
+    "/home/user/Claude/global-pool/apps/api/src/common/redact.spec.ts",
+    "/home/user/Claude/global-pool/apps/api/src/common/http-exception.filter.ts",
+    "/home/user/Claude/global-pool/apps/api/src/common/http-exception.filter.spec.ts",
+    "/home/user/Claude/global-pool/apps/api/src/infra/logging.ts",
+    "/home/user/Claude/global-pool/apps/api/src/infra/logging.spec.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/security/totp.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin/admin-auth.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin/admin.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin/audit-redaction.spec.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-compliance/exclusions.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-ops/admin-compliance.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-ops/admin-ops.controller.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-games/game-config.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-games/game-config.service.spec.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-games/config-admin.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-growth/marketing.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-growth/marketing-model.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-growth/marketing-public.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-growth/marketing-dispatch.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/blockchain/chain-errors.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/blockchain/blockchain.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/public-status/public-status.service.ts",
+    "/home/user/Claude/global-pool/apps/api/test/fx16-totp-replay.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/fx16-games-status.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/fx16-marketing-text.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/fx16-hardening.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/db-guards.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/helpers.ts",
+    "/home/user/Claude/global-pool/apps/api/test/global-setup.ts",
+    "/home/user/Claude/global-pool/apps/api/test/admin-compliance.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/admin-growth-marketing.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/admin-ops.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/fx14-pool-burst.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/fx14-wave3-pass3.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/games.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/public-status.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/security-closeout.e2e-spec.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/public-text.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/marketing-copy.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/marketing.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/admin-games.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/admin-system.ts",
+    "/home/user/Claude/global-pool/packages/shared/test/fx16-public-text.test.ts",
+    "/home/user/Claude/global-pool/packages/shared/test/marketing-copy.test.ts",
+    "/home/user/Claude/global-pool/docs/API.md",
+    "/home/user/Claude/global-pool/docs/DEPLOY.md",
+    "/home/user/Claude/global-pool/docs/GAMES.md",
+    "/home/user/Claude/global-pool/docs/DEV_CONVENTIONS.md"
+   ],
+   "verified": [
+    "pnpm --filter @gp/shared build && typecheck && lint && test: build OK, typecheck OK, lint OK, tests 21 files / 1688 tests passed (after the last edit)",
+    "pnpm --filter @gp/api typecheck: OK; pnpm --filter @gp/api lint: OK (no output); pnpm --filter @gp/api test:unit: 50 files / 391 tests passed",
+    "Whole API e2e on a freshly created own _test database (DROP/CREATE globalpool_fx16_test, BULLMQ_PREFIX=gp-fx16, redis db 12) with the final code: pnpm --filter @gp/api test:e2e -> 57 files, 753 tests passed, 307 s",
+    "Earlier full runs: run 1 had one failure (a pinned marketing sample naming 'the lobby', fixed); run 2 had one failure (my own status test shared a title with another spec, made independent). Run 3 is the clean one.",
+    "New tests fail on the previous code: test/fx16-totp-replay.e2e-spec.ts 13 of 18 failed on the old totp.service.ts and admin-auth.service.ts; the 60-window test answered 201 instead of 503 with the old game-config.service.ts; the keyed-RPC log test failed with the old public-status.service.ts; the generation-counter unit test fails without the guard",
+    "Seed chain (seed, seed-history-demo, seed-admin-ops, seed-promotions, seed-vip, seed-referrals, seed-community, seed-adm-compliance) ran clean on my own dev database with the new triggers in place",
+    "Live API instance on port 4361 (own database, keyed unreachable RPC URL, LOG_LEVEL=info): the log has 0 hits for the RPC key and for q[]/q[a]/unknown/search values; a gzip and a br body of garbage answered 400; zero level-50 lines",
+    "TOTP replay spec also passes with a pool of ONE connection (connection_limit=1&pool_timeout=10): 18/18",
+    "pnpm --filter @gp/web typecheck against the rebuilt shared package: OK (apps/web untouched; no Playwright or web build run)",
+    "Cleanup done: my API process, databases globalpool_fx16 and globalpool_fx16_test, apps/api/.dev/dist-fx16, redis db 12, /tmp/gp-fx16; apps/web/tsconfig.json and next-env.d.ts were never touched"
+   ],
+   "failing": [
+    "Nothing fails in what I ran. Not run: the web production build and the Playwright admin specs (I did not touch apps/web; fx17 owns it). Not covered by my tests: the web screens that show the changed API fields (audit feed with actorId null, register with handle null, the new 409 TOO_MANY_WINDOWS / 400 PUBLIC_TEXT errors) were only checked by reading the web code, which already handles null for both fields.",
+    "fx16-games-status.e2e-spec.ts: the window-cap tests fill titles with windows, which is append-only, so they are not repeatable on the same _test database; the test throws a message telling you to recreate it."
+   ],
+   "decisions": [
+    "OWNER DECISIONS LISTED (not decided): an M6 reviewer override for blocked sentences; a second admin for banners, incidents and retiring live essential content; whether Support holds kyc.read (Support still reads the KYC queue and detail; canDecide is now honest); the embargo floor for restricted countries; reason-only suspend/review/escalate for Marketing; person-only vs person+role four-eyes per module (games, system, payouts); Twenty-One double/split vs maxBet (the configured limits bound the OPENING stake only; route-by-route table in GAMES.md 7.1); whether the Read-only auditor may see staff names and IPs in the audit feed; CSP as a decided deferral.",
+    "Stricter-and-safer choices I made where the finding left room: admin source IPs are hidden for readers without system.config.manage (names kept); the actor id is hidden on staff sign-in rows; public text refuses 'verify/confirm/update your wallet/account/password' even in a CMS help page; a draft with a link or credential request cannot be submitted at all (not only blocked at approval); an announcement that fails the guard is withheld from public reads and delivery instead of served; 'Global Pool is closed for maintenance' stays blocked (specific game titles stay blocked in essential notices: say 'the platform').",
+    "power#2: no foreign keys added (the trigger checks approval_id and version_id; the referenced tables are append-only; an FK would need back-relations in schema.prisma for no extra guarantee).",
+    "power#4: the audit action pool.entries.* named in the finding does not exist; the trigger accepts system.flag.changed and pool.circuit_breaker.applied (the real actions). INSERT of an enabled flag and of real_money.enabled needs no audit row, because the seed writes them and a missing row reads as the default.",
+    "security#5: the admin sign-in counter is now kept at its value while locked (it used to be reset to 0 at the trip) so refunds are exact; an expired lock starts a new cycle from 0. Exactness is documented up to 5 simultaneous sign-ins of one admin.",
+    "Test-only back door avoided on purpose: tests that must write feature_flags disable and re-enable the trigger inside one transaction (tamperFlags); there is no session-setting opt-in in the trigger."
+   ],
+   "handoffs": [
+    "fx17 (web): the G2 game configuration page should say next to a Twenty-One configuration that 'limits apply to the opening stake; a double or split adds stake without this check' (pass-4 power#3, wording in docs/GAMES.md 7.1).",
+    "fx17 (web): new API behaviour the screens may want to name: POST /admin/games/status/{slug}/requests can answer 400 (a window more than 90 days ahead) and 409 details.reason TOO_MANY_WINDOWS (10 windows waiting; also on approval); marketing submit can answer 400 details.reason PUBLIC_TEXT; every marketing create/save refuses links, e-mail, handles, wallet addresses, phone numbers, markup and credential requests with '… not allowed in marketing text'; M6 reports carry a new blocking check public_text (findings carry check: 'public_text') and, for an info announcement with the site banner on, site_banner_notice. The Marketing form already uses MARKETING_CONTENT_SCHEMAS, so these appear as field errors with no change.",
+    "fx17 (web): GET /admin/audit-logs now returns actorId: null on staff sign-in rows and ip: null on every admin-written row for readers without system.config.manage; GET /admin/compliance/self-exclusions returns player.handle: null without users.pii.read (the UI already prints the GP- id); GET /admin/compliance/kyc/{id} canDecide is false for Support/read-only. The web types already allow null for actorId and handle.",
+    "fx18 (runner API follow-ups): already done here: runner#0 (actorId), #1 (sign-in replay), #8 (query allow-list), #9 (generation counter), and the safer-gambling sentences of runner#2. Still open for fx18: runner#3 (CMS bodies get no funds-CTA / play / offer scan), runner#7 (marketing review does not check that the author is still active), runner#10 (marketing.controller.ts retire ApiOperation summary and docs/API.md still say 'Retiring never needs a review'), runner#11 (scarcity wording with a service word passes in announcements), runner#2's reviewer-override part. fx18 should re-read packages/shared/src/schemas/marketing-copy.ts and marketing.ts first (heavily changed).",
+    "Orchestrator: three WIP commits of my work were taken during the run; the last working-tree edits (admin.service.ts cast removal, marketing-public.service.ts verdict memo, marketing-copy.ts runner#2 topics, fx16-games-status.e2e-spec.ts, public-text/marketing tests, docs/API.md counts) are uncommitted. The migration 20261203190000 is new: dev databases need db:migrate:deploy; the Railway API needs a redeploy to pick it up.",
+    "Memory note for the main session (learned from this run, not read from memory): git commits of other agents' WIP can appear in the middle of a run; docs/DEV_CONVENTIONS.md now records that feature_flags and the game activation tables are guarded in the database and how tests write them."
+   ],
+   "next": [
+    "Run the web Playwright admin specs (admin-games, admin-compliance, admin-growth) against the merged tree once fx17 has finished, to confirm the screens against the changed API fields.",
+    "fx18: the open runner findings listed in handoffs (runner#3, #7, #10, #11, reviewer-override part of #2).",
+    "Owner: decide the listed questions (M6 reviewer override, second admin for banners/incidents, Support kyc.read, embargo floor, Twenty-One double/split vs maxBet, staff names for the Read-only auditor) and the CSP follow-up (design in docs/DEPLOY.md).",
+    "Redeploy the Railway API (migration 20261203190000 and the new guards), then check games.simulation.enabled and pool.entries.enabled flags still change through their admin flows (they are the only writers the new trigger allows)."
+   ]
+  }
+ ]
+}

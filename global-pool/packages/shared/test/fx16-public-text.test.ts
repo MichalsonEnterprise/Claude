@@ -387,9 +387,19 @@ describe('security#1: ordinary service and regulatory sentences are no longer bl
     'Legal notice: how winnings and losses are shown in your history changed.',
     'Verification checks are delayed; your returns and statement are not affected.',
     'Maintenance: stake limits and odds stay as published.',
+    // safer-gambling and regulatory disclosures (verify4 runner#2): negated outcome words, "deposit and loss limits", DEMO credits, risk
+    'Never chase your losses.',
+    'There is no guarantee of winning.',
+    'We cannot guarantee that you will win.',
+    'No win is guaranteed.',
+    'Nothing is risk free.',
+    'Responsible gaming reminder: you can set deposit and loss limits in your account at any time.',
+    'This platform runs DEMO credits only; they have no cash value.',
+    'Scheduled maintenance: the games catalogue will be unavailable.',
+    'Responsible gaming reminder: take a break if play stops being fun.',
   ];
   it('the table is large enough to mean something', () => {
-    expect(CLEAN.length).toBeGreaterThanOrEqual(30);
+    expect(CLEAN.length).toBeGreaterThanOrEqual(40);
   });
   it.each(CLEAN)('clean as maintenance, warning and regulatory: %j', (message) => {
     expect(scanEssentialNotice([message]).wording, message).toEqual([]);
@@ -441,6 +451,11 @@ describe('security#2: re-engagement wording is blocked in every essential type (
     'Maintenance: upcoming tournament announced.',
     'Security: Global Pool is closed for maintenance.',
     'Scheduled maintenance. Place a bet before 20:00.',
+    // a negation that stands in a DIFFERENT clause does not turn a promise into a disclosure
+    'Maintenance is over, no fees, win big now.',
+    'Scheduled maintenance. Not a problem: win a prize today.',
+    'Maintenance: you can play now.',
+    'Maintenance: deposit and play tonight.',
   ];
   it('the table is large enough to mean something', () => {
     expect(BLOCKED.length).toBeGreaterThanOrEqual(30);

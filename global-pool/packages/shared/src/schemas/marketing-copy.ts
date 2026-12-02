@@ -120,7 +120,7 @@ const SERVICE_CONTEXT_RE =
  * "reload the page" is not a reload of funds.
  */
 const FUNDS_CTA_RE =
-  /\b(?:top ?ups?|re-?fill|refund your|add (?:more )?(?:funds|credits?|money|balance)|fund your (?:account|balance|wallet)|reload(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))|deposit(?! (?:limits?|addresses|address|history|status|confirmations?|page|window|times?|delays?|statements?|queue|record)\b))\b/;
+  /\b(?:top ?ups?|re-?fill|refund your|add (?:more )?(?:funds|credits?|money|balance)|fund your (?:account|balance|wallet)|reload(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))|deposit(?! (?:limits?|addresses|address|history|status|confirmations?|page|window|times?|delays?|statements?|queue|record|and (?:[a-z]+ ){0,2}limits?)\b))\b/;
 
 /** Play, entry and return-to-play wording (an announcement is not an invitation). */
 const PLAY_WORDING_RE = new RegExp(
@@ -380,7 +380,7 @@ export function scanCopy(value: string, opts: ScanOptions = {}): CopyHit[] {
  * the same normalised readings as the rules above ("b0nus", "bo-nus" and "Jump  in" are caught as well).
  */
 export const OFFER_RE =
-  /\b(?:bonus(?:es)?|offers?|promo(?:tions?)?|deposit (?:now|today|again|and)|top up|add funds|reload(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))|claim(?! (?:your|an?|the) (?:account|profile|handle|username|complaint|dispute|refund))|rewards?|cashback|rakeback|free (?:spins?|credits?|bets?|chips?|gift)|prize pool|jackpot|tournament|vip|gift|lucky|try your luck|jump in|play (?:now|today|on|again)|(?:start|keep|continue|resume) playing|bet now|spin now|come back|we miss you|miss you|waiting for you|return to (?:the |our |your )?(?:games?|tables?|lobby|play|action|rounds?|pool)|join (?:the|a|our|us|in|now|today)|enter (?:the|a|round|now|today)|take your (?:seat|place|spot)|your seat|welcome back|get(?:ting)? back in|back in (?:the |our |your )?(?:action|game|games|play|lobby)|div(?:e|ing) (?:back )?in(?:to)?|another go|place a (?:bet|wager)|wager(?:s|ed|ing)?)\b/;
+  /\b(?:bonus(?:es)?|offers?|promo(?:tions?)?|deposit (?:now|today|again|and(?! (?:[a-z]+ ){0,2}limits?\b))|top up|add funds|reload(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))|claim(?! (?:your|an?|the) (?:account|profile|handle|username|complaint|dispute|refund))|rewards?|cashback|rakeback|free (?:spins?|credits?|bets?|chips?|gift)|prize pool|jackpot|tournament|vip|gift|lucky|try your luck|jump in|play (?:now|today|on|again)|(?:start|keep|continue|resume) playing|bet now|spin now|come back|we miss you|miss you|waiting for you|return to (?:the |our |your )?(?:games?|tables?|lobby|play|action|rounds?|pool)|join (?:the|a|our|us|in|now|today)|enter (?:the|a|round|now|today)|take your (?:seat|place|spot)|your seat|welcome back|get(?:ting)? back in|back in (?:the |our |your )?(?:action|game|games|play|lobby)|div(?:e|ing) (?:back )?in(?:to)?|another go|place a (?:bet|wager)|wager(?:s|ed|ing)?)\b/;
 
 /** The offer words found in a notice text (normalised readings), or null. */
 export function offerWording(value: string): string | null {
@@ -413,7 +413,8 @@ export interface EssentialNoticeScan {
 const ESSENTIAL_INVITE_RE = new RegExp(
   [
     // play and bet — "play history", "play responsibly" are service words; any other "play" is the invitation
-    String.raw`\bplay(?:s|ing)?\b(?!\s+(?:responsibly|safe|safely|fair|history|histories|sessions?|times?|data|limits?|records?|activity|statements?|summary|reports?)\b)`,
+    // "play" after if / when / whether / that / the / your … is the NOUN of a sentence about play ("take a break if play stops being fun")
+    String.raw`(?<!\b(?:if|when|whether|that|because|while|any|your|the|of|our|their|its|no|is|about|how) )\bplay(?:s|ing)?\b(?!\s+(?:responsibly|safe|safely|fair|history|histories|sessions?|times?|data|limits?|records?|activity|statements?|summary|reports?)\b)`,
     String.raw`\b(?:place|make|take) (?:a|an|your|another|more) (?:bet|wager|stake)s?\b|\bbet (?:now|today|tonight|on|again|more|big)\b|\bbetting\b|\bwager(?:s|ed|ing)?\b`,
     String.raw`\bspin(?:s|ning)?\b|\bwheel\b`,
     // join / enter / claim / sign up
@@ -434,9 +435,24 @@ const ESSENTIAL_INVITE_RE = new RegExp(
     String.raw`\b(?:newest|latest|new) (?:games?|releases?|titles?|slots?|tables?|originals)\b|\bnewest\b|\breleases\b|\btitles\b|\blobby\b|\bfavou?rite (?:games?|tables?)\b`,
   ].join('|'),
 );
-/** Promotional NOUNS and outcome verbs of an offer ("winnings", "losses", "payouts", "returns", "odds", "stakes" are not in this list). */
-const ESSENTIAL_PROMO_RE =
-  /\b(?:wins?|winning|winners?|won|bonus(?:es)?|promo(?:tions?)?|offers?|rewards?|cashback|rakeback|prizes?|jackpots?|free (?:spins?|credits?|bets?|chips?|gift)|profits?|earn(?:s|ed|ing)?|lucky|vip|gifts?|tournaments?|leaderboards?|raffles?|seats?|tables?)\b/;
+/**
+ * Promotional NOUNS and outcome verbs of an offer ("winnings", "losses", "payouts", "returns", "odds", "stakes" are not in this list). A
+ * NEGATED outcome verb is the safer-gambling disclosure, not the promise ("There is no guarantee of winning", "We cannot guarantee
+ * that you will win", "No win is guaranteed"): the same negation look-behind the prohibited rules use.
+ */
+const ESSENTIAL_PROMO_RE = new RegExp(
+  [
+    String.raw`${notNegated('guarantee|guaranteed|guarantees|of|will|you|that', 5)}\b(?:wins?|winning|winners?|won)\b`,
+    String.raw`\b(?:bonus(?:es)?|promo(?:tions?)?|offers?|rewards?|cashback|rakeback|prizes?|jackpots?|free (?:spins?|credits?|bets?|chips?|gift)|profits?|earn(?:s|ed|ing)?|lucky|vip|gifts?|tournaments?|leaderboards?|raffles?|seats?|tables?)\b`,
+  ].join('|'),
+);
+/**
+ * What an ESSENTIAL notice may be about: the service topics of every announcement PLUS the safer-gambling and regulatory ones a
+ * regulatory or warning notice really carries (fx16, verify4 runner#2: "Never chase your losses", "Nothing is risk free", "This
+ * platform runs DEMO credits only; they have no cash value" named no topic and could not be published).
+ */
+const ESSENTIAL_TOPIC_RE =
+  /\b(?:gambling|gaming|self ?exclu(?:de|ded|sion)|cooling ?off|reality check|demo credits?|cash value|take a break|risk|chas(?:e|ing) (?:your |the )?losses|problem gambling|safer|guarantee(?:d|s)?)\b/;
 /** A specific catalogue title (the generic words "game" and "games" are ordinary service nouns). */
 const ESSENTIAL_TITLE_RE = new RegExp(String.raw`\b(?:${GAME_TITLES})\b`);
 
@@ -460,7 +476,7 @@ export function scanEssentialNotice(texts: readonly string[]): EssentialNoticeSc
         const m = re.exec(v);
         if (m) wording.add(m[0]);
       }
-      if (SERVICE_CONTEXT_RE.test(v)) hasServiceTopic = true;
+      if (SERVICE_CONTEXT_RE.test(v) || ESSENTIAL_TOPIC_RE.test(v)) hasServiceTopic = true;
     }
   }
   return { wording: [...wording], hasServiceTopic };

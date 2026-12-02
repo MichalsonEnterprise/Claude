@@ -74,7 +74,7 @@ export function redactAuditRow<
   if (STAFF_ACTION.test(out.action) && !has('system.config.manage')) {
     // the admin id goes too (verify4 runner#0): with it a reader joined the id to the name on every other row of the same feed, so
     // "everybody sees THAT a sign-in happened, only Compliance and Super Admin see who" was not true
-    out = { ...out, actorId: out.actorId === undefined ? undefined : null, actorLabel: null, ip: null, metadata: withoutKeys(out.metadata, STAFF_METADATA_KEYS) } as T;
+    out = { ...out, actorId: out.actorId === undefined ? undefined : null, actorLabel: null, ip: null, metadata: withoutKeys(out.metadata, STAFF_METADATA_KEYS) };
   }
   for (const rule of FREE_TEXT_RULES) {
     if (rule.re.test(out.action) && !rule.anyOf.some(has)) {
