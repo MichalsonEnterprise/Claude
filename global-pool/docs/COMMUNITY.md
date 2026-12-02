@@ -46,7 +46,7 @@ tests `apps/api/test/community.e2e-spec.ts`, `src/modules/community/*.spec.ts`, 
 
 `GET /community/winners` · `GET /community/winners/summary` · `GET /community/leaderboard` (public) ·
 `GET /community/leaderboard/me` · `GET|PUT /community/preferences` (player). Public routes: no auth, rate limited per client
-(`COMMUNITY_THROTTLE_LIMIT`, default 60 / min, `429 RATE_LIMITED`), paginated (`pageSize` ≤ 50), `Cache-Control: public, no-cache` + ETag
+(`COMMUNITY_THROTTLE_LIMIT`, default 240 / min per route, `429 RATE_LIMITED`), paginated (`pageSize` ≤ 50), `Cache-Control: public, no-cache` + ETag
 (a shared cache revalidates, so a hidden player cannot linger), and a 20 s in-process cache (bounded, key = query + opt-in fingerprint).
 There is no route that creates, edits, ranks by hand or hides a result: POST/PUT/PATCH/DELETE on the board routes answer 404 (tested).
 

@@ -205,6 +205,224 @@
     "Owner: decide the listed questions (M6 reviewer override, second admin for banners/incidents, Support kyc.read, embargo floor, Twenty-One double/split vs maxBet, staff names for the Read-only auditor) and the CSP follow-up (design in docs/DEPLOY.md).",
     "Redeploy the Railway API (migration 20261203190000 and the new guards), then check games.simulation.enabled and pool.entries.enabled flags still change through their admin flows (they are the only writers the new trigger allows)."
    ]
+  },
+  {
+   "key": "fx17",
+   "report": "fx17 finished all its assigned web work. Every web half of fx16's changes is built and checked in a browser, runner#5 and runner#12 are fixed, and the fx16 handoff on Twenty-One / G3 is done as well. One item is not done: runner#6 has no web part, and the 429 budget on `GET /community/winners` is an API / owner matter.\n\nChecks, all run after the last code change except as noted:\n- Web typecheck and lint are clean.\n- Web unit suite: 59 files, 2088 tests passed.\n- The new `test/fx17-admin-ui.test.tsx` has 46 tests. I ran it against a copy of the HEAD sources (git archive) and 39 of the 46 fail there; the other 7 are regression guards that pass on both.\n- The production build in API-data mode (own database and API on 4371, web on 3271) was run on the final code. I ran these Playwright specs one at a time on it, and all pass:\n  - fx17-admin-ui: 9/9\n  - admin-growth: 7/7\n  - admin-compliance: 4/4\n  - fx15-admin-ui: 11/11\n  - admin-games: 4/4. I added this one because I touched G1, G2 and G3.\n- I opened the 1440 and 390 screenshots of every changed page with the Read tool. They are in `/tmp/gp-fx17/shots` and `apps/web/test-results/visual/fx17/`.\n- The API was not touched, so the full API e2e suite was not run. I ran the web against an API built from the working tree as it was before fx18's later edits, which is the fx16 state.\n- Cleanup is done: my API and web processes, `globalpool_fx17`, `.next-fx17`, `apps/api/.dev/dist-fx17` and redis db 13 are gone, and `tsconfig.json` and `next-env.d.ts` are restored.\n\nWhat changed, per finding:\n\n**Marketing forms (security#0 / #10)**\n- Every free-text field of all six kinds now carries the plain-text rule as its help, and the form prints it once above the fields. A unit test pins the set of those fields to the fields the shared guard checks, per kind.\n- The exact reason shows under the field while typing (the schema's own sentence, for example \"Links are not allowed in marketing text\").\n- For a saved version, the server's blocking `public_text` finding shows beside its field (\"Blocking finding · Link in public text: …\").\n- A 400 on create or save is mapped back to the field that was sent.\n- The submit button stays enabled. In the browser I stored a draft whose text held a link and clicked Submit. The dialog said the server will refuse it and listed the findings, and the server's 400 `PUBLIC_TEXT` sentence appeared on the dialog, which stayed open. The version stayed draft in the database.\n- The old dialog text (\"blocking findings will be shown to the reviewer\") was false for this case and is replaced.\n- The CMS editor is a plain textarea with no markup control. Markup typed into it (\"HTML is not allowed in marketing text\") is refused beside the field, and the preview renders it as text.\n- Found while testing: an error set by a click used to stay red after the text was fixed. It is now re-checked on every edit.\n\n**Self-exclusion register (security#6)**\n- A null handle prints \"Handle —\" with \"Handle shown only with the personal-data permission\". The GP- id is the primary identifier.\n- Without the permission the search box becomes a GP- id search, and a typed name is never sent to the API.\n- In the browser: the Read-only auditor sees the dashes and no `q` request leaves for \"nova\"; \"GP-D00301\" finds exactly one row; Compliance sees `@player_0301` and the handle search.\n\n**Audit feed (security#7)**\n- A null reason, actor, source address or request id is a dash with a screen-reader name, never \"null\" or an error.\n- One sentence under the feed says what a dash can mean.\n- An expanded `marketing.dispatched` row shows \"Delivered · batch\" as numbers or as dashes where the API left the keys out.\n- Checked live as Finance; the page text contains no \"null\" or \"undefined\".\n\n**KYC detail (security#11)**\n- Decision buttons appear only when the API's `canDecide` is true and the session holds `kyc.review`.\n- For an open case, a role that cannot decide reads \"your role can view it and not decide it\" instead of \"Decided …\".\n- Support sees no buttons and Compliance sees all three.\n\n**runner#5 (KPI tiles at 390 px)**\n- I fixed the three tile components that truncated their title or used `break-all` on the value.\n- The first fix still broke \"Reinstatement\" and \"Withdrawals\" mid-word next to the DEMO badge on a few pages. The badge now drops to its own right-aligned line when the title needs the row.\n- The Playwright sweep covers 53 console pages at 390 px (all admin consoles including finance, pool, users and overview) and finds no truncated element, no word broken mid-word and no overflow.\n\n**runner#12 (direct 403 wording)**\n- A direct 403 now prints the page's own permission list in the words of `/admin/no-access`. Support on `/admin/compliance/self-exclusion` sees \"Self-exclusion · Needs all of: aml.read rg.read\", the same line the no-access route prints (the spec compares the two).\n- A role that does hold the page's permissions is not told it lacks them. It sees the API's `details.missingPermissions` if present, otherwise nothing is claimed.\n\n**fx16 handoff (power#3, G2 / G3)**\n- G2 shows \"Limits apply to the opening stake\" for Twenty-One only.\n- The G3 maintenance dialog states the 90-day horizon and the 10-window cap from the shared constants.\n\nNew tests: `apps/web/test/fx17-admin-ui.test.tsx` and `apps/web/e2e/fx17-admin-ui.spec.ts`. Docs updated: `docs/WEB_COMPONENTS.md` and `docs/STATES.md`.\n\nMemory note from this run (learned here, not read from memory): a Playwright serial spec that reuses one page per role must reset the viewport after a 390 px test. Otherwise a later \"1440\" screenshot is really 390 px (the two G2 shots came out byte-identical).",
+   "findings": [
+    {
+     "id": "security#0",
+     "status": "fixed",
+     "note": "Web half done and verified in the browser: plain-text rule in every free-text field's help plus a form-level note; live reason beside the field; the server's public_text finding beside its field; 400 on create / save mapped to the field; the submit button stays enabled and the server's 400 PUBLIC_TEXT sentence shows on the dialog; the CMS editor offers no markup. Tests: fx17 unit (46) and e2e."
+    },
+    {
+     "id": "security#10",
+     "status": "fixed",
+     "note": "The 'verify / confirm / update your wallet' refusal is shown with its exact sentence beside the field and the plain-text rule is in the help. The guard stays best-effort (shared / API)."
+    },
+    {
+     "id": "security#6",
+     "status": "fixed",
+     "note": "Register: dash for a null handle with 'Handle shown only with the personal-data permission'; the search box is a GP- id search without the permission and a typed name is never sent. Browser-verified as Read-only auditor and as Compliance."
+    },
+    {
+     "id": "security#7",
+     "status": "fixed",
+     "note": "Audit feed: null reason, actor, ip and request id render as dashes (no error), an explanatory sentence under the feed, and delivered counts as dashes where suppressed. Verified live as Finance."
+    },
+    {
+     "id": "security#11",
+     "status": "fixed",
+     "note": "KYC detail uses the API's canDecide together with the session's kyc.review; Support sees an explanation and no button, Compliance gets the buttons."
+    },
+    {
+     "id": "runner#5",
+     "status": "fixed",
+     "note": "Reproduced from the runner crop. Tile titles wrap and captions break between words in three tile components; the DEMO badge drops to its own line when needed. The Playwright sweep over 53 console pages at 390 px finds no truncated element, no mid-word break and no overflow."
+    },
+    {
+     "id": "runner#12",
+     "status": "fixed",
+     "note": "A direct 403 prints the page's own permission list in the words of /admin/no-access. Verified as Support on /admin/compliance/self-exclusion at 1440 and 390; the e2e compares it with the no-access route's text."
+    },
+    {
+     "id": "runner#6",
+     "status": "not-fixed",
+     "note": "Nothing for the web: the winners strip already shows the retry state. The per-IP budget of GET /community/winners is an API / owner matter (cache or lift the budget, or accept it as a documented limit)."
+    },
+    {
+     "id": "power#3 (fx16 handoff, G2 / G3 copy)",
+     "status": "fixed",
+     "note": "G2 shows 'Limits apply to the opening stake' for Twenty-One only; the G3 window dialog names the 90-day horizon and the 10-window cap. Behaviour unchanged (owner question stays open)."
+    }
+   ],
+   "changedFiles": [
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/marketing/forms.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/marketing/workspace.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/compliance/exclusions-page.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin-a/audit.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin-b/compliance/kyc-pages.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin-b/primitives.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin-a/nav-config.ts",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin-a/no-access.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/affiliates/shared.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/games/stats-page.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/games/config-page.tsx",
+    "/home/user/Claude/global-pool/apps/web/src/components/admin/games/status-page.tsx",
+    "/home/user/Claude/global-pool/apps/web/test/fx17-admin-ui.test.tsx",
+    "/home/user/Claude/global-pool/apps/web/e2e/fx17-admin-ui.spec.ts",
+    "/home/user/Claude/global-pool/docs/WEB_COMPONENTS.md",
+    "/home/user/Claude/global-pool/docs/STATES.md"
+   ],
+   "verified": [
+    "pnpm --filter @gp/web typecheck: clean; pnpm --filter @gp/web lint: clean",
+    "pnpm --filter @gp/web test: 59 files, 2088 tests passed (includes the 46 new tests in test/fx17-admin-ui.test.tsx)",
+    "New unit tests run against a git-archive copy of HEAD sources: 39 of 46 fail there, 7 are regression guards that pass on both",
+    "Production build in API-data mode (flock'ed, NEXT_DIST_DIR=.next-fx17) on the final code, web 3271 with own API 4371, DB globalpool_fx17, redis db 13, seeded with the full seed chain",
+    "Playwright one file at a time on that build: fx17-admin-ui 9/9, admin-growth 7/7, admin-compliance 4/4, fx15-admin-ui 11/11, admin-games 4/4",
+    "Screenshots at 1440 and 390 of every changed page, looked at with the Read tool: games tiles, three more tile rows, self-exclusion 403, register as Read-only and Compliance, audit as Finance, KYC as Support and Compliance, announcement finding and submit dialog, new announcement, CMS markup, G2 Twenty-One",
+    "KPI sweep at 390 px over 53 console pages: 0 truncated elements, 0 mid-word breaks, 0 overflow",
+    "Cleanup done: own processes, globalpool_fx17, .next-fx17, apps/api/.dev/dist-fx17, redis db 13; tsconfig.json and next-env.d.ts restored (git status clean for both)"
+   ],
+   "failing": [
+    "Nothing fails in what I ran.",
+    "Not run: the whole API e2e suite (the API is not mine and was not touched), the default-build smoke spec, and the qa crawler.",
+    "Known, not mine: on the audit feed at 390 px the actor and action columns are truncated by the existing phone layout, with or without my change; nobody reported it."
+   ],
+   "decisions": [
+    "Stricter-and-safer choices: (a) without users.pii.read a typed name in the register search is not sent at all and the page says so, so a reader cannot confirm that a named person is in the register; (b) KYC decision buttons need BOTH the API's canDecide and the session's kyc.review, so a stale API cannot offer a button that the decision route refuses; (c) a 403 never names the page's permissions to a role that holds them.",
+    "As instructed, the Submit / Create / Save buttons are never disabled by a text finding: the server decides. Create and Save still run the shared schema first (the same code the API runs) and show the highlighted fields on click.",
+    "Declined: nothing from my list. runner#6's API / owner side (the per-IP budget of /community/winners) was not touched.",
+    "No new owner decisions. fx16's still stand: Support kyc.read, staff names for the Read-only auditor, an M6 reviewer override, Twenty-One double / split versus maxBet."
+   ],
+   "handoffs": [
+    "fx18 / owner: runner#6, the per-IP budget of GET /community/winners (cache it or lift the budget, or document it as a limit). Nothing is left for the web.",
+    "Orchestrator: docs/API.md and docs/DEV_CONVENTIONS.md show as modified in the working tree but are not mine (fx16 / fx18). My doc edits are only in docs/WEB_COMPONENTS.md and docs/STATES.md.",
+    "Orchestrator: the new e2e spec e2e/fx17-admin-ui.spec.ts needs psql plus E2E_DATABASE_URL and E2E_ADMINS_FILE like fx15's. It creates one marketing draft, edits its text in the database, and retires it afterwards."
+   ],
+   "next": [
+    "Orchestrator: commit apps/web (12 source files, the new test and spec) and the two doc files; run the web build and fx17-admin-ui / admin-growth / admin-compliance / fx15-admin-ui again on the merged tree once fx18 has finished, because fx18 changes marketing-copy.ts and the audit redaction.",
+    "Optional follow-up: the audit feed's phone layout truncates actor and action at 390 px (existing); a card layout like the other admin lists would fix it.",
+    "Owner questions still open: Support kyc.read, staff names for the Read-only auditor in the audit feed, Twenty-One double / split versus the configured limits, an M6 reviewer override, the second admin for banners and incidents."
+   ]
+  },
+  {
+   "key": "fx18",
+   "report": "fx18 fixed every finding assigned to it except runner#4 (the Content-Security-Policy), which stays an owner decision. All shared and API checks pass and the whole API e2e suite passes on a freshly created `_test` database (58 files, 777 tests, 358 s). I did not run the web build, Playwright or screenshots, because I touched no web file. I also did not start a live API instance, because the e2e covers the changes.\n\n**Findings (runner numbering of verify4):**\n- **runner#0 (staff rows in the audit feed): fixed.**\n  - fx16 had already nulled `actorId`. I checked every other field of `admin.login*`, `admin.session*` and `audit.chain*` rows. For a reader without `system.config.manage`:\n    - The feed now returns `actorId`, `actorLabel`, `ip` and `requestId` as null.\n    - It nulls `targetId` when the target is a session (the idle-timeout and reuse rows carried the session reference there).\n    - The old deny-list of metadata keys missed `adminId` on the idle-timeout row. Metadata is now an allow-list: `attempts`, `ok`, `checked`, `headHash`, `firstBrokenSeq`, `problem`.\n  - I closed three other ways back to a person:\n    - The `?actorId=` and `?targetId=` filters never match a staff row for such a reader. Before, `?actorId=<id>&action=admin.login` answered \"did this admin sign in\".\n    - The row hash could be recomputed per candidate admin name and compared. Every staff row now carries a random `metadata.nonce` that the reader never sees, added in `AuditService.record`. Rows written before this change have no nonce and stay guessable by recomputation (documented).\n    - `GET /admin/audit-logs/verify` and the S5 `kpis.auditChain` showed the admin who ran the last chain check. A reader without the right now sees `by: \"an administrator\"`, and his own run keeps his name.\n  - Ordinary action rows keep the admin's name and id, because accountability is what the feed is for.\n- **runner#1 (sign-in replay refund): already done by fx16, verified.** I proved it with the exact scenario: accept a code and replay it 6 times gives 401 each time, `failed_login_attempts` stays 0, no lock, and a fresh code still signs in. Five wrong codes still lock (4×401, then 401, then 403).\n- **runner#2 (safer-gambling sentences blocked): fixed.** fx16 had already made most of the listed sentences publish. What was still blocked:\n  - \"We do not offer a VPN workaround\": the verb \"offer\" after a plain negation is no longer an offer. \"Do not miss our offer\" is still one.\n  - \"The games catalogue will be unavailable\": the essential service-topic list gained unavailable, offline, interruption, VPN and geo-restriction, responsible gaming, and deposit, loss and session limits.\n  - \"Winning is never guaranteed\", \"Wins are not guaranteed\", \"Winning cannot be guaranteed\": a negation after the word is now the disclosure.\n  - \"you cannot play until it ends\" is no longer read as an urgency push.\n  - 76 inducement samples stay blocked for all four announcement types, and a safer-gambling sentence glued to a promise is blocked.\n  - There is still no reviewer override (owner decision).\n- **runner#3 (CMS scan coverage): fixed, with a correction of the finding's evidence.**\n  - The runner's claim that the same copy blocks in a banner, promotion, notification or referral campaign was wrong. Those kinds blocked only on the missing 18+ badge, key terms and terms link of the minimal probe. On complete content \"Top up now\" and \"Play now\" pass the copy scan there too.\n  - New prohibited rule `funds_call`, applied to every kind: an add-funds call is blocked. It is a verb (top up, reload, deposit, add funds) with an immediacy word, a purpose or a reward next to it, such as \"Top up now\", \"Deposit now for double credits\" or \"Reload and keep playing\". \"How to deposit USDT\", \"Set a deposit limit\", \"Reload the page\" and \"You do not need to deposit to play\" pass.\n  - New blocking check `public_page_wording` for `cms_page`, on title and body of each language. It looks for inviting forms only: \"Play now\", \"Join the next draw before it closes\", \"We miss you\", \"Claim your seat\", \"Claim your welcome bonus\". A page may still describe a bonus, a deposit limit or a draw.\n  - \"Play now\" as a call-to-action of a banner, promotion or notification is not blocked (consent-gated by design; listed as an owner question). The scan is English only.\n- **runner#7 (marketing review and a disabled author): fixed.** Approving a version whose author is disabled answers `409 AUTHOR_DISABLED`. It runs before the fresh code is spent (the e2e shows the same code still approves another item) and again inside the transaction. Requesting changes still works.\n- **runner#10 (retire wording): fixed.** The Swagger summary and docs/API.md now say reason only, no second admin, and that retiring a live essential notice or a legal page by one admin is an open owner question.\n- **runner#11 (scarcity wording with a service word): fixed.**\n  - A service word no longer excuses any `fake_urgency` alternative (hurry, last chance, act now, don't miss out, few places left, only N left, limited spots, almost gone, selling fast, and the rest), nor \"limited offer\".\n  - \"Limited time\" passes only inside a maintenance window that names a time. The pair is tested: \"Scheduled maintenance: limited access until 20:00 UTC\" and \"Limited time maintenance window 02:00-04:00 UTC\" pass; \"Act now - security upgrade\" and \"Last chance, limited time - maintenance\" are blocked.\n  - \"Ends soon\", \"today only\" and \"limited availability\" stay ordinary service wording.\n  - Earlier pins \"Act now to review your limits\", \"Hurry up and check your inbox\" and \"Limited time maintenance window\" (no time) are now blocked by design. I updated `marketing-copy.test.ts` and `admin-growth-marketing.e2e-spec.ts`.\n- **runner#6 (public feed rate limit): fixed.** The default for `/community/winners`, `/winners/summary` and `/leaderboard` is now 240 a minute per client per route (`COMMUNITY_THROTTLE_DEFAULT`, still overridable with `COMMUNITY_THROTTLE_LIMIT`). I did not add a `Cache-Control: max-age`, because an opt-out from the boards must take effect on the next request. The e2e proves 240 reads answer and the 241st is 429. No write throttle was touched.\n- **runner#8, #9, #4: checked in the tree.** #8 (query-key allow-list) and #9 (generation counter in `GameConfigService`) are there, and fx16's unit tests for both pass. #4 (CSP) is a decided deferral with its design in `docs/DEPLOY.md`; I listed it again as an owner decision.\n- **runner#13: not a defect in code.** `/admin/games/fair` is a typo in the task brief; the real G7 route is `/admin/games/pf-logs`.\n\n**Changed files** (all under `/home/user/Claude/global-pool`):\n- New files: `apps/api/src/modules/audit/staff-actions.ts`, `apps/api/test/fx18-followups.e2e-spec.ts`, `packages/shared/test/fx18-scanner.test.ts`.\n- Edited: `apps/api/src/modules/admin/admin.service.ts`, `admin.controller.ts`, `four-eyes-support.ts`, `audit-redaction.spec.ts`; `apps/api/src/modules/audit/audit.service.ts`, `audit-chain-check.service.ts`; `apps/api/src/modules/admin-system/security.service.ts`; `apps/api/src/modules/admin-growth/marketing.service.ts`, `marketing.controller.ts`; `apps/api/src/modules/community/community.controller.ts`; `apps/api/test/admin-growth-marketing.e2e-spec.ts`; `packages/shared/src/schemas/marketing-copy.ts`, `marketing.ts`; `packages/shared/test/marketing-copy.test.ts`; `docs/API.md`, `docs/DEV_CONVENTIONS.md`.\n- No migration was needed. `apps/web/tsconfig.json` and `next-env.d.ts` were never touched.\n\n**New tests that fail without my change** (I ran them against a copy of HEAD):\n- `packages/shared/test/fx18-scanner.test.ts`: 83 of its 217 cases fail on the old code.\n- `audit-redaction.spec.ts` (the new fx18 block): 8 of 41 fail on the old code.\n- `test/fx18-followups.e2e-spec.ts`: 15 of 24 fail on the old code (the audit feed per role, the filter oracle, the hash test, the chain-check `by`, the announcement and CMS workflow, the 240 limit, `AUTHOR_DISABLED`). The 9 that pass on old code are the sign-in replay cases (fx16 already fixed them) and sentences that already worked.\n- The update to `admin-growth-marketing.e2e-spec.ts` is a changed pin, not a new test.",
+   "findings": [
+    {
+     "id": "runner#0",
+     "status": "fixed",
+     "note": "For a reader without system.config.manage the staff rows (admin.login*, admin.session*, audit.chain*) now return actorId, actorLabel, ip, requestId and a session targetId as null, with metadata reduced to an allow-list (the old deny-list missed adminId on the idle-timeout row). The ?actorId / ?targetId filters never match a staff row for him, a random metadata.nonce hashed with each staff row stops hash-recompute guessing of the actor (rows written before this change have no nonce), and the chain-check 'by' name is hidden on /admin/audit-logs/verify and S5. Ordinary rows keep names and ids. Tests: audit-redaction.spec.ts, fx18-followups.e2e-spec.ts per role over HTTP (no distinct actor id, no join to a name, filter oracle closed, hash test)."
+    },
+    {
+     "id": "runner#1",
+     "status": "fixed",
+     "note": "Already done by fx16 (verifyRow replay detection plus exact refund at the admin sign-in); verified here with the exact scenario: accept a code, replay it 6 times gives 401 each time, counter 0, no lock, a fresh code signs in; 5 wrong codes lock (401 x5 then 403). fx18-followups.e2e-spec.ts plus fx16-totp-replay.e2e-spec.ts."
+    },
+    {
+     "id": "runner#2",
+     "status": "fixed",
+     "note": "fx16 had made most sentences publish; remaining blockers fixed: negated verb 'offer' (We do not offer a VPN workaround), 'unavailable' / VPN / limits / responsible-gaming service topics, post-negation 'Winning is never guaranteed', 'cannot play until it ends'. Table tests both ways in fx18-scanner.test.ts and through create-submit-approve in the e2e; 76 inducement samples stay blocked for all four announcement types. Reviewer override stays an owner decision."
+    },
+    {
+     "id": "runner#3",
+     "status": "fixed",
+     "note": "The finding's evidence was wrong: banner/promotion/notification/referral kinds only blocked on structural findings of a minimal probe; their copy scan let 'Top up now' pass too. Added the prohibited rule funds_call (add-funds call with an immediacy word, purpose or reward) for every kind, and a blocking cms_page check public_page_wording (inviting forms only, title and body of each language). A page still describes a bonus, a deposit limit or a draw. Tests both ways: 31 invitations blocked, 27 descriptions pass, plus the funds-call table and the e2e workflow. 'Play now' as a promotional CTA is not blocked (owner question); English wording only."
+    },
+    {
+     "id": "runner#4",
+     "status": "owner-decision",
+     "note": "CSP not built; decided deferral with its design in docs/DEPLOY.md under Hardening backlog (fx16). Listed again as an owner decision."
+    },
+    {
+     "id": "runner#6",
+     "status": "fixed",
+     "note": "Public community feeds (winners, winners/summary, leaderboard) default per-client per-route limit raised from 60 to 240 per minute (COMMUNITY_THROTTLE_DEFAULT, env override kept). A Cache-Control max-age was rejected because an opt-out must apply on the next request. e2e: 240 reads answer, the 241st is 429 RATE_LIMITED, another feed has its own budget; no write throttle changed. Handoff for .env.example and docs/COMMUNITY.md, which I do not own."
+    },
+    {
+     "id": "runner#7",
+     "status": "fixed",
+     "note": "Marketing review approve now answers 409 AUTHOR_DISABLED when the version's author is no longer active (assertAuthorStillActive in four-eyes-support.ts), before the fresh code is spent and again inside the decision transaction; request_changes still works. e2e proves the 409, that the same authenticator code then approves another item, and that declining works."
+    },
+    {
+     "id": "runner#8",
+     "status": "not-a-defect",
+     "note": "Already in the tree (fx16 security#8): the request log redacts every query key outside an allow-list, so an unknown key such as foo is logged as [redacted]. fx16's logging.spec.ts passes in the 402 API unit tests; I did not re-run a live instance."
+    },
+    {
+     "id": "runner#9",
+     "status": "not-a-defect",
+     "note": "Already in the tree (fx16 power#5): GameConfigService has the generation counter and its unit test passes."
+    },
+    {
+     "id": "runner#10",
+     "status": "fixed",
+     "note": "Swagger summary in marketing.controller.ts and the docs/API.md retire row now say reason only, no second admin, retiring a live essential notice or a legal page by one admin is an open owner question and the web dialog asks for an acknowledgement."
+    },
+    {
+     "id": "runner#11",
+     "status": "fixed",
+     "note": "A service word no longer excuses any fake_urgency alternative or 'limited offer' in an announcement; 'limited time' passes only inside a maintenance window that names a time. Test pair: 'Scheduled maintenance: limited access until 20:00 UTC' and 'Limited time maintenance window 02:00-04:00 UTC' pass; 'Act now - security upgrade' and 'Last chance, limited time - maintenance' are blocked. Earlier pins ('Act now to review your limits', 'Hurry up and check your inbox', 'Limited time maintenance window' with no time) now block by design and their tests were updated."
+    },
+    {
+     "id": "runner#13",
+     "status": "not-a-defect",
+     "note": "Typo in the task brief; the G7 route is /admin/games/pf-logs and /admin/games/fair does not exist. Nothing to change in code."
+    }
+   ],
+   "changedFiles": [
+    "/home/user/Claude/global-pool/apps/api/src/modules/audit/staff-actions.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/audit/audit.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/audit/audit-chain-check.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin/admin.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin/admin.controller.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin/four-eyes-support.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin/audit-redaction.spec.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-system/security.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-growth/marketing.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/admin-growth/marketing.controller.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/community/community.controller.ts",
+    "/home/user/Claude/global-pool/apps/api/test/fx18-followups.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/admin-growth-marketing.e2e-spec.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/marketing-copy.ts",
+    "/home/user/Claude/global-pool/packages/shared/src/schemas/marketing.ts",
+    "/home/user/Claude/global-pool/packages/shared/test/fx18-scanner.test.ts",
+    "/home/user/Claude/global-pool/packages/shared/test/marketing-copy.test.ts",
+    "/home/user/Claude/global-pool/docs/API.md",
+    "/home/user/Claude/global-pool/docs/DEV_CONVENTIONS.md"
+   ],
+   "verified": [
+    "pnpm --filter @gp/shared build && typecheck && lint && test: all OK, 22 files / 1905 tests passed (was 1688 plus the new fx18-scanner.test.ts with 217 cases)",
+    "pnpm --filter @gp/api typecheck: OK; pnpm --filter @gp/api lint: OK; pnpm --filter @gp/api test:unit: 50 files / 402 tests passed (was 391; the new fx18 block of audit-redaction.spec.ts adds 11)",
+    "Whole API e2e on a freshly dropped and created globalpool_fx18_test (BULLMQ_PREFIX=gp-fx18, redis db 14), pnpm --filter @gp/api test:e2e: 58 files, 777 tests passed, 358 s",
+    "New tests fail on the old code (copy of git HEAD under /tmp, since deleted): fx18-scanner.test.ts 83 of 217 fail; audit-redaction.spec.ts 8 of 41 fail; fx18-followups.e2e-spec.ts 15 of 24 fail (the other 9 are the sign-in replay cases fx16 already fixed and sentences that already worked)",
+    "Worst-case file order checked on a fresh DB: fx18-followups first, then admin-compliance (45 passed) and admin-console (9 passed); my spec writes real filler audit rows before its single real chain check and never hand-writes an audit.chain.verified row",
+    "Probe tables used while tuning: the runner's scanw4 probe went from 9 CMS misses to 0; every inducement sample stays blocked for maintenance, warning, regulatory and info announcements",
+    "Cleanup done: globalpool_fx18_test dropped, redis db 14 flushed, /tmp/gp-fx18 scratch removed; no dev database, API process, build output or .next-fx18 was created; apps/web/tsconfig.json and next-env.d.ts untouched"
+   ],
+   "failing": [
+    "Nothing fails in what I ran. Not run: web typecheck, lint, tests, production build, Playwright and screenshots (I touched no web file); no live API instance was started.",
+    "Observed once, not reproduced: in the second full e2e run admin-console 'expired requests change nothing and cannot be approved' got a 401 on adminLogin (the code is untouched by me; it passed alone on a fresh database and in the final full run, so most likely a TOTP step-boundary timing flake). In the same second run admin-compliance S5 failed because my spec had run first and written a chain result with checked 1 into the shared 5-minute chain-check window. I fixed my spec so it cannot do that (filler rows first, real check only, no hand-written chain row), and proved it in the worst order.",
+    "Honest limits: the copy scans stay advisory word lists (English only; a Portuguese CMS body is read by the reviewer); audit rows written before this change have no nonce and their hashes stay guessable by recomputation; the anti-phishing sentence 'we never ask for your recovery phrase' is still refused by fx16's public-text guard because it names a secret noun (not changed)."
+   ],
+   "decisions": [
+    "OWNER DECISIONS LISTED (not decided): (1) a reviewer override (M6) for a blocked announcement sentence, still none; (2) whether the Read-only auditor (audit.read and system.read, no system.config.manage) may see who and where on staff sign-in, session and chain-check rows: it loses them now, the stricter reading, and the names on ordinary action rows stay; (3) a second admin for retiring a live essential notice or a legal page (one admin, reason only, the web dialog asks for an acknowledgement); (4) whether 'Play now' as the call-to-action of a banner, promotion or notification should be blocked too (only the add-funds calls are, in every kind); (5) the Content-Security-Policy deferral (design in docs/DEPLOY.md); (6) whether an anti-phishing notice may name a recovery phrase even negated (fx16's public-text guard refuses it).",
+    "Stricter-and-safer choices taken: staff-row metadata is an allow-list so new keys are private by default; ?actorId and ?targetId exclude staff rows for a reader without the right instead of answering; the chain-check 'by' name is hidden too; the funds_call rule applies to every kind; pressure wording is no longer excused by a service word in announcements; a disabled author blocks approval.",
+    "Judgement calls: the community feed limit went from 60 to 240 a minute per route (a Cache-Control max-age was rejected because it would delay an opt-out); a weekday, tonight or tomorrow counts as a time for 'limited time maintenance window'; the author's permission is not re-checked at marketing review (only that the author is still active); I did not hide the audit row hash from staff rows because the next row's prevHash would show it, so a per-row random nonce stops the guess-and-check instead (new rows only)."
+   ],
+   "handoffs": [
+    "fx17 / web (apps/web, not mine): GET /admin/audit-logs/verify and S5 kpis.auditChain now return by: 'an administrator' for readers without system.config.manage (their own run keeps their name); staff audit rows now come with requestId: null, targetId: null (session rows), a smaller metadata and no nonce for such readers, and ?actorId / ?targetId filters on the audit page never return staff rows for them (the page already prints dashes for null fields).",
+    "fx17 / web: marketing review can now answer 409 CONFLICT with details.reason 'AUTHOR_DISABLED' (message: 'The admin who wrote this version has been disabled...'); the review dialog should show that message and offer 'request changes'. Reports for a cms_page carry a new check key public_page_wording (findings carry check: 'public_page_wording'); the generic checks list renders it with no change, a dedicated field hint is optional. Announcement and CMS copy rules changed (see docs/API.md pass 4 follow-ups) so the form's live preview, which runs the same shared scanner, will block more phrasings such as 'Act now', 'Hurry', 'Top up now'.",
+    "docs/COMMUNITY.md line 49: change 'default 60 / min' to 'default 240 / min per route' (COMMUNITY_THROTTLE_DEFAULT). Not in my ownership list.",
+    "global-pool/.env.example line 191: change COMMUNITY_THROTTLE_LIMIT=60 to 240 (or comment it out so the code default applies). Not in my ownership list.",
+    "Orchestrator: the Railway API needs a redeploy to pick up the new throttle default, the audit redaction, the nonce on new staff rows and the shared scanner changes; no migration was added in this round."
+   ],
+   "next": [
+    "fx17 / orchestrator: run the Playwright admin specs (admin-compliance, admin-growth, admin-games, admin-chain) against the merged tree, once with the new API fields.",
+    "Owner: decide the six listed questions (reviewer override, Read-only auditor and staff names, second admin for retiring live essential content, 'Play now' as a promotional call-to-action, CSP, anti-phishing wording with a recovery phrase).",
+    "Possible follow-up: in admin_users or marketing_versions a one-off DEMO seed check that no seeded marketing author is a disabled admin (the new rule would refuse such a version), and a database-side trigger for the author rule if the owner wants it enforced below the service."
+   ]
   }
  ]
 }
