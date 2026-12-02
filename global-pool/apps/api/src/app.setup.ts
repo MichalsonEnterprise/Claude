@@ -73,7 +73,7 @@ export function configureApp(app: NestExpressApplication): void {
       'X-Step-Up-Token',
       'Idempotency-Key',
     ],
-    exposedHeaders: ['X-Request-Id'],
+    exposedHeaders: ['X-Request-Id', 'Retry-After'],
     maxAge: 600,
   });
   app.useBodyParser('json', { limit: '256kb' });

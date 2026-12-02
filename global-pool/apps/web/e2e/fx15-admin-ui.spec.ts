@@ -161,7 +161,7 @@ test.describe.serial('ADMIN › fx15 UI fixes', () => {
         const body = d.querySelector('[data-slot="dialog-body"]') as HTMLElement;
         const input = d.querySelector('input[autocomplete="one-time-code"]') as HTMLElement;
         const boxes = Array.from((input.parentElement as HTMLElement).querySelectorAll('span')).filter((n) => n.className.includes('h-14'));
-        const pad = parseFloat(getComputedStyle(body).paddingRight) || 0;
+        const pad = Number(getComputedStyle(body).paddingRight.replace('px', '')) || 0; // layout pixels, not money
         const bodyRight = body.getBoundingClientRect().right - pad;
         return {
           n: boxes.length,
