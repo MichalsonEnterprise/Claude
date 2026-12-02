@@ -135,7 +135,10 @@ test.describe('ADMIN › Affiliates', () => {
     await row.first().click();
     const panel = page.getByRole('region', { name: `Decision for ${fixture.reference}` });
     await expect(panel).toBeVisible();
-    await expect(panel.getByText('Account not suspended')).toBeVisible();
+    // Finance does not hold the self-exclusion register permissions (rg.read AND aml.read): one neutral "Payout eligibility" row
+    // stands for the open-case, suspended and self-exclusion facts (fx14, verify3 security#1) — not three rows
+    await expect(panel.getByText('Payout eligibility')).toBeVisible();
+    await expect(panel.getByText('Account not suspended')).toHaveCount(0);
     await expect(panel.getByRole('button', { name: 'Propose approval' })).toBeEnabled();
     await panel.getByRole('button', { name: 'Propose approval' }).click();
     await expect(page.getByRole('dialog').getByText(/DIFFERENT admin/)).toBeVisible();
@@ -197,7 +200,9 @@ test.describe('ADMIN › Affiliates', () => {
     await page.getByRole('radio', { name: 'To decide' }).click();
     await page.getByRole('row').filter({ hasText: blocked.reference }).first().click();
     const panel = page.getByRole('region', { name: `Decision for ${blocked.reference}` });
-    await expect(panel.getByText(/No open fraud case — 1 open/)).toBeVisible();
+    // …seen by Finance as ONE neutral row that does not say WHICH fact failed (verify3 security#1)
+    await expect(panel.getByText(/Payout eligibility — Eligibility check failed/)).toBeVisible();
+    await expect(panel.getByText(/No open fraud case/)).toHaveCount(0);
     await expect(panel.getByRole('button', { name: 'Propose approval' })).toBeDisabled();
     await expect(panel.getByText(/Approval is blocked until every pre-check passes/)).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Propose rejection' })).toBeEnabled();
@@ -213,6 +218,18 @@ test.describe('ADMIN › Affiliates', () => {
     await page.goto('/admin/affiliates/fraud');
     await expect(page.getByText(/nobody can switch (one )?off here|not an admin setting/i).first()).toBeVisible();
     await expect(page.getByRole('button', { name: /Disable rule|Change threshold/i })).toHaveCount(0);
+
+    // Compliance holds rg.read AND aml.read: the same request shows WHY — the separate "No open fraud case" row
+    const ctxC = await browser.newContext();
+    const pageC = await ctxC.newPage();
+    await adminSignIn(pageC, admin('k.osei'));
+    await pageC.goto('/admin/affiliates/payouts');
+    await pageC.getByRole('radio', { name: 'To decide' }).click();
+    await pageC.getByRole('row').filter({ hasText: blocked.reference }).first().click();
+    const panelC = pageC.getByRole('region', { name: `Decision for ${blocked.reference}` });
+    await expect(panelC.getByText(/No open fraud case — 1 open/)).toBeVisible();
+    await expect(panelC.getByText(/Payout eligibility/)).toHaveCount(0);
+    await ctxC.close();
 
     // Marketing: can read payouts, cannot decide them
     const ctx = await browser.newContext();
@@ -471,6 +488,9 @@ test.describe('ADMIN › Marketing', () => {
     await adminSignIn(page, moreau);
     const headline = `Risk-free week ${rand()}`;
     await page.goto('/admin/marketing/items/new?kind=promotion');
+    // no programme is pre-selected (verify3 truth#14): the author chooses it
+    await page.getByRole('combobox', { name: 'Programme' }).click();
+    await page.getByRole('option', { name: 'Weekly cashback' }).click();
     await page.getByLabel('Headline').fill(headline);
     await page.getByLabel('Body').fill('A risk-free week: guaranteed cashback on every wager.');
     await page.getByRole('button', { name: 'Create draft', exact: true }).first().click();

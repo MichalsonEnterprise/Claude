@@ -475,6 +475,16 @@ describe('truth#14 — defaults the author or the admin did not choose', () => {
   });
 });
 
+// ── the code boxes shrink instead of being clipped (390 screenshot of the G3 dialog) ────────────────────────────────────────
+
+describe('OtpInput — the six boxes fit a narrow container', () => {
+  it('the wrapper is capped to its container and the boxes may shrink, so a 310 px dialog body does not clip the sixth', () => {
+    const src = read('components/ui/otp-input.tsx');
+    expect(src).toMatch(/relative w-fit max-w-full/);
+    expect(src).toMatch(/h-14 w-12 min-w-0 shrink/);
+  });
+});
+
 // ── truth#9 · retire ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 describe('truth#9 — the Retire dialog says what goes and who sees it', () => {

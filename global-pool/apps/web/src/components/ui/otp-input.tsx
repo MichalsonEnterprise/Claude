@@ -55,7 +55,9 @@ export function OtpInput({
   };
 
   return (
-    <div className={cn('relative w-fit', isInvalid && 'motion-safe:animate-shake', className)}>
+    // `max-w-full` + shrinking boxes: in a container narrower than 6 × 48 + 5 × 8 = 328 px (the admin dialogs at 390 px wide are
+    // 310 px) the boxes get narrower instead of the sixth one being clipped by the dialog (verify3 fx15 screenshot of G3).
+    <div className={cn('relative w-fit max-w-full', isInvalid && 'motion-safe:animate-shake', className)}>
       <div className="flex gap-2" aria-hidden>
         {Array.from({ length }, (_, i) => {
           const ch = chars[i];
@@ -64,7 +66,7 @@ export function OtpInput({
             <span
               key={i}
               className={cn(
-                'relative flex h-14 w-12 items-center justify-center rounded-md border bg-surface-default font-mono text-number-m text-text-primary transition-colors',
+                'relative flex h-14 w-12 min-w-0 shrink items-center justify-center rounded-md border bg-surface-default font-mono text-number-m text-text-primary transition-colors',
                 isInvalid
                   ? 'border-border-danger'
                   : active

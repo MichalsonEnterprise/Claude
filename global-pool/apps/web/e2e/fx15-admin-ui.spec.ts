@@ -146,6 +146,40 @@ test.describe.serial('ADMIN › fx15 UI fixes', () => {
     }
   });
 
+  // ── the G3 dialog on a phone: the six code boxes fit (found in the 390 screenshot) ─────────────────────────────────────
+  test('390 · the G3 request dialog on a phone: the six code boxes fit inside the dialog body (the sixth was clipped), nothing scrolls sideways', async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    const { context, page } = await signedIn(browser, iyer, 390, 844);
+    try {
+      await page.goto('/admin/games/status');
+      await page.getByRole('button', { name: 'Request a status change' }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByLabel('Authenticator code')).toBeVisible();
+      const fit = await dialog.evaluate((d) => {
+        const body = d.querySelector('[data-slot="dialog-body"]') as HTMLElement;
+        const input = d.querySelector('input[autocomplete="one-time-code"]') as HTMLElement;
+        const boxes = Array.from((input.parentElement as HTMLElement).querySelectorAll('span')).filter((n) => n.className.includes('h-14'));
+        const pad = parseFloat(getComputedStyle(body).paddingRight) || 0;
+        const bodyRight = body.getBoundingClientRect().right - pad;
+        return {
+          n: boxes.length,
+          lastRight: Math.max(...boxes.map((b) => b.getBoundingClientRect().right)),
+          bodyRight,
+          minWidth: Math.min(...boxes.map((b) => b.getBoundingClientRect().width)),
+        };
+      });
+      expect(fit.n).toBe(6);
+      expect(fit.lastRight, `last box right ${fit.lastRight} > body content right ${fit.bodyRight}`).toBeLessThanOrEqual(fit.bodyRight + 0.5);
+      expect(fit.minWidth).toBeGreaterThanOrEqual(36);
+      expect(await noOverflow(page)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: `${SHOTS}/g3-dialog-otp-390.png` });
+    } finally {
+      await context.close();
+    }
+  });
+
   // ── security#9 + a keyboard-only walk through the export dialog ────────────────────────────────────────────────────────
   test('security#9 · the export dialog starts with no purpose; keyboard-only walk to a generated file (Finance, 1440 and 390)', async ({
     browser,
