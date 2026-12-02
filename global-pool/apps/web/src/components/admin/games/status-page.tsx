@@ -1,5 +1,6 @@
 'use client';
 
+import { GAME_STATUS_MAX_AHEAD_DAYS, GAME_STATUS_MAX_OPEN_WINDOWS } from '@gp/shared/schemas';
 import {
   CircleCheck,
   CirclePause,
@@ -264,7 +265,10 @@ function StatusRequestDialog({
             </Field>
             {action === 'maintenance' ? (
               <div className="grid gap-4 tablet:grid-cols-2">
-                <Field label="Window starts (UTC)" helper="Leave empty to start when approved.">
+                <Field
+                  label="Window starts (UTC)"
+                  helper={`Leave empty to start when approved. A window may start at most ${GAME_STATUS_MAX_AHEAD_DAYS} days ahead, and a title can have at most ${GAME_STATUS_MAX_OPEN_WINDOWS} windows waiting to start.`}
+                >
                   <Input
                     type="datetime-local"
                     value={start}

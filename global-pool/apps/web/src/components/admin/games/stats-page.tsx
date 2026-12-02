@@ -481,12 +481,12 @@ function StatTile({
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border-subtle bg-surface-default p-4">
-      <p className="flex items-center justify-between gap-2 text-label-s text-text-tertiary">
-        <span className="truncate">{label}</span>
-        <DemoBadge size="xs" />
+      <p className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1 text-label-s text-text-tertiary">
+        <span className="min-w-0 max-w-full break-words">{label}</span>
+        <DemoBadge size="xs" className="ml-auto shrink-0" />
       </p>
-      <p className="flex flex-wrap items-baseline gap-1 text-number-m text-text-primary tabular-nums">
-        <span className="min-w-0 break-all">{value}</span>
+      <p className="flex flex-wrap items-baseline gap-x-1 gap-y-0 text-number-m text-text-primary tabular-nums">
+        <span className="min-w-0 break-words">{value}</span>
         {unit ? <span className="text-label-s text-text-tertiary">{unit}</span> : null}
       </p>
       <p className="flex flex-wrap items-center gap-2 text-caption text-text-tertiary">

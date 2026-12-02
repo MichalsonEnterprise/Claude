@@ -31,6 +31,7 @@ import type { AuthAdmin, RequestMeta } from '../../common/request';
 import { PrismaService, type Db, type Tx } from '../../infra/prisma/prisma.service';
 import { utcTs } from '../../infra/prisma/utc';
 import { AdminSecurityService } from '../admin/admin-security.service';
+import { assertAuthorStillActive } from '../admin/four-eyes-support';
 import { AuditService } from '../audit/audit.service';
 import { TotpService } from '../security/totp.service';
 import {
@@ -524,6 +525,8 @@ export class MarketingService {
           missing: missing.map((m) => m.key),
         });
       }
+      // the author must still be an active admin (verify4 runner#7): refused BEFORE the fresh code is spent; declining stays open
+      await assertAuthorStillActive(this.prisma, target.authorAdminId);
       await this.totp.verifyActive({ adminUserId: admin.id }, input.mfaCode!, { allowBackup: false });
     }
     return this.prisma.tx(async (tx) => {
@@ -532,6 +535,8 @@ export class MarketingService {
       const v = versionOf(item, input.version);
       if (!v) throw notFound('Version');
       if (v.status !== 'in_review') throw new AppError('CONFLICT', `v${v.version} is ${v.status.replace('_', ' ')}, not in review`, { status: v.status });
+      // …and again inside the decision transaction (an admin disabled between the two reads)
+      if (input.decision === 'approve') await assertAuthorStillActive(tx, v.authorAdminId);
       const report = await this.report(kind, v.content, new Date(), tx);
       if (input.decision === 'approve' && report.blocking > 0) {
         throw new AppError('CONFLICT', `${report.blocking} blocking finding${report.blocking === 1 ? '' : 's'} — request changes instead`, {

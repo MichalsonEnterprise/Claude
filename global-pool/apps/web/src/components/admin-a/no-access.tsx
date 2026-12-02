@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { cn } from '@/lib/utils';
 
-import { ADMIN_NAV, resolveAdminNav } from './nav-config';
+import { ADMIN_NAV, needsLines, resolveAdminNav } from './nav-config';
 import { AdminPageHeader, NoPermission, Panel, RoleChip, roleLabel } from './primitives';
 import { useAdminSession } from './session';
 
@@ -86,22 +86,8 @@ export function moduleCellState(
   return ok ? (kind === 'approve' ? 'approval' : 'allowed') : 'denied';
 }
 
-/**
- * What a locked page (or module) needs, in words that stay true: a page with `allOf` needs ALL of its permissions, a group needs
- * any of its. A child page prints its OWN permissions — never its group's (the role may open other pages of the group).
- */
-export function needsLines(target: {
-  anyOf: readonly Permission[];
-  allOf?: readonly Permission[];
-}): { lead: string; perms: readonly Permission[] }[] {
-  const all = target.allOf ?? [];
-  if (all.length === 0) return [{ lead: 'Needs any of:', perms: target.anyOf }];
-  if (target.anyOf.length === 1) return [{ lead: 'Needs all of:', perms: [...target.anyOf, ...all] }];
-  return [
-    { lead: 'Needs any of:', perms: target.anyOf },
-    { lead: 'and all of:', perms: all },
-  ];
-}
+// `needsLines` lives with the nav config now (a direct 403 on a locked page prints the same wording): re-exported for its tests
+export { needsLines };
 
 function Cell({ state, byRole }: { state: ModuleCellState; byRole?: readonly AdminRole[] }) {
   const spec = {

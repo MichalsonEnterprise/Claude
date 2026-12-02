@@ -18,6 +18,7 @@ import {
   AuditChainCheckService,
   canRunChainCheck,
   chainCheckCooldown,
+  redactChainCheck,
 } from '../audit/audit-chain-check.service';
 
 const HOUR = 3_600_000;
@@ -225,7 +226,7 @@ export class SecurityService {
         activeSessions: sessionRows.length,
         failedLogins24h: failed24,
         lockedAdmins: adminRows.filter((a) => a.locked).length,
-        auditChain: chain,
+        auditChain: chain ? redactChainCheck(admin, chain) : chain,
       },
       policies: this.policies(),
       sessions: people ? sessionRows : [],
@@ -255,6 +256,6 @@ export class SecurityService {
       throw new AppError('FORBIDDEN', 'Your role does not allow this action', {
         missingPermissions: ['audit.read', 'system.read'].filter((p) => !admin.permissions.includes(p)),
       });
-    return this.chain.check(admin, meta, now);
+    return redactChainCheck(admin, await this.chain.check(admin, meta, now));
   }
 }

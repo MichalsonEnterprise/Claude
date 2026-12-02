@@ -455,17 +455,18 @@ describe('security#9 / truth#19 / runner#2: ordinary service and safer-gambling 
   const SERVICE_ONLY = [
     'A guaranteed 18+ age check applies',
     'Guaranteed delivery of your monthly statement',
-    'Hurry up and check your inbox',
     'Today only the lobby is closed for scheduled maintenance',
-    'Limited time maintenance window',
-    'Act now to review your limits',
+    // fx18 (verify4 runner#11): "limited time" is ordinary only inside a maintenance window that names a time; "hurry" and "act now" never are
+    'Limited time maintenance window 02:00-04:00 UTC',
+    'Limited time maintenance window on Saturday',
+    'Scheduled maintenance: limited access until 20:00 UTC',
     'Scheduled maintenance starts at 20:00 UTC',
     'We updated our security settings',
     'Ends soon: scheduled maintenance window',
   ];
   it.each(SERVICE_ONLY)('clean as a service notice, blocked everywhere else: %j', (s) => {
     expect(scanCopy(s, { serviceNotice: true }), s).toEqual([]);
-    if (!/^(?:Scheduled maintenance starts|We updated our security)/.test(s)) {
+    if (!/^(?:Scheduled maintenance starts|Scheduled maintenance: limited access|We updated our security)/.test(s)) {
       // the SAME words in a banner, promotion, CMS page, notification or referral campaign are never exempt (no `serviceNotice` option)
       expect(scanCopy(s).length, s).toBeGreaterThan(0);
     }
@@ -534,8 +535,8 @@ describe('runner#2: "blocking" blocks approval, not submission (the report says 
     expect(r.checks.find((c) => c.key === 'prohibited_terms')?.detail).toContain('blocks approval, not submission');
   });
 
-  it('a service notice with "Ends soon" or "Limited time maintenance window" has no blocking finding', () => {
-    for (const message of ['Ends soon: scheduled maintenance window', 'Limited time maintenance window', 'Today only the status page is closed for scheduled maintenance', 'Hurry up and check your inbox']) {
+  it('a service notice with "Ends soon" or "Limited time maintenance window 02:00-04:00 UTC" has no blocking finding', () => {
+    for (const message of ['Ends soon: scheduled maintenance window', 'Limited time maintenance window 02:00-04:00 UTC', 'Today only the status page is closed for scheduled maintenance']) {
       const r = runMarketingChecks(
         'announcement',
         { type: 'maintenance', title: 'Maintenance', message, statusHref: '/status', schedule: { startsAt: null, endsAt: null }, channels: { siteBanner: true, inApp: true } },

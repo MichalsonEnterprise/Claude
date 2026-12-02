@@ -87,6 +87,13 @@ Repository: `/home/user/Claude` (branch `claude/keen-wozniak-q8eb3p`). The platf
   gives a replayed code its attempt back (`test/fx16-totp-replay.e2e-spec.ts`).
 - **Log lines never carry a URL, a key or a search term**: use `errorSummary(err)` for chain errors; `common/redact.ts → scrubSecrets` is applied to every logged string by the pino hook. Request logs show an allow-list of query keys.
 
+## Audit rows about staff, and what a reader without `system.config.manage` may see (fx18)
+- **Staff rows are `admin.login*`, `admin.session*`, `audit.chain*`** (`audit/staff-actions.ts`). `AuditService.record` adds a random `metadata.nonce` to every one of them: the row hash covers the actor, the label and the time, so without a value the reader never sees, a reader who knows the admin names could
+  recompute the hash per candidate and learn who it was. The audit feed (`redactAuditRow`) hands such a row to a reader without the right with `actorId`, `actorLabel`, `ip`, `requestId` and a session `targetId` = null and `metadata` cut to an **allow-list** (`STAFF_PUBLIC_METADATA_KEYS`): new keys are private by default.
+  A new audit action that names a person's sign-in or session must start with one of the three prefixes (or the prefix list must grow in ONE place). A test that recomputes a hash takes the metadata WHOLE (nonce included) — see `test/fx18-followups.e2e-spec.ts`.
+- **A filter on a redacted field is an oracle.** `?actorId=` / `?targetId=` on the audit feed exclude the staff rows for a reader without the right; any new filter on a field you redact must do the same. Redact the same fact on every route that returns it (`redactChainCheck` for "who ran the check").
+- **A four-eyes style approval of marketing content refuses a disabled AUTHOR** (`assertAuthorStillActive`, `409 AUTHOR_DISABLED`, approving branch only, before the fresh code is spent and again inside the transaction) — the author is the requester of that flow.
+
 ## Stack & layout
 ```
 global-pool/

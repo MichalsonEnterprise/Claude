@@ -3,6 +3,7 @@ import { Prisma, type AuditActorType } from '@prisma/client';
 
 import { PrismaService, type Tx } from '../../infra/prisma/prisma.service';
 import { GENESIS_HASH, auditHash, verifyChain, type ChainVerification } from './audit-hash';
+import { isStaffAction, staffNonce } from './staff-actions';
 
 /** Advisory-lock key that serialises appends to the audit hash chain. */
 const AUDIT_CHAIN_LOCK = 7_262_001;
@@ -60,6 +61,9 @@ export class AuditService {
     const last = await tx.auditLog.findFirst({ orderBy: { seq: 'desc' }, select: { hash: true } });
     const createdAt = new Date();
     const metadata = (redact(entry.metadata ?? {}) ?? {}) as Record<string, unknown>;
+    // a staff row (sign-in, session, chain check) carries a value nobody can guess, hashed with the row: its hash can then not be used to
+    // test "was this admin the actor" by recomputation (fx18, verify4 runner#0); the audit feed never shows it to a reader who may not see who
+    if (isStaffAction(entry.action) && metadata.nonce === undefined) metadata.nonce = staffNonce();
     const row = {
       prevHash: last?.hash ?? GENESIS_HASH,
       actorType: entry.actorType,

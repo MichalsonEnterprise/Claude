@@ -322,3 +322,39 @@ export const ADMIN_TABS: readonly { label: string; href: string; anyOf: readonly
 export function visibleAdminTabs(canAny: (permissions: readonly Permission[]) => boolean) {
   return ADMIN_TABS.filter((t) => canAny(t.anyOf));
 }
+
+/**
+ * What a locked page (or module) needs, in words that stay true: a page with `allOf` needs ALL of its permissions, a group needs
+ * any of its. A child page prints its OWN permissions — never its group's (the role may open other pages of the group).
+ * Used by `/admin/no-access` AND by a direct 403 on the page itself (`lockedPageNeeds`, verify4 runner#12): one wording.
+ */
+export function needsLines(target: {
+  anyOf: readonly Permission[];
+  allOf?: readonly Permission[];
+}): { lead: string; perms: readonly Permission[] }[] {
+  const all = target.allOf ?? [];
+  if (all.length === 0) return [{ lead: 'Needs any of:', perms: target.anyOf }];
+  if (target.anyOf.length === 1) return [{ lead: 'Needs all of:', perms: [...target.anyOf, ...all] }];
+  return [
+    { lead: 'Needs any of:', perms: target.anyOf },
+    { lead: 'and all of:', perms: all },
+  ];
+}
+
+/**
+ * A direct 403 on the page the person is looking at: the page's own permission list — the same sentence `/admin/no-access` prints —
+ * when the role's permissions (`GET /admin/auth/me`) really do not open it. A role that holds the page's permissions gets `null`: its
+ * 403 comes from something else (a secondary request, a stale session) and naming the page's permissions would be wrong. A pathname
+ * without a child page falls back to its group; an unknown path or unknown permissions gets `null`.
+ */
+export function lockedPageNeeds(
+  pathname: string | null | undefined,
+  permissions: readonly string[] | undefined,
+): { page: string; lines: { lead: string; perms: readonly Permission[] }[] } | null {
+  if (!pathname || !permissions) return null;
+  const { group, child } = resolveAdminNav(pathname);
+  const target = child ?? group;
+  if (!target) return null;
+  if (navChildAllowed(target, (p) => permissions.includes(p))) return null;
+  return { page: target.label, lines: needsLines(target) };
+}

@@ -22,6 +22,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import * as React from 'react';
 
+import { lockedPageNeeds } from '@/components/admin-a/nav-config';
 import { AdminPageHeader } from '@/components/admin-a/primitives';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
@@ -304,15 +305,18 @@ export function KpiTile({
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <p className="flex min-w-0 items-center gap-1.5 text-label-s text-text-tertiary">
-          {Icon ? <Icon aria-hidden className="size-3.5 shrink-0" /> : null}
-          <span className="truncate">{label}</span>
+      {/* the title WRAPS (verify4 runner#5: "Paused for ne…" was cut at 390 px) and takes the whole row when it cannot share it with the
+          DEMO badge: the badge then drops to the next line, right-aligned, instead of squeezing the title (a long word would break) */}
+      <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+        <p className="flex min-w-0 max-w-full items-start gap-1.5 text-label-s text-text-tertiary">
+          {Icon ? <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0" /> : null}
+          <span className="min-w-0 break-words">{label}</span>
         </p>
-        {demo ? <DemoBadge size="xs" /> : null}
+        {demo ? <DemoBadge size="xs" className="ml-auto shrink-0" /> : null}
       </div>
-      <p className="flex flex-wrap items-baseline gap-1 text-number-m text-text-primary tabular-nums">
-        <span className="min-w-0 break-all">{value}</span>
+      <p className="flex flex-wrap items-baseline gap-x-1 gap-y-0 text-number-m text-text-primary tabular-nums">
+        {/* normal word breaking: a long caption wraps between words ("awaiting approver"), only an unbroken run is cut */}
+        <span className="min-w-0 break-words">{value}</span>
         {unit ? <span className="text-label-s text-text-tertiary">{unit}</span> : null}
       </p>
       {sub ? <p className={cn('text-caption', TONE_TEXT[subTone])}>{sub}</p> : null}
@@ -741,6 +745,39 @@ export function QueryError({ error, onRetry }: { error: unknown; onRetry?: () =>
         description={e.description}
         reference={e.reference}
       />
+      {status === 403 ? <ForbiddenNeeds error={error} /> : null}
+    </div>
+  );
+}
+
+/**
+ * Under a direct 403: WHICH permissions the page needs, in the words of `/admin/no-access` ("Needs all of: aml.read rg.read").
+ * The page's own list when this role's permissions do not open it (`lockedPageNeeds`); otherwise what the API itself said was missing
+ * (`details.missingPermissions`); otherwise nothing is claimed (verify4 runner#12).
+ */
+export function ForbiddenNeeds({ error }: { error: unknown }) {
+  const pathname = usePathname();
+  const me = useAdminMe();
+  const locked = lockedPageNeeds(pathname, me.data?.permissions);
+  const apiMissing =
+    error instanceof ApiRequestError && Array.isArray(error.details?.missingPermissions)
+      ? (error.details.missingPermissions as unknown[]).filter((p): p is string => typeof p === 'string')
+      : [];
+  const lines = locked ? locked.lines : apiMissing.length > 0 ? [{ lead: 'Missing for this request:', perms: apiMissing }] : [];
+  if (lines.length === 0) return null;
+  return (
+    <div data-testid="locked-page-needs" className="mt-1 flex flex-col items-center gap-1.5 text-center">
+      {locked ? <p className="text-label-s text-text-secondary">{locked.page}</p> : null}
+      {lines.map((n) => (
+        <p key={n.lead} className="flex flex-wrap items-center justify-center gap-2 text-caption text-text-tertiary">
+          {n.lead}
+          {n.perms.map((perm) => (
+            <code key={perm} className="rounded-xs bg-surface-raised px-1.5 py-0.5 font-mono text-mono-s text-text-secondary">
+              {perm}
+            </code>
+          ))}
+        </p>
+      ))}
     </div>
   );
 }

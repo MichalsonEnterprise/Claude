@@ -7,6 +7,7 @@ import {
   type MarketingItemDetail,
   type MarketingKind,
 } from '@gp/shared/schemas';
+import { useQueryClient } from '@tanstack/react-query';
 import { Ban, GitCompare, History, ListChecks, Lock, MessageSquare, Send, ShieldCheck } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import * as React from 'react';
@@ -20,8 +21,9 @@ import { CheckboxField } from '@/components/ui/checkbox';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field, Textarea } from '@/components/ui/input';
 import { toast } from '@/components/ui/sonner';
-import { isOutcomeUnknown } from '@/lib/api/client';
+import { ApiRequestError, isOutcomeUnknown } from '@/lib/api/client';
 import {
+  growthKeys,
   useCommentItem,
   useCreateItem,
   useMarketingItem,
@@ -34,7 +36,7 @@ import {
 
 import { dt } from '../affiliates/format';
 import { diffContent, fieldLabel } from './diff';
-import { ContentForm, defaultContent, fieldsFor, validateContent, type Content } from './forms';
+import { ContentForm, defaultContent, fieldsFor, revalidateShown, textFindingsByField, useTextFieldErrors, validateContent, type Content } from './forms';
 import { tabOf } from './nav';
 import { retireImpact } from './retire';
 import {
@@ -87,6 +89,11 @@ export function CreateItem({ kind }: { kind: MarketingKind }) {
   const [open, setOpen] = React.useState(false);
   const create = useCreateItem();
   const specs = fieldsFor(kind, content, { promotions });
+  const text = useTextFieldErrors(kind, content);
+  const changeContent = (next: Content) => {
+    setContent(next);
+    setErrors((shown) => revalidateShown(kind, next, shown));
+  };
   const start = () => {
     const e = validateContent(kind, content);
     setErrors(e);
@@ -102,7 +109,7 @@ export function CreateItem({ kind }: { kind: MarketingKind }) {
       <div className="grid gap-4 laptop:grid-cols-[1fr_380px]">
         <div className="flex min-w-0 flex-col gap-4">
           <Panel title="Content" demo>
-            <ContentForm specs={specs} value={content} onChange={setContent} errors={errors} />
+            <ContentForm specs={specs} value={content} onChange={changeContent} errors={{ ...text.fromServer, ...text.live, ...errors }} />
             {Object.keys(errors).length > 0 ? <p role="alert" className="mt-3 text-body-s text-text-danger">Fix the highlighted fields — {Object.keys(errors).length} to go.</p> : null}
             <div className="mt-4 flex flex-wrap gap-2">
               <Button variant="primary" onClick={start} className="max-tablet:min-h-11 max-tablet:flex-1">Create draft</Button>
@@ -132,7 +139,11 @@ export function CreateItem({ kind }: { kind: MarketingKind }) {
         confirmLabel="Create draft"
         reasonPlaceholder="What is this for? (for example: December cashback reminder)"
         onSubmit={async (v) => {
-          const res = await create.mutateAsync({ kind, content, reason: v.reason });
+          // a refusal of the text itself (400) is also shown next to the field that holds it
+          const res = await create.mutateAsync({ kind, content, reason: v.reason }).catch((err: unknown) => {
+            text.remember(err, content);
+            throw err;
+          });
           toast({ type: 'success', title: `${res.ref} created`, description: 'Draft v1 saved.' });
           router.push(`/admin/marketing/items/${res.id}`);
         }}
@@ -326,6 +337,16 @@ function WorkspaceBody({ d, embedded }: { d: MarketingItemDetail; embedded?: boo
   const specs = fieldsFor(kind, content, { promotions });
   const editable = d.you.canEdit;
   const title = marketingTitle(kind, content);
+  const queryClient = useQueryClient();
+  const text = useTextFieldErrors(kind, content);
+  // the SERVER's blocking public_text findings of the saved version, next to the field that holds the text (until it is edited)
+  const findings = React.useMemo(() => textFindingsByField(d.report.findings, latest.content, content), [d.report.findings, latest.content, content]);
+  const changeContent = (next: Content) => {
+    setContent(next);
+    setErrors((shown) => revalidateShown(kind, next, shown));
+  };
+  const textBlocked = d.report.checks.some((c) => c.key === 'public_text' && c.state === 'fail');
+  const textFindings = d.report.findings.filter((f) => f.check === 'public_text');
 
   const startSave = () => {
     const e = validateContent(kind, content);
@@ -375,7 +396,7 @@ function WorkspaceBody({ d, embedded }: { d: MarketingItemDetail; embedded?: boo
             description={editable ? changeNoteHelp(newVersion) : d.retired ? 'Retired items are read-only.' : latest.status === 'in_review' ? 'In review: the version is read-only until the reviewer decides.' : 'Your role cannot edit this item.'}
             actions={embedded ? <span className="inline-flex items-center gap-2"><ItemStatePill state={d.state} />{d.state === 'draft' || d.state === 'in_review' || d.state === 'changes_requested' ? null : <ReviewPill row={d} />}</span> : undefined}
           >
-            <ContentForm specs={specs} value={content} onChange={setContent} disabled={!editable} errors={errors} />
+            <ContentForm specs={specs} value={content} onChange={changeContent} disabled={!editable} errors={{ ...text.fromServer, ...text.live, ...findings, ...errors }} />
             {editable ? (
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button variant="primary" onClick={startSave} disabled={!dirty} className="max-tablet:min-h-11 max-tablet:flex-1">{newVersion ? `Save as v${latest.version + 1}` : 'Save draft'}</Button>
@@ -416,7 +437,10 @@ function WorkspaceBody({ d, embedded }: { d: MarketingItemDetail; embedded?: boo
         confirmLabel={newVersion ? 'Save new version' : 'Save draft'}
         reasonPlaceholder="What changed and why? (the change note)"
         onSubmit={async (v) => {
-          const res = await save.mutateAsync({ content, baseVersion: latest.version, reason: v.reason });
+          const res = await save.mutateAsync({ content, baseVersion: latest.version, reason: v.reason }).catch((err: unknown) => {
+            text.remember(err, content);
+            throw err;
+          });
           toast({ type: 'success', title: `${res.ref} v${res.version} saved`, description: res.newVersion ? 'A new draft version was created.' : 'Draft updated.' });
         }}
       />
@@ -425,15 +449,33 @@ function WorkspaceBody({ d, embedded }: { d: MarketingItemDetail; embedded?: boo
         onOpenChange={(o) => !o && setDialog(null)}
         title={`Submit ${d.ref} v${latest.version} for compliance review`}
         description={
-          d.report.blocking > 0
-            ? `${d.report.blocking} blocking finding${d.report.blocking === 1 ? '' : 's'} will be shown to the reviewer and stop approval. Fix them first, or submit anyway to get the reviewer’s decision.`
-            : 'The version becomes read-only. A different admin with the compliance review permission decides.'
+          textBlocked
+            ? 'This version holds text the server will not put into review: a link, contact detail, markup or a request for credentials. Edit the draft and save it first. If you send it anyway, the server decides and says why.'
+            : d.report.blocking > 0
+              ? `${d.report.blocking} blocking finding${d.report.blocking === 1 ? '' : 's'} will be shown to the reviewer and stop approval. Fix them first, or submit anyway to get the reviewer’s decision.`
+              : 'The version becomes read-only. A different admin with the compliance review permission decides.'
+        }
+        summary={
+          textBlocked ? (
+            <ul data-testid="submit-text-findings" className="flex flex-col gap-1.5 text-body-s">
+              {textFindings.map((f) => (
+                <li key={f.n} className="flex flex-col">
+                  <span className="text-label-m text-text-danger">{f.title}</span>
+                  <span className="text-text-secondary">{f.detail}</span>
+                </li>
+              ))}
+            </ul>
+          ) : undefined
         }
         mfa={false}
         confirmLabel="Submit for review"
         reasonPlaceholder="Note to the reviewer: what changed, what to look at"
         onSubmit={async (v) => {
-          const res = await submit.mutateAsync({ version: latest.version, reason: v.reason });
+          // 400 PUBLIC_TEXT: the server refused the text. The dialog shows its sentence; the page reloads the findings it names.
+          const res = await submit.mutateAsync({ version: latest.version, reason: v.reason }).catch(async (err: unknown) => {
+            if (err instanceof ApiRequestError && err.details?.reason === 'PUBLIC_TEXT') await queryClient.invalidateQueries({ queryKey: growthKeys.all });
+            throw err;
+          });
           toast({ type: 'success', title: `${res.ref} submitted`, description: `${res.blocking} blocking · ${res.warnings} warning${res.warnings === 1 ? '' : 's'}` });
         }}
       />

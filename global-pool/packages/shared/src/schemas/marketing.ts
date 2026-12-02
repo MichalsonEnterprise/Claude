@@ -19,6 +19,7 @@ import {
   resolveLinkPath,
   scanCopy,
   scanEssentialNotice,
+  scanPublicPageInvitation,
   type CopyHit,
 } from './marketing-copy';
 import { plainPublicText, publicTextIssue, publicTextProblem, type PublicTextIssue } from './public-text';
@@ -859,6 +860,37 @@ export function runMarketingChecks(
   }
   for (const t of strayTokens) {
     find(t.field, 'Unknown token in a page body', `${fieldLabel(t.field)} — ${t.tokens.join(', ')} is not a token. Only ${CMS_TOKENS.join(' and ')} are filled in.`, true, 'public_text');
+  }
+
+  // 1c. a PUBLIC PAGE (CMS) may describe a bonus, a deposit limit or a draw but not invite (fx18, verify4 runner#3): it is shown to everybody,
+  // self-excluded and cooling-off players included. The inviting forms only (an imperative with its target, "play now", "we miss you",
+  // "claim your seat"): never the nouns, so a terms page still says "bonus", "deposit" and "round". The add-funds calls are the
+  // `funds_call` rule of the prohibited scan, which every kind gets.
+  if (kind === 'cms_page') {
+    const invites: { field: string; words: string[] }[] = [];
+    for (const f of publicTextFields(kind, content)) {
+      const words = scanPublicPageInvitation([f.value]);
+      if (words.length) invites.push({ field: f.field, words });
+    }
+    add({
+      key: 'public_page_wording',
+      label: 'Public page: describes, never invites to play, enter, claim or come back (advisory)',
+      state: invites.length ? 'fail' : 'pass',
+      blocking: true,
+      result: invites.length ? `${invites.length} found` : 'no invitation',
+      detail:
+        'A page is shown to everybody, self-excluded and cooling-off players included. It may DESCRIBE a bonus, a limit, a draw or a round, but not invite: no “play now”, “start playing”, “we miss you”, “return to the tables”, “claim your seat”, “join the next draw”, “enter round 1250 now”, “claim your welcome bonus”. English wording only: the reviewer reads the Português text. ' +
+        BLOCKING_MEANING,
+    });
+    for (const i of invites) {
+      find(
+        i.field,
+        'Invitation to play, enter, claim or come back in a public page',
+        `${fieldLabel(i.field)} — “${i.words.slice(0, 4).join('”, “')}”: a page can reach self-excluded players. Describe what the product is instead of asking the reader to act.`,
+        true,
+        'public_page_wording',
+      );
+    }
   }
 
   // 2. key terms (promotion: derived and compared with the programme; banner: from the linked promotion)

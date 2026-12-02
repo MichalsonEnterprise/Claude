@@ -416,3 +416,17 @@ Tests: `test/fx13-admin-ui.test.tsx` (markup + pure helpers), `e2e/fx13-admin-ui
 | **A public feed that failed** (runner#4) | `ErrorState` (inline) with Try again and the 429 countdown in both home strips; no skeletons forever. | `components/home/activity.tsx` |
 
 Tests: `test/fx15-admin-ui.test.tsx` (+ `admin-chain`, `admin-games`, `admin-compliance`, `admin-growth`), `e2e/fx15-admin-ui.spec.ts` (browser: the G3 dialog across a refresh, keyboard-only decision and export walks, offline chain pages, phone cards, the global switch, a disabled requester, the real 429).
+
+### Admin consoles: hidden fields, locked pages and text refusals (wave-3 verify4, fx17)
+
+| State | Rule | Where |
+| --- | --- | --- |
+| **A field the API left out for this role** (security#6 / #7) | A `null` handle, reason, actor, source address or delivery count is a dash with a screen-reader name ("Reason: not recorded, or not shown to your role"), never "null", an empty cell or an error; where the reason is a permission the page says which ("Handle shown only with the personal-data permission"); the feed explains the dash once. Rows are never dropped. | `admin-a/audit.tsx` (`Dash`, `DispatchCounts`, `AUDIT_DASH_NOTE`), `admin/compliance/exclusions-page.tsx` (`PlayerCell`) |
+| **A search the role may not use** (security#6) | The register search is by GP- id only without `users.pii.read`: a typed name is not sent, the page says so, and the whole list stays on screen (never an empty result that looks like "not in the register"). | `searchTermFor()` |
+| **A direct 403 on a page** (runner#12) | "Your role can’t open this page" + the page's own permission list in the words of `/admin/no-access` ("Needs all of: aml.read rg.read"); no Retry, no data. A role that holds the page's permissions is shown the API's own list ("Missing for this request: …"), else nothing is claimed. | `admin-b/primitives.tsx` (`QueryError`, `ForbiddenNeeds`), `admin-a/nav-config.ts` (`lockedPageNeeds`, `needsLines`) |
+| **A case the caller cannot decide** (security#11) | An open KYC case says "your role can view it and not decide it" and offers no decision button; "Decided" is said only of a decided case. | `admin-b/compliance/kyc-pages.tsx` |
+| **A text the server refuses** (security#0) | The reason (the API's own sentence) sits under the field — live while typing, from the saved version's `public_text` finding, from a 400 on create / save — and the submit button stays enabled: the server answers 400 `PUBLIC_TEXT` on the dialog, which stays open with the typed reason. | `admin/marketing/forms.tsx`, `workspace.tsx` |
+| **KPI tiles on a phone** (runner#5) | The title wraps, the caption breaks between words, nothing is cut with an ellipsis. | `KpiTile`, `GrowthKpi`, games `StatTile` |
+
+Tests: `test/fx17-admin-ui.test.tsx` (markup + pure helpers + source scans), `e2e/fx17-admin-ui.spec.ts` (browser: marketing text, the register as the Read-only auditor and as Compliance, the audit feed as Finance, the KYC detail as Support and Compliance, a direct 403 as Support, the KPI tiles of every console page at 390 px).
+

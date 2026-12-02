@@ -21,9 +21,18 @@ class LeaderboardQueryDto extends createZodDto(leaderboardQuerySchema) {}
 class LeaderboardMeQueryDto extends createZodDto(leaderboardMeQuerySchema) {}
 class PreferencesDto extends createZodDto(communityPreferencesSchema) {}
 
-/** Public reads are rate limited per IP (a separate, tighter budget than the global throttle). */
+/**
+ * Public reads are rate limited per IP (and per route: each feed has its own counter). The default is 240 a minute (fx18, verify4
+ * runner#6): at 60 the budget of `GET /community/winners` was used up by ordinary browsing of about 25 pages (the home strips and the
+ * Winners Hall each ask for it), the whole-site crawl got 128 `429 RATE_LIMITED`, and a household or an office behind one address
+ * shares the budget. The three feeds are read-only, answered from the 20-second server cache and carry no personal data, so a modest
+ * rise is the safer choice: `Cache-Control: public, max-age` would delay an opt-out (a player who switches the boards off must vanish on
+ * the NEXT request), so the response stays `no-cache` and the limit is what moved. `COMMUNITY_THROTTLE_LIMIT` still overrides it; no
+ * WRITE route (`PUT /community/preferences`) is touched, it keeps the global limit.
+ */
+export const COMMUNITY_THROTTLE_DEFAULT = 240;
 const PUBLIC_THROTTLE = {
-  default: { limit: () => Number(process.env.COMMUNITY_THROTTLE_LIMIT ?? 60), ttl: 60_000 },
+  default: { limit: () => Number(process.env.COMMUNITY_THROTTLE_LIMIT ?? COMMUNITY_THROTTLE_DEFAULT), ttl: 60_000 },
 };
 
 /**

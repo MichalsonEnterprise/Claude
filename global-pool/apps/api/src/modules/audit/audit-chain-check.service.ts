@@ -8,6 +8,20 @@ import { AuditService } from './audit.service';
 export const CHAIN_CHECK_ACTION = 'audit.chain.verified';
 
 /**
+ * WHO ran the last chain check is a staff fact like a sign-in (`audit.chain*` rows, see `staff-actions.ts`): a reader without
+ * `system.config.manage` sees that a check ran, when and with what result, not which administrator ran it (fx18, verify4 runner#0 — the
+ * name is the actor label of the same row the audit feed redacts). His own run keeps his own name.
+ */
+export function redactChainCheck<T extends { by: string }>(
+  reader: { permissions: readonly string[]; name?: string },
+  check: T,
+): T {
+  if (reader.permissions.includes('system.config.manage')) return check;
+  if (check.by === 'nobody' || check.by === 'system' || (reader.name !== undefined && check.by === reader.name)) return check;
+  return { ...check, by: 'an administrator' };
+}
+
+/**
  * One full recomputation of the audit hash chain per cool-down, shared by everybody (fx8, power#9 / security#5): the cost is
  * O(rows of audit_logs) and every run appends an audit row, so an unlimited trigger was both a load lever and a way for a read
  * role to fill the log. The last run is read back from the audit log itself (`audit.chain.verified`), so the rule holds across

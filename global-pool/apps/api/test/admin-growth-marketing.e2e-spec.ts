@@ -1119,14 +1119,20 @@ describe('fx12 (runner#2): "blocking" blocks APPROVAL, not SUBMISSION', () => {
     await post(reviewer2, `/admin/marketing/items/${item.id}/review`, { version: 1, decision: 'request_changes', reason: 'Plain service wording only' , checklist: [], mfaCode: await reviewer2.code() }).expect(200);
   });
 
-  it('ordinary service copy ("Limited time maintenance window", "Hurry up and check your inbox") is not blocked in a service notice; "Ends soon" alone is (no service topic)', async () => {
+  it('ordinary service copy ("Limited time maintenance window 02:00-04:00 UTC") is not blocked in a service notice; "Ends soon" alone is (no service topic); "Hurry up and check your inbox" and a "limited time" without a time are (fx18, verify4 runner#11)', async () => {
     const marketing = await actor('marketing');
     const alone = await create(marketing, 'announcement', announcement({ type: 'info', title: 'A short notice', message: 'Ends soon' }));
     expect((await submit(marketing, alone.id).expect(200)).body.blocking).toBeGreaterThan(0);
-    for (const message of ['Ends soon: scheduled maintenance window', 'Limited time maintenance window', 'Hurry up and check your inbox', 'Today only the status page is closed for scheduled maintenance']) {
+    for (const message of ['Ends soon: scheduled maintenance window', 'Limited time maintenance window 02:00-04:00 UTC', 'Today only the status page is closed for scheduled maintenance']) {
       const item = await create(marketing, 'announcement', announcement({ message }));
       const res = await submit(marketing, item.id).expect(200);
       expect(res.body.blocking, message).toBe(0);
+    }
+    // scarcity and pressure are not excused by a service word any more (a "limited time" needs a maintenance window that names a time)
+    for (const message of ['Hurry up and check your inbox', 'Limited time maintenance window', 'Act now - security upgrade', 'Few places left - maintenance']) {
+      const item = await create(marketing, 'announcement', announcement({ message }));
+      const res = await submit(marketing, item.id).expect(200);
+      expect(res.body.blocking, message).toBeGreaterThan(0);
     }
   });
 });

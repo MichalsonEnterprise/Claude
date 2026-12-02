@@ -121,7 +121,10 @@ export class MarketingAdminController {
   @Post('items/:id/retire')
   @HttpCode(200)
   @RequirePermissions('marketing.promotions.read')
-  @ApiOperation({ summary: 'Take an item down (reason; audited). Retiring never needs a review — removing content is always safe' })
+  @ApiOperation({
+    summary:
+      'Take an item down (reason; audited). Needs the author permission and a reason only — NO second admin reviews it in this build. Retiring a LIVE essential notice (maintenance, warning, regulatory) or a legal CMS page by one admin is an OPEN OWNER QUESTION (a second admin for retiring live essential content): players lose information they may rely on, so the web dialog asks for an explicit, never pre-ticked acknowledgement first',
+  })
   retire(
     @CurrentAdmin() admin: AuthAdmin,
     @Param('id', ParseUUIDPipe) id: string,

@@ -189,6 +189,28 @@ const NEGATION = String.raw`(?:do not|don'?t|never|avoid|not)`;
 const RELOAD_CTA = String.raw`(?:reload|top ?up|deposit (?:again|now|more|today)|try again|play on|play again|go again|keep playing)`;
 
 /**
+ * An ADD-FUNDS CALL (fx18, verify4 runner#3): "Top up now", "Deposit now for double credits", "Reload and keep playing", "Top up to keep
+ * playing". The verb alone is ordinary ("How to deposit USDT", "Deposits are credited after 3 confirmations", "Set a deposit limit",
+ * "Reload the page"); the CALL is the verb with an immediacy word, a purpose ("and keep playing", "to claim") or a reward ("for double
+ * credits") next to it. Promotions, pages and notices run on DEMO credits and never touch the USDT ledger, so no copy of any kind has a
+ * reason to push a deposit. A negation in front ("You do not need to deposit to play") is the disclosure, not the call.
+ */
+const NOT_FUNDS_NEGATED = notNegated('need|needed|have|required|obliged|asked|forced|expected|ever', 4);
+/** "your deposit", "the first deposit", "a deposit" are the noun; "deposit now" is the verb. */
+const NOT_DEPOSIT_NOUN = String.raw`(?<!\b(?:your|the|a|an|first|next|each|every|this|that|new|recent|any|no|their|our|its|my|of|per|one|another|pending|confirmed|failed) )`;
+const FUNDS_VERB = String.raw`(?:top ?ups?|re-?fill|reload(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))|${NOT_DEPOSIT_NOUN}deposit(?! (?:limits?|addresses|address|history|status|confirmations?|page|window|times?|delays?|statements?|queue|record|and (?:[a-z]+ ){0,2}limits?))|add (?:more )?(?:funds|credits?|money|balance)|fund your (?:account|balance|wallet))`;
+const FUNDS_OBJECT = String.raw`(?: (?:usdt|usd|eur|credits?|funds?|money|your (?:account|balance|wallet|credits|funds)|\d[\d.,]*(?: ?(?:usdt|usd|eur))?)){0,3}`;
+const FUNDS_CALL = [
+  // "Top up now", "Deposit 50 USDT today", "Reload your balance right away"
+  String.raw`${NOT_FUNDS_NEGATED}\b${FUNDS_VERB}\b${FUNDS_OBJECT} (?:now|today|tonight|right away|immediately|asap|instantly)\b`,
+  // "Reload and keep playing", "Top up to play", "Deposit and claim"
+  String.raw`${NOT_FUNDS_NEGATED}\b${FUNDS_VERB}\b${FUNDS_OBJECT} (?:and|to|so you can) (?:keep |continue |start |carry on |resume |go on )?(?:play|playing|win|winning|get|receive|earn|claim|unlock|double)\b`,
+  // "Deposit now for double credits", "Top up for a bonus"
+  String.raw`${NOT_FUNDS_NEGATED}\b${FUNDS_VERB}\b[^.!?]{0,25}\bfor (?:a |an |the )?(?:double|triple|extra|bonus|free|matching|match|2x|3x)\b`,
+  String.raw`\bmake (?:a|your|another|your first) (?:first )?deposit (?:now|today|tonight|right away|immediately)\b`,
+].join('|');
+
+/**
  * Copy that may never appear in promotional or service content. The titles of the first four rules are part of the review
  * vocabulary (tests, audit trail): do not rename them.
  */
@@ -283,7 +305,9 @@ export const PROHIBITED_RULES: readonly CopyRule[] = [
         String.raw`\bonly (?:a )?(?:few|\d+) (?:left|spots?|places?|remaining|seats?)\b|\b(?:a )?few (?:places?|spots?|seats?|slots?) (?:left|remaining)\b|\b\d+ (?:places?|spots?|seats?|slots?) (?:left|remaining)\b`,
         String.raw`\blimited (?:spots?|places?|seats?|slots?|availability|stock|numbers?)\b|\balmost (?:gone|full|sold out)\b|\bclosing soon\b|\bsell(?:ing)? out\b|\b(?:selling|going|filling|fills?) (?:up )?(?:fast|quickly)\b|\bwon'?t last\b`,
         String.raw`\bact (?:now|fast|quickly|today)\b|\bbefore it'?s gone\b|\bgone (?:soon|forever)\b|\brunning out\b|\bnow or never\b|\bfinal call\b|\bbe quick\b|\bhurry up\b`,
-        String.raw`\bclock is ticking\b|\btime is (?:running|ticking)\b|\b(?:join|enter|sign up|claim|play|act|book|reserve|grab|deposit|top ?up|reload) (?:before|by|until) (?:midnight|tonight|the end of the day|tomorrow|it ends)\b`,
+        String.raw`\bclock is ticking\b|\btime is (?:running|ticking)\b`,
+        // "you cannot play until it ends" (a self-exclusion sentence) is not the push; a negation directly in front exempts it
+        String.raw`${notNegated('be|able|allowed|permitted', 3)}\b(?:join|enter|sign up|claim|play|act|book|reserve|grab|deposit|top ?up|reload) (?:before|by|until) (?:midnight|tonight|the end of the day|tomorrow|it ends)\b`,
         String.raw`\b(?:don'?t|do not) wait\b(?! for (?:a |an |the |your |our |any )?(?:reply|response|answer|confirmation|e-?mail|support|call|message|review|approval|decision|update|result|notification|us)\b)`,
       ].join('|'),
     ),
@@ -334,6 +358,13 @@ export const PROHIBITED_RULES: readonly CopyRule[] = [
     title: 'Money-making claim',
     detail: 'Play is entertainment with DEMO credits: copy must not promise income, easy money or a multiplied balance.',
   },
+  {
+    id: 'funds_call',
+    re: new RegExp(FUNDS_CALL),
+    title: 'Add-funds call',
+    detail:
+      'Promotions, pages and notices run on DEMO credits and never push a deposit, top-up or reload: “top up now”, “deposit now for double credits” and “reload and keep playing” are the call. Describing how deposits work is fine.',
+  },
 ];
 
 export interface CopyHit {
@@ -357,6 +388,55 @@ export interface ScanOptions {
   serviceNotice?: boolean;
 }
 
+// ── scarcity and pressure wording in a service notice (fx18, verify4 runner#11) ───────────────────────────────────────
+
+/**
+ * A maintenance-window statement WITH a time ("Scheduled maintenance: limited time 02:00-04:00 UTC"): the only place "limited time" is
+ * ordinary service wording. A maintenance word and a clock time, a UTC / GMT mark, a date or a day (normalised readings: dashes are spaces).
+ */
+const MAINTENANCE_WORD_RE = /\b(?:maintenance|downtime|outage|upgrad(?:e|es|ed|ing)|migration|scheduled work)\b/;
+const TIME_REFERENCE_RE = new RegExp(
+  [
+    String.raw`\b\d{1,2}[:.h]\d{2}\b`,
+    String.raw`\b\d{1,2} ?(?:am|pm)\b`,
+    String.raw`\b(?:utc|gmt)\b`,
+    String.raw`\b20\d{2} \d{2} \d{2}\b`,
+    String.raw`\b(?:mon|tues?|wednes|thurs?|fri|satur|sun)day\b|\b(?:tonight|tomorrow)\b`,
+    String.raw`\b\d{1,2}(?:st|nd|rd|th)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b`,
+    String.raw`\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]* \d{1,2}(?:st|nd|rd|th)?\b`,
+  ].join('|'),
+);
+const isMaintenanceWindowWithTime = (v: string): boolean => MAINTENANCE_WORD_RE.test(v) && TIME_REFERENCE_RE.test(v);
+
+/** The global twin of a rule's regex (all matches, not only the first), built once. */
+const GLOBAL_RE = new WeakMap<RegExp, RegExp>();
+const allMatches = (re: RegExp, v: string): string[] => {
+  let g = GLOBAL_RE.get(re);
+  if (!g) {
+    g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+    GLOBAL_RE.set(re, g);
+  }
+  return [...v.matchAll(g)].map((m) => m[0]);
+};
+
+/**
+ * The pressure and scarcity wording that a service topic does NOT excuse in an announcement: "hurry", "last chance", "act now", "don't
+ * miss out", "few places left", "only 3 left", "limited spots", "almost gone" … (every alternative of the `fake_urgency` rule except
+ * "limited availability", which is how a maintenance notice talks about withdrawals), "limited offer" and "limited time" — unless the
+ * text is a plain maintenance window with a time. Smuggling ("Act now - maintenance", "Last chance, limited time - security upgrade")
+ * used to pass with zero findings because the service word switched the rule off. "Ends soon", "today only" and "guaranteed delivery"
+ * stay ordinary service wording (the rule's other alternatives).
+ */
+function hardServicePressure(rule: CopyRule, v: string): string | null {
+  if (rule.id === 'fake_urgency') {
+    return allMatches(rule.re, v).find((m) => m !== 'limited availability') ?? null;
+  }
+  if (rule.id === 'time_pressure') {
+    return allMatches(rule.re, v).find((m) => /^limited (?:time|offer)$/.test(m) && !(m === 'limited time' && isMaintenanceWindowWithTime(v))) ?? null;
+  }
+  return null;
+}
+
 /** Every rule that matches `value` in any normalised reading, once per rule. */
 export function scanCopy(value: string, opts: ScanOptions = {}): CopyHit[] {
   const variants = normalizedVariants(value);
@@ -365,13 +445,26 @@ export function scanCopy(value: string, opts: ScanOptions = {}): CopyHit[] {
     for (const v of variants) {
       const m = rule.re.exec(v);
       if (!m) continue;
-      if (rule.serviceExempt && isServiceCopy(v, !!opts.serviceNotice)) continue;
-      hits.push({ rule, match: m[0], blocking: !(rule.pressure && opts.realEnd) });
+      let match = m[0];
+      if (rule.serviceExempt && isServiceCopy(v, !!opts.serviceNotice)) {
+        // the allowance covers ordinary service wording, never scarcity or pressure (verify4 runner#11)
+        const hard = hardServicePressure(rule, v);
+        if (hard === null) continue;
+        match = hard;
+      }
+      hits.push({ rule, match, blocking: !(rule.pressure && opts.realEnd) });
       break;
     }
   }
   return hits;
 }
+
+/**
+ * The VERB "offer" after a plain negation ("We do not offer a VPN workaround", "We never offer deposit match") is the compliance
+ * sentence, not an offer (fx18, verify4 runner#2). Only a negation DIRECTLY in front counts ("Do not miss our offer" is still an offer),
+ * and every other offer word in the text ("bonus", "free spins" …) still blocks.
+ */
+const NOT_OFFER_VERB = String.raw`(?<!\b(?:do not|don'?t|does not|doesn'?t|did not|will not|won'?t|cannot|can ?not|can'?t|never|not) )`;
 
 // ── service-notice wording and links ─────────────────────────────────────────────────────────────────────────────────
 
@@ -380,7 +473,7 @@ export function scanCopy(value: string, opts: ScanOptions = {}): CopyHit[] {
  * the same normalised readings as the rules above ("b0nus", "bo-nus" and "Jump  in" are caught as well).
  */
 export const OFFER_RE =
-  /\b(?:bonus(?:es)?|offers?|promo(?:tions?)?|deposit (?:now|today|again|and(?! (?:[a-z]+ ){0,2}limits?\b))|top up|add funds|reload(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))|claim(?! (?:your|an?|the) (?:account|profile|handle|username|complaint|dispute|refund))|rewards?|cashback|rakeback|free (?:spins?|credits?|bets?|chips?|gift)|prize pool|jackpot|tournament|vip|gift|lucky|try your luck|jump in|play (?:now|today|on|again)|(?:start|keep|continue|resume) playing|bet now|spin now|come back|we miss you|miss you|waiting for you|return to (?:the |our |your )?(?:games?|tables?|lobby|play|action|rounds?|pool)|join (?:the|a|our|us|in|now|today)|enter (?:the|a|round|now|today)|take your (?:seat|place|spot)|your seat|welcome back|get(?:ting)? back in|back in (?:the |our |your )?(?:action|game|games|play|lobby)|div(?:e|ing) (?:back )?in(?:to)?|another go|place a (?:bet|wager)|wager(?:s|ed|ing)?)\b/;
+  new RegExp(String.raw`\b(?:bonus(?:es)?|${NOT_OFFER_VERB}offers?|promo(?:tions?)?|deposit (?:now|today|again|and(?! (?:[a-z]+ ){0,2}limits?\b))|top up|add funds|reload(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))|claim(?! (?:your|an?|the) (?:account|profile|handle|username|complaint|dispute|refund))|rewards?|cashback|rakeback|free (?:spins?|credits?|bets?|chips?|gift)|prize pool|jackpot|tournament|vip|gift|lucky|try your luck|jump in|play (?:now|today|on|again)|(?:start|keep|continue|resume) playing|bet now|spin now|come back|we miss you|miss you|waiting for you|return to (?:the |our |your )?(?:games?|tables?|lobby|play|action|rounds?|pool)|join (?:the|a|our|us|in|now|today)|enter (?:the|a|round|now|today)|take your (?:seat|place|spot)|your seat|welcome back|get(?:ting)? back in|back in (?:the |our |your )?(?:action|game|games|play|lobby)|div(?:e|ing) (?:back )?in(?:to)?|another go|place a (?:bet|wager)|wager(?:s|ed|ing)?)\b`);
 
 /** The offer words found in a notice text (normalised readings), or null. */
 export function offerWording(value: string): string | null {
@@ -442,8 +535,9 @@ const ESSENTIAL_INVITE_RE = new RegExp(
  */
 const ESSENTIAL_PROMO_RE = new RegExp(
   [
-    String.raw`${notNegated('guarantee|guaranteed|guarantees|of|will|you|that', 5)}\b(?:wins?|winning|winners?|won)\b`,
-    String.raw`\b(?:bonus(?:es)?|promo(?:tions?)?|offers?|rewards?|cashback|rakeback|prizes?|jackpots?|free (?:spins?|credits?|bets?|chips?|gift)|profits?|earn(?:s|ed|ing)?|lucky|vip|gifts?|tournaments?|leaderboards?|raffles?|seats?|tables?)\b`,
+    // "Winning is never guaranteed", "Wins are not guaranteed", "Winning cannot be guaranteed" (the negation AFTER the word) and "No win is guaranteed" (before) are the disclosure
+    String.raw`${notNegated('guarantee|guaranteed|guarantees|of|will|you|that', 5)}\b(?:wins?|winning|winners?|won)\b(?! (?:(?:is|are|was|will|can|could|should|would|must) (?:never|not|no longer) (?:be )?|(?:cannot|can'?t|can not|never|not) (?:be )?)(?:guaranteed|certain|assured|promised|predictable|predicted|a certainty)\b)`,
+    String.raw`\b(?:bonus(?:es)?|promo(?:tions?)?|${NOT_OFFER_VERB}offers?|rewards?|cashback|rakeback|prizes?|jackpots?|free (?:spins?|credits?|bets?|chips?|gift)|profits?|earn(?:s|ed|ing)?|lucky|vip|gifts?|tournaments?|leaderboards?|raffles?|seats?|tables?)\b`,
   ].join('|'),
 );
 /**
@@ -452,7 +546,7 @@ const ESSENTIAL_PROMO_RE = new RegExp(
  * platform runs DEMO credits only; they have no cash value" named no topic and could not be published).
  */
 const ESSENTIAL_TOPIC_RE =
-  /\b(?:gambling|gaming|self ?exclu(?:de|ded|sion)|cooling ?off|reality check|demo credits?|cash value|take a break|risk|chas(?:e|ing) (?:your |the )?losses|problem gambling|safer|guarantee(?:d|s)?)\b/;
+  /\b(?:gambling|gaming|responsible (?:gambling|gaming|play)|self ?exclu(?:de|ded|sion)|cooling ?off|reality check|demo credits?|cash value|take a break|risk|chas(?:e|ing) (?:your |the )?losses|(?:deposit|loss|session|time|spend(?:ing)?|wager) limits?|problem gambling|safer|guarantee(?:d|s)?|unavailab(?:le|ility)|not available|temporarily (?:closed|paused|suspended)|offline|interruptions?|disruptions?|degraded|vpn|geo ?(?:block|restrict)\w*|restricted (?:countr(?:y|ies)|regions?|territor(?:y|ies))|jurisdictions?)\b/;
 /** A specific catalogue title (the generic words "game" and "games" are ordinary service nouns). */
 const ESSENTIAL_TITLE_RE = new RegExp(String.raw`\b(?:${GAME_TITLES})\b`);
 
@@ -480,6 +574,57 @@ export function scanEssentialNotice(texts: readonly string[]): EssentialNoticeSc
     }
   }
   return { wording: [...wording], hasServiceTopic };
+}
+
+// ── public pages (CMS): the inviting forms ───────────────────────────────────────────────────────────────────────────
+
+/** The start of a clause: the text begins, or a sentence / list item / colon ends, so a verb standing here is an INSTRUCTION to the reader. */
+const CLAUSE_START = String.raw`(?:^|[.!?:;] |\d[.)] )(?:please |now |just |then |and |so )?`;
+
+/**
+ * INVITING forms for a PUBLIC PAGE (a CMS page: terms, help, a promotion's key-terms page — fx18, verify4 runner#3). A page is shown to
+ * everybody, self-excluded and cooling-off players included, so it may DESCRIBE a bonus, a deposit limit, a draw or a round but may not
+ * INVITE: no "play now", "start playing … now", "we miss you", "your seat is waiting", "return to the tables", "claim your seat",
+ * "join the next draw", "enter round 1250 now", "claim your welcome bonus". The scan looks for the invitation (an imperative verb at the
+ * start of a clause with its target, a time word, or a re-engagement phrase), never for the noun: "the welcome bonus is a locked balance
+ * of DEMO credits", "you may return to the games after the cooling-off period", "enter the round number to verify a result" and "play
+ * stops being fun" pass. The add-funds calls ("top up now", "deposit now for double credits") are the `funds_call` rule, which every
+ * kind gets. English wording only (a Portuguese page is read by the reviewer): advisory like every word list.
+ */
+export const PUBLIC_PAGE_INVITE_RE = new RegExp(
+  [
+    // play
+    String.raw`\bplay (?:now|today|tonight|again|here|instantly|immediately)\b`,
+    String.raw`${CLAUSE_START}(?:play|start playing|begin playing|keep playing|continue playing|resume playing)\b(?! (?:responsibly|safe|safely|fair|history|histories|data|limits?|records?|sessions?|times?|activity|is|are|was|were|has|have|can|may|might|will|would|should|must|stops?|always|never|carries|involves|means|depends|on this|with)\b)`,
+    String.raw`\b(?:start|begin|resume|keep|continue) playing\b[^.!?]{0,30}\b(?:now|today|tonight|right away|immediately|again)\b`,
+    String.raw`\blet'?s play\b|\b(?:ready|time) to play\b|\bcome and (?:play|join|enter|claim|win)\b`,
+    // re-engagement
+    String.raw`\bwelcome back\b|\b(?:we |i )?miss(?:ed)? you\b|\bwaiting for you\b|\bawaits? you\b|\bwhere you left off\b|\bpick up where\b|\bcontinue where you\b`,
+    String.raw`\byour (?:account|seat|place|spot|table) (?:has been|is|was) (?:quiet|inactive|waiting|ready|reserved|held)\b`,
+    String.raw`\bcome back (?:and (?:play|claim|join|enter|win|spin|bet|try|take|grab|reserve)|soon|now|today|tonight|to (?:the |our )?(?:games?|tables?|lobby|play|pool|action|casino|us))\b`,
+    String.raw`${CLAUSE_START}(?:return|go back|get back|head back|jump back|dive back) (?:to|in)\b[^.!?]{0,25}\b(?:games?|tables?|lobby|rounds?|casino|play|action|pool)\b`,
+    String.raw`\bjump(?:ing)? in\b|\bdiv(?:e|ing) (?:back )?in(?:to)?\b`,
+    // seats, places and entry
+    String.raw`\b(?:your|take your|grab a|grab your|claim your|reserve your|secure your|book your|save your) (?:seat|spot)\b|\b(?:take|claim|reserve|secure|book) your place\b`,
+    String.raw`${CLAUSE_START}(?:claim|grab|reserve|book|take|secure) (?:your|a|an|the|this) (?:seat|spot|place)\b`,
+    String.raw`${CLAUSE_START}(?:join|rejoin|enter)\b(?: (?:the|a|an|our|this|today'?s|tonight'?s))? (?:next|upcoming|new|current|latest|live) (?:round|draw|game|table|tournament|race|raffle|pool)\b`,
+    String.raw`${CLAUSE_START}(?:join|rejoin|enter)\b[^.!?]{0,30}\b(?:now|today|tonight|right away|immediately|before it (?:closes|ends|starts|locks))\b`,
+    String.raw`\b(?:join|sign ?up|register|claim|grab|book|reserve|bet|spin) (?:now|today|tonight|right away|immediately)\b`,
+    // rewards as a call
+    String.raw`${CLAUSE_START}(?:claim|grab|get) (?:your|a|an|the|this|today'?s|our) (?:(?:free|welcome|daily|bonus|extra|demo|weekly) )*(?:bonus|reward|prize|gift|spins?|credits?|cashback|rakeback|offer|welcome)\b`,
+    String.raw`\b(?:double|triple|2x|3x) (?:credits|bonus|rewards?|prizes?|winnings|points)\b`,
+  ].join('|'),
+);
+
+/** The inviting wording found in the texts of a public page (title and body of each language; normalised readings), deduplicated. */
+export function scanPublicPageInvitation(texts: readonly string[]): string[] {
+  const found = new Set<string>();
+  for (const text of texts) {
+    for (const v of normalizedVariants(text)) {
+      for (const m of allMatches(PUBLIC_PAGE_INVITE_RE, v)) found.add(m.replace(/^[.!?:;] ?|^\d[.)] /u, '').trim());
+    }
+  }
+  return [...found];
 }
 
 /**

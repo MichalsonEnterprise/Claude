@@ -34,6 +34,7 @@ import {
 } from '@/components/admin-b/primitives';
 import { SCROLL_REGION_FOCUS, scrollRegionAttrs, useScrollRegion } from '@/components/ui/scroll-region';
 import { adminWriteErrorMessage } from '@/components/admin-b/reason-logic';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Field, Input, Textarea } from '@/components/ui/input';
@@ -85,6 +86,15 @@ import {
 const DEFAULT_GAME = 'orbit-rush';
 
 // ── comparison rows (pure, unit-tested) ───────────────────────────────────────────────────────
+
+/**
+ * Twenty-One: the configured limits are checked where a hand OPENS. A double, a split and insurance add stake without that check, and they
+ * do not look at the pause, the not-offered flag or the global switch either (docs/GAMES.md 7.1; behaviour unchanged, an open owner
+ * question — fx16 / verify4 power#3). Said next to the configuration so nobody reads the maximum as a cap on the hand.
+ */
+export const TWENTY_ONE_STAKE_TITLE = 'Limits apply to the opening stake';
+export const TWENTY_ONE_STAKE_NOTE =
+  'A double or a split adds stake to a hand that was already accepted without this check, so the configured maximum bounds the opening bet, not the whole hand. The player’s own loss limit and self-exclusion are still checked for every added stake.';
 
 export type CheckKind = 'no_change' | 'in_bounds' | 'out_of_bounds';
 
@@ -880,6 +890,12 @@ export function ConfigurationPage() {
                   )
                 }
               />
+
+              {d.game.slug === 'twenty-one' ? (
+                <Alert type="info" title={TWENTY_ONE_STAKE_TITLE} data-testid="twenty-one-opening-stake-note">
+                  {TWENTY_ONE_STAKE_NOTE}
+                </Alert>
+              ) : null}
 
               {!editing ? (
                 <div className="flex flex-col gap-4 laptop:flex-row laptop:items-end">

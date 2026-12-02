@@ -233,3 +233,17 @@ export async function assertRequesterStillValid(
     requesterState: state,
   });
 }
+
+/**
+ * Marketing review (fx18, verify4 runner#7): the AUTHOR of a version is its "requester". A version written by an admin who has since been
+ * disabled (a suspected compromise, a leaver) cannot be APPROVED: `409 CONFLICT`, `details.reason` `AUTHOR_DISABLED`. Requesting changes
+ * stays possible, so the stale version can be cleaned up and an active admin can write a new one. Call it in the approving branch only,
+ * before the fresh code is spent and again inside the decision transaction. Never changes anything.
+ */
+export const AUTHOR_NOTE =
+  'The admin who wrote this version has been disabled. It cannot be approved — request changes and ask an active admin to write a new version.';
+export async function assertAuthorStillActive(db: Db, authorAdminId: string): Promise<void> {
+  const facts = await loadRequesters(db, [authorAdminId]);
+  if (facts.get(authorAdminId)?.status === 'active') return;
+  throw new AppError('CONFLICT', AUTHOR_NOTE, { reason: 'AUTHOR_DISABLED', authorState: 'disabled' });
+}

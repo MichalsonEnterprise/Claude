@@ -12,6 +12,7 @@ import {
   FileText,
   History,
   IdCard,
+  Lock,
   ScrollText,
   ShieldAlert,
   TriangleAlert,
@@ -382,6 +383,17 @@ export function KycQueuePage() {
   );
 }
 
+/** A case a reviewer could still decide (the API's own open statuses). */
+export const KYC_OPEN_STATUSES = ['pending', 'in_review', 'resubmission_required'] as const;
+export const kycIsOpen = (status: string) => (KYC_OPEN_STATUSES as readonly string[]).includes(status);
+
+/**
+ * Whether the decision buttons are offered. `canDecide` is the API's answer for THIS caller (an open case AND the caller's own
+ * `kyc.review`: Support and the Read-only auditor are told false, verify4 security#11); the session's permission list must agree
+ * (a stale API cannot offer a button the decision route answers 403 to). Never the case's status alone.
+ */
+export const kycDecisionOffered = (apiCanDecide: boolean, holdsReview: boolean) => apiCanDecide === true && holdsReview;
+
 export function KycReviewPage({ id }: { id: string }) {
   const q = useKycDetail(id);
   const canReview = useCan('kyc.review');
@@ -405,7 +417,7 @@ export function KycReviewPage({ id }: { id: string }) {
             crumb={k.reference}
             description={`KYC review · ${k.user.handle} · ${lvl(k.user.currentLevel)} → ${lvl(k.level)} (${k.levelLabel}) · submitted ${dt(k.submittedAt)} · SLA ${k.sla.hours} h (${k.sla.hoursLeft >= 0 ? `${k.sla.hoursLeft} h left` : `${Math.abs(k.sla.hoursLeft)} h overdue`})`}
             actions={
-              k.canDecide && canReview ? (
+              kycDecisionOffered(k.canDecide, canReview) ? (
                 <span className="hidden flex-wrap gap-2 tablet:flex">
                   <Button
                     variant="ghost"
@@ -562,39 +574,46 @@ export function KycReviewPage({ id }: { id: string }) {
                   {usd(k.limits.afterApproval)} USDT. It never moves funds.
                 </p>
               </Panel>
-              {k.canDecide ? (
+              {kycDecisionOffered(k.canDecide, canReview) ? (
                 <Panel title="Decision">
-                  {canReview ? (
-                    <div className="flex flex-col gap-2">
-                      <Button
-                        leadingIcon={<CircleCheck aria-hidden />}
-                        onClick={() => setDialog('approve')}
-                      >
-                        Approve {lvl(k.level)}
-                      </Button>
-                      <Button
-                        variant="danger"
-                        leadingIcon={<CircleX aria-hidden />}
-                        onClick={() => setDialog('reject')}
-                      >
-                        Reject
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        leadingIcon={<FileQuestion aria-hidden />}
-                        onClick={() => setDialog('request_info')}
-                      >
-                        Request information
-                      </Button>
-                    </div>
-                  ) : (
-                    <p className="flex items-center gap-2 text-body-s text-text-secondary">
-                      <TriangleAlert aria-hidden className="size-4" /> Your role can view but not
-                      decide KYC cases.
-                    </p>
-                  )}
+                  <div className="flex flex-col gap-2">
+                    <Button
+                      leadingIcon={<CircleCheck aria-hidden />}
+                      onClick={() => setDialog('approve')}
+                    >
+                      Approve {lvl(k.level)}
+                    </Button>
+                    <Button
+                      variant="danger"
+                      leadingIcon={<CircleX aria-hidden />}
+                      onClick={() => setDialog('reject')}
+                    >
+                      Reject
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      leadingIcon={<FileQuestion aria-hidden />}
+                      onClick={() => setDialog('request_info')}
+                    >
+                      Request information
+                    </Button>
+                  </div>
                   <p className="mt-3 text-caption text-text-tertiary">
                     Reason + fresh 2FA · audited · the player is notified.
+                  </p>
+                </Panel>
+              ) : kycIsOpen(k.status) ? (
+                <Panel title="Decision">
+                  <p
+                    data-testid="kyc-cannot-decide"
+                    className="flex items-start gap-2 text-body-s text-text-secondary"
+                  >
+                    <Lock aria-hidden className="mt-0.5 size-4 shrink-0" />
+                    <span>
+                      This case is still open, but your role can view it and not decide it. Deciding needs the{' '}
+                      <code className="rounded-xs bg-surface-raised px-1.5 py-0.5 font-mono text-mono-s">kyc.review</code>{' '}
+                      permission (Compliance and Super Admin).
+                    </span>
                   </p>
                 </Panel>
               ) : (

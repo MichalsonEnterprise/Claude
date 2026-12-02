@@ -40,6 +40,39 @@ export const EXCLUSION_VIEW_OPTIONS: { value: ExclusionView; label: string }[] =
   { value: 'ended', label: 'Ended · 90 days' },
 ];
 
+/** Said wherever the handle column shows a dash (verify4 security#6: the @handle names a person, `users.pii.read` only). */
+export const HANDLE_NEEDS_PII = 'Handle shown only with the personal-data permission';
+/** The pseudonymous id the register can always be searched by. */
+const GP_ID = /^GP-[A-Z0-9-]{3,}$/i;
+
+/** What the search box sends: with the permission anything typed; without it only an exact GP- id (a typed name is never sent, so it can never confirm that somebody is in the register). */
+export function searchTermFor(typed: string, canSearchHandle: boolean | undefined): string | undefined {
+  const t = typed.trim();
+  if (!t) return undefined;
+  return canSearchHandle === false && !GP_ID.test(t) ? undefined : t;
+}
+
+/** The player cell: the @handle (permission) or the pseudonymous GP- id with a dash for the handle and the reason it is not shown. */
+export function PlayerCell({ player, canSeeHandle }: { player: ExclusionRow['player']; canSeeHandle: boolean }) {
+  if (player.handle) {
+    return (
+      <span className="flex flex-col">
+        <span className="text-body-s-strong">@{player.handle}</span>
+        <span className="font-mono text-mono-s text-text-tertiary">{player.publicId}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="flex flex-col">
+      <span className="font-mono text-body-s-strong">{player.publicId}</span>
+      <span className="text-caption text-text-tertiary" title={canSeeHandle ? undefined : HANDLE_NEEDS_PII}>
+        Handle <span aria-hidden>—</span>
+        <span className="sr-only">{canSeeHandle ? ' none set' : ` not shown: ${HANDLE_NEEDS_PII}`}</span>
+      </span>
+    </span>
+  );
+}
+
 const breakdown = (m: Record<string, number>, labels: Record<string, string>) =>
   Object.entries(m)
     .map(([k, n]) => `${labels[k] ?? k} ${count(n)}`)
@@ -68,17 +101,18 @@ export function ExclusionsPage() {
     }, 300);
     return () => clearTimeout(t);
   }, [q]);
-  const data = useExclusions({ view, q: query || undefined, page, pageSize: 20 });
+  // the permission is known from the first answer; until then nothing was typed that could be sent
+  const [canSearchHandle, setCanSearchHandle] = React.useState<boolean | undefined>(undefined);
+  const data = useExclusions({ view, q: searchTermFor(query, canSearchHandle), page, pageSize: 20 });
+  const learned = data.data?.controls.canSeePersonalData;
+  React.useEffect(() => {
+    if (learned !== undefined) setCanSearchHandle(learned);
+  }, [learned]);
   const cols: Column<ExclusionRow>[] = [
     {
       key: 'player',
       header: 'Player',
-      cell: (r) => (
-        <span className="flex flex-col">
-          <span className="text-body-s-strong">{r.player.handle ? `@${r.player.handle}` : r.player.publicId}</span>
-          <span className="font-mono text-mono-s text-text-tertiary">{r.player.publicId}</span>
-        </span>
-      ),
+      cell: (r) => <PlayerCell player={r.player} canSeeHandle={data.data?.controls.canSeePersonalData === true} />,
     },
     {
       key: 'type',
@@ -171,7 +205,17 @@ export function ExclusionsPage() {
             </KpiGrid>
             <Panel flush title="Breaks and exclusions" demo>
               <div className="flex flex-col gap-3 px-4 pb-3 tablet:px-5">
-                <SearchInput value={q} onChange={(e) => setQ(e.target.value)} onClear={() => setQ('')} placeholder="Search @handle or GP- id" aria-label="Search players" />
+                {d.controls.canSeePersonalData ? (
+                  <SearchInput value={q} onChange={(e) => setQ(e.target.value)} onClear={() => setQ('')} placeholder="Search @handle or GP- id" aria-label="Search players by @handle or GP- id" />
+                ) : (
+                  <div className="flex flex-col gap-1.5" data-testid="exclusion-search-gp-only">
+                    <SearchInput value={q} onChange={(e) => setQ(e.target.value)} onClear={() => setQ('')} placeholder="Search by GP- id" aria-label="Search players by GP- id" />
+                    <p role="status" className="text-caption text-text-tertiary">
+                      {HANDLE_NEEDS_PII}. Without it the register is searched by the exact GP- id only
+                      {searchTermFor(q, false) === undefined && q.trim() ? ' — what you typed is not a GP- id, so it was not sent and the whole list is shown.' : '; a typed name is never sent.'}
+                    </p>
+                  </div>
+                )}
                 <FilterChips
                   label="Exclusion view"
                   value={view}
@@ -191,7 +235,7 @@ export function ExclusionsPage() {
                 mobileCard={(r) => (
                   <div className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-body-s-strong">{r.player.handle ? `@${r.player.handle}` : r.player.publicId}</span>
+                      <PlayerCell player={r.player} canSeeHandle={d.controls.canSeePersonalData} />
                       <Pill tone={exclusionTone(r)}>{r.statusLabel}</Pill>
                     </div>
                     <p className="text-caption text-text-tertiary">

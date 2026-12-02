@@ -1,6 +1,7 @@
 import { ROLE_PERMISSIONS } from '@gp/shared/enums';
 import { describe, expect, it } from 'vitest';
 
+import { redactChainCheck } from '../audit/audit-chain-check.service';
 import { redactAuditRow } from './admin.service';
 
 const row = (action: string, over: Record<string, unknown> = {}) => ({
@@ -128,5 +129,92 @@ describe('fx16 security#7: the source IP of an admin action row needs system.con
   it('a row written by the SYSTEM or a player keeps whatever it carries', () => {
     expect(redactAuditRow(perms('finance'), row('user.login', { actorType: 'user' })).ip).toBe('203.0.113.9');
     expect(redactAuditRow(perms('finance'), row('marketing.dispatched', { actorType: 'system', metadata: {} })).ip).toBe('203.0.113.9');
+  });
+});
+
+// ── fx18 (verify4 runner#0): nothing of a staff row can be joined back to a person ─────────────────────────────────────────────────
+
+type StaffRow = ReturnType<typeof row> & { requestId: string | null; targetType: string | null; targetId: string | null };
+const staffRow = (action: string, over: Record<string, unknown> = {}): StaffRow =>
+  row(action, {
+    actorType: 'admin',
+    requestId: '7e2c0d0e-5a5b-4cf1-8a0e-0d6a8a2f6b11',
+    targetType: 'session',
+    targetId: 'as_0123456789abcdef',
+    reason: 'invalid_totp',
+    metadata: {
+      attempts: 3,
+      sessionRef: 'as_0123456789abcdef',
+      adminId: 'de00000a-0000-4000-8000-000000000001',
+      email: 'k.osei@example.org',
+      emailHash: 'f'.repeat(64),
+      lastSeenAt: '2026-12-02T10:00:00.000Z',
+      nonce: 'a'.repeat(32),
+      ok: true,
+      checked: 1204,
+      headHash: 'b'.repeat(64),
+      firstBrokenSeq: null,
+      problem: null,
+      futureKey: 'anything added later',
+    },
+    ...over,
+  }) as StaffRow;
+
+describe('fx18 runner#0: staff rows keep only what names nobody (an ALLOW-list) for a reader without system.config.manage', () => {
+  it.each(['admin.login', 'admin.login.failed', 'admin.login.locked', 'admin.session.idle_timeout', 'admin.session.reuse_detected', 'audit.chain.verified'])(
+    '%s: no actor id, name, IP, request id, session reference, admin id, e-mail, time of last activity or nonce; the counter and the check result stay',
+    (action) => {
+      for (const role of ['finance', 'read_only', 'support', 'marketing'] as const) {
+        const r = redactAuditRow(perms(role), staffRow(action));
+        expect(r.actorId, role).toBeNull();
+        expect(r.actorLabel, role).toBeNull();
+        expect(r.ip, role).toBeNull();
+        expect(r.requestId, role).toBeNull();
+        expect(r.targetId, role).toBeNull(); // the session reference of an idle-timeout / reuse row
+        expect(r.metadata, role).toEqual({ attempts: 3, ok: true, checked: 1204, headHash: 'b'.repeat(64), firstBrokenSeq: null, problem: null });
+        expect(JSON.stringify(r), role).not.toMatch(/de00000a|A\. Marin|203\.0\.113|7e2c0d0e|as_0123|osei|lastSeenAt|nonce/u);
+        expect(r.action, role).toBe(action);
+        expect(r.reason, role).toBe('invalid_totp'); // what happened (the reason class) stays: it names nobody
+      }
+    },
+  );
+
+  it('Compliance and Super Admin (system.config.manage) see the row whole, nonce included', () => {
+    for (const role of ['compliance', 'super_admin'] as const) {
+      expect(redactAuditRow(perms(role), staffRow('admin.login')), role).toEqual(staffRow('admin.login'));
+    }
+  });
+
+  it('the chain-check row keeps its constant target; only a SESSION reference goes', () => {
+    const r = redactAuditRow(perms('finance'), staffRow('audit.chain.verified', { targetType: 'audit_chain', targetId: 'audit_logs' }));
+    expect(r.targetId).toBe('audit_logs');
+    expect(r.targetType).toBe('audit_chain');
+  });
+
+  it('a metadata value that is not an object cannot carry a name either', () => {
+    expect(redactAuditRow(perms('finance'), staffRow('admin.login', { metadata: 'k.osei@example.org' })).metadata).toEqual({});
+    expect(redactAuditRow(perms('finance'), staffRow('admin.login', { metadata: null })).metadata).toEqual({});
+    expect(redactAuditRow(perms('finance'), staffRow('admin.login', { metadata: ['x'] })).metadata).toEqual({});
+  });
+
+  it('every other action keeps its actor id, request id and target for every reader (the ordinary audit trail)', () => {
+    const base = staffRow('withdrawal.approved', { targetType: 'withdrawal', targetId: 'w-1' });
+    const r = redactAuditRow(perms('finance'), base);
+    expect(r.actorId).toBe(base.actorId);
+    expect(r.requestId).toBe(base.requestId);
+    expect(r.targetId).toBe('w-1');
+  });
+});
+
+describe('fx18 runner#0: WHO ran the last chain check is a staff fact too', () => {
+  const check = { ok: true, checked: 12, headHash: 'h', by: 'S. Admin', at: 'x' };
+  it('a reader without system.config.manage sees that a check ran, not which administrator ran it; his own run keeps his name', () => {
+    expect(redactChainCheck(perms('finance'), check).by).toBe('an administrator');
+    expect(redactChainCheck({ ...perms('read_only'), name: 'R. Auditor' }, { ...check, by: 'R. Auditor' }).by).toBe('R. Auditor');
+    expect(redactChainCheck(perms('read_only'), { ...check, by: 'nobody' }).by).toBe('nobody');
+    expect(redactChainCheck(perms('compliance'), check).by).toBe('S. Admin');
+    expect(redactChainCheck(perms('super_admin'), check).by).toBe('S. Admin');
+    // nothing else changes
+    expect(redactChainCheck(perms('finance'), check)).toEqual({ ...check, by: 'an administrator' });
   });
 });

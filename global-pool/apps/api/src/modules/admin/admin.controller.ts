@@ -25,7 +25,7 @@ import { z } from 'zod';
 import { CurrentAdmin, ReqMeta, type AuthAdmin, type RequestMeta } from '../../common/request';
 import { createZodDto } from '../../common/zod';
 import { PrismaService } from '../../infra/prisma/prisma.service';
-import { AuditChainCheckService, canRunChainCheck } from '../audit/audit-chain-check.service';
+import { AuditChainCheckService, canRunChainCheck, redactChainCheck } from '../audit/audit-chain-check.service';
 import { AuditService } from '../audit/audit.service';
 import { AmlService } from '../aml/aml.service';
 import { AffiliatesService } from '../affiliates/affiliates.service';
@@ -256,7 +256,7 @@ export class AdminController {
     const r = canRunChainCheck(admin)
       ? await this.chainCheck.check(admin, meta)
       : await this.chainCheck.lastReadOnly();
-    return { ...r, total: r.checked };
+    return { ...redactChainCheck(admin, r), total: r.checked };
   }
 
   @Get('ledger/reconciliation')

@@ -48,6 +48,39 @@ const TARGET_TYPES = [
 ];
 const ALL = 'all';
 
+/**
+ * A field the API sent as `null`: it is empty, or it is not shown to this role (the staff name and source address of sign-in rows,
+ * free text about a player's gambling or identity checks, delivery counts — verify4 security#7). Never an error, never "undefined":
+ * a dash with a name for screen readers; `AuditDashNote` says what a dash can mean.
+ */
+export function Dash({ what }: { what: string }) {
+  return (
+    <span className="text-text-tertiary" title={`${what}: not recorded, or not shown to your role`}>
+      <span aria-hidden>—</span>
+      <span className="sr-only">{what}: not recorded, or not shown to your role</span>
+    </span>
+  );
+}
+
+/** The one sentence under the feed that says what the dashes mean. */
+export const AUDIT_DASH_NOTE =
+  'A dash means the field is empty or is not shown to your role: who signed in and from where, the free text written about a player’s restrictions, identity checks or gambling, and the per-type delivery counts of a marketing send need a narrower permission. The row itself is never left out.';
+
+/** The per-type delivered counts of a `marketing.dispatched` row: numbers with the permission, a dash where the API left them out. */
+export function DispatchCounts({ metadata }: { metadata: Record<string, unknown> | null }) {
+  const delivered = metadata?.delivered;
+  const batch = metadata?.batch;
+  return (
+    <div data-testid="dispatch-counts">
+      <dt className="text-text-tertiary">Delivered · batch</dt>
+      <dd className="font-mono text-mono-s text-text-secondary">
+        {typeof delivered === 'number' ? formatCount(delivered) : <Dash what="Delivered count" />} ·{' '}
+        {typeof batch === 'number' ? `#${formatCount(batch)}` : <Dash what="Batch" />}
+      </dd>
+    </div>
+  );
+}
+
 function IntegrityBanner() {
   const verify = useMutation({ mutationFn: verifyAuditChain });
   const { mutate } = verify;
@@ -140,8 +173,8 @@ function TargetCell({ r }: { r: AuditRow }) {
   );
 }
 
-function AuditEntry({ r }: { r: AuditRow }) {
-  const [open, setOpen] = React.useState(false);
+export function AuditEntry({ r, defaultOpen = false }: { r: AuditRow; defaultOpen?: boolean }) {
+  const [open, setOpen] = React.useState(defaultOpen);
   const failed = r.outcome !== 'success';
   return (
     <li
@@ -159,7 +192,7 @@ function AuditEntry({ r }: { r: AuditRow }) {
         </span>
         <span className="flex min-w-0 flex-col">
           <span className="truncate text-body-s text-text-primary">
-            {r.actorLabel ?? (r.actorType === 'system' ? 'System' : '—')}
+            {r.actorLabel ?? (r.actorType === 'system' ? 'System' : <Dash what="Actor" />)}
           </span>
           <span className="text-caption capitalize text-text-tertiary">{r.actorType}</span>
         </span>
@@ -174,10 +207,10 @@ function AuditEntry({ r }: { r: AuditRow }) {
         </span>
         <TargetCell r={r} />
         <span className="hidden min-w-0 text-body-s text-text-secondary laptop:line-clamp-2">
-          {r.reason ?? '—'}
+          {r.reason ?? <Dash what="Reason" />}
         </span>
         <span className="hidden font-mono text-mono-s text-text-tertiary laptop:block">
-          {r.ip ?? '—'}
+          {r.ip ?? <Dash what="Source address" />}
         </span>
         <span className="hidden min-w-0 flex-col laptop:flex">
           <span className="inline-flex items-center gap-1 text-caption text-text-success">
@@ -205,7 +238,7 @@ function AuditEntry({ r }: { r: AuditRow }) {
           <dl className="flex flex-col gap-1.5 text-caption">
             <div className="laptop:hidden">
               <dt className="text-text-tertiary">Reason</dt>
-              <dd className="text-body-s text-text-primary">{r.reason ?? '—'}</dd>
+              <dd className="text-body-s text-text-primary">{r.reason ?? <Dash what="Reason" />}</dd>
             </div>
             <div>
               <dt className="text-text-tertiary">Entry</dt>
@@ -224,9 +257,10 @@ function AuditEntry({ r }: { r: AuditRow }) {
             <div>
               <dt className="text-text-tertiary">IP · request id</dt>
               <dd className="font-mono text-mono-s text-text-secondary">
-                {r.ip ?? '—'} · {r.requestId ?? '—'}
+                {r.ip ?? <Dash what="Source address" />} · {r.requestId ?? <Dash what="Request id" />}
               </dd>
             </div>
+            {r.action === 'marketing.dispatched' ? <DispatchCounts metadata={r.metadata} /> : null}
           </dl>
           <div className="flex min-w-0 flex-col gap-1">
             <span className="text-caption text-text-tertiary">Metadata (secrets redacted)</span>
@@ -397,6 +431,7 @@ export function AuditTable({
         Append-only: the database rejects UPDATE / DELETE on audit_logs. Every entry stores
         sha256(prev_hash + entry).
       </p>
+      <p data-testid="audit-dash-note" className="text-caption text-text-tertiary">{AUDIT_DASH_NOTE}</p>
     </div>
   );
 }

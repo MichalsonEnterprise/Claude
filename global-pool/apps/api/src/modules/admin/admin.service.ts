@@ -8,6 +8,7 @@ import { usdt } from '../../common/money';
 import type { AuthAdmin, RequestMeta } from '../../common/request';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { STAFF_ACTION, STAFF_ACTION_PREFIXES, STAFF_PUBLIC_METADATA_KEYS } from '../audit/staff-actions';
 import { LedgerService } from '../ledger/ledger.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { maskEmail } from '../users/users.service';
@@ -26,8 +27,12 @@ import { approvalViewPermission, FourEyesService } from './four-eyes.service';
  *  - sanctions and AML rows (`compliance.sanctions*`, `sanctions.*`, `aml.*`): the matched list entry (`from`, `title`), the free-text
  *    reasons (`reason`, `requestReason`) and the effect text need `aml.read`;
  *  - staff sign-in and session rows (`admin.login*`, `admin.session*`, `audit.chain*`): who signed in from where — the admin's id and
- *    name, the IP address and the session reference — need `system.config.manage`, the S5 rule: everybody else sees that it happened,
- *    not who/where (fx16: the ID went too — joined to the names of other rows it gave the name back, verify4 runner#0);
+ *    name, the IP address, the request id and the session reference — need `system.config.manage`, the S5 rule: everybody else sees that
+ *    it happened, not who/where. The id went too (fx16: joined to the names of other rows it gave the name back), and so did EVERY other
+ *    field that could be joined back to a person (fx18, verify4 runner#0): the request id, the session reference in the target id, and
+ *    every metadata key but a small allow-list (`adminId`, `email`, `emailHash`, `lastSeenAt` … are gone). The `actorId` / `targetId`
+ *    FILTERS of the feed never match a staff row for such a reader (else `?actorId=<id>&action=admin.login` would answer "did this
+ *    admin sign in"), and the row hash covers a random `nonce` the reader never sees, so it cannot be used to test a guess;
  *  - FREE TEXT about a player's gambling, restrictions or identity checks (`user.restriction.*` needs users.restrict, aml.read or rg.read;
  *    `kyc.*` needs kyc.read or kyc.review; `user.rg.*`, `rg.*`, `compliance.rg*` need rg.read): the reason and the note fields. A
  *    Finance reader sees THAT a restriction was applied and by whom, not the sentence an agent wrote about the player;
@@ -38,9 +43,7 @@ import { approvalViewPermission, FourEyesService } from './four-eyes.service';
  *    auditor may also see staff names on every row is an OWNER DECISION (docs/API.md), the safer half is applied.
  */
 const SANCTIONS_ACTION = /^(?:compliance\.sanctions|sanctions\.|aml\.)/u;
-const STAFF_ACTION = /^(?:admin\.login|admin\.session|audit\.chain)/u;
 const SANCTIONS_METADATA_KEYS = ['from', 'title', 'requestReason', 'effect', 'reason', 'subject', 'query', 'match', 'matchedEntry', 'name', 'handle', 'note'];
-const STAFF_METADATA_KEYS = ['sessionRef', 'name', 'email', 'emailHash', 'ip', 'userAgent', 'adminName'];
 /** Rows whose reason / note describe a player's gambling, restrictions or identity checks → the permissions of which ANY one unlocks them. */
 const FREE_TEXT_RULES: readonly { re: RegExp; anyOf: readonly string[] }[] = [
   { re: /^user\.restriction\./u, anyOf: ['users.restrict', 'aml.read', 'rg.read'] },
@@ -55,6 +58,12 @@ function withoutKeys(metadata: unknown, keys: readonly string[]): unknown {
   return Object.fromEntries(Object.entries(metadata as Record<string, unknown>).filter(([k]) => !keys.includes(k)));
 }
 
+/** An ALLOW-list: only these keys survive (a key added later stays private by default). */
+function onlyKeys(metadata: unknown, keys: readonly string[]): unknown {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return {};
+  return Object.fromEntries(Object.entries(metadata as Record<string, unknown>).filter(([k]) => keys.includes(k)));
+}
+
 export function redactAuditRow<
   T extends {
     action: string;
@@ -64,6 +73,9 @@ export function redactAuditRow<
     metadata: unknown;
     actorType?: string;
     actorId?: string | null;
+    requestId?: string | null;
+    targetType?: string | null;
+    targetId?: string | null;
   },
 >(admin: Pick<AuthAdmin, 'permissions'>, row: T): T {
   const has = (p: string) => admin.permissions.includes(p);
@@ -73,8 +85,18 @@ export function redactAuditRow<
   }
   if (STAFF_ACTION.test(out.action) && !has('system.config.manage')) {
     // the admin id goes too (verify4 runner#0): with it a reader joined the id to the name on every other row of the same feed, so
-    // "everybody sees THAT a sign-in happened, only Compliance and Super Admin see who" was not true
-    out = { ...out, actorId: out.actorId === undefined ? undefined : null, actorLabel: null, ip: null, metadata: withoutKeys(out.metadata, STAFF_METADATA_KEYS) };
+    // "everybody sees THAT a sign-in happened, only Compliance and Super Admin see who" was not true. So do the request id, the session
+    // reference that the idle-timeout / reuse rows carry as their target, and every metadata key outside the allow-list (`adminId`,
+    // `email`, `emailHash`, `lastSeenAt`, `nonce` …).
+    out = {
+      ...out,
+      actorId: out.actorId === undefined ? undefined : null,
+      actorLabel: null,
+      ip: null,
+      requestId: out.requestId === undefined ? undefined : null,
+      targetId: out.targetId === undefined || out.targetType !== 'session' ? out.targetId : null,
+      metadata: onlyKeys(out.metadata, STAFF_PUBLIC_METADATA_KEYS),
+    };
   }
   for (const rule of FREE_TEXT_RULES) {
     if (rule.re.test(out.action) && !rule.anyOf.some(has)) {
@@ -482,6 +504,12 @@ export class AdminService {
       ...(query.actorId ? { actorId: query.actorId } : {}),
       ...(query.targetType ? { targetType: query.targetType } : {}),
       ...(query.targetId ? { targetId: query.targetId } : {}),
+      // a reader who may not see WHO signed in must not be able to ask: "did admin <id> sign in?" (`?actorId=<id>&action=admin.login`),
+      // "which rows belong to this session?" (`?targetId=<session ref>`) or to count them. The staff rows are simply outside those two
+      // filters for him; they stay in the unfiltered feed, redacted (fx18, verify4 runner#0).
+      ...((query.actorId || query.targetId) && !admin.permissions.includes('system.config.manage')
+        ? { NOT: STAFF_ACTION_PREFIXES.map((action) => ({ action: { startsWith: action } })) }
+        : {}),
     };
     const [rows, total] = await Promise.all([
       this.prisma.auditLog.findMany({
