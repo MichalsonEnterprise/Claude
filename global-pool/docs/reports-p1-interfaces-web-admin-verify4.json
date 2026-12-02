@@ -1,6 +1,152 @@
 {
- "runner": null,
- "runnerNote": "the runner of pass 4 was still running when fix round 4 started (2.5 h); its findings, if any, are in the later saved file",
+ "runner": {
+  "summary": "HEAD e12ab68, tree clean at start. No blocker found. The main pass-3 majors hold under live test. (a) A small pool (connection_limit=4, pool_timeout=5) with bursts of 3x the pool size gave zero unexpected 5xx on every stake route and the DEMO deposit simulations, switch on and off. (b) The announcement delivery matrix matches the documented tiers; the sixth checklist item is mandatory and cannot be skipped by a client field. (c) The G3 dialog keeps reason, code, game and action across 35 s of refreshes while another card moves. All 24 Playwright specs, 697 API e2e tests (twice, plus chain alone on a fresh DB) and both crawls were clean. Findings are claim mismatches and edges. The audit-feed redaction of staff sign-ins does not redact: actorId stays visible and maps to the name. Four other fix3 claims are only partly true (TOTP replay at the login route, safer-gambling sentences, the CSP nit, the request log). The scanner and the Retire documentation also have gaps. I found no new money or admin-power hole. Mid-run another agent edited packages/shared/src/schemas/marketing-copy.ts and public-text.ts (a globalpool_fx16 database also appeared). My builds and scanner probes ran against the committed tree. I removed my own databases, build outputs, redis db 9 and processes, and restored the two web build artefacts.",
+  "findings": [
+   {
+    "severity": "major",
+    "area": "audit feed redaction (fix3 security#2)",
+    "where": "apps/api/src/modules/admin/admin.service.ts redactAuditRow / auditLogs (STAFF_ACTION branch)",
+    "problem": "For readers without system.config.manage, admin.login rows lose actorLabel, ip and sessionRef, but actorId is still returned. The same feed shows the name for that actorId on other rows. The documented rule 'everybody sees THAT a sign-in happened, only Compliance and Super Admin see who' is therefore not met. The redaction also costs the Read-only auditor the names and IPs it audits, while being bypassable by anyone with audit.read.",
+    "evidence": "Live GET /admin/audit-logs?action=admin.login as Finance: 16 rows, actorLabel and ip null on all 16, but 10 distinct actorId values exposed. Joining those ids to the same feed (other rows carry actorLabel) gave actorId de00000a to 'K. Osei' and four more mapped names. Super and Compliance see names and IPs (16/16). Sanctions rows are redacted correctly: Finance sees reason null and no subject text; Read-only sees the reason because it holds aml.read. Output in /tmp/gp-w3v4/probe/fix3.out.",
+    "fix": "Null or hash actorId (and requestId if needed) for STAFF_ACTION rows when the reader lacks system.config.manage, or drop the claim and document that ids are visible. Decide whether the Read-only auditor should lose who and where."
+   },
+   {
+    "severity": "minor",
+    "area": "TOTP replay refund (fix3 runner#8)",
+    "where": "apps/api/src/modules/admin/admin-auth.service.ts login (reserveAdminAttempt) vs security/totp.service.ts refundAttempt; docs/API.md 'Authenticator replay'",
+    "problem": "The refund only covers the TOTP factor counter (step-up routes). Sign-in has its own counter, admin_users.failed_login_attempts, which is reserved before the check and never refunded. A replay of an already accepted code at /admin/auth/login counts, so a double submit moves the admin toward the 5-attempt, 15-minute lock. The docs and the fix report say a double submit no longer does this.",
+    "evidence": "A clone admin signed in with a fresh code (200). The same code again gave 401 each time, with failed_login_attempts 1, 2, ... and locked after 5. A valid NEW code was then refused with 403 'temporarily locked'. At a step-up route 7 replays left totp failed_attempts 0 and no lock; 5 wrong codes gave 4,3,2,1 remaining, then 423 STEP_UP_LOCKED on the 5th and 6th wrong code, and a valid code while locked also 423.",
+    "fix": "Refund or skip the login counter when the code is a recognised replay (valid for this factor), or say in the docs that the refund covers step-up routes only."
+   },
+   {
+    "severity": "minor",
+    "area": "announcement scan (fix3 truth#1 claim, regulatory notices)",
+    "where": "packages/shared/src/schemas/marketing-copy.ts scanEssentialNotice and marketing.ts service_notice check",
+    "problem": "The documented 'pass' for the canonical safer-gambling sentences holds only at the scanCopy level. In a real announcement they are blocked: 'Never chase your losses', 'There is no guarantee of winning' and 'We cannot guarantee that you will win' fail essential_notice (play wording plus no service topic). 'Nothing is risk free' fails for no service topic. 'We do not offer a VPN workaround' fails even as an info notice (service_notice 'Promotional wording'). Legitimate regulatory copy is also blocked: 'Responsible gaming reminder: you can set deposit and loss limits in your account at any time', 'This platform runs DEMO credits only; they have no cash value', and a maintenance notice saying 'the games catalogue will be unavailable'. There is no reviewer override (owner decision), so these cannot be published. The owner-question list names only game or round wording.",
+    "evidence": "runMarketingChecks('announcement') on the built shared dist: /tmp/gp-w3v4/probe/scanw4b.cjs and scanw4c.cjs. 18 of 48 evaluations of the six fix3-listed pass sentences (3 types each) were blocked. The legitimate maintenance, security and terms notices passed (17 of 23).",
+    "fix": "Add the responsible-gaming, DEMO-credits and loss-limit topics to the service-topic allow-list, or an allow-listed template path for regulatory notices. List this in the owner questions."
+   },
+   {
+    "severity": "minor",
+    "area": "CMS scan coverage",
+    "where": "packages/shared/src/schemas/marketing.ts runMarketingChecks (offer/funds-CTA scan runs for announcements only)",
+    "problem": "A cms_page body gets none of the funds-CTA, play or offer checks. A service word makes no difference (it is not an exemption), but 'Top up now', 'Reload and keep playing', 'Play now' and 'Deposit now for double credits' pass with 0 findings in a CMS page, while the same copy blocks in a banner, promotion, notification or referral campaign. The scan stays advisory and a reviewer approves.",
+    "evidence": "scanw4.cjs, 48 must-block samples x 9 contexts (432 evaluations): the only misses were 9 CMS evaluations (we-miss-you, return-to-the-tables, claim-your-seat, start-playing-Orbit-Rush, join-the-next-draw, enter-round-1250, double-credits copy). scanw4d.cjs: 'Top up now' is 0 findings in cms_page with and without a service word.",
+    "fix": "Run the funds-CTA and return-to-play rules on CMS bodies (legal pages that describe a bonus need a narrower rule), or document that CMS relies on the reviewer."
+   },
+   {
+    "severity": "minor",
+    "area": "web security headers (pass-3 security#8, not addressed)",
+    "where": "apps/web/next.config.ts headers; docs/ARCHITECTURE.md",
+    "problem": "The web app, including the admin console, still sends no Content-Security-Policy. The admin refresh token is in sessionStorage. The fix3 report neither fixes this nor lists it as an owner question; ARCHITECTURE.md mentions CSP for the API only.",
+    "evidence": "curl -I localhost:3195/admin/login: only X-Content-Type-Options, Referrer-Policy and X-Frame-Options. The API does send a CSP header.",
+    "fix": "Add a CSP (nonce-based) or put it on the owner-question list."
+   },
+   {
+    "severity": "minor",
+    "area": "G1 games list at 390 px",
+    "where": "apps/web/src/components/admin/games/list-page.tsx KPI tiles",
+    "problem": "Tile labels are cut ('Paused for ne...', 'Change requ...') and 'awaiting approver' breaks mid-word onto a line holding only 'r'.",
+    "evidence": "/tmp/gp-w3v4/shots/super/games-390.png, crop /tmp/gp-w3v4/shots/crop-games-390-tiles.png. The crawler reports no horizontal overflow, so this is a wrap or truncation defect.",
+    "fix": "Let tile titles wrap and use normal word breaking for the value caption."
+   },
+   {
+    "severity": "minor",
+    "area": "public feed rate limit (pass-3 runner#4 context)",
+    "where": "GET /community/winners per-IP throttle",
+    "problem": "The only unexpected API failure kind of the whole-site crawl is 429 RATE_LIMITED on /community/winners (128 times, guest, nova, new-player). The fix3 web change shows a Try again state, but the budget is still exhausted by ordinary browsing of about 25 pages.",
+    "evidence": "/tmp/gp-w3v4/crawl-all/summary.txt: 1480 visits, 0 page problems, 1 unexpected API failure kind. The API ran with THROTTLE_LIMIT=3000, so the feed has its own tighter limit.",
+    "fix": "Cache or lift the per-IP budget for the home strips, or accept it as a documented limit."
+   },
+   {
+    "severity": "nit",
+    "area": "marketing review vs requester validity (power#3 coverage)",
+    "where": "apps/api/src/modules/admin-growth/marketing.service.ts review()",
+    "problem": "Code reading only; I did not run it. Marketing review (the four-eyes flow for announcements, banners and CMS pages) checks only that the reviewer is not the author. It does not check that the author is still active. assertRequesterStillValid covers the admin_approvals modules but not this one.",
+    "evidence": "grep of authorAdminId in marketing.service.ts shows only equality checks. A disabled or compromised author's pending version can still be approved.",
+    "fix": "Apply the same disabled-author rule, or document why this flow is exempt."
+   },
+   {
+    "severity": "nit",
+    "area": "request log redaction (fix3 security#3)",
+    "where": "apps/api infra/logging (pino req serializer)",
+    "problem": "The redaction is a deny-list of query keys. Any other key is logged with its value: ?foo=BARVALUE88 was logged in clear. q, handle, search, subject and term were '[redacted]'; the bearer token is '[redacted]'.",
+    "evidence": "API log after GET /admin/users?q=jane.private%40example.org&handle=SECRETHANDLE77&foo=BARVALUE88: 0 hits for the email, 0 for the handle, 1 hit for BARVALUE88.",
+    "fix": "Log only an allow-list of keys (page, pageSize, sort) and redact the rest."
+   },
+   {
+    "severity": "nit",
+    "area": "GameConfigService cache",
+    "where": "apps/api/src/modules/admin-games/game-config.service.ts invalidate()/load()",
+    "problem": "The generation counter was added to the flag and geo caches only. A load() that began before an approval can write the old configuration back after invalidate(). The window is at most the 2 s TTL on that instance.",
+    "evidence": "Code reading; the live bursts after approvals showed no stale limit, and fe4 showed limits binding after 2.5 s.",
+    "fix": "Use the same generation guard."
+   },
+   {
+    "severity": "nit",
+    "area": "docs and API text still say Retire never needs a review",
+    "where": "apps/api/src/modules/admin-growth/marketing.controller.ts:124 ApiOperation summary; docs/API.md:1461",
+    "problem": "The web dialog was corrected (fx15 truth#9). The Swagger summary and API.md still say 'Retiring never needs a review — removing content is always safe'.",
+    "evidence": "grep",
+    "fix": "Align the text with the owner-decision wording."
+   },
+   {
+    "severity": "nit",
+    "area": "announcement scan edge",
+    "where": "scanCopy serviceNotice mode",
+    "problem": "Scarcity wording with a service word passes in announcements: 'Few places left - maintenance', 'Last chance, limited time - maintenance', 'Act now - security upgrade'. Documented as allowed for service topics, but nonsensical copy is accepted with zero findings. The sixth checklist item is the control.",
+    "evidence": "scanw4.cjs smuggle table: 162 of 720 evaluations passed, almost all announcement kind. Non-announcement kinds blocked all 90 service-word and pressure combinations except 3 CMS ones.",
+    "fix": "Optional: block scarcity phrases in announcements too."
+   },
+   {
+    "severity": "nit",
+    "area": "locked page wording on direct URL",
+    "where": "apps/web admin no-access vs QueryView 403",
+    "problem": "Support opening /admin/compliance/self-exclusion by URL sees the generic 'Your role can't open this page'. The named 'Needs all of: aml.read rg.read' wording (fx15 truth#6) appears only on the no-access route.",
+    "evidence": "/tmp/gp-w3v4/shots/support/compliance_self-exclusion-1440.png. The fx15 e2e passes for the sidebar path.",
+    "fix": "Use the same permission wording for a direct 403."
+   },
+   {
+    "severity": "nit",
+    "area": "brief vs build",
+    "where": "task text",
+    "problem": "The brief lists /admin/games/fair; the real G7 route is /admin/games/pf-logs. /admin/games/fair renders the honest 'isn't available in this build yet' state.",
+    "evidence": "/tmp/gp-w3v4/shots/super/games_fair-1440.png",
+    "fix": "Fix the brief."
+   }
+  ],
+  "verified": [
+   "pnpm --filter @gp/shared build: ok. shared typecheck, lint and test: ok (886 tests, 20 files). api typecheck and lint ok; api unit 335 tests, 47 files. web typecheck and lint ok; web unit 2042 tests, 58 files.",
+   "API e2e, WHOLE suite, FRESH db globalpool_w3v4_test (vitest e2e config run directly via pnpm exec vitest with the same DATABASE_URL_TEST/REDIS db 9/BULLMQ_PREFIX; db:generate had already run in typecheck): 53 files / 697 tests passed, 0 skipped, Anvil from /root/.foundry/bin so chain.e2e (13/13) and deposit-watcher ran. Second run on the SAME dirty db: 53 / 697 passed. chain.e2e-spec alone on a freshly recreated db: 13/13. No order or state dependence seen.",
+   "Dev stack: 25 migrations applied (9 of 20261203090000..180000; no ...100000); seed chain exactly as Dockerfile.api CMD (seed-adm-compliance IS wired) run twice: second pass changed nothing (content hashes of 16 tables identical, row counts of every table identical, creds identical), no seed threw. prisma migrate diff: 'No difference detected'. API build and start on 4295; /health realMoneyEnabled false.",
+   "Builds: default (mock) web build ok (170 s). Smoke of the default build with no API: all 84 admin routes (incl. /admin/login and /admin/games/fair) answer 200 and redirect to /admin/login, 0 console errors, 0 API requests, 0 failed requests. API-data build ok (140 s).",
+   "Playwright against API-data stack, one file at a time, all green: admin-games 4, admin-chain 5, admin-compliance 4, admin-growth 7, fx15-admin-ui 11, fx13-admin-ui 13, fx9-admin-ui 10, admin-a 2, admin-b 1, auth 3, gates 7, states 8, games-kit 1, games-stateful 6, games-instant-a 12, games-instant-b 12, games-crash 2, games-roulette 1, games-stale-tab 2, referrals 9, public-b 27, web-closeout-pass2 9, web-closeout-pass6 11, pool 2, wallet 1.",
+   "Crawler whole site (SHOTS=false, clone admins): 1480 visits, 0 page problems, 0 page errors, 0 console errors, 0 dead links, 1 unexpected API failure kind (429 /community/winners). Admin routes at 1440,768,390 (4 roles): 972 visits, 0 problems, 0 unexpected API failures, no overflow at 768 or 390.",
+   "Screenshots with the Read tool: 94 super-admin rows (every wave-3 route at 1440 and 390, heavy routes also 768) plus 39 rows each for Compliance, Finance, Support and Marketing at 1440, in /tmp/gp-w3v4/shots/. 0 overflow, no undefined/NaN/[object Object] anywhere. I looked at: games list 1440/390, status, stats, fair, health, addresses 390, commissions, sanctions, system config, announcements 390, Marketing no-access, Support self-exclusion. Commissions are DEMO credits; 'USDT' appears only in the disclaimer. Chain and compliance USDT mentions are test-USDT ledger data.",
+   "Pool starvation (pass-3 power#0): API with connection_limit=4&pool_timeout=5, 12 simultaneous requests per route sent right after a real four-eyes config approval (cold config cache; flag cache expired by TTL), 13 routes: pool-dice, double-side, roulette, skyline, fortune-ring, keno, pinfall, twenty-one, vault-sweeper, high-card, Orbit Rush REST, DEMO deposit simulate instant and progressive. Switch ON: 201 x12 on the ten instant/stateful routes, deposits 200, 0 5xx. Orbit Rush REST was 409 ROUND_NOT_OPEN when no window was open, so I re-ran it inside an open betting window with cold caches: 10x201 and 2x409, 0 5xx. Switch turned OFF via real four-eyes flag request: every stake route 503 GAMES_PAUSED (typed, expected), deposits 200 (mixed 24-request burst after the flag approval; max latency 0.5 s). Back ON: mixed burst 12x201 + 12x deposit 200. Unexpected 5xx: 0 of 144. Static AST scan of 120 transaction callbacks and 42 this.<service> calls: 0 calls without the tx client.",
+   "Announcements, one real dispatch tick (Nest context), 11 account states x 4 types, 11,506 deliveries: info reaches only opted-in, not excluded, not restricted-region, not suspended. maintenance and warning reach quiet, opted-in and restricted-region players, but NOT self-excluded, cooling-off, suspended, gaming-blocked or not-onboarded. regulatory reaches every active account, including self-excluded, cooling-off, suspended, gaming-blocked and not-onboarded. Audit rows carry audience labels all_active_accounts, active_players_not_excluded, opted_in_not_excluded. Sixth checklist item: approval with 5 boxes gives 400 VALIDATION_FAILED missing service_notice; extra unknown fields give 400 (strict schema); checklist as a string gives 400.",
+   "Scanner: 48 must-block samples (all pass-3 truth#0/runner#1/security#0 samples, urgency, funds-CTA, return-to-play, loss-chasing, VPN variants) x 5 non-announcement kinds + 4 announcement types: all blocked except the 9 CMS misses listed. 16 legitimate notices x 3 types: only the safer-gambling sentences blocked (finding above). 720 service-word + pressure combinations: all non-announcement kinds blocked except 3 CMS ones.",
+   "Audit and privacy: Finance sees sanctions reason null and no subject; Support and Marketing get 403 on the audit feed; request log has no email, handle, search or subject text and no Authorization or JWT; 413 PAYLOAD_TOO_LARGE with limitBytes 262144 at 300 KB and 2 MB on login, game bet and admin route; 255 KB reaches validation (400); malformed JSON 400. CORS exposes X-Request-Id and Retry-After, preflight ok, foreign origin gets no ACAO. GET /admin/affiliates/commissions/:userId and /:userId/history: 404 for non-affiliate, zero uuid and random uuid; 200 for an affiliate.",
+   "Four-eyes, live, each with fresh clone admins: self-approval 403 self_approval; second open request 409 OPEN_REQUEST; Support, Finance, Marketing and Read-only 403; approve without mfa 400; wrong code 401; 2-char reason 400; two concurrent approvals give one 200 and one 409, one activation and one games.config.applied audit row; third approval 409; rejected, withdrawn and expired requests cannot be approved (409); stale base 409 STALE_BASE; unchanged 400 NO_CHANGE; out-of-bounds value refused. Disabled requester: approve 409 REQUESTER_DISABLED and decline succeeds in games config, system flag, geo change, chain address change and pool breaker. admin_approvals INSERT guard: a request inserted already approved or with a decider is refused (GP_APPEND_ONLY); a normal pending insert and every propose path used above work.",
+   "Enforcement: after an approved max-bet narrowing to 50.00, 60.00 and 50.01 give 400 BET_ABOVE_MAX (source game_config), 50.00 gives 201. Twenty-One pause gives 503 for new hands, history, seeds and public game still 200, an open hand stays active; resume restores. Region block gives 451 for the declared country, also for /GAMES/..., /Games/Skyline/bets and a trailing slash; //games 404. Title 'not offered' gives 503 GAME_DISABLED, an open Vault Sweeper round can still be revealed and cashed out, lobby hides the tile. S6 switch off gives 503 GAMES_PAUSED, public status shows Games paused.",
+   "RBAC: 94 routes of the five admin modules x none, player and six roles: 0 mismatches against the declared permissions; none 401, player 401. Chain write routes by Support, Read-only and Marketing: 403 with valid bodies. Hard limits: 380 guessed outcome, seed, paytable, settle, balance, commission, credit and ranking paths, none 2xx. Real-money guard: /health false; 0 payout requests paid, executed or completed (statuses requested 2, approved 1, rejected 2, cancelled 1).",
+   "Append-only: UPDATE, DELETE and TRUNCATE on game_config_versions, game_config_activations, game_status_events, audit_logs, marketing_dispatches and others are refused with GP_APPEND_ONLY; 83 refusals listed in /tmp/gp-w3v4/probe/appendonly.out; tables with 0 rows cannot fire a row trigger. Audit write atomicity: with a failing audit insert, 10 write paths (games config propose and decide, status, system flag, notices, incident, geo, case note, marketing create, chain address change) returned 500 and left their tables unchanged. Hash chain: verify ok over 701 rows, 0 linkage breaks.",
+   "G3 dialog (browser, clone Compliance admin): opens with 'Choose a game' and 'Choose an action'; after choosing Double Side plus Pause, typing a reason and a code, and 3 bets moving Pool Dice, all four values were unchanged at t=8, 20 and 35 s. fx15 e2e also green for export dialogs, chart twins, chain offline and stale states, 390 px OtpInput and the sidebar lock aria-labels.",
+   "CSV exports of 15 datasets (games catalogue, history, statistics, pf_logs, chain addresses and events, 5 growth datasets, self-exclusions with and without personal data, RG reports): 0 emails, 0 EVM addresses, 0 handles, 0 formula-leading cells; each export audited (games.exported 4, growth.export 5, compliance.rg_exported 4, plus chain auditSeq); role gates reports.export, games.read and audit.read refuse Finance, Support and Marketing. USDT, ledger, pool, fee, deposits and withdrawals tables byte-identical (hash and count) before and after all admin write probes.",
+   "Pass-3 owner decisions: the fix report and docs/API.md list them, and the stricter defaults are in code (only regulatory reaches excluded players; restricted-region players still get maintenance and warning, listed as an owner question; Support kyc.read listed; the 'single admin retire' question listed). runner#7 partial and power#7/security#10 doc-only are as the fix report says."
+  ],
+  "notVerified": [
+   "The full e2e suite with a pool of ONE connection (fx14 reports 680 of 696 passing, 16 lock-choreography tests failing by design): not re-run. I proved the pool property with the live burst at pool 4 and the static scan, not with that suite.",
+   "The compliance screens on a database WITHOUT the seed-adm-compliance seed (no third database allowed). The seed is wired in the Dockerfile CMD; the e2e suite runs the compliance flows on an unseeded database and passes.",
+   "CSV formula neutralisation with a hostile cell: all exports had 0 formula-leading cells, but no data was present that would exercise the neutralising code. csv.ts has unit tests; not exercised live.",
+   "A disabled author in the marketing review flow (code reading only); the affiliate payout proposal and the withdrawal second-approval refusal live (covered by the e2e suite that passed, not by my probes).",
+   "Geo and flag cache generation races (stale cache after invalidate): only the absence of stale results after approvals was observed, not a forced interleaving.",
+   "Admin sign-in on the default (mock) build: it has no API, so only the unauthenticated redirect and the no-request behaviour could be checked.",
+   "Stability of fe_games.py, fe_games2.py and my fe4.py under repeated TOTP steps: several of my own probe scripts needed fixes (request id field, sign-in spending the code before the request). These were test defects, not product defects. A pool-dice pass-3 hand-stand step in fe_games3 returned a probe 400 (missing idempotencyKey), so finishing an open Twenty-One hand under pause was not shown by that script. The Vault Sweeper reveal and cashout under a disabled title was shown.",
+   "Screenshots at 768 and 390 for the Compliance, Finance, Support and Marketing roles (taken at 1440 only; the crawler covered 768 and 390 for Super, Finance, Compliance and Support with no overflow). I viewed about 12 of the 133 images; the rest were judged through the automated overflow, undefined, NaN, object, skeleton and console checks.",
+   "Chromium visual check of OtpInput on the real login page at 390 px and of the chart twin tables by eye; both were asserted by the passing fx15 e2e."
+  ]
+ },
  "skeptics": [
   {
    "summary": "Fourth pass, skeptic 1 (admin power, money isolation, four-eyes, audit), live on HEAD e12ab68 against my own scratch stack (globalpool_skm, redis db 10, API 4296). It is dropped and flushed now, and git status is clean. I found no blocker or major. Every hard limit held: no admin route chooses or changes outcomes, seeds, crash points, cards, winners, balances, commissions, edge or timing, settles a round, or moves funds. Admin game config can only narrow stake limits inside the engine bounds, narrow regions, or pause, resume and schedule maintenance. Four-eyes, the generic /admin/approvals path, the audit triggers and the pool-starvation fix all behave as claimed in live probes. Two fix-round-3 claims did not fully hold. Parallel replay of an accepted TOTP code (runner#8) is only budget-neutral below 5 concurrent replays. The G1 status gate (`GameConfigService.load`) loses an in-force pause once 50 or more future-dated windows exist. Both are minor. I also list four hardening gaps (two minor, two nits) and two open owner decisions. Browser items (d), the announcement dispatch matrix (b) and most of the per-role audit-feed and request-log checks (c) were outside my role or not run (see notVerified). Memory (not written, session start): the index holds only two Figma-design notes for GLOBAL POOL and LegalTechAnalyses. I read neither and nothing in them affected this work. Possible note for the main session, learned from this run: a real four-eyes probe costs one TOTP code per admin per 30 s step, because replay protection uses the stored last-used step. The probe recipes are in /tmp/gp-w3v4-skm/probes (lib.mjs, lib2.mjs, burst.mjs, fe*.mjs).",
