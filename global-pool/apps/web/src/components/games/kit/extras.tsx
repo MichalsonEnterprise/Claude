@@ -176,7 +176,9 @@ export function MoreGamesRail({ current, title = 'More GLOBAL POOL Originals' }:
                 name={g.name}
                 href={playStateOf(g.slug) === 'playable' ? GAMES_ROUTES.play(g.slug) : GAMES_ROUTES.details(g.slug)}
                 edgeLabel={g.edgeLabel}
-                players={g.players}
+                // no count here: the catalogue figure is a DEMO sample, and a title with no play screen is "Coming soon" (web#2)
+                players={null}
+                comingSoon={playStateOf(g.slug) !== 'playable'}
                 demo={Boolean(g.isDemo)}
               />
             </li>

@@ -96,6 +96,13 @@ const SCHEDULE_HELP = 'UTC. Leave the start empty to start at approval and the e
  * site (call-to-action, terms, status link, CMS URL) is a link field, not text, and is not part of the rule.
  */
 export const PLAIN_TEXT_RULE = 'Plain text only: no links, e-mail, wallet addresses, phone numbers or markup.';
+/**
+ * The honest limit of the automatic check (fx19, verify5 security#4): a word list and a few shapes catch the common lures, not every
+ * variant. The reviewer is the control. Kept NEXT TO the rule wherever the whole rule is said, so the check is never read as a promise.
+ */
+export const PLAIN_TEXT_LIMIT = 'A reviewer reads every item; the automatic check is a first filter, not a guarantee.';
+/** The two sentences together, as printed above every marketing form. */
+export const PLAIN_TEXT_NOTICE = `${PLAIN_TEXT_RULE} ${PLAIN_TEXT_LIMIT}`;
 /** A CMS page body is plain text with two placeholders; there is no markup, no link syntax and no formatting toolbar to offer. */
 export const CMS_TOKEN_HELP = 'The only placeholders: {key_terms_block} renders the linked promotion’s terms · {rg_link} the responsible-gaming link.';
 /** A free-text field: the plain-text rule is its help (a long text says all of it; a one-line input says it short). */
@@ -290,7 +297,7 @@ export function PlainTextRuleNote() {
     <p data-testid="plain-text-rule" className="mb-4 flex items-start gap-2 rounded-md bg-bg-secondary px-3 py-2 text-caption text-text-secondary">
       <Type aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
       <span>
-        <span className="text-label-s text-text-primary">Every text on this page is plain text.</span> {PLAIN_TEXT_RULE} A draft that breaks this rule cannot be submitted for review; the server decides.
+        <span className="text-label-s text-text-primary">Every text on this page is plain text.</span> {PLAIN_TEXT_NOTICE} A draft that breaks this rule cannot be submitted for review; the server decides.
       </span>
     </p>
   );

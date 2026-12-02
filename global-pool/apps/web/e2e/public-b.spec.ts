@@ -20,7 +20,8 @@
  */
 import { execFileSync } from 'node:child_process';
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:4224';
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3124';
@@ -291,6 +292,9 @@ test.describe('ERR-04 offline', () => {
 });
 
 test.describe('PUB-23 cookie consent', () => {
+  // These tests ARE about the first visit: the 18+ question / the cookie banner. Every other spec starts as a returning visitor
+  // (helpers/test.ts, fx22 runner#1); this block opts out explicitly.
+  test.use({ firstVisit: true });
   test('first visit: a non-blocking banner with three equal choices, nothing pre-set, no trackers requested', async ({ page }) => {
     const hosts = new Set<string>();
     page.on('request', (r) => hosts.add(new URL(r.url()).host));

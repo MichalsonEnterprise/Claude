@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { CHAINS } from '@gp/shared/chains';
 import type { PlatformIncident } from '@prisma/client';
 
+import { PublicTextWithholder } from '../../common/public-text-guard';
 import { AppConfig } from '../../config/app-config';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { BlockchainService } from '../blockchain/blockchain.service';
@@ -71,6 +72,8 @@ export function incidentView(row: PlatformIncident): IncidentView {
 @Injectable()
 export class PublicStatusService {
   private readonly logger = new Logger(PublicStatusService.name);
+  /** verify5 security#2: operator text that fails the public-text guard is withheld on every read (a request stored before the guard, a hand-written row). */
+  private readonly texts = new PublicTextWithholder(this.logger);
   private cache: { at: number; value: Promise<PublicStatus> } | null = null;
 
   constructor(
@@ -209,8 +212,21 @@ export class PublicStatusService {
     const lastFulfilled = vrfRows?.[1] ?? null;
     const provider = env.RANDOMNESS_PROVIDER === 'chainlink' ? 'chainlink' : 'mock';
 
-    const webReported = componentSetting?.value.web;
-    const maintenanceValue = maintenance?.value ?? null;
+    const webReported = componentSetting?.value.web
+      ? { ...componentSetting.value.web, note: this.texts.clean('status component web note', componentSetting.value.web.note) }
+      : undefined;
+    // a maintenance text that fails the guard is replaced by a neutral line: the STATE (active, window, scopes) stays true, the text goes
+    const maintenanceValue = maintenance
+      ? {
+          ...maintenance.value,
+          title: this.texts.clean('maintenance title', maintenance.value.title) ?? 'Maintenance',
+          message: this.texts.clean('maintenance message', maintenance.value.message) ?? 'The text of this notice is being reviewed.',
+        }
+      : null;
+    // a notice or an incident whose text fails is not shown (a notice) or shown without it (an incident keeps its status and impact)
+    const notices = (noticeSetting?.value.notices ?? []).filter(
+      (n) => this.texts.clean(`notice ${n.id} title`, n.title) !== null && this.texts.clean(`notice ${n.id} message`, n.message) !== null,
+    );
     const maintenanceActive = maintenanceIsActive(maintenanceValue, now);
     const paused = (scope: MaintenanceScope) =>
       maintenanceActive && Boolean(maintenanceValue?.affects.includes(scope));
@@ -345,12 +361,20 @@ export class PublicStatusService {
     const banners = buildBanners({
       now,
       maintenance: maintenanceActive ? maintenanceValue : null,
-      notices: noticeSetting?.value.notices ?? [],
+      notices,
       components,
       vrfOpen,
     });
 
-    const incidents = incidentRows.map(incidentView);
+    const incidents = incidentRows.map((row) => {
+      const view = incidentView(row);
+      return {
+        ...view,
+        title: this.texts.clean(`${view.reference} title`, view.title) ?? view.reference,
+        summary: this.texts.clean(`${view.reference} summary`, view.summary) ?? 'The details of this incident are being reviewed.',
+        updates: view.updates.filter((u, i) => this.texts.clean(`${view.reference} update ${i}`, u.message) !== null),
+      };
+    });
     const maintenanceState: MaintenanceState | null =
       maintenance && maintenanceValue
         ? {

@@ -82,7 +82,8 @@ describe('homepage snapshot between rounds (R30)', () => {
     });
     const snap = await new QueryClient().fetchQuery(q.poolSnapshotQuery(scenario));
     expect(snap.current?.number).toBe(1249);
-    expect(calls).toEqual(['/pool/rounds/current']);
+    // (the server-clock probe GET /health runs next to the round fetch — web#4 — and is not a history read)
+    expect(calls.filter((c) => c !== '/health')).toEqual(['/pool/rounds/current']);
   });
 });
 

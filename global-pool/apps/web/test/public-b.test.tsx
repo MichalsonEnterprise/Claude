@@ -1042,7 +1042,7 @@ describe('routes, footer and onboarding exemptions', () => {
       for (const n of readdirSync(dir)) {
         const f = path.join(dir, n);
         if (statSync(f).isDirectory()) walk(f);
-        else if (/\.(ts|tsx)$/.test(n)) for (const m of readFileSync(f, 'utf8').matchAll(/['"`](gp\.[A-Za-z0-9_.]+)['"`]/g)) keys.add(m[1]!);
+        else if (/\.(ts|tsx)$/.test(n) && n !== 'storage-inventory.ts') for (const m of readFileSync(f, 'utf8').matchAll(/['"`](gp\.[A-Za-z0-9_.]+)['"`]/g)) keys.add(m[1]!);
       }
     };
     roots.forEach(walk);

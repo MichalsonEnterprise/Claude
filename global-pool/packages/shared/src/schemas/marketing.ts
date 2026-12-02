@@ -730,6 +730,7 @@ const PUBLIC_TEXT_FINDING_TITLE: Record<PublicTextIssue, string> = {
   phone: 'Phone number in public text',
   credential: 'Request for a password, code or recovery phrase',
   account_request: 'Request to verify, confirm or update a wallet, account or password',
+  iban: 'Bank account number (IBAN) in public text',
   wallet: 'Wallet address or hash in public text',
 };
 

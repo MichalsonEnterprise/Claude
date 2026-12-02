@@ -29,6 +29,11 @@ export interface ShellOverrides {
    * game gets the room. The burger still expands it for this visit (not saved).
    */
   collapseSidebar?: boolean;
+  /**
+   * Hide the global "DEMO DATA — every figure on this page is illustrative" bar. For a page whose every figure is MEASURED
+   * live (/status): the bar would contradict the page; the page carries its own DEMO chip instead (web#10).
+   */
+  hideDemoBar?: boolean;
 }
 
 interface Ctx {
@@ -59,6 +64,7 @@ export function ShellOverride({
   previewMember,
   previewGuest,
   collapseSidebar,
+  hideDemoBar,
 }: ShellOverrides) {
   const set = React.useContext(ShellOverridesContext)?.setOverrides;
   useIsomorphicLayoutEffect(() => {
@@ -70,6 +76,7 @@ export function ShellOverride({
       previewMember,
       previewGuest,
       collapseSidebar,
+      hideDemoBar,
     });
     return () => set({});
   }, [
@@ -80,6 +87,7 @@ export function ShellOverride({
     previewMember,
     previewGuest,
     collapseSidebar,
+    hideDemoBar,
   ]);
   return null;
 }

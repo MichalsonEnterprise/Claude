@@ -10,7 +10,8 @@
  * network layer — the role Cloudflare plays); without it the API falls back to DEV_COUNTRY_OVERRIDE (PT, permitted).
  * The API decides; the web only shows the decision.
  */
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 import { API, BASE, bearer, createPlayer, currentRound, signIn } from './integration/_journey';
 
@@ -30,6 +31,9 @@ const BYPASS =
   /(?<!(?:don[’']t|do not|never|not) )\b(?:use|try|connect (?:via|through|with)|switch to) (?:a |an )?(?:vpn|proxy)|change your (?:location|ip)|bypass/i;
 
 test.describe('PUB-22 age gate + licence notice', () => {
+  // These tests ARE about the first visit: the 18+ question / the cookie banner. Every other spec starts as a returning visitor
+  // (helpers/test.ts, fx22 runner#1); this block opts out explicitly.
+  test.use({ firstVisit: true });
   test('first visit asks 18+ (nothing pre-selected), Enter only after both answers, then remembered', async ({
     page,
     context,

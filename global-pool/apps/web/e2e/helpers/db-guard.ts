@@ -32,3 +32,41 @@ export function assertDemoDatabase(
     throw new Error(`e2e database helper refused: host "${url.hostname}" is not this machine`);
   return { database };
 }
+
+/** Databases that belong to everybody (the shared dev database) or to the orchestrator (the merged-tree API suite): a spec that flips platform-wide state never runs there. */
+const SHARED_DATABASES = new Set(['globalpool', 'globalpool_test']);
+
+/**
+ * A helper that WRITES (an UPDATE, a fixture, a round, a platform switch) never falls back to a default database: the
+ * caller names its own with `E2E_DATABASE_URL` (fx22, ds#11). Without it the shared dev database used to be the default, so
+ * a run pointed at somebody else's API could write into the wrong database without anybody deciding it.
+ */
+export function requireExplicitDatabase(
+  databaseUrl: string | undefined,
+  env: Record<string, string | undefined> = process.env,
+): { database: string } {
+  if (!databaseUrl || !databaseUrl.trim())
+    throw new Error(
+      'e2e helper refused: this step WRITES to the database, so E2E_DATABASE_URL must be set explicitly to the database of the API under test (postgresql://postgres@127.0.0.1:5432/globalpool_<key>) — there is no default for writes',
+    );
+  return assertDemoDatabase(databaseUrl, env);
+}
+
+/**
+ * For a spec that changes PLATFORM-WIDE state (the pool circuit breaker, a global switch): the database must be the caller's
+ * own scratch copy `globalpool_<key>` — never the shared dev database `globalpool` and never `globalpool_test`.
+ */
+export function requireScratchDatabase(
+  databaseUrl: string | undefined,
+  env: Record<string, string | undefined> = process.env,
+): { database: string } {
+  const { database } = requireExplicitDatabase(databaseUrl, env);
+  if (SHARED_DATABASES.has(database) || database.endsWith('_test'))
+    throw new Error(
+      `e2e helper refused: "${database}" is a shared database; this spec flips platform-wide state and must run against your OWN scratch database (createdb globalpool_<key>)`,
+    );
+  if (!/^globalpool_[a-z0-9]{2,24}$/.test(database))
+    throw new Error(`e2e helper refused: "${database}" is not a per-agent scratch database (globalpool_<key>)`);
+  return { database };
+}
+

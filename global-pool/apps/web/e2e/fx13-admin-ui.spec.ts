@@ -15,9 +15,11 @@
  *
  * Needs psql + E2E_DATABASE_URL (the TOTP step is chosen after the step last consumed there). Run one spec file at a time.
  */
-import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 import { admin, adminCode, adminSignIn, adminToken, API, type DemoAdmin } from './integration/_journey';
+import { rememberMaxBets, restoreMaxBets } from './helpers/game-limits';
 import { ensureGameLive } from './helpers/game-status';
 
 const json = { 'content-type': 'application/json' };
@@ -74,6 +76,27 @@ async function tabToText(page: Page, re: RegExp, max = 150) {
 const overflowX = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 
 test.describe('ADMIN › fx13 UI fixes', () => {
+  // Two tests below change the maximum bet of Skyline and Pinfall through a real four-eyes change (a new, permanent configuration
+  // version). They put both back afterwards, the same way, so later specs that stake on those titles see what they found (fx22, runner#2).
+  let limits: Record<string, string> = {};
+  test.beforeAll(async ({ playwright }) => {
+    const probe = await playwright.request.newContext();
+    try {
+      limits = await rememberMaxBets(probe, ['skyline', 'pinfall']);
+    } finally {
+      await probe.dispose();
+    }
+  });
+  test.afterAll(async ({ playwright }) => {
+    test.setTimeout(420_000);
+    const request = await playwright.request.newContext();
+    try {
+      await restoreMaxBets(request, limits, admin('s.iyer'), admin('k.osei'), 'fx13');
+    } finally {
+      await request.dispose();
+    }
+  });
+
   test('truth#0 / truth#5 / truth#1 · the reason dialog: nothing pre-selected, one request per confirm, honest failures, same idempotency key on a retry', async ({
     browser,
   }) => {

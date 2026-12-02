@@ -29,7 +29,7 @@ import { PublicStatusService } from '../src/modules/public-status/public-status.
 import { SETTING_KEYS } from '../src/modules/public-status/settings.schemas';
 import type { PublicStatus } from '../src/modules/public-status/status.types';
 import { SystemSettingsService } from '../src/modules/public-status/system-settings.service';
-import { createAdmin, createTestApp, openRound, uid, type TestApp, tamperFlags } from './helpers';
+import { createAdmin, createTestApp, openRound, uid, type TestApp, tamperFlags, tamperGeoRules } from './helpers';
 
 let t: TestApp;
 let prisma: PrismaService;
@@ -676,12 +676,13 @@ describe('SystemSettingsService.put — unskippable audit (round-2 finding priva
 
 describe('GET /public/restricted-countries (PUB-20)', () => {
   const touched = ['ZW', 'CU', 'FR'];
-  const cleanup = () => prisma.geoRule.deleteMany({ where: { countryCode: { in: touched } } });
+  const cleanup = () => tamperGeoRules(prisma, (db) => db.geoRule.deleteMany({ where: { countryCode: { in: touched } } }));
+  const rule = (data: { countryCode: string; status: 'blocked' | 'allowed'; reason?: string }) => tamperGeoRules(prisma, (db) => db.geoRule.create({ data }));
   beforeEach(cleanup);
   afterAll(cleanup);
 
   it('lists the default list plus blocked rules, sorted by name, without exposing rule reasons', async () => {
-    await prisma.geoRule.create({ data: { countryCode: 'ZW', status: 'blocked', reason: 'internal note: do not publish' } });
+    await rule({ countryCode: 'ZW', status: 'blocked', reason: 'internal note: do not publish' });
     const res = await t.http().get('/public/restricted-countries').expect(200);
     const codes = (res.body.countries as { code: string }[]).map((c) => c.code);
     expect(codes).toContain('ZW');
@@ -700,7 +701,7 @@ describe('GET /public/restricted-countries (PUB-20)', () => {
   });
 
   it('applies the same override as the geo guard: an allowed rule removes a default country', async () => {
-    await prisma.geoRule.create({ data: { countryCode: 'CU', status: 'allowed' } });
+    await rule({ countryCode: 'CU', status: 'allowed' });
     const res = await t.http().get('/public/restricted-countries').expect(200);
     expect((res.body.countries as { code: string }[]).map((c) => c.code)).not.toContain('CU');
     // and the guard agrees
@@ -711,7 +712,7 @@ describe('GET /public/restricted-countries (PUB-20)', () => {
   });
 
   it('also lists a blocked country that is not in the default list (France via a rule)', async () => {
-    await prisma.geoRule.create({ data: { countryCode: 'FR', status: 'blocked' } });
+    await rule({ countryCode: 'FR', status: 'blocked' });
     const res = await t.http().get('/public/restricted-countries').expect(200);
     expect((res.body.countries as { code: string; origin: string }[]).find((c) => c.code === 'FR')).toMatchObject({ origin: 'rule' });
   });

@@ -22,6 +22,8 @@ import type { AuthUser } from '../../../common/request';
 import { toJson } from '../../../common/money';
 import { PrismaService, type Tx } from '../../../infra/prisma/prisma.service';
 import { GameConfigService } from '../../admin-games/game-config.service';
+import { GeoService } from '../../compliance/geo.service';
+import { RestrictionsService } from '../../compliance/restrictions.service';
 import { ResponsibleGamingService } from '../../compliance/responsible-gaming.service';
 import { IdempotencyService } from '../../idempotency/idempotency.service';
 import { BetsService } from './bets.service';
@@ -65,6 +67,8 @@ export class StatefulGamesService {
     private readonly rg: ResponsibleGamingService,
     private readonly clock: GameClock,
     private readonly gameConfig: GameConfigService,
+    private readonly geo: GeoService,
+    private readonly restrictions: RestrictionsService,
   ) {}
 
   // ── generic round plumbing ────────────────────────────────────────────────────────────────────
@@ -146,6 +150,7 @@ export class StatefulGamesService {
     input: { idempotencyKey: string } & Record<string, unknown>,
     fn: (state: Record<string, unknown>, seed: SeedInput, stake: string) => StepResult,
     stakeAdding: (state: Record<string, unknown>) => boolean = () => false,
+    request?: Request,
   ) {
     const { value, replayed } = await this.idempotency.run(
       { scope: `games.step:${betId}`, ownerId: user.id, key: input.idempotencyKey, request: input },
@@ -167,7 +172,11 @@ export class StatefulGamesService {
           throw new AppError('CONFLICT', 'This round is already settled', { reason: 'ROUND_OVER' });
         }
         const state = bet.state as Record<string, unknown>;
-        if (stakeAdding(state)) await this.rg.assertNotSelfExcluded(user.id, tx);
+        // A hit / stand / reveal / cash-out only ENDS or advances an open round and is never blocked, so a dealt hand can always be
+        // finished without more risk. An action that ADDS stake (double, split, insurance) takes new money out of the balance, so it
+        // meets the same controls as a new round (verify5 games#2): self-exclusion, `gaming_blocked`, the request location and the
+        // declared country (the loss limit follows below).
+        if (stakeAdding(state)) await this.assertMayAddStake(user, tx, request);
         const seed: SeedInput = {
           serverSeed: this.seeds.serverSeedOf(bet.session),
           clientSeed: bet.session.clientSeed,
@@ -188,6 +197,17 @@ export class StatefulGamesService {
       },
     );
     return { ...(value as Record<string, unknown>), replayed };
+  }
+
+  /** The controls a NEW round passes (GAMING_POLICY), applied to a stake added to an open round — same typed refusals (403 / 451). */
+  private async assertMayAddStake(user: AuthUser, tx: Tx, request: Request | undefined): Promise<void> {
+    await this.rg.assertNotSelfExcluded(user.id, tx);
+    if ((await this.restrictions.active(user.id, tx)).includes('gaming_blocked')) {
+      throw new AppError('FORBIDDEN', 'This action is restricted on your account — contact support', { restriction: 'gaming_blocked' });
+    }
+    // no request (an internal caller) = location unknown: fail closed in production like every other gaming route
+    if (!request) throw new AppError('GEO_RESTRICTED', 'GLOBAL POOL is not available in your region', { country: null });
+    await this.geo.assertPermitted(request, user.country, tx);
   }
 
   private async settle(
@@ -316,6 +336,10 @@ export class StatefulGamesService {
       multiplier: s.multiplier,
       rightCalls: s.steps.filter((x) => x.win === true).length,
       offer: active ? hilo.hiloOffer(hilo.rankOf(current)) : null,
+      // verify5 games#0: after `maxCards` cards a SKIP is refused (409 ACTION_NOT_ALLOWED) but a call and a cash-out stay allowed
+      cardsDrawn: s.cardsDrawn,
+      maxCards: hilo.HILO_RULES.maxCards,
+      skipAllowed: hilo.hiloSkipAllowed(s),
       cashOutValue:
         active && s.steps.some((x) => x.win)
           ? creditString(money(stake).times(s.multiplier).toDecimalPlaces(6, 1))
@@ -348,6 +372,7 @@ export class StatefulGamesService {
     user: AuthUser,
     betId: string,
     body: { action: BjAction['type']; accept?: boolean; idempotencyKey: string },
+    request: Request,
   ) {
     const action: BjAction =
       body.action === 'insurance'
@@ -369,6 +394,7 @@ export class StatefulGamesService {
         action.type === 'double' ||
         action.type === 'split' ||
         (action.type === 'insurance' && action.accept),
+      request,
     );
   }
 

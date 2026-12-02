@@ -11,7 +11,7 @@ import { add } from '@gp/shared/money';
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from '@/lib/api/client';
-import type { Page, PoolRoundView } from '@/lib/api/pool';
+import type { Page, PoolRoundView, PoolVerification } from '@/lib/api/pool';
 import { publicEnv } from '@/lib/env';
 
 import { roundToLiveBet, winnerToLiveBet, winnerToRecentWin } from './activity-feed';
@@ -28,8 +28,11 @@ import {
   mockVerifierSample,
   mockVipTiers,
 } from './mock-home';
+import { publishedEdgeLabel } from './edge-labels';
+import { serverNowMs, syncServerClock } from './server-clock';
 import { DATA_SOURCE, apiGet, mockResolve } from './source';
 import type {
+  DrawRandomnessView,
   FeedEntryView,
   GameView,
   HomeScenario,
@@ -71,9 +74,15 @@ export const queryKeys = {
  */
 async function fetchPoolSnapshot(scenario: HomeScenario): Promise<PoolSnapshot> {
   if (!api) return mockResolve(mockPoolSnapshot(scenario));
-  // The endpoint returns the open round, else the next scheduled one, else the latest.
-  const round = await apiGet<RoundView & { opensAt?: string }>('/pool/rounds/current');
-  const serverNow = new Date();
+  // web#4: align this device's clock with the server's BEFORE reading the round — `serverNow` below is the SERVER's time
+  // (device clock + the measured offset), never the visitor's own `new Date()`; every countdown derives from it.
+  // The endpoint returns the open round, else the next scheduled one, else the latest. The probe runs alongside it (cached for
+  // 10 minutes, so only the first load pays for it) and never fails the snapshot.
+  const [round] = await Promise.all([
+    apiGet<RoundView & { opensAt?: string }>('/pool/rounds/current'),
+    syncServerClock(),
+  ]);
+  const serverNow = new Date(serverNowMs());
   // A round accepts entries only once `opensAt` has passed (EntriesService.enter, pool logic `not_open_yet`): an
   // `open` status with a future opensAt is still the NEXT round — never "Closes in … / Enter round" (Q03).
   const notOpenYet =
@@ -193,8 +202,13 @@ export const viewerBalanceQuery = () =>
 export const gamesQuery = () =>
   queryOptions({
     queryKey: queryKeys.games(),
-    queryFn: (): Promise<GameView[]> =>
-      api ? apiGet<GameView[]>('/games') : mockResolve(DEMO_GAMES),
+    queryFn: async (): Promise<GameView[]> =>
+      // the catalogue's player figure is a typed DEMO fixture, never a count (web#2): tiles print a count only from a live feed
+      (api ? await apiGet<GameView[]>('/games') : await mockResolve(DEMO_GAMES)).map((g) => ({
+        ...g,
+        edgeLabel: publishedEdgeLabel(g.slug, g.edgeLabel),
+        players: null,
+      })),
     staleTime: 5 * 60_000,
   });
 
@@ -259,10 +273,91 @@ export const verifierSampleQuery = () =>
     staleTime: Infinity,
   });
 
+const utcTime = (iso: string) => `${new Date(iso).toISOString().slice(11, 19)} UTC`;
+
+/**
+ * Pure mapping of GET /pool/rounds/:n/verify → the home "Draw randomness" card (web#3). Says what the record says: a `mock`
+ * provider is a DEV mock (no Chainlink request, nothing on-chain), a missing request is "not drawn yet".
+ */
+export function drawFromVerification(v: PoolVerification, isDemo: boolean): DrawRandomnessView | null {
+  const r = v.randomness;
+  if (!r) return null;
+  const provider = r.provider === 'chainlink' ? 'chainlink' : 'mock';
+  const waitedS =
+    r.fulfilledAt !== null
+      ? Math.max(0, Math.round((Date.parse(r.fulfilledAt) - Date.parse(r.requestedAt)) / 1000))
+      : null;
+  const settled = v.round.status === 'settled';
+  const recomputedMatches = v.recomputed?.matchesStoredWinners ?? null;
+  return {
+    roundNumber: v.round.number,
+    provider,
+    network: null,
+    requestIdDisplay: r.requestId,
+    explorerUrl: null,
+    status: settled ? 'settled' : 'pending',
+    recomputedMatches,
+    steps: [
+      {
+        id: 'requested',
+        title: 'Randomness requested',
+        description: 'The round closed and the platform requested one random word.',
+        meta: utcTime(r.requestedAt),
+      },
+      {
+        id: 'awaiting',
+        title: 'Waiting for the provider',
+        description:
+          provider === 'chainlink'
+            ? 'The Chainlink oracle network answers the request.'
+            : 'The DEV mock provider answers — it is not Chainlink and nothing is recorded on-chain.',
+        meta: waitedS === null ? 'pending' : `${waitedS} s`,
+      },
+      {
+        id: 'fulfilled',
+        title: r.fulfilledAt ? 'Randomness fulfilled' : 'Randomness not delivered yet',
+        description: r.randomWord
+          ? `Random word ${r.randomWord.slice(0, 10)}…${r.randomWord.slice(-4)} is stored with the round.`
+          : 'No random word is stored for this round yet.',
+        meta: r.fulfilledAt ? utcTime(r.fulfilledAt) : 'pending',
+      },
+      {
+        id: 'settled',
+        title: settled ? 'Round settled' : 'Not settled yet',
+        description: settled
+          ? `${v.winners.length} winning entries selected by the published algorithm; prizes credited to Owed.`
+          : 'Winners are selected once the random word is stored.',
+        meta:
+          recomputedMatches === null
+            ? `${v.winners.length} winners`
+            : recomputedMatches
+              ? 'recomputed — matches'
+              : 'recomputed — MISMATCH',
+      },
+    ],
+    isDemo,
+  };
+}
+
+/**
+ * API: the real latest settled round (GET /pool/rounds?status=settled&pageSize=1 → GET /pool/rounds/:n/verify); `null` while
+ * no round has been drawn. Mock source: a typed EXAMPLE (labelled as such by the card).
+ */
+async function fetchDrawRandomness(scenario: HomeScenario): Promise<DrawRandomnessView | null> {
+  if (!api) return mockResolve(mockDrawRandomness(scenario));
+  const list = await apiGet<{ items: (RoundView & { number: number })[] }>(
+    '/pool/rounds?status=settled&pageSize=1',
+  );
+  const latest = list.items[0];
+  if (!latest) return null;
+  const verification = await apiGet<PoolVerification>(`/pool/rounds/${latest.number}/verify`);
+  return drawFromVerification(verification, Boolean(latest.isDemo));
+}
+
 export const drawRandomnessQuery = (scenario: HomeScenario) =>
   queryOptions({
     queryKey: queryKeys.drawRandomness(scenario),
-    queryFn: () => mockResolve(mockDrawRandomness(scenario)),
+    queryFn: () => fetchDrawRandomness(scenario),
   });
 
 export const vipTiersQuery = () =>

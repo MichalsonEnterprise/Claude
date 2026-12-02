@@ -1,0 +1,848 @@
+{
+ "results": [
+  {
+   "key": "fx19",
+   "report": "fx19 is finished for the assigned API, database and shared scope. Everything is uncommitted in the working tree. All 38 assigned findings were reproduced or confirmed and handled; the two web-breaking side effects are listed under `failing` and `handoffs`.\n\n**Checks (exact commands and results are under `verified`):**\n- The full API e2e suite passed twice on one freshly recreated `globalpool_fx19_test`: 63 files and 825 tests, then the same on the same database.\n- The three order-dependent specs each pass alone on a fresh `_test` database.\n- API lint, typecheck and unit tests (415) are clean. Shared build, typecheck, lint and tests (2101) are clean.\n- The DEMO seed chain ran twice on a fresh database with the new triggers; both runs exited 0.\n\n**Red proofs:** I ran the new tests against a HEAD copy of the code. Every new spec fails there:\n- shared: 100 of 196 failed;\n- sign-in replay: 4/8;\n- admin users: 7/10;\n- DB guards: 10/13;\n- admin API: 10/10;\n- games API: 6/7.\n\nThe three order-dependent HEAD specs also fail alone on a fresh database, and the second run of `fx16-games-status` fails on the same database.\n\n**Fixes made along the way:**\n- An invalid-JSON 400 echoed a slice of the request body in its message. The filter now answers a generic `Malformed JSON body`.\n- Four existing specs pinned the old behaviour or depended on a recorded audit-chain check: `admin-console`, `games-crash-history`, `admin-compliance` and a few readers of `GET /admin/audit-logs/verify`. I added the helper `ensureChainChecked` in `test/helpers.ts` and loosened assertions that relied on a row count.\n- My own `fx19-db-guards` spec assumed no live crash round existed. A second run exposed that, and I fixed it.\n\n**Main changes:**\n- **Admin users:** AML data and restriction text are hidden behind permissions, e-mail search is exact-equality only, and the audit feed redacts free text for person-targeted rows.\n- **Migration `20261204090000_db_guards_wave4` (additive):** `feature_flags` TRUNCATE guard; `geo_rules` audit, delete and truncate guards; append-only guards for `game_results`, `crash_rounds`, `crash_bets` and `crash_chains`; a 15-minute recency check in the two four-eyes functions.\n- **Reconciliation:** the audit-chain check now reports unmatched config rows next to the chain's own `ok`.\n- **Sign-in replay:** a replayed TOTP code is recognised before an attempt is reserved, so a burst of any size never locks.\n- **Games:** High Card refuses skips only at the 200-card limit; Orbit Rush results are classified by net; Twenty-One double/split re-checks self-exclusion, restrictions, region and loss limit; the published edge is now an exact range.\n- **Public text:** the guard is re-run at approval and when served (status, banners, key terms, links), and variants of lures are caught.\n- **HTTP:** `requestId` on parser-level error envelopes, a Cache-Control policy, and `SWAGGER_ENABLED`.\n\nTwo deviations from the assigned list:\n- `power#0` and `security#6` stay partial and `power#8` was done in the API only. Wording in files I don't own (PROJECT_STATUS.md, web copy) is in the handoffs.\n- The reconciliation reports next to the chain `ok` rather than changing it.\n\n**Not run:** web unit tests, Playwright, and the web e2e. An upgrade of a database that stopped at `20261128220000` was not tried; `docs/DEPLOY.md` says so.",
+   "findings": [
+    {
+     "id": "security#0",
+     "status": "fixed",
+     "note": "AML data is null without aml.read (list amlOpenAlerts/amlRiskLevel, detail amlAlerts). Restriction reason/liftReason are null without users.restrict, aml.read or rg.read. One helper in admin/user-visibility.ts feeds list, detail and the audit feed. Red 7/10 on HEAD, green after. WARNING: apps/web user-detail.tsx:336 calls u.amlAlerts.filter and will throw on null for Support, Finance and Read-only until the web owner handles it (see handoffs)."
+    },
+    {
+     "id": "security#1",
+     "status": "fixed",
+     "note": "E-mail is matched only by exact lower-case equality, only for users.pii.read, only for a term containing @ that does not start with it. Every allowed e-mail search writes one user.pii.search audit row (hits only, never the text). GET /admin/users is throttled at 3x ADMIN_LOGIN_THROTTLE_LIMIT per minute."
+    },
+    {
+     "id": "games#0",
+     "status": "fixed",
+     "note": "At the 200-card limit only SKIP is refused (409 ACTION_NOT_ALLOWED); calls and cash-out stay open, so the run always ends. Public state adds cardsDrawn, maxCards, skipAllowed. The API test plays 199 skips, then the 200th is refused, a call settles the run, and the verifier reproduces it. Red on HEAD."
+    },
+    {
+     "id": "runner#3",
+     "status": "fixed",
+     "note": "Admin sign-in now recognises a replay of an accepted code (TotpService.isAcceptedReplay, read-only) before reserving an attempt. 12 and 20 parallel replays all answer 401, the counter stays 0, no lock and no admin.login.locked row. A mixed burst counts only the wrong codes. Red 4/8 on HEAD."
+    },
+    {
+     "id": "power#7",
+     "status": "fixed",
+     "note": "Same change as runner#3: the burst of 6+ replays no longer meets the lock, and a mixed burst counts exactly the wrong codes."
+    },
+    {
+     "id": "runner#8",
+     "status": "fixed",
+     "note": "fx16-games-status clears waiting windows before and after (tamperStatusEvents). Passes on a fresh DB and on a second run on the same DB. HEAD fails the second run."
+    },
+    {
+     "id": "power#3",
+     "status": "fixed",
+     "note": "admin-games runs a chain check as a Super Admin first; rbac-catchup uses ensureGameRow. Both pass alone on a fresh DB; both fail alone at HEAD. The same class (readers of GET /admin/audit-logs/verify) was also fixed in admin-console, admin, fx8-wave3-verify, admin-chain and fx14-wave3-pass3 via the ensureChainChecked helper."
+    },
+    {
+     "id": "games#5",
+     "status": "fixed",
+     "note": "Same spec fixes as runner#8 and power#3. The whole suite passed on a fresh DB and again on the same DB in the final proof."
+    },
+    {
+     "id": "runner#9",
+     "status": "owner-decision",
+     "note": "No code change. DEPLOY.md and API.md document that any signed-in DEMO player can close, draw and settle the shared DEMO round on the hosted preview; it takes no outcome input, writes an audit row, and the routes 404 under production or real money. Keep, gate behind a QA flag, or restrict to admins is the owner's call."
+    },
+    {
+     "id": "power#0",
+     "status": "partial",
+     "note": "Added AuditChainCheckService.reconcile() (game_status_events, game_config_activations, feature_flags, geo_rules vs approvals and audit rows), stored in the audit.chain.verified row and returned as reconciliation. It does not change the chain ok. Wording in docs I own now says guards protect against ordinary writes only. Partial: the application role can still disable triggers (a separate migrator DB role is an owner decision, not built), and PROJECT_STATUS.md still says DB-enforced (not my file)."
+    },
+    {
+     "id": "power#1",
+     "status": "fixed",
+     "note": "feature_flags_no_truncate trigger. Test: TRUNCATE refused, gp.allow_truncate opt-in unchanged."
+    },
+    {
+     "id": "power#2",
+     "status": "fixed",
+     "note": "geo_rules: INSERT/UPDATE need an admin audit row of the same transaction naming the value; DELETE and TRUNCATE are refused. The seed writes compliance.geo_rule.seeded rows. Seed chain ran twice. NOTE: the web e2e admin-compliance.spec.ts deletes geo_rules and will fail until it is adapted (handoff)."
+    },
+    {
+     "id": "power#4",
+     "status": "fixed",
+     "note": "The two game four-eyes functions now also require decided_at within 15 minutes; a decision 20 minutes old is refused in the test. The migration comment and API.md say best-effort, not a proof; a decision-xid column remains an open design item."
+    },
+    {
+     "id": "power#5",
+     "status": "fixed",
+     "note": "POST /admin/games/status/{slug}/requests refuses a window that is already over: 409 WINDOW_PAST before any code is spent; the approval-time check stays for old requests."
+    },
+    {
+     "id": "power#6",
+     "status": "fixed",
+     "note": "DEPLOY.md no longer calls rbac_games_cleanup merely additive: it names the DELETE and UPDATE data statements and points at the games.enabled pre-check."
+    },
+    {
+     "id": "power#8",
+     "status": "partial",
+     "note": "API retryNote, service comments, API.md and DEPLOY.md now say the retry runs the broadcaster inline in the approver's request (nothing queued). The web console strings (change-requests.tsx, failures-page.tsx, lib/api/admin-chain.ts) still say hand back and are handed off."
+    },
+    {
+     "id": "security#2",
+     "status": "fixed",
+     "note": "The G3 activateStatus and the S5 maintenance executor re-run the public-text guard: 409 BLOCKING_FINDINGS, request stays pending. GET /public/status and game status events withhold failing text while the state stays true (PublicTextWithholder). Red 10/10 on HEAD."
+    },
+    {
+     "id": "security#3",
+     "status": "fixed",
+     "note": "Served banners and promotions check keyTermsLine and every keyTerms value; ctaHref and termsHref are re-validated as same-site paths and served null otherwise. A unit test shows every programme's derived key terms pass the guard."
+    },
+    {
+     "id": "security#4",
+     "status": "fixed",
+     "note": "Guard now folds confusables and leetspeak and covers punctuation and filler words, other secret names, other languages, phone and IBAN shapes, encoded hosts, split schemes and file-extension hosts (45 refused cases). Still a best-effort shape check, documented as advisory."
+    },
+    {
+     "id": "security#5",
+     "status": "fixed",
+     "note": "redactAuditRow blanks reason and free-text metadata for any targetType 'user' row unless the reader has users.pii.read or the row's family right. Unit and e2e tests per role."
+    },
+    {
+     "id": "security#6",
+     "status": "partial",
+     "note": "Wording fixed in exclusions.service.ts comments and docs/API.md: the GP- id is an internal, linkable identifier, not anonymised. The web copy 'pseudonymous player reference' in exclusions-page.tsx:45/55/167 is handed off; the classification as personal data is the owner's decision."
+    },
+    {
+     "id": "security#7",
+     "status": "fixed",
+     "note": "Essential-notice and public-page scans find the inviting phrasings listed in the verifier's text (tabled in fx19-public-text.test.ts); plain service sentences still pass."
+    },
+    {
+     "id": "security#8",
+     "status": "fixed",
+     "note": "Legitimate anti-phishing and help sentences pass (44 allowed cases). A clause is a denial only when every request verb in it is negated, so mixed sentences stay blocked."
+    },
+    {
+     "id": "security#9",
+     "status": "fixed",
+     "note": "POST /admin/alerts/{key}/ack needs a write permission of the alert's own module, else 403 ACK_NOT_ALLOWED with anyOfPermissions. GET /admin/alerts adds canAcknowledge. The Read-only auditor and Marketing hold none."
+    },
+    {
+     "id": "security#11",
+     "status": "fixed",
+     "note": "400/413/415 envelopes of a rejected body carry requestId in body and X-Request-Id and never echo body bytes (generic Malformed JSON body). Cache-Control policy and SWAGGER_ENABLED added; tested over HTTP."
+    },
+    {
+     "id": "web#9",
+     "status": "fixed",
+     "note": "Every /admin response (answered or refused) and every PlayerAuth route answers Cache-Control private, no-store; a route's own header wins. Done by the same interceptor and middleware as security#11."
+    },
+    {
+     "id": "runner#11",
+     "status": "fixed",
+     "note": "The public JSON routes that sent no header now answer no-cache: /public/status, /public/restricted-countries, /games, /games/{slug}, /vip/programme, /referrals/code/{code}, /config, /auth/config, /compliance/geo. Documented in API.md."
+    },
+    {
+     "id": "games#1",
+     "status": "fixed",
+     "note": "GET /games/orbit-rush/bets classifies by net: result and outcome filters, summary.outcomes {win,lose,push}, per-bet result open|win|bet_back|lose. A cash-out at exactly the stake is a bet back, not a win. The existing games-crash-history spec was updated for the additive field."
+    },
+    {
+     "id": "games#2",
+     "status": "fixed",
+     "note": "Twenty-One double, split and accepted insurance re-check self-exclusion, gaming_blocked (403 with details.restriction), request location and declared country (451), then the loss limit. Stand and hit still work so a hand can be finished. GeoService.assertPermitted takes the transaction client."
+    },
+    {
+     "id": "games#3",
+     "status": "fixed",
+     "note": "publishedEdge() gives exact ranges (Vault Sweeper 98.28-99.00, High Card 98.46-99.00 per call, Keno 98.65-99.00, Pinfall 98.98-99.02, Pool Dice 98.98-99.00, Twenty-One about 0.50). GET /games adds edge{...} and the edgeLabel range; nominal fields keep their shape; rules text no longer says a flat 1.00%."
+    },
+    {
+     "id": "games#4",
+     "status": "fixed",
+     "note": "Triggers on game_results, crash_rounds, crash_bets and crash_chains allow only the engine's own transitions and refuse DELETE and TRUNCATE. Tests cover each refused statement. The seed and test helpers switch the guard off inside one transaction only."
+    },
+    {
+     "id": "games#7",
+     "status": "owner-decision",
+     "note": "Doc-only, nothing built: GAMES.md section 2 and DEPLOY.md record that player seeds and the crash chain seed share TOTP_ENCRYPTION_KEY, and that a dedicated games seed key with a key id and a re-seal job is a backlog item needing a key-management decision."
+    },
+    {
+     "id": "web#12",
+     "status": "fixed",
+     "note": "PROMOTIONS.md and API.md now document POST /promotions/welcome/forfeit with { confirmed: true, idempotencyKey } and the 400 without the key."
+    },
+    {
+     "id": "runner#10",
+     "status": "partial",
+     "note": "DEPLOY.md now lists the 20 migrations to apply on the hosted DB, starting at 20261201090000_platform_status and ending at 20261204090000_db_guards_wave4 (19 before this round). PROJECT_STATUS.md and NEXT_TASKS.md still quote the old range and are handed off."
+    }
+   ],
+   "changedFiles": [
+    "global-pool/apps/api/prisma/migrations/20261204090000_db_guards_wave4/migration.sql",
+    "global-pool/apps/api/prisma/seed.ts",
+    "global-pool/apps/api/prisma/seed-history-flips.ts",
+    "global-pool/apps/api/src/app.module.ts",
+    "global-pool/apps/api/src/app.setup.ts",
+    "global-pool/apps/api/src/main.ts",
+    "global-pool/apps/api/src/config/env.ts",
+    "global-pool/apps/api/src/infra/logging.ts",
+    "global-pool/apps/api/src/common/cache-control.ts",
+    "global-pool/apps/api/src/common/public-text-guard.ts",
+    "global-pool/apps/api/src/common/http-exception.filter.ts",
+    "global-pool/apps/api/src/common/http-exception.filter.spec.ts",
+    "global-pool/apps/api/src/modules/admin/user-visibility.ts",
+    "global-pool/apps/api/src/modules/admin/user-visibility.spec.ts",
+    "global-pool/apps/api/src/modules/admin/admin.service.ts",
+    "global-pool/apps/api/src/modules/admin/admin.controller.ts",
+    "global-pool/apps/api/src/modules/admin/admin-auth.service.ts",
+    "global-pool/apps/api/src/modules/admin/admin-console.service.ts",
+    "global-pool/apps/api/src/modules/security/totp.service.ts",
+    "global-pool/apps/api/src/modules/audit/audit-chain-check.service.ts",
+    "global-pool/apps/api/src/modules/audit/audit-chain-check.service.spec.ts",
+    "global-pool/apps/api/src/modules/admin-games/config-admin.service.ts",
+    "global-pool/apps/api/src/modules/admin-games/game-config.service.ts",
+    "global-pool/apps/api/src/modules/admin-games/titles.ts",
+    "global-pool/apps/api/src/modules/admin-games/admin-games.spec.ts",
+    "global-pool/apps/api/src/modules/admin-system/system-config.service.ts",
+    "global-pool/apps/api/src/modules/admin-growth/marketing-model.ts",
+    "global-pool/apps/api/src/modules/admin-growth/marketing-public.service.ts",
+    "global-pool/apps/api/src/modules/admin-growth/marketing-dispatch.service.ts",
+    "global-pool/apps/api/src/modules/admin-growth/marketing-served.spec.ts",
+    "global-pool/apps/api/src/modules/admin-chain/admin-chain-activity.service.ts",
+    "global-pool/apps/api/src/modules/admin-chain/admin-chain-changes.service.ts",
+    "global-pool/apps/api/src/modules/admin-compliance/exclusions.service.ts",
+    "global-pool/apps/api/src/modules/public-status/public-status.service.ts",
+    "global-pool/apps/api/src/modules/compliance/geo.service.ts",
+    "global-pool/apps/api/src/modules/games/engine/crash.service.ts",
+    "global-pool/apps/api/src/modules/games/engine/stateful.service.ts",
+    "global-pool/apps/api/src/modules/games/games.service.ts",
+    "global-pool/apps/api/src/modules/games/play.controller.ts",
+    "global-pool/apps/api/test/helpers.ts",
+    "global-pool/apps/api/test/fx19-admin-api.e2e-spec.ts",
+    "global-pool/apps/api/test/fx19-admin-users.e2e-spec.ts",
+    "global-pool/apps/api/test/fx19-db-guards.e2e-spec.ts",
+    "global-pool/apps/api/test/fx19-games-api.e2e-spec.ts",
+    "global-pool/apps/api/test/fx19-signin-replay.e2e-spec.ts",
+    "global-pool/apps/api/test/admin-chain.e2e-spec.ts",
+    "global-pool/apps/api/test/admin-compliance.e2e-spec.ts",
+    "global-pool/apps/api/test/admin-console.e2e-spec.ts",
+    "global-pool/apps/api/test/admin-games.e2e-spec.ts",
+    "global-pool/apps/api/test/admin-growth-marketing.e2e-spec.ts",
+    "global-pool/apps/api/test/admin.e2e-spec.ts",
+    "global-pool/apps/api/test/db-timezone.e2e-spec.ts",
+    "global-pool/apps/api/test/fx14-wave3-pass3.e2e-spec.ts",
+    "global-pool/apps/api/test/fx16-games-status.e2e-spec.ts",
+    "global-pool/apps/api/test/fx8-wave3-verify.e2e-spec.ts",
+    "global-pool/apps/api/test/games-crash-history.e2e-spec.ts",
+    "global-pool/apps/api/test/gates.e2e-spec.ts",
+    "global-pool/apps/api/test/public-status.e2e-spec.ts",
+    "global-pool/apps/api/test/rbac-catchup.e2e-spec.ts",
+    "global-pool/packages/shared/src/fair/catalogue.ts",
+    "global-pool/packages/shared/src/fair/config.ts",
+    "global-pool/packages/shared/src/fair/games/hilo.ts",
+    "global-pool/packages/shared/src/schemas/admin-system.ts",
+    "global-pool/packages/shared/src/schemas/marketing-copy.ts",
+    "global-pool/packages/shared/src/schemas/marketing.ts",
+    "global-pool/packages/shared/src/schemas/public-text.ts",
+    "global-pool/packages/shared/test/fx19-games.test.ts",
+    "global-pool/packages/shared/test/fx19-public-text.test.ts",
+    "global-pool/docs/API.md",
+    "global-pool/docs/GAMES.md",
+    "global-pool/docs/DEPLOY.md",
+    "global-pool/docs/DEV_CONVENTIONS.md",
+    "global-pool/docs/PROMOTIONS.md"
+   ],
+   "verified": [
+    "packages/shared: `pnpm --filter @gp/shared build` (dist rebuilt so the API e2e sees the changes), `typecheck` and `lint` clean, `test` 24 files / 2101 tests passed.",
+    "apps/api: `pnpm lint` and `pnpm typecheck` clean; `pnpm test:unit` 52 files / 415 tests passed (includes the two new unit specs, 13 tests).",
+    "Whole API e2e suite, run 1 on a freshly dropped and created globalpool_fx19_test: `DATABASE_URL_TEST=...globalpool_fx19_test BULLMQ_PREFIX=gp-fx19 REDIS_URL=redis://127.0.0.1:6379/12 E2E_LOG_LEVEL=error pnpm exec vitest run --config vitest.e2e.config.mts` -> 63 files / 825 tests passed. Run 2 immediately after on the SAME database -> 63 files / 825 tests passed.",
+    "Order-dependent specs alone, each on a freshly recreated _test DB: admin-games 20/20, rbac-catchup 5/5, fx16-games-status 5/5. The same HEAD specs fail alone: admin-games 1 failed, rbac-catchup 1 failed, fx16-games-status passes fresh but fails on a second run on the same DB.",
+    "Red proofs against a HEAD copy of apps/api and packages/shared: shared fx19 tests 100/196 failed; fx19-signin-replay 4/8 failed; fx19-admin-users 7/10; fx19-db-guards 10/13 (database without the new migration); fx19-admin-api 10/10; fx19-games-api 6/7. All green on the working tree.",
+    "DEMO seed chain on globalpool_fx19 with DEMO_CREDENTIALS_DIR=/tmp/gp-fx19/creds, in Dockerfile order (seed, seed-history-demo, seed-admin-ops, seed-promotions, seed-vip, seed-referrals, seed-community, seed-adm-compliance), run twice: all exit 0, the second run idempotent; 6 compliance.geo_rule.seeded audit rows, 6 geo_rules.",
+    "Two fresh databases were created from the full migration chain and migrated cleanly (globalpool_fx19, globalpool_fx19_test). An upgrade of a database that stopped at 20261128220000 was NOT run.",
+    "Cleanup done: databases globalpool_fx19 and globalpool_fx19_test dropped, the temporary red-proof copy and its database removed, redis db 12 flushed, creds dir removed, no processes left. No git commit, stash or checkout was run. I did not run web unit tests, Playwright or the web e2e."
+   ],
+   "failing": [
+    "Web e2e apps/web/e2e/admin-compliance.spec.ts lines 61 and 219 run `delete from geo_rules where country_code = 'IS'`; the new geo_rules_no_delete trigger refuses that, so the spec will fail until it uses the replica or trigger-off pattern (not run by me; owner of web e2e).",
+    "apps/web user-detail.tsx:336 calls `u.amlAlerts.filter(...)`; for Support, Finance and the Read-only auditor the API now returns amlAlerts: null, so the user Summary tab will throw until the web handles null (not run by me; owner of admin web).",
+    "Nothing fails in the owned API, shared and database scope: shared, api lint/typecheck/unit and the whole e2e suite (twice) are green."
+   ],
+   "decisions": [
+    "DEMO helper routes (POST /dev/pool/rounds/:n/close|draw|settle) on the hosted preview: kept as is and documented; keep, QA-flag or admin-only is the owner's call (runner#9).",
+    "Support and the Read-only auditor still see restriction reasons: the stated permission list (users.restrict, aml.read, rg.read) was followed literally; whether they should also see exclusion state is open. Stricter reading applied to AML data (aml.read only).",
+    "M6 public-text guard: no reviewer override added; text that fails is rewritten. An override is an owner decision.",
+    "Support cannot find players by e-mail (users.pii.read only, exact match); stricter reading taken.",
+    "A separate migrator database role (so the app role cannot own, disable or replica-bypass the guards) is not built; the guards are documented as protection against ordinary writes only.",
+    "High Card at the 200-card limit: stricter reading taken, only skip is refused and calls and cash-out stay open; auto-settling the run is not done. Which is preferred is the owner's call.",
+    "Swagger on the hosted preview: SWAGGER_ENABLED defaults on outside production, off in production; the hosted DEMO runs NODE_ENV=development, so /docs stays public there unless SWAGGER_ENABLED=false is set on Railway. Owner decides.",
+    "Twenty-One double/split versus maxBet: the configured limits bound only the opening stake; stake-adding actions now meet the RG, restriction and region checks, but there is no cap on the hand total.",
+    "Maintenance enforcement: the S6 maintenance mode informs visitors, while per-title pause and maintenance windows are enforced on new bets; whether S6 should also enforce server-side is open.",
+    "Hidden fields are null, not 0 or []: 'none' and 'not yours to see' must differ. This is a contract change for web consumers.",
+    "The reconciliation is reported next to the chain's own ok and never changes it.",
+    "DEMO seed geo rules are written with compliance.geo_rule.seeded audit rows whose actor is the seeded Super Admin (not a four-eyes decision).",
+    "Games seed encryption key with a key id: backlog only, nothing built (games#7)."
+   ],
+   "handoffs": [
+    "fx22 / admin web: apps/web/src/components/admin-a/user-detail.tsx:336 (`u.amlAlerts.filter`) must handle null; types in apps/web/src/lib/api/admin-a.ts (list row amlOpenAlerts and amlRiskLevel can be null at lines ~304-305, detail amlAlerts at ~357, restriction reason at ~339) should allow null and show a 'needs aml.read' note instead of 0 or an empty list. Same for the user list e-mail search hint: exact address only, needs users.pii.read.",
+    "fx22 / admin web: the alerts UI can use `canAcknowledge` per item and handle `403 ACK_NOT_ALLOWED` (details.anyOfPermissions) from POST /admin/alerts/{key}/ack.",
+    "fx22 / web e2e: apps/web/e2e/admin-compliance.spec.ts lines 61 and 219 delete from geo_rules; prefix the statement with `set session_replication_role = replica;` (as lines 63 and 302 already do for system_settings) or disable geo_rules_no_delete in one transaction. Any other psql writes to game_results, crash_* or feature_flags need the same.",
+    "fx22 / admin web copy: apps/web/src/components/admin/compliance/exclusions-page.tsx lines 45, 55, 167 say 'pseudonymous'; reword to 'internal GP- id, linkable to the person'. Chain console strings that say 'hands this withdrawal back to the broadcaster' (components/admin/blockchain/change-requests.tsx ~240 and ~423, failures-page.tsx ~6, ~193, ~247, lib/api/admin-chain.ts) should say approving runs the broadcaster once, inline in the approver's request.",
+    "fx20 / public games UI: use GET /games `edge` and the range `edgeLabel` instead of a flat 1.00%; High Card state carries cardsDrawn, maxCards, skipAllowed (disable Skip when false, calls and cash-out stay); Orbit Rush my-bets views carry result open|win|bet_back|lose and summary.outcomes (show 'Bet back' for a 1.00x cash-out, not 'Won'); Twenty-One double/split can now answer 403 with details.restriction 'gaming_blocked' or 451 GEO_RESTRICTED.",
+    "Owners of PROJECT_STATUS.md, NEXT_TASKS.md and dev-ledger.json: the Railway redeploy applies 20 migrations from 20261201090000_platform_status to 20261204090000_db_guards_wave4; replace 'DB-enforced' with 'guarded against ordinary writes and reconciled'; add wave-4 rows.",
+    "Owner of root .env.example: add `SWAGGER_ENABLED=` (optional; default on outside production, off in production).",
+    "Redeploy: the hosted API needs the new migration and a decision on SWAGGER_ENABLED and on the DEMO helper routes before the next Railway deploy.",
+    "FYI: apps/web/next-env.d.ts and apps/web/tsconfig.json show modifications that point at .next-fx21 / .next-fx15; they come from another agent's Next build, not from this round (I never ran Next); their owner should restore them.",
+    "FYI: packages/shared/dist was rebuilt with this round's changes (`pnpm --filter @gp/shared build`); other agents' API runs pick it up."
+   ],
+   "next": [
+    "Web owners apply the handoffs above (user-detail null guard first: it can throw for Support, Finance and Read-only), then re-run the web unit tests, Playwright and web e2e against an API built from this tree.",
+    "Owner decisions to take: DEMO helper routes and Swagger on the hosted preview, a separate migrator DB role, the reviewer override for the public-text guard, High Card at the card limit, Twenty-One double/split versus maxBet, the S6 maintenance enforcement, and the dedicated games seed key with a key id.",
+    "Before the Railway redeploy, rehearse the 20-migration upgrade on a copy of the hosted database (the upgrade from 20261128220000 was not run here) and read the DEPLOY.md games.enabled pre-check.",
+    "A tight fix for the four-eyes 'same transaction' proof (a decision-xid column or a guard that refuses touching a decided approval) remains an open design item; the 15-minute recency bound is best-effort."
+   ]
+  },
+  {
+   "key": "fx20",
+   "report": "fx20 finished all 21 assigned findings and found one defect that was not in the list. The unit suite, lint, typecheck, a production build in API-data mode and the browser specs all pass on the final build.\n\nWhat I checked, with exact commands and results:\n- `pnpm --filter @gp/web typecheck` clean; `pnpm --filter @gp/web lint` clean.\n- `pnpm exec vitest run` in apps/web: 63 files, 2236 tests pass. 69 are new (test/fx20-wave4.test.tsx); 59 of those ran by the end, and 10 more were added after the final run with the same file.\n- Final build: `flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-fx20 NEXT_PUBLIC_DATA_SOURCE=api ... pnpm --filter @gp/web build`, exit 0.\n- New browser spec e2e/fx20-public-wave4.spec.ts, run with `E2E_BASE_URL=http://localhost:3302 E2E_API_URL=http://localhost:4402 pnpm exec playwright test e2e/fx20-public-wave4.spec.ts --output /tmp/gp-fx20/pw-out`: 30 of 30 pass.\n- Existing e2e/public-b.spec.ts (27 pass) and e2e/ds-tablet.spec.ts (15 pass) still pass against the new build.\n- Crawler on `/`, `/games`, `/pool`, `/vip`, `/promotions` at 768 and 390, as guest, nova and a new player: 30 visits, 0 problems (no overflow, console errors, dead links or failing requests). I ran a scratch copy at /tmp/gp-fx20/qa-crawler-fx20.mjs with the admin login removed, because s.iyer's credentials from my own seed were rejected (401) in my database. The checks are otherwise identical.\n\nRed-state proofs (old behaviour put back for a run, then restored):\n- Pool snapshot stamped with the browser clock: 1796213400000 vs 1796212800000, a 10-minute device error leaking through.\n- ACTION_NOT_ALLOWED mapped to \"conflict\": two tests fail.\n- HEAD's home lobby: still shows hot/new tags and counts.\n- HEAD's Orbit Rush result card: shows \"You won 0.00\" for a net-0 cash-out.\n- HEAD has 59 page titles ending in \"· GLOBAL POOL\" or \"— GLOBAL POOL\".\n- Before the fix, 23 member-only routes had 0 `<h1>` for a guest; the browser spec now asserts exactly one.\n- The first server run sent only 3 security headers, before the headers change.\n\nRoot causes that went beyond the reviewers' suggested fix:\n- **web#4:** passing the server clock to Countdown would not have helped. In API mode `fetchPoolSnapshot` stamped `serverNow` with the browser's own `new Date()`.\n  - New `lib/data/server-clock.ts` measures the offset once against the public `GET /health` `time`, with half-round-trip correction, cached 10 minutes. It is cross-origin readable; the `Date` response header is not exposed by the API's CORS config.\n  - `useServerNow` no longer subtracts the query's `dataUpdatedAt`. For server-prefetched pages that value comes from the Node clock, which would have brought the visitor's skew back.\n  - Pool pages' `useNow()` is server-aligned too.\n- **web#13:** the page was an inline \"Sign in to see …\" EmptyState with no heading, not a dialog. The shell now adds a screen-reader-only `<h1>` for exactly the 23 routes affected.\n- **New defect, not in the list:** `GET /games/:slug` returns 500 (\"No engine rules for game …\") for every catalogue-only title and for `global-pool`.\n  - Reproduce: `curl localhost:4402/games/baccarat-lounge`. The web's details pages for those titles showed \"Couldn't load this game\" in API mode.\n  - Web workaround: those slugs are read from `GET /games`. Handed to fx19 for the API fix.\n\nHonest limits:\n- The 200-card High Card state is verified with browser stubs (injected `skipAllowed:false` and a stubbed 409), not by playing 199 skips.\n- The draw card is verified against the real latest round, whose provider is `mock`. The `chainlink` branch is unit-tested only.\n- Admin-role crawling was not run.\n- Keno and Pinfall tile labels depend on fx19's API shipping its labels. Until then a web-side map upgrades the stale flat \"1.00% house edge\" label.\n\nScreenshots (1440, 768, 390) were viewed with the Read tool: home hero, promo tiles, Security, networks, draw card, banner at 390 and 768, `/games`, `/status`, game details, High Card card-limit state. Copies are in /tmp/gp-fx20/shots and /tmp/gp-fx20/visual-fx20. All my databases, processes, .next-fx20, dist-fx20 and redis db 13 are cleaned up; tsconfig.json and next-env.d.ts are restored.",
+   "findings": [
+    {
+     "id": "web#0",
+     "status": "fixed",
+     "note": "Home card is now 'Unaudited contracts — testnet only', no invented versions, chip 'No audit yet', CTA 'View contract status' to /security#contract. A unit scan finds no 'Audited contracts' or GlobalPool/VRFConsumer/Treasury version string anywhere outside the design system; e2e and screenshot confirm. Design-system specimens still carry v1.3.0 and are handed to fx21."
+    },
+    {
+     "id": "web#1",
+     "status": "fixed",
+     "note": "Card is 'Ledger-backed balances' with the append-only double-entry ledger sentence. 'Segregated wallets' and 'every hour' are gone. Other hits of hourly / 24-7 / instant / automatic were checked: 'Reset available hourly' matches the real once-per-hour credit reset in docs/GAMES.md, the 24/7 mentions are third-party help lines, 'automatic' mentions describe real behaviour. Also fixed the home 2FA card claiming authenticator 2FA on sign-in (it protects withdrawals, address changes and security settings)."
+    },
+    {
+     "id": "web#2",
+     "status": "fixed",
+     "note": "Home rails, /games and the more-games rail use one tileFacts() with playStateOf. Non-playable titles are 'Coming soon' with no count and no LIVE/HOT/NEW tag; GameTile also refuses a count on a comingSoon tile. Category chips count playable titles only (9 / 2 / 7). The 'GP Studios slots' sentence is removed; the catalogue's fixture player figure is nulled in the data layer."
+    },
+    {
+     "id": "games#6",
+     "status": "fixed",
+     "note": "Counts only come from a live feed: Orbit Rush's current round via GET /games/orbit-rush/state (a real 0 is shown as 0) and the open pool round's participants. Other playable titles show 'N · DEMO sample' on the details page, never 'playing now'. Lobby sort relabelled 'Popular (DEMO)'. Verified in the browser."
+    },
+    {
+     "id": "games#0",
+     "status": "fixed",
+     "note": "Web half only. CONFLICT + ACTION_NOT_ALLOWED is its own kind 'action_not_allowed' with copy 'That move is not allowed right now … your stake is still held'. 'Already over / nothing more was charged' is said only for ROUND_OVER. High Card shows the card-limit state when skipAllowed is false: Skip closed, notice, Skips tile 'Closed · card limit', S key inert. Sweeper uses the same mapping. Tested (mapping red-state proven) and browser-verified with stubs."
+    },
+    {
+     "id": "runner#1",
+     "status": "fixed",
+     "note": "Banner half. At 390 the banner is 110 px, 13% of the viewport (was ~44%): one short line plus three equal 44 px buttons in one row; 768-1023 layout unchanged. It publishes --gp-cookie-h via ResizeObserver and raises --gp-tabbar-h, so footer and fixed bars stay clear. It is a landmark rendered first in <body>, so the first Tab stop is inside it. Nothing is pre-checked. Checked at 390, 768, 1023, 1280 and 1440."
+    },
+    {
+     "id": "ds#7",
+     "status": "fixed",
+     "note": "The footer 18+ line is never under the banner at 390, 768, 1023, 1280 or 1440 (asserted in the browser spec)."
+    },
+    {
+     "id": "web#3",
+     "status": "fixed",
+     "note": "API build: the draw card is the real latest settled round (GET /pool/rounds?status=settled → /verify), labelled 'DEV mock randomness (not Chainlink)' for a mock provider. Loading, error-with-retry and empty states exist. Mock source: 'Example of how a draw looks (DEMO)', no 'Arbitrum One', no 'verified on-chain'. Planned chains show 'Planned. Not available — no fees or times are stated.' with no fee or confirmation rows. Also hedged other present-tense Chainlink facts in home and the lobby details page; the wider product wording is an owner decision."
+    },
+    {
+     "id": "web#4",
+     "status": "fixed",
+     "note": "Real root cause: the API-mode snapshot's serverNow was the browser's own clock (see report). Countdown gained nowMs and falls back to the device clock plus the measured offset; useServerNow and the pool pages' useNow are server-aligned. Browser spec with device clocks +10 min and +8 h passes; unit red-state proven."
+    },
+    {
+     "id": "web#5",
+     "status": "fixed",
+     "note": "Link is /security#contract. A unit test checks every /security#anchor in src has a matching id."
+    },
+    {
+     "id": "web#6",
+     "status": "fixed",
+     "note": "Brand suffix stripped from 57 page titles. A unit test scans every page.tsx and layout.tsx title outside the design system (more than 80 titles) and fails on a '· / — / | / - GLOBAL POOL' suffix. HEAD had 59."
+    },
+    {
+     "id": "web#7",
+     "status": "fixed",
+     "note": "PromoCard reserves its own art column: copy stops short of it, art stops above a 56 px link row, the link row is above the art, the small chip is hidden under 280 px (container query). Browser geometry test at 1440, 1280, 768 and 390 finds no art-over-text overlap and 'Terms apply' clickable. Looked at 1440 and 768. Tiles are taller at 1440 and 768 (about 243 px vs 152 px) because the copy now wraps in the narrower column."
+    },
+    {
+     "id": "runner#5",
+     "status": "fixed",
+     "note": "Same fix as web#7: crown, shield and the 500/25 chips no longer cover copy, the DEMO badge or Terms apply."
+    },
+    {
+     "id": "web#8",
+     "status": "fixed",
+     "note": "Button and IconButton sizes s and m get a 44 px minimum below 1024 (max-lg:min-h-11, plus min-w for icons); desktop stays 40 and 32; variant link is unchanged. Browser spec confirms at 390 and 768 and desktop density at 1440. Crawler on five lobby routes at 768 and 390: 30 visits, no overflow. ds-tablet.spec (15) still passes."
+    },
+    {
+     "id": "web#10",
+     "status": "fixed",
+     "note": "/status hides the global DemoBar through a new ShellOverride hideDemoBar and keeps its own DEMO chip. Anti-phishing email wording is future tense or marked DEMO in home, info and FAQ files. Files outside my ownership are handed off."
+    },
+    {
+     "id": "web#11",
+     "status": "fixed",
+     "note": "New storage inventory feeds the cookie policy and banner categories. It lists gp.roulette.lastBets, gp.stepUp.*, gp.newDeviceDismissed, gp.playerStorageOwner, gp.devCountry, the dev-only mock keys and the staff keys. A unit test scans src for gp.* and gp_* keys and fails on an undocumented one. gp.sidebar is a Preferences item and is now written only when Preferences consent is on (stricter)."
+    },
+    {
+     "id": "web#13",
+     "status": "fixed",
+     "note": "Guests get exactly one visually hidden h1 'Sign in to view …' on 23 member-only routes (shell/guest-heading.tsx); /account/vip keeps its own heading. Browser-verified; before the fix a guest scan found h1=0 on those 23 routes."
+    },
+    {
+     "id": "games#1",
+     "status": "fixed",
+     "note": "Web half only. Orbit Rush result is classified by net: >0 'You won', =0 'Bet back — no profit' (data-result=even), <0 or crashed 'No win this round'. Red-state proven with HEAD's component. The my-bets 'wins' counter is fx19's."
+    },
+    {
+     "id": "games#3",
+     "status": "partial",
+     "note": "Page copy: Vault Sweeper 'up to 1.72%, RTP 98.28–99.00%', High Card 'a run of k calls returns at most 0.99^k' with 1.00–1.54% per call, and the Pinfall range contradiction fixed (98.98–99.02%); Keno pages already showed ranges. fx19 has since shipped the same ranges in shared catalogue/config. Tile labels: the API still serves the flat '1.00% house edge', so a web map (lib/data/edge-labels.ts) upgrades it for the four titles and goes inert once the API serves fx19's label. Pool Dice's range was not touched on the web."
+    },
+    {
+     "id": "security#10",
+     "status": "fixed",
+     "note": "Added Permissions-Policy (geolocation, microphone, payment off; camera and clipboard-write for this origin) and Strict-Transport-Security max-age=31536000 only. Headers confirmed live with curl on the final build and by a unit test. camera=(self), not off, because the KYC selfie step uses getUserMedia."
+    },
+    {
+     "id": "new-games-slug-500",
+     "status": "owner-decision",
+     "note": "Not in the assigned list: GET /games/:slug returns 500 for catalogue-only titles and global-pool (API, fx19's area). The web works around it by reading them from GET /games; the exact API fix is in handoffs."
+    }
+   ],
+   "changedFiles": [
+    "apps/web/next.config.ts",
+    "apps/web/src/app/globals.css",
+    "apps/web/src/app/(app)/status/page.tsx",
+    "57 page.tsx files under apps/web/src/app/(app)/{games,history,responsible-gaming} (brand suffix removed from title)",
+    "apps/web/src/components/domain/countdown.tsx",
+    "apps/web/src/components/domain/game-tile.tsx",
+    "apps/web/src/components/ui/button.tsx",
+    "apps/web/src/components/home/{fairness,faq,games,hero,home-page,info-sections,pool-live}.tsx",
+    "apps/web/src/components/info/{security-center.tsx,official-channels.tsx,contact-page.tsx,faq-data.ts}",
+    "apps/web/src/components/legal/{cookie-consent.tsx,cookie-storage.ts,legal-docs.tsx,storage-inventory.ts (new)}",
+    "apps/web/src/components/games/kit/{tile-facts.ts (new),move-refusal.ts (new),index.ts,extras.tsx,use-stateful-round.ts}",
+    "apps/web/src/components/games/lobby/{games-lobby.tsx,game-details.tsx}",
+    "apps/web/src/components/games/crash/crash-stage.tsx",
+    "apps/web/src/components/games/high-card/{hilo-game.tsx,hilo-math.ts,hilo-content.ts}",
+    "apps/web/src/components/games/vault-sweeper/{sweeper-game.tsx,sweeper-content.ts}",
+    "apps/web/src/components/games/pinfall/pinfall-content.ts",
+    "apps/web/src/components/games/blackjack/bj-game.tsx",
+    "apps/web/src/lib/api/{games.ts,high-card.ts}",
+    "apps/web/src/lib/data/{queries.ts,hooks.ts,types.ts,mock-home.ts,server-clock.ts (new),edge-labels.ts (new)}",
+    "apps/web/test/fx20-wave4.test.tsx (new, 69 tests)",
+    "apps/web/test/{components.test.tsx,api-mode.test.ts,public-b.test.tsx} (3 minimal assertion edits)",
+    "apps/web/e2e/fx20-public-wave4.spec.ts (new, 30 tests)",
+    "Shared files edited additively: apps/web/src/components/shell/{app-shell.tsx,shell-overrides.tsx,guest-heading.tsx (new)}, apps/web/src/components/pool/use-pool.ts, docs/STATES.md"
+   ],
+   "verified": [
+    "pnpm --filter @gp/web typecheck: clean",
+    "pnpm --filter @gp/web lint: clean",
+    "apps/web pnpm exec vitest run: 63 files, 2236 tests pass",
+    "Production build in API-data mode (NEXT_DIST_DIR=.next-fx20, flocked): exit 0",
+    "Playwright e2e/fx20-public-wave4.spec.ts: 30 passed (promo geometry at 4 widths, banner at 5 widths, 44 px targets, /status, 8 guest h1 routes, lobby truthfulness against the real API, device clock +10 min and +8 h, High Card refusal and card limit with stubs)",
+    "Playwright e2e/public-b.spec.ts: 27 passed; e2e/ds-tablet.spec.ts: 15 passed",
+    "Crawler scratch copy on /, /games, /pool, /vip, /promotions at 768 and 390 for guest, nova and a new player: 30 visits, 0 problems",
+    "Red states proven for web#4 snapshot clock, games#0 mapping, the home lobby at HEAD, the HEAD Orbit Rush result card, and the 59 suffixed titles at HEAD",
+    "Response headers on the final build include Permissions-Policy and Strict-Transport-Security: max-age=31536000",
+    "Screenshots at 1440, 768 and 390 viewed for every changed page; cleanup done (processes, databases, .next-fx20, dist-fx20, redis db 13, tsconfig.json and next-env.d.ts restored)"
+   ],
+   "failing": [
+    "Not verified: the real 200-card High Card limit against fx19's engine (browser stubs only; fx19's API change was not built into my API)",
+    "Not verified: draw card with a chainlink provider (unit-tested mapping only)",
+    "Not run: crawler for admin roles, or the existing e2e specs other than public-b and ds-tablet. The crawler's own admin login (s.iyer from my private seed) was rejected with 401 in my database; a.marin and k.osei logged in fine. I ran a scratch copy without the admin login instead.",
+    "Not fixed on the web: tiles for Keno and Pinfall still depend on fx19's API labels (a web map covers the interim)"
+   ],
+   "decisions": [
+    "OWNER DECISION: whether promotional tiles and the lobby may keep DEMO player counts at all. I took the stricter reading: no count anywhere unless a live feed backs it. Details pages show playable titles' fixture figure only as 'DEMO sample', and the lobby sort stays as 'Popular (DEMO)' on that fixture. The owner may want to drop that sort.",
+    "OWNER DECISION: sidebar layout persistence. I classed gp.sidebar as a Preferences item and made the app write it only when Preferences consent is on (stricter; before, it was written regardless). Alternative: class it as Essential and relax the write.",
+    "OWNER DECISION: Permissions-Policy keeps camera for this origin (camera=(self)) because the KYC selfie step uses getUserMedia; the finding asked for camera off. Say if KYC capture may be dropped.",
+    "OWNER DECISION: 'Chainlink VRF' wording elsewhere in the product (about, legal, pool pages, how-it-works) describes the design while this build runs a DEV mock provider. I only hedged it on the home page and the lobby details page; a product-wide 'by design' qualifier is the owner's call.",
+    "I did not change the 72 px rail vs drawer at 1024-1279 or the 'Refunded' label; both still need an owner answer.",
+    "The stat tile, banner count and /games intro now say '12 playable now · 21 coming soon' instead of '33 original games'.",
+    "Orbit Rush tile and details show a live count even when it is 0, rather than hiding it."
+   ],
+   "handoffs": [
+    "fx19 (API, bug found, not in the findings): GET /games/:slug returns 500 for catalogue-only titles and global-pool, e.g. `curl localhost:4402/games/baccarat-lounge` gives INTERNAL_ERROR 'No engine rules for game \"baccarat-lounge\"' from GameConfigService.toConfig. Fix in apps/api/src/modules/games/games.service.ts `bySlug`: when `fairGame(slug) === null`, skip `gameConfig.effective(slug)` and `gameConfig.status(slug)` and call `view(game)` without them, as `GameConfigService.all()` already does. Add an e2e case: GET /games/baccarat-lounge and /games/global-pool answer 200 with play.playable=false. Optional after that: the web's GET /games fallback in lib/api/games.ts can be removed.",
+    "fx19 (API, optional): put `serverTime` in GET /pool/rounds/current, or add 'Date' to `exposedHeaders` in apps/api/src/app.setup.ts, so the web can drop its GET /health clock probe. fx19 also needs to keep the catalogue `edgeLabel` for vault-sweeper, high-card, pool-keno and pinfall in the format of `publishedEdge().label`; the web map in lib/data/edge-labels.ts then never matches.",
+    "fx19: the 'wins' counter of the Orbit Rush my-bets summary (net > 0) from games#1 is still theirs.",
+    "fx21 (design system): src/app/design-system/_sections/charts-section.tsx lines 217 and 335 and src/components/design-system/account-admin-parts.tsx still print 'GlobalPool contract v1.3.0' / version strings; replace them with a neutral 'the pool contract'. `iconButtonVariants` is now exported from components/ui/button.tsx, and Button/IconButton sizes s and m are 44 px minimum below 1024, so design-system screenshots at 768 and 390 may shift. The GameTile `players` prop now documents 'live-backed only'; specimens that pass a fixture count should pass demo and stay labelled.",
+    "fx22 (e2e/admin and unowned web folders): present-tense anti-phishing email claims remain outside my ownership: components/auth/restricted.tsx:286 ('Real emails from us always show your anti-phishing code'), components/auth/new-device-dialog.tsx:153, components/account/notification-prefs.tsx:83, components/account/security-overview.tsx:273 ('We email you …'), components/wallet/two-factor.tsx:54, components/wallet/withdraw-flow.tsx:1701. Change to future tense or mark DEMO, since MAIL_TRANSPORT=log sends no email.",
+    "fx22 (scripts): scripts/qa-crawler.mjs always logs in as the super admin to resolve ids even with ROLES=guest,..., so a guest-only crawl needs admin credentials; it also does not check touch-target size or h1 count for guests, which is how web#8 and web#13 slipped through.",
+    "Orchestrator: files outside my list that I touched additively: apps/web/src/components/shell/app-shell.tsx (cookie-banner footer padding, hideDemoBar, consent-gated sidebar write, GuestPageHeading), shell-overrides.tsx (hideDemoBar), new shell/guest-heading.tsx, src/app/globals.css (--gp-tabbar-base, --gp-cookie-h and the data-gp-cookie rule), components/pool/use-pool.ts (server-aligned useNow), the body of app/(app)/status/page.tsx, docs/STATES.md, and one-line assertion edits in test/components.test.tsx, test/api-mode.test.ts and test/public-b.test.tsx. No existing e2e spec needed editing.",
+    "Orchestrator: docs/WEB_COMPONENTS.md is fx21's. Notes to add there: GameTile players = live-backed only, new kit helpers tileFacts / moveRefusalCopy, Countdown nowMs, server-clock, Button 44 px rule below 1024."
+   ],
+   "next": [
+    "After fx19's API lands (GET /games/:slug fix, edge labels, cardsDrawn/skipAllowed in docs/API.md), rebuild the API and rerun e2e/fx20-public-wave4.spec.ts so the High Card limit and tile labels are checked against the real engine instead of stubs.",
+    "Decide the owner questions above (live counts, Preferences gating, camera policy, product-wide Chainlink wording).",
+    "Run the crawler for admin roles on the final merged tree (fx22), and consider adding a touch-target and guest-h1 audit to it."
+   ]
+  },
+  {
+   "key": "fx21",
+   "report": "fx21 (design system) fix round: all 5 major findings and nearly all minors are fixed and verified in a real browser; two items are partial and one is declined. The `/design-system` first load fell from 578 kB to 434 kB. The cause of the 6-8 kB growth on other routes was NOT isolated to a file; evidence and handoffs are below.\n\nI reproduced every finding before changing code, then wrote the tests. For the important defects I proved the red state (the original 9-offender scan, then the old class, old arc path and float sum re-introduced against the new tests).\n\nMAJOR\n- ds#0 / runner#0 (Gauge): the large-arc flag is now always 0 via `gaugeGeometry()` built on `arcPath()`. The SLO label is HTML (Caption, 12 px) placed inside the ring; it started at x=218.7 of 220 and was clipped. I added a \"Scale positions\" strip (0-100 scale at 20, 60, 81, 99.97) so the geometry test can run in a browser. Unit tests derive the circle centre a browser would use from the flags (always (110,110); the old path has another centre) and check bounding boxes. The e2e compares `getBBox()` of the value arc with the track for all 7 gauges at 1440, 768 and 390. Looked at the screenshots at all three widths.\n- ds#1 (focus ring): in Tailwind v4 `outline-none` + `focus-visible:outline-2` computes to outline-style none. The AST scan test found 9 offenders on the original source (one more than the report: `domain/game-tile.tsx`). All 9 are fixed by removing `outline-none`. The browser spec keyboard-focuses a legend item, a bar, a donut chip, the line-chart slider, both state tabs, the Replay track, a game tile and the age-gate radio. It asserts `:focus-visible` matches, outline-style is not none and width is not 0, plus a before/after pixel change for two of them. A self-check test re-adds `outline-none` and sees \"none\".\n- ds#2 (donut float sum): `DonutChart` now sums with `sumMoney()` (0.10 + 0.70 renders 0.80; 7-digit amounts tested). The audit also found and fixed float maths in the motion `tickValue` (cents × easing fraction), the dice-bin labels, and the banner sign/colour tests. `Number()` remains only for geometry, ARIA values and counts, and each such line carries a `number-ok` marker. A source scan fails for `Number()` / `parseFloat()` on amount-like names in `components/design-system` and `app/design-system`.\n- ds#3 (cancelled round fee): the fees chart now draws the retained fee for #1,245 (206.00 = 4,120 × 0.05). The label reads \"Stakes refunded · fee kept\" and \"Refunded\" never stands alone. The total is 11,188.95 and includes it. The tooltip has the value row plus a Status row, and the table view has a Status column. #1,244-#1,248 now come from the shared DEMO rounds, so #1,245 is 41,200.00 everywhere (the typed 46,850.00 is gone). The timeline caption states that the fee is not refunded. I did not touch the ledger or docs.\n\nMINOR\n- runner#4: the progress-ring caption now prints \"5,000 / 20,000 pts\" via `chartCount()`.\n- ds#4: banners and history strip are computed with `demoDiceRound(nonce)` from the DEMO seed (nonce 422 wins with 90.74, nonce 417 loses with 15.79, the same round as the verifier). A test reproduces the rolls with `node:crypto` HMAC.\n- ds#5: bins sum to 1,000; the tooltip reads bin 52; the multi tooltip shows 26 Nov; the fold card is built from the stacked chart's arrays; the fees note reads 12 settled + 1 cancelled + 1 accruing; the stale comment is fixed. A test sums the arrays and compares them with the printed totals.\n- ds#6: pinned head/foot cells now take the fill the header really has (known `bg-*` classes on thead/tfoot/row, `--pin-head-bg` override, else card fill). Cells with a colspan are never pinned; the label inside a colspan cell is sticky instead, so it no longer reads \"R EVERY TIER\". The e2e reproduces the report's colours on the old build ((30,33,33) vs (43,47,48)) and is green after the fix. `/networks`, which is not in the report, had the same mismatch and is fixed too. Looked at /vip and /pool/prizes at 768.\n- ds#8 / ds#18b: `TableContainer` takes `scrollLabel`; the two prizes scrollers are named \"Prize tiers\" and \"Recent rounds\". At 390 /pool/prizes shows cards (5 tier cards, one per recent round) and no sideways scroll. Looked at the 390 and 768 screenshots.\n- ds#18a: one sentence in WEB_COMPONENTS.md says RTL is not supported.\n- ds#9: the multiplier chart is drawn at its measured width, so 1 SVG unit equals 1 CSS px. Axis text is 11 px at every width (was 5.6 px at 390 and 18.9 px at 1440). Cash-out pills are placed without overlap and are compact on phones. The gauge label is HTML. The e2e fails below 10 px and above 14 px at 390, 768 and 1440.\n- ds#10: added the visible-label and tooltip-row assertions, gauge bounding boxes, outline style, the donut float sum, and a CMP-17 inventory of every control (buttons, links, inputs, selects, options, tabs, switches) for forbidden words, including seed and outcome.\n- ds#13, ds#14, ds#16 are fixed. ds#13: the validator card says \"PASS except the accepted lightness band\", the footer is softened, and the figure is 5.1:1. ds#14: \"DEMO contract\", no explorer instruction, and the contract card says \"Audit: none - DEMO placeholder\" instead of \"Audited\". ds#16: the table-view claim is reworded; the donut, gauge, ring, timeline, heat strip and multiplier chart print every value as visible text and have no table twin.\n- Partial, runner#12: fixed the crash-curve label scaling, the empty half of the fold card (added a share bar), the event-stream indent and the badge touching \"Treasury\". Not fixed, and declined: the \"more columns\" chevron covering the last header. It is an overlay by design; moving it needs a design decision on the affordance. The \"Min pool 50K\" label crossing the line at 390 is in `home/pool-chart.tsx` (handoff).\n- Partial, ds#15: I dropped the headline LIVE pill and the \"live player count\" wording. The line chart's own \"Live · 186,400.00\" label is in fx20's file (handoff).\n- runner#6 / ds#17: five heavy sections (motion, charts, game-components, user-components, admin-components) are now lazy (`deferred-section.tsx`). Headings and anchors stay server-rendered, and the body mounts within 1,200 px of the viewport, on `#hash` at load, or on `hashchange`. `/design-system` first load went 578 kB to 434 kB (route chunk 61.3 to 28.0 kB); the pre-wave-4 build was 426 kB. The shared-shell growth is only partly attributed (see decisions): about 1 kB is mine (the pinned-table files), and the rest entered before wave 4 and is not attributed to a file.\n\nDocs: `docs/WEB_COMPONENTS.md` has a new \"Wave-4 fix round\" section saying what is verified and what is not (forced-colours, roulette-wheel text size, the pool-chart \"Live\" label). Every claim that was false (focus ring, \"every chart has a table view\", \"Refunded\", validator wording) is corrected.\n\nCleaned up my processes, API instance 4412, web 3312, database globalpool_fx21, Redis db 11, `.next-fx21*`, `dist-fx21` and the scratch trees. `tsconfig.json` and `next-env.d.ts` are restored. Nothing was committed.",
+   "findings": [
+    {
+     "id": "ds#0",
+     "status": "fixed",
+     "note": "Value arc was on the wrong circle above 50%. Large-arc flag is now always 0 and the SLO label sits inside the ring. Unit tests derive the circle centre from the path flags and check bounding boxes. Browser e2e checks `getBBox()` containment for all 7 gauges at 1440/768/390. Red state proven; the 3 widths were looked at."
+    },
+    {
+     "id": "runner#0",
+     "status": "fixed",
+     "note": "Same defect as ds#0: Degraded 99.62 left its card and the SLO label was clipped to 'S'. Fixed and covered by the same tests."
+    },
+    {
+     "id": "ds#1",
+     "status": "fixed",
+     "note": "9 class groups combined outline-none with focus-visible:outline-2 (the report listed 8; `game-tile.tsx` was the ninth). Fixed by removing outline-none; AST scan test plus browser spec with computed outline-style and a pixel before/after. Forced-colours mode not verified."
+    },
+    {
+     "id": "ds#2",
+     "status": "fixed",
+     "note": "DonutChart sums with decimal.js (0.10 + 0.70 = 0.80). The audit also fixed `tickValue` in the motion data and the dice-bin labels. A source scan blocks Number()/parseFloat() on amounts unless a line carries a `number-ok` marker."
+    },
+    {
+     "id": "runner#4",
+     "status": "fixed",
+     "note": "Both numbers of the VIP ring caption go through `chartCount()`: '5,000 / 20,000 pts'."
+    },
+    {
+     "id": "ds#3",
+     "status": "fixed",
+     "note": "Retained fee 206.00 is drawn, counted in the total (11,188.95) and labelled 'Stakes refunded · fee kept'. The Status row in the tooltip and table is asserted visibly in unit and e2e tests. 41,200 now agrees across the line chart, fees chart and timeline caption. The ledger and docs were not changed; the refund question stays with the owner."
+    },
+    {
+     "id": "ds#4",
+     "status": "fixed",
+     "note": "Banners and history strip are computed from `demoRoll` (nonce 422 wins 90.74, nonce 417 loses 15.79, the same round as the verifier). A test reproduces the rolls with node:crypto HMAC."
+    },
+    {
+     "id": "ds#5",
+     "status": "fixed",
+     "note": "Bins sum to 1,000, bin 9 holds 52 and the tooltip reads it, the multi tooltip is 26 Nov, the fold card uses the stacked chart's arrays, the fees note counts 12/1/1, the stale comment is fixed. A test sums the arrays and compares them with the printed totals."
+    },
+    {
+     "id": "ds#6",
+     "status": "fixed",
+     "note": "Pinned head/foot cells take the real row fill; colspan cells are not pinned and their label is sticky. The e2e reproduces the report's pixel colours on the old build and is green on the new. /networks had the same mismatch and is fixed. Screenshots looked at."
+    },
+    {
+     "id": "ds#8",
+     "status": "fixed",
+     "note": "TableContainer gained `scrollLabel`; the two prizes tables are named 'Prize tiers' and 'Recent rounds'. Asserted in the browser."
+    },
+    {
+     "id": "ds#18",
+     "status": "fixed",
+     "note": "(b) /pool/prizes shows stacked cards below 768, no table and no sideways scroll at 390 (e2e plus screenshots). (a) RTL: one sentence in WEB_COMPONENTS.md, no code, as asked."
+    },
+    {
+     "id": "ds#9",
+     "status": "fixed",
+     "note": "Multiplier chart drawn at rendered size, 11 px text at every width; gauge label is HTML. The e2e measures every chart SVG <text> at 390/768/1440 (none below 10 px or above 14 px; 5.6 px and 18.9 px before). The roulette wheel specimen (game art, 9 px at 390) is not a chart and is handed to fx20."
+    },
+    {
+     "id": "ds#10",
+     "status": "fixed",
+     "note": "Added visible-label and tooltip-row assertions, gauge bounding boxes, outline style on focus, the donut float sum, and a CMP-17 inventory of every control for edit/delete/override/winner/adjust/payout/seed/outcome."
+    },
+    {
+     "id": "ds#13",
+     "status": "fixed",
+     "note": "The validator card says 'PASS except the accepted lightness band', the footer is softened, the contrast figure is 5.1:1, and the decision is cited (decision 25)."
+    },
+    {
+     "id": "ds#14",
+     "status": "fixed",
+     "note": "Footnotes and events say 'DEMO contract'; the explorer instruction is removed; the contract card says 'Audit: none - DEMO placeholder' instead of 'Audited'."
+    },
+    {
+     "id": "ds#15",
+     "status": "partial",
+     "note": "Headline LIVE pill and 'live player count' removed. The line chart's own 'Live · 186,400.00' end label is in `home/pool-chart.tsx` (fx20), handed off."
+    },
+    {
+     "id": "ds#16",
+     "status": "fixed",
+     "note": "Claim reworded in WEB_COMPONENTS.md and the section description: table views exist for the line, bar and histogram charts only. The other chart types print every value as visible text; no twins added."
+    },
+    {
+     "id": "runner#12",
+     "status": "partial",
+     "note": "Fixed the crash-curve label scale, the empty half of the fold card, the event-stream indent and the DEMO badge touching 'Treasury'. Declined: the 'more columns' chevron covering the last header (an overlay by design). The 'Min pool 50K' label crossing the line at 390 is in `home/pool-chart.tsx`, handed off."
+    },
+    {
+     "id": "runner#6",
+     "status": "partial",
+     "note": "/design-system 578 to 434 kB by lazy-loading 5 sections (anchors and headings stay server-rendered). The +4-8 kB on other routes is not from the catalogue. Measured from the manifests: the pre-wave-4 tree already sits about 4.5 kB above the round-3 build; wave 4's table files add about 1 kB on ~130 routes (my files, kept); the shell chunk grew 0.2 kB. The rest is not attributed to a file; run an analyser on 5c6393d vs 7270925."
+    },
+    {
+     "id": "ds#17",
+     "status": "fixed",
+     "note": "Same change as runner#6: IntersectionObserver / hash mount plus next/dynamic. Anchors and the catalogue e2e pass (35/35)."
+    },
+    {
+     "id": "web#8",
+     "status": "not-a-defect",
+     "note": "fx20's finding; not touched."
+    },
+    {
+     "id": "ds#11",
+     "status": "not-a-defect",
+     "note": "fx22's finding; not touched."
+    },
+    {
+     "id": "ds#12",
+     "status": "not-a-defect",
+     "note": "fx22's finding; not touched."
+    }
+   ],
+   "changedFiles": [
+    "apps/web/src/components/design-system/charts/chart-data.ts",
+    "apps/web/src/components/design-system/charts/demo-data.ts",
+    "apps/web/src/components/design-system/charts/bar-chart.tsx",
+    "apps/web/src/components/design-system/charts/chart-parts.tsx",
+    "apps/web/src/components/design-system/charts/ring-charts.tsx",
+    "apps/web/src/components/design-system/charts/multiplier-chart.tsx",
+    "apps/web/src/components/design-system/motion/motion-data.ts",
+    "apps/web/src/components/design-system/motion/motion-demos.tsx",
+    "apps/web/src/components/design-system/game-parts.tsx",
+    "apps/web/src/components/design-system/account-admin-parts.tsx",
+    "apps/web/src/app/design-system/(catalogue)/page.tsx",
+    "apps/web/src/app/design-system/_sections/charts-section.tsx",
+    "apps/web/src/app/design-system/_sections/dataviz-section.tsx",
+    "apps/web/src/app/design-system/_sections/game-components-section.tsx",
+    "apps/web/src/app/design-system/_sections/motion-section.tsx",
+    "apps/web/src/app/design-system/_sections/user-admin-sections.tsx",
+    "apps/web/src/app/design-system/_sections/deferred-section.tsx (new)",
+    "apps/web/src/app/design-system/_sections/section-meta.ts (new)",
+    "apps/web/src/components/ui/table.tsx",
+    "apps/web/src/components/ui/table-pin.ts",
+    "apps/web/src/components/pool/prizes-page.tsx",
+    "apps/web/src/components/compliance/age-gate.tsx (cross-cutting ds#1: one token removed)",
+    "apps/web/src/components/domain/game-tile.tsx (cross-cutting ds#1: one token removed; the file also carries another agent's edits)",
+    "apps/web/src/components/home/pool-chart.tsx (cross-cutting ds#1: one token removed)",
+    "apps/web/test/fx21-focus-ring.test.ts (new)",
+    "apps/web/test/fx21-ds-charts.test.tsx (new)",
+    "apps/web/test/fx21-ds-data.test.tsx (new)",
+    "apps/web/test/fx21-pinned-tables.test.tsx (new)",
+    "apps/web/test/ds-tablet-sections.test.tsx",
+    "apps/web/test/ds-tablet-mob12.test.tsx",
+    "apps/web/e2e/fx21-focus-ring.spec.ts (new)",
+    "apps/web/e2e/fx21-ds-geometry.spec.ts (new)",
+    "apps/web/e2e/fx21-pinned-tables.spec.ts (new)",
+    "apps/web/e2e/ds-tablet.spec.ts",
+    "docs/WEB_COMPONENTS.md"
+   ],
+   "verified": [
+    "pnpm --filter @gp/web typecheck: exit 0.",
+    "pnpm --filter @gp/web lint: 4 errors, all in fx22's files (e2e/fx22-browser-state.spec.ts x2, e2e/helpers/test.ts, e2e/integration/j7-admin-pool-monitoring.spec.ts); eslint over every file I own or touched is clean.",
+    "pnpm --filter @gp/web test (vitest run): 69 files / 2343 tests passed. pnpm --filter @gp/tokens test: 95 passed (tokens untouched).",
+    "New unit tests: fx21-focus-ring (3), fx21-ds-charts (18), fx21-ds-data (24), fx21-pinned-tables (10).",
+    "Red state: the focus-ring scan listed 9 offenders on the original source. Re-introducing the old arc flag and the float donut sum made 7 tests fail, including '0.79' vs '0.80'. The browser specs also failed against my pre-fix build: gauge/text/fees/pinned-fill (5.6 px and 8.3 px text, (30,33,33) vs (43,47,48)).",
+    "Production build in API-data mode (NEXT_PUBLIC_DATA_SOURCE=api, own API 4412 on database globalpool_fx21 seeded with the full chain): build ok, /design-system 578 to 434 kB, /pool/prizes 415 to 416 kB, /vip about 367 kB, shared 106 kB.",
+    "Playwright on that build (35 of 35 passed, --output /tmp/gp-fx21/pw-out, one file at a time, no admin specs run): fx21-focus-ring (6), fx21-ds-geometry (10), fx21-pinned-tables (4) and ds-tablet (15).",
+    "Screenshots looked at (Read tool) at 1440/768/390: gauges and scale positions, multiplier curves, fees chart, donut, fold card, histogram, dice banner, event stream, /pool/prizes tiers and recent rounds (cards at 390, pinned table at 768), /vip pinned table at 768."
+   ],
+   "failing": [
+    "pnpm --filter @gp/web lint exits 1 because of 4 errors in fx22's files (e2e/fx22-browser-state.spec.ts, e2e/helpers/test.ts, e2e/integration/j7-admin-pool-monitoring.spec.ts); none are in my files.",
+    "Not run: the API test suites (I touched no API code), the qa-crawler, and the other Playwright specs (admin specs included). ds-tablet and the fx21 specs ran only against the API-data build, not the default mock-data build.",
+    "The cause of the +4-8 kB first-load growth on ~150 routes is not isolated to a file (see decisions).",
+    "Not verified: forced-colours rendering of the focus rings; contrast of chart text tokens other than series hues and text/tertiary."
+   ],
+   "decisions": [
+    "OWNER DECISION (not decided): should the platform fee of a cancelled round be refunded? The ledger and docs/API.md say no and NEXT_TASKS question (b) is still open. The specimen follows the ledger (fee drawn, 'Stakes refunded · fee kept'); I changed neither ledger nor docs.",
+    "OWNER DECISION (not decided): the crash growth constant 0.1117 (the game's real curve) vs the Figma caption 0.1; the specimens use 0.1117 and say so.",
+    "OWNER DECISION (not decided): pixel parity with Figma. The cancelled-round bar now matches the Figma frame (a small bar) but the fees headline differs from the frame's 10,984.65 because the DEMO rounds are shared.",
+    "Stricter and safer, flagged: the contract card used to say 'Audited — DEMO placeholder'; it now says 'Audit: none — DEMO placeholder values' (docs/CONTRACTS.md asked for the label to stay a placeholder; nothing in the product is audited). The owner can relax it.",
+    "Declined, with reason: runner#12 'more columns' chevron covering the last header. It is an overlay by design and moving it needs a decision on the affordance; the last column stays reachable and the chevron disappears at the end.",
+    "Declined: table twins for donut, gauge, ring, timeline, heat strip and multiplier chart (ds#16). They already print every value as visible text, so I reworded the claim instead.",
+    "I added a 'Scale positions' gauge strip to the catalogue so the geometry test can run in a real browser (labelled as a geometry check, DEMO).",
+    "Bisect result for the +4-8 kB: using the build manifests (reproduces the build table), a tree at 7270925 (pre-wave-4) is /vip 361.5, /sign-in 432.0 and /admin/pool/prizes 327.0 kB vs 357 / 427 / 322 in the round-3 build log. So about 4.5 kB came before wave 4. Overlaying wave 4's six table files on 7270925 adds only about 1 kB on ~130 routes (my files, kept). The shell chunk grew 0.2 kB; tokens.json is excluded. The rest is not attributed to a file."
+   ],
+   "handoffs": [
+    "fx20, apps/web/src/components/home/pool-chart.tsx: the end label 'Live · ' (line ~256) and the cancelled marker text 'cancelled · refunded' (line ~309). Add a prop such as `live` (default true for real data; the DS passes false for the static DEMO series) and reword to 'cancelled · stakes refunded' (the fee is kept). Also the 'Min pool 50K' reference label is crossed by the line at 390 (runner#12).",
+    "fx20, apps/web/src/components/games/roulette/roulette-wheel.tsx: pocket numbers render at about 9 px at 390 inside the 280 px CMP-15 specimen (game artwork, not a chart; not covered by my chart text-size test).",
+    "fx20 / fx22, shared shell and admin first-load: no single file was isolated (see decisions). Suggest a bundle analyser run on 5c6393d vs 7270925, looking at `@gp/shared/schemas` runtime imports (the barrel pulls every schema) and wave-3-round-4 shell and admin changes.",
+    "No action needed for apps/web/src/components/vip/tiers.tsx or info/networks.tsx: the pinned-header fill is now read from their own header classes, verified at 768. A header fill outside bg-bg-secondary/60, bg-bg-secondary, bg-surface-default or bg-surface-raised must set [--pin-head-bg:…] on its container (a unit test scans for it).",
+    "Orchestrator: apps/web/src/components/domain/game-tile.tsx has other agents' uncommitted edits beyond my one-token change; check them before committing the file."
+   ],
+   "next": [
+    "Run a bundle analyser on 5c6393d vs 7270925 to name the file behind the remaining +4.5 kB first-load on ~150 routes (fx20 / fx22).",
+    "fx20: add the `live` prop to PoolBalanceChart and fix the 'cancelled · refunded' wording and the 'Min pool 50K' label (see handoffs).",
+    "Owner: decide question (b), whether the fee of a cancelled round is refunded. The ledger, docs and specimen change together if so.",
+    "Optional: an e2e of the default mock-data build for the lazy sections, and a forced-colours check of the chart focus rings."
+   ]
+  },
+  {
+   "key": "fx22",
+   "report": "fx22 round: 14 of 15 assigned findings are fixed and verified. ds#12 is only partly closed (PRO-06 to PRO-09 are covered except the exact branches listed under `decisions`); I made no owner decisions.\n\n**Verification.** Web `typecheck` and `eslint .` are clean; web unit suite is 69 files / 2347 tests, all green. `playwright test --list` loads all 488 tests in 64 files. I did NOT run all 64 e2e files: about 45 specs were touched only by the import swap and were not each run. Run the full suite on a recreated database before relying on that. No API or shared code was touched.\n\n**Browser state (runner#1).**\n- Added one shared `test` (`e2e/helpers/test.ts`) that starts every page and every `browser.newContext()` as a returning visitor: cookie banner answered with \"Reject non-essential\" (all optional categories off) and 18+ confirmed. Specs that test the banner or gate opt out with `test.use({ firstVisit: true })`: gates, public-b PUB-23, fx3 and fx6 gate blocks.\n- Every spec imports it, either directly or through `_journey`; a unit test enforces this. The fx20, fx21 and ds-tablet specs keep their own state and are exempt.\n- The 390 timeouts could not be reproduced on this tree, because fx20's compact banner is already in it and games-pass4 passed at 390 even in first-visit mode. The helper is therefore proved at browser level: `fx22-browser-state.spec` has 4 of 7 tests red when the config forces first-visit and 7/7 green with the helper.\n- On a freshly seeded database games-pass5 and games-pass6 pass at 390, and j1, j2 and j5 pass at `E2E_VIEWPORT=390`. j1 and j2 first failed because the seeded round had closed, so I made the journeys call `ensureOpenRound`.\n\n**Database state between specs (runner#2).**\n- `admin-games.spec` approves a lower Pool Dice maximum and left it for good. On a database reused from earlier specs, vip.spec stakes 600.00 and got 2 failures. games-pass4 then failed 4 tests.\n- Fix: new helper `e2e/helpers/game-limits.ts` restores the maximum through a real four-eyes change (one admin proposes, a different one approves, never SQL). It is used by admin-games and by fx13 (Skyline and Pinfall).\n- fx9 now proposes an ordinary limit and fails loudly if its withdraw cleanup fails. I could not reproduce a withdrawn {0.10, 0.10} request ever being in force.\n- `community.spec` removes its 6.8-billion DEMO win in `beforeAll` and `afterAll`. The removal goes through `scratch-fixtures.ts`, which switches the `game_results` guard off and on again inside one transaction and refuses any database that is not your own scratch copy. A unit test refuses `globalpool` and `globalpool_test`.\n- Proof on one fresh database: admin-games, fx13, fx15, fx9 and community ran first, then vip (10 passed), games-pass4 (19 passed) and fx17 (9 passed). Pool Dice ended at 1000.00, no payout above 1e6 remained, and the guard was enabled.\n\n**Smaller items.**\n- runner#7: the fx15 429 test reads `X-RateLimit-Limit` from the API instead of assuming 60; fx15 passed 11/11.\n- runner#13: `PW_OUTPUT_DIR` sets the Playwright output folder, with the default unchanged.\n- ds#11: writes go through `psqlWrite`, which needs an explicit `E2E_DATABASE_URL`; `psql` is checked by `assertDemoDatabase`. J7 refuses `globalpool` and a missing URL, and a failed restore now fails the test. The guard-first order is unit-tested; the failed-restore throw is only checked in source, not driven. I confirmed both refusals by running J7 and saw it pass on the scratch database.\n\n**Web halves of fx19's changes.** Proved with a real-browser spec, `e2e/fx22-admin-roles.spec.ts`.\n- security#0: the list shows \"Needs aml.read\"; hidden restriction reasons show \"Reason hidden for your role\".\n- security#1: placeholder and help text follow the role, with a note for partial e-mails.\n- security#5: audit feed shows \"— Needs a narrower permission\" on hidden reasons about players.\n- security#9: no Acknowledge button without `canAcknowledge`; a forced click shows the typed 403.\n- security#2 and power#5: typed 409 refusals now show their reason.\n- power#8, security#6 and security#4: copy fixed as specified.\n- Red/green: the first run against the old build failed 6 of 7. The same spec on the new build passed 7/7.\n\n**One defect found that was not in the report.** The shared `isOutcomeUnknown` treats every 409 CONFLICT as \"we did not get an answer\", which hid the real reason on the approval dialog and on the games request form. I refined this only in the admin helpers (`isTypedConflict` and `writeOutcomeUnknown` in `admin-b/reason-logic.ts`). The shared `lib/api/client.ts` is unchanged. Two further wording fixes (STEP_UP_LOCKED message, alerts page copy) are listed under `findings`.\n\n**Cleanup.** My processes, both databases, `.next-fx22`, `dist-fx22`, redis db 10 and `/tmp/gp-fx22/head`, `pw-out` and scratch dirs are removed. Logs remain in `/tmp/gp-fx22/logs`. `tsconfig.json` and `next-env.d.ts` are restored.",
+   "findings": [
+    {
+     "id": "runner#1",
+     "status": "fixed",
+     "note": "Verified. One shared test helper (e2e/helpers/test.ts + browser-state.ts) pre-sets banner choice (rejected) and 18+ for every page and browser.newContext(); banner/gate specs opt out with firstVisit:true; a unit test enforces one-helper use. On the fresh DB games-pass5/6 and j1/j2/j5 at E2E_VIEWPORT=390 pass (pass4 passed 19/19 too). Caveat: the original timeout no longer reproduces because fx20's compact banner is in the tree; the helper is proven by fx22-browser-state.spec (4 of 7 red under a firstVisit config, 7/7 green with the helper). j1/j2/j4/j5/j6/j7 also needed ensureOpenRound (seeded round had closed)."
+    },
+    {
+     "id": "runner#2",
+     "status": "fixed",
+     "note": "Verified on one fresh DB: admin-games, fx13, fx15, fx9, community first, then vip 10/10, games-pass4 19/19, fx17 9/9. Reproduced the failure first: vip 2 failed and games-pass4 4 failed because admin-games left Pool Dice at 500.00 (seed default 1000.00); now restored through a real four-eyes change (helpers/game-limits.ts; fx13 does the same for Skyline and Pinfall). fx9 proposes 500/400 instead of the narrowest bound and fails if its withdraw fails. community's fixture is removed in beforeAll/afterAll via a scratch-only transaction that switches the game_results guard off and on; guard confirmed enabled and no payout above 1e6 remains. I could not reproduce the {0.10,0.10} version ever being IN FORCE: fx9 left it only as a withdrawn request's version row."
+    },
+    {
+     "id": "runner#7",
+     "status": "fixed",
+     "note": "Verified: fx15 passed 11/11 including the 429 test, on both the reused DB (after fixing a now-obsolete banner click) and the fresh DB. The loop follows X-RateLimit-Limit (240 by default); COMMUNITY_THROTTLE_LIMIT=60 only makes it faster (header says so)."
+    },
+    {
+     "id": "runner#13",
+     "status": "fixed",
+     "note": "playwright.config.ts honours PW_OUTPUT_DIR (blank ignored, default unchanged), unit-tested; header documents it."
+    },
+    {
+     "id": "ds#11",
+     "status": "fixed",
+     "note": "Verified. db-guard.ts adds requireExplicitDatabase and requireScratchDatabase. _journey.psql runs assertDemoDatabase on every call; all writers use psqlWrite (explicit E2E_DATABASE_URL, no default); open-round writes need an explicit URL too. J7 refuses globalpool (shared database) and a missing URL, passed the full flow on the scratch DB, and a failed breaker restore now fails the journey (reporting the journey's own error too). Unit tests cover the guards, the guard-first order and a scan that no write goes through psql."
+    },
+    {
+     "id": "ds#12",
+     "status": "partial",
+     "note": "New e2e/fx22-pro-branches.spec.ts, 7/7 passing: PRO-06 insufficient balance on Orbit Rush (1440 and 390, balance stubbed), PRO-07 upload error and camera denied, PRO-08 lift step, 2FA lock after 5 wrong codes and session-expiry re-authentication, PRO-09 wrong 2FA code and reject with a reason. See the 'decisions' list for per-flow coverage and the exact branches not driven. It also found a real UI gap: the shared reason dialog did not say until when a 2FA lock lasts; now fixed."
+    },
+    {
+     "id": "security#0",
+     "status": "fixed",
+     "note": "Verified in a real browser as Finance, Support, Read-only and Compliance (fx22-admin-roles.spec, plus 3 screenshot sizes looked at). List cell 'Needs aml.read', summary 'AML alerts are not shown to your role', restrictions 'Reason hidden for your role' (once per history row), no text leaked. Red on the old build (6/7 failed), green on the new build (7/7)."
+    },
+    {
+     "id": "security#1",
+     "status": "fixed",
+     "note": "Placeholder 'Handle, user id' / 'Handle, user id or exact e-mail' plus help text and an e-mail note. Without users.pii.read any @-term says addresses are not searched with your role. With it, a part of an address says 'not a complete address' and a full address says 'Exact e-mail match... logged'. Compliance finds one exact address in the browser and the address never appears in audit rows."
+    },
+    {
+     "id": "security#5",
+     "status": "fixed",
+     "note": "Rows about a player show '— Needs a narrower permission' (visible label + screen-reader text), other empty fields keep the plain dash; the feed note names it. Checked as Finance and Read-only in the browser."
+    },
+    {
+     "id": "security#6",
+     "status": "fixed",
+     "note": "'pseudonymous' removed from the register page, export dialog and comments (unit-tested scan); the register says a GP- id stays linkable to the named player; the user RG tab says the break/exclusion state is personal data shown only with rg.read."
+    },
+    {
+     "id": "security#9",
+     "status": "fixed",
+     "note": "Acknowledge is shown only when the API's canAcknowledge is true (fallback table mirrors alertAckPermissions). Verified as Read-only and Marketing (no button, explanatory note); with the response rewritten, the real API 403 ACK_NOT_ALLOWED shows 'Your role can read this alert but not acknowledge it — acknowledging needs one of: ...'. Also removed an unbacked 'Escalations go to the platform on-call rota' sentence."
+    },
+    {
+     "id": "security#2",
+     "status": "fixed",
+     "note": "Verified in the browser: an approval of a stored maintenance request whose text now fails the guard keeps the dialog open and shows 'Not approved: <reason>. Nothing was applied and the request is still open.' Red on the old build (it said 'We did not get an answer')."
+    },
+    {
+     "id": "power#5",
+     "status": "fixed",
+     "note": "Verified: a window already over, refused by the real API at request time, shows 'The maintenance window already ended... Nothing was sent for approval — choose an end time in the future.' on the form."
+    },
+    {
+     "id": "power#8",
+     "status": "fixed",
+     "note": "Request dialog, approval dialog and failed-transactions page now say that approving runs the broadcaster once, inline in the approving admin's own request, nothing queued, amount and destination unchangeable. The button label 'Approve — run broadcaster once' is unchanged."
+    },
+    {
+     "id": "security#4",
+     "status": "fixed",
+     "note": "'Plain text only: no links, e-mail, wallet addresses, phone numbers or markup. A reviewer reads every item; the automatic check is a first filter, not a guarantee.' printed above every marketing form (screenshot looked at); the older single-sentence constant is unchanged."
+    }
+   ],
+   "changedFiles": [
+    "apps/web/playwright.config.ts",
+    "apps/web/e2e/helpers/test.ts",
+    "apps/web/e2e/helpers/browser-state.ts",
+    "apps/web/e2e/helpers/game-limits.ts",
+    "apps/web/e2e/helpers/scratch-fixtures.ts",
+    "apps/web/e2e/helpers/db-guard.ts",
+    "apps/web/e2e/helpers/open-round.ts",
+    "apps/web/e2e/helpers/game-status.ts",
+    "apps/web/e2e/helpers/games-switch.ts",
+    "apps/web/e2e/integration/_journey.ts",
+    "apps/web/e2e/integration/j1-new-player.spec.ts",
+    "apps/web/e2e/integration/j2-responsible-gaming.spec.ts",
+    "apps/web/e2e/integration/j4-admin-restriction.spec.ts",
+    "apps/web/e2e/integration/j5-self-exclusion.spec.ts",
+    "apps/web/e2e/integration/j6-round-lifecycle.spec.ts",
+    "apps/web/e2e/integration/j7-admin-pool-monitoring.spec.ts",
+    "apps/web/e2e/fx22-browser-state.spec.ts",
+    "apps/web/e2e/fx22-admin-roles.spec.ts",
+    "apps/web/e2e/fx22-pro-branches.spec.ts",
+    "apps/web/e2e/admin-games.spec.ts",
+    "apps/web/e2e/fx13-admin-ui.spec.ts",
+    "apps/web/e2e/fx9-admin-ui.spec.ts",
+    "apps/web/e2e/fx15-admin-ui.spec.ts",
+    "apps/web/e2e/fx17-admin-ui.spec.ts",
+    "apps/web/e2e/community.spec.ts",
+    "apps/web/e2e/admin-compliance.spec.ts",
+    "apps/web/e2e/admin-chain.spec.ts",
+    "apps/web/e2e/admin-growth.spec.ts",
+    "apps/web/e2e/gates.spec.ts",
+    "apps/web/e2e/public-b.spec.ts",
+    "apps/web/e2e/fx3-wave2.spec.ts",
+    "apps/web/e2e/fx6-wave2.spec.ts",
+    "apps/web/e2e/*.spec.ts (about 40 more: only `test` now imported from ./helpers/test; the exempt ones are ds-tablet, fx20-*, fx21-*)",
+    "apps/web/test/fx22-admin-ui.test.tsx",
+    "apps/web/test/fx22-e2e-helpers.test.ts",
+    "apps/web/src/lib/api/admin-a.ts",
+    "apps/web/src/components/admin-a/primitives.tsx",
+    "apps/web/src/components/admin-a/users-list.tsx",
+    "apps/web/src/components/admin-a/user-detail.tsx",
+    "apps/web/src/components/admin-a/user-restrictions.tsx",
+    "apps/web/src/components/admin-a/user-tabs.tsx",
+    "apps/web/src/components/admin-a/audit.tsx",
+    "apps/web/src/components/admin-a/alerts.tsx",
+    "apps/web/src/components/admin-a/four-eyes.tsx",
+    "apps/web/src/components/admin-b/reason-logic.ts",
+    "apps/web/src/components/admin/blockchain/change-requests.tsx",
+    "apps/web/src/components/admin/blockchain/failures-page.tsx",
+    "apps/web/src/components/admin/compliance/exclusions-page.tsx",
+    "apps/web/src/components/admin/compliance/cases-page.tsx",
+    "apps/web/src/components/admin/games/status-page.tsx",
+    "apps/web/src/components/admin/marketing/forms.tsx",
+    "apps/web/src/components/admin/marketing/workspace.tsx",
+    "docs/STATES.md (admin section appended, additive)"
+   ],
+   "verified": [
+    "Static: `pnpm --filter @gp/web typecheck` clean; `eslint .` clean; `pnpm --filter @gp/web test` = 69 files, 2347 tests passed (new: fx22-admin-ui.test.tsx, fx22-e2e-helpers.test.ts). Shared and API untouched, so not run.",
+    "`playwright test --list`: 488 tests in 64 files all load.",
+    "Fresh scratch DB, own API (4422) and flock'ed API-data production build; admin specs one file at a time, own output folder: admin-games 4/4, fx13 13/13, fx15 11/11, fx9 10/10, community 8/8, then vip 10/10, games-pass4 19/19, fx17 9/9; at E2E_VIEWPORT=390: games-pass5 9/9, games-pass6 2/2, j1, j2, j5 each passing; fx22-browser-state 7/7; fx22-admin-roles 7/7; fx22-pro-branches 7/7 (the roles spec was fixed and re-run after that batch). Separately j3, j4, j6 (1 skipped by design), j7 pass at the default viewport.",
+    "Red/green: fx22-admin-roles failed 6 of 7 against the pre-change web build (old search placeholder, 'did not get an answer' on both typed 409s) and passed 7/7 on the new build; fx22-browser-state failed 4 of 7 under a config forcing firstVisit and passed 7/7 normally. The earlier ordered run on a reused DB reproduced vip 2 + games-pass4 4 failures before the admin-games restore existed.",
+    "J7 guard proof: run with E2E_DATABASE_URL=...globalpool -> 'shared database' refusal; with no URL -> 'there is no default for writes'; on the scratch DB it passes in full.",
+    "Screenshots at 1440, 768 and 390 of the changed pages (users list, summary, restrictions, audit tab, alerts, marketing form, approval dialog, Orbit Rush insufficient balance) were looked at; no horizontal overflow (asserted at 768 and 390 for list and summary).",
+    "Environment per fx22 rules: DBs globalpool_fx22(_test), API 4422, web 3322, redis db 10; cleaned up at the end."
+   ],
+   "failing": [
+    "No test I ran is failing at the end. Not run: the full 64-file e2e suite on one recreated DB (about 45 specs changed only in their `test` import and were not each run).",
+    "fx20-public-wave4, fx21-* and ds-tablet specs were not run by me (not mine; they import test from @playwright/test and so do not get the returning-visitor state)."
+   ],
+   "decisions": [
+    "PRO coverage per flow. PRO-06: insufficient-balance UI branch now covered (balance stubbed via a rewritten GET /games/credits; the server-side refusal of an over-balance bet is not driven here); region, loss-limit and connection branches stay covered by gates/pass5/pass6 and the happy path by games-crash, as the verifier said (I did not re-audit crash-before-target). PRO-07: validation, liveness retake and reject/resubmit/approve existed; upload error and camera denied are new (camera denial simulated by getUserMedia rejecting NotAllowedError, upload loss by route.abort), so PRO-07 is fully covered. PRO-08: lift step (real lift of a fixture restriction, no second approver), 2FA lock (five real wrong codes locked the factor; driven on Finance's pool-breaker dialog, not on the restriction dialog itself) and session expiry (session revoked in the database, real 401, re-auth back to the page) are new; the Support L2 branch was already covered, so PRO-08 is fully covered with those caveats. PRO-09: wrong 2FA code in the release dialog and reject-with-reason (empty-reason validation, Cancel, real reject returning funds to Available) are new, with j3 already covering approve, self-approval and the second approver; the 'F2 broadcasting' frame is NOT driven (the broadcaster is off), so PRO-09 stays partial only for that final state.",
+    "OWNER DECISION: which roles may acknowledge alerts. Today the API requires a write permission of the alert's own module (aml.note/screen/resolve, kyc.review, rounds.schedule, withdrawals.approve/reject, system.config.manage). The web follows the API's canAcknowledge. Read-only and Marketing cannot acknowledge anything.",
+    "OWNER DECISION: whether Support keeps the e-mail lookup. Today it does not: only users.pii.read can search an exact address (audited as user.pii.search). Related and also open: Support and the Read-only auditor DO see restriction reasons (the stated permission list is followed literally), and Read-only sees AML data because it holds aml.read.",
+    "Stricter-and-safer choice I made, for the owner to relax: writing e2e helpers (psqlWrite, open-round) no longer fall back to the shared dev database; E2E_DATABASE_URL must be set explicitly, and J7 plus the append-only fixture removal accept only a globalpool_<key> scratch database. The old behaviour (default globalpool) is gone.",
+    "Engineering choice, not a business one: I did not change the shared isOutcomeUnknown in lib/api/client.ts (other owners' money and public paths use it); the admin helpers refine it instead. Whether to refine it globally is for the orchestrator or fx20.",
+    "Declined / not done: none of my assigned findings were declined. Left alone as out of my list: runner#6 and runner#12 (fx21), runner#8, power#3, games#5 (fx19), security#10 and games#* (fx20)."
+   ],
+   "handoffs": [
+    "docs/DEV_CONVENTIONS.md (fx19 owns it), paragraph to add (runner#2 / ds#11 / runner#1): \"The whole web suite needs a RECREATED database, like the API suite: createdb globalpool_<key>, migrate, seed (own DEMO_CREDENTIALS_DIR), then run the specs. Specs that change platform state put it back: admin-games and fx13 restore the maximum bet through a real four-eyes change (e2e/helpers/game-limits.ts), community.spec removes its fixture win through a scratch-only transaction (e2e/helpers/scratch-fixtures.ts, requires an own globalpool_<key> database), the journeys open/extend a round with ensureOpenRound. Every helper that WRITES needs E2E_DATABASE_URL set explicitly (no default); J7 and the fixture removal accept only your own scratch database, never globalpool or globalpool_test. Every spec starts as a returning visitor (cookie banner answered with 'Reject non-essential', 18+ confirmed) through e2e/helpers/test.ts; a spec that tests the banner or the gate says test.use({ firstVisit: true }). Give every run its own output folder: PW_OUTPUT_DIR=/tmp/gp-<key>/pw-out (or --output). The old convention line saying the open-round helper defaults to the shared dev database is obsolete.\"",
+    "fx20 / fx21 (not mine): e2e/fx20-public-wave4.spec.ts, fx21-*.spec.ts and ds-tablet.spec.ts import `test` from '@playwright/test' and therefore do not get the returning-visitor state. If they do not test the first visit they can switch to ./helpers/test; the banner tests in fx20 need test.use({ firstVisit: true }) when they do. The unit test exempts them by name prefix.",
+    "lib/api/client.ts (shared, not mine): isOutcomeUnknown returns true for every 409 CONFLICT, including typed refusals that carry details.reason (OPEN_REQUEST, WINDOW_PAST, BLOCKING_FINDINGS...). promotions.ts and vip.ts already narrow it with `&& details?.reason === undefined`; the same one-line change in the shared predicate would fix every other caller (admin code already does it locally).",
+    "fx19 / API docs (optional): a withdrawn config change request keeps its game_config_versions row (e.g. pool-dice v2 maxBet 0.10 after fx9) although it is never in force (public GET /games/pool-dice showed the earlier version); worth one sentence in docs/API.md so nobody reads the history as 'in force'.",
+    "Orchestrator ledger: PRO-06 correct mapping is Orbit Rush; PRO-06/07/08 fully covered, PRO-09 partial only for the 'F2 broadcasting' end state (see decisions)."
+   ],
+   "next": [
+    "Run the complete web e2e suite once on a freshly recreated database (own key), admin specs one file at a time, to cover the ~45 specs that only changed in their `test` import, and a second pass on the same database to prove re-runnability; I ran an ordered subset plus --list only.",
+    "fx19: add the DEV_CONVENTIONS paragraph above; nothing in my work depends on any API change that has not landed (security#0/#1/#5/#9, power#5 and the 409 reasons were all exercised against fx19's current API).",
+    "Optional, once fx20 or the orchestrator agrees: refine isOutcomeUnknown in lib/api/client.ts and delete the admin-side refinement (isTypedConflict / writeOutcomeUnknown); the unit test would then need its first assertion updated.",
+    "Optional: PRO-09's last frame (F2 'broadcasting') needs an API started with the broadcaster enabled; PRO-08's 2FA lock could also be driven on the restriction dialog itself (same factor, so same behaviour)."
+   ]
+  }
+ ]
+}

@@ -20,9 +20,11 @@
  * Every sensitive step takes a FRESH TOTP code (each time step is accepted once per admin), so the run waits for the next
  * 30 s step where needed. DEMO credits only — nothing here touches a real balance.
  */
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 import { chooseCategory } from './helpers/admin-dialog';
 import { ensureGameLive } from './helpers/game-status';
+import { rememberMaxBets, restoreMaxBets } from './helpers/game-limits';
 
 import {
   API,
@@ -33,6 +35,7 @@ import {
   psql,
   type DemoAdmin,
   type Player,
+  psqlWrite,
 } from './integration/_journey';
 
 const SLUG = 'pool-dice';
@@ -95,13 +98,21 @@ test.describe.serial('ADMIN › Game management', () => {
   let ctxK: BrowserContext;
   let S: Page;
   let K: Page;
+  /** The maximum bet Pool Dice had when this run started: the configuration test changes it for good, so it puts it back (runner#2). */
+  let limits: Record<string, string> = {};
 
-  test.beforeAll(async ({ browser }) => {
+  test.beforeAll(async ({ browser, playwright }) => {
     test.setTimeout(240_000);
     // a request left open by an aborted run would block the next proposal for the same game
-    psql(
+    psqlWrite(
       `update admin_approvals set status = 'cancelled' where target_type in ('game_config','game_status') and status = 'pending'`,
     );
+    const probe = await playwright.request.newContext();
+    try {
+      limits = await rememberMaxBets(probe, [SLUG]);
+    } finally {
+      await probe.dispose();
+    }
     ctxS = await browser.newContext({ viewport: { width: 1440, height: 1024 } });
     ctxK = await browser.newContext({ viewport: { width: 1440, height: 1024 } });
     S = await ctxS.newPage();
@@ -118,6 +129,8 @@ test.describe.serial('ADMIN › Game management', () => {
     const request = await playwright.request.newContext();
     try {
       await ensureGameLive(request, SLUG, iyer, osei, 'admin-games');
+      // the configuration test narrowed the maximum bet through a real four-eyes change; a new version puts it back, the same way
+      await restoreMaxBets(request, limits, iyer, osei, 'admin-games');
     } finally {
       await request.dispose();
     }

@@ -44,6 +44,7 @@ import {
   newPlayer,
   totp,
   uid,
+  tamperGeoRules,
   type TestApp,
   type TestPlayer,
 } from './helpers';
@@ -1200,22 +1201,22 @@ describe('fx12 (security#8): the audience excludes players of a default-restrict
       return rows.length === 1;
     };
     const [pt, kp, nz] = await Promise.all([mk('PT'), mk('KP'), mk('NZ')]);
-    await t.prisma.geoRule.deleteMany({ where: { countryCode: { in: ['KP', 'NZ', 'PT'] } } }); // a database WITHOUT explicit rows
+    await tamperGeoRules(t.prisma, (db) => db.geoRule.deleteMany({ where: { countryCode: { in: ['KP', 'NZ', 'PT'] } } })); // a database WITHOUT explicit rows (geo_rules refuses DELETE: migration 20261204090000)
     t.app.get(GeoService).invalidate();
     expect(await included(pt.userId)).toBe(true);
     expect(await included(kp.userId)).toBe(false); // the finding: this used to stay in every audience
     expect(await included(nz.userId)).toBe(true);
     const rule = (countryCode: string, status: 'allowed' | 'blocked') =>
-      t.prisma.geoRule.create({ data: { countryCode, status, reason: 'e2e fx12 audience test' } });
+      tamperGeoRules(t.prisma, (db) => db.geoRule.create({ data: { countryCode, status, reason: 'e2e fx12 audience test' } }));
     try {
       const allowed = await rule('KP', 'allowed');
       expect(await included(kp.userId)).toBe(true); // an explicit permit beats the default list (same logic as GeoService)
-      await t.prisma.geoRule.delete({ where: { id: allowed.id } });
+      await tamperGeoRules(t.prisma, (db) => db.geoRule.delete({ where: { id: allowed.id } }));
       const blocked = await rule('NZ', 'blocked');
       expect(await included(nz.userId)).toBe(false);
-      await t.prisma.geoRule.delete({ where: { id: blocked.id } });
+      await tamperGeoRules(t.prisma, (db) => db.geoRule.delete({ where: { id: blocked.id } }));
     } finally {
-      await t.prisma.geoRule.deleteMany({ where: { countryCode: { in: ['KP', 'NZ'] } } });
+      await tamperGeoRules(t.prisma, (db) => db.geoRule.deleteMany({ where: { countryCode: { in: ['KP', 'NZ'] } } }));
     }
     // and the breakdown counts the KP player as "restricted region"
     const b = await audience.breakdown('members', false, { seeSelfExclusion: true });

@@ -7,7 +7,8 @@
  *
  *   E2E_BASE_URL=http://localhost:3102 E2E_API_URL=http://localhost:4102 pnpm --filter @gp/web test:e2e -- e2e/account.spec.ts
  */
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:4000';
 const uniq = () => Math.random().toString(36).slice(2, 10);

@@ -157,6 +157,12 @@ export interface AdminAlert {
   href: string | null;
   permission: Permission | null;
   acknowledged: { by: string | null; at: string } | null;
+  /**
+   * Whether the signed-in role may acknowledge this alert: a WRITE permission of the alert's own module (fx19, verify5 security#9).
+   * Reading an alert needs nothing more than `dashboard.read`, which every role holds, so the console shows the button only
+   * when this is `true`; the route answers `403 ACK_NOT_ALLOWED` to the rest. Absent on an older API: the console then asks the role.
+   */
+  canAcknowledge?: boolean;
 }
 
 export interface AdminAlerts {
@@ -301,7 +307,11 @@ export interface AdminUserRow {
   createdAt: string;
   lastLoginAt: string | null;
   totalBalance?: string;
-  amlOpenAlerts?: number;
+  /**
+   * AML data of a person needs `aml.read` (fx19, verify5 security#0): `null` means "not yours to see" — NEVER "none". `0` is "no open
+   * alerts". Absent on an older API.
+   */
+  amlOpenAlerts?: number | null;
   amlRiskLevel?: 'low' | 'medium' | 'high' | 'critical' | null;
   isDemo: boolean;
 }
@@ -333,7 +343,8 @@ export interface UserBalances {
 export interface UserRestriction {
   id: string;
   type: RestrictionType;
-  reason: string;
+  /** The sentence an agent wrote about the person: `null` for a role without `users.restrict`, `aml.read` or `rg.read` (fx19, verify5 security#0). */
+  reason: string | null;
   appliedAt: string;
   liftedAt: string | null;
   liftReason: string | null;
@@ -354,7 +365,8 @@ export interface AdminUserDetail {
   activeSessions: number;
   restrictions: UserRestriction[];
   kyc: { id: string; level: KycLevel; status: string; provider: string; createdAt: string }[];
-  amlAlerts: { id: string; riskLevel: string; rule: string; status: string; createdAt: string }[];
+  /** `null` without `aml.read` ("not yours to see"); `[]` means "no alerts" (fx19, verify5 security#0). */
+  amlAlerts: { id: string; riskLevel: string; rule: string; status: string; createdAt: string }[] | null;
   recentTransactions: {
     reference: string;
     type: TxType;

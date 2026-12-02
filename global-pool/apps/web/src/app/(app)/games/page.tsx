@@ -5,7 +5,7 @@ import { GamesLobby } from '@/components/games/lobby/games-lobby';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export const metadata: Metadata = {
-  title: 'Games lobby — GLOBAL POOL',
+  title: 'Games lobby',
   description:
     'GLOBAL POOL originals, table games, slots, live tables and draws. House edge or RTP on every tile; games use DEMO credits (no cash value).',
 };

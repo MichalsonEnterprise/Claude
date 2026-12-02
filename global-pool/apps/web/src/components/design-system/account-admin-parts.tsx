@@ -458,12 +458,12 @@ export function ContractCard({ state, demo = true }: { state: 'active' | 'paused
   return (
     <article data-slot="contract-card" data-state={state} className="flex w-full max-w-[440px] flex-col gap-3 rounded-xl border border-border-subtle bg-surface-default p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h4 className="text-label-l">GlobalPool {c.version}</h4>
+        <h4 className="text-label-l">DEMO contract {c.version}</h4>
         {c.badge}
         {demo && <DemoBadge size="xs" />}
       </div>
       <div className="flex flex-wrap items-center gap-2"><AddressChip address={c.addr} chain="arbitrum" size="s" demo /><span className="text-caption text-text-tertiary">Arbitrum Sepolia</span></div>
-      <p className="text-caption text-text-secondary">Audit: Audited — DEMO placeholder · 48 h timelock · 3-of-5 multisig</p>
+      <p className="text-caption text-text-secondary">Audit: none — DEMO placeholder values · the 48 h timelock and 3-of-5 multisig shown here are layout examples, not deployed controls</p>
       <p className="text-caption text-text-secondary">{c.note}</p>
       {c.action && <Button size="s" variant="secondary" className="self-start max-tablet:min-h-11">{c.action}</Button>}
     </article>
@@ -472,20 +472,20 @@ export function ContractCard({ state, demo = true }: { state: 'active' | 'paused
 
 export function EventStreamHeader() {
   return (
-    <div role="row" className="grid min-w-[1000px] grid-cols-[100px_170px_140px_1fr_110px_100px_140px] gap-3 border-b border-border-subtle bg-bg-secondary/60 px-4 py-2.5">
+    <div role="row" className="grid min-w-[1060px] grid-cols-[100px_220px_140px_1fr_110px_100px_140px] gap-3 border-b border-border-subtle bg-bg-secondary/60 px-4 py-2.5">
       {['Time', 'Event', 'Contract', 'Details', 'Network', 'Block', 'Tx hash'].map((h) => <span key={h} role="columnheader" className={HEAD}>{h}</span>)}
     </div>
   );
 }
 
 const EVENTS = {
-  EntryPurchased: ['18:05:41', 'GlobalPool v1.3.0', '35 entries · 350.00 USDT · round #1,248', '184,203,331', '0x3a1f…09bd'],
-  VRFRequested: ['20:00:04', 'GlobalPool v1.3.0', 'requestId 0x9f2c…e71a · round #1,248', '184,251,902', '0x9f2c…e71a'],
+  EntryPurchased: ['18:05:41', 'DEMO contract', '35 entries · 350.00 USDT · round #1,248', '184,203,331', '0x3a1f…09bd'],
+  VRFRequested: ['20:00:04', 'DEMO contract', 'requestId 0x9f2c…e71a · round #1,248', '184,251,902', '0x9f2c…e71a'],
   VRFFulfilled: ['20:00:41', 'VRF coordinator', 'requestId 0x9f2c…e71a · 3 confirmations', '184,251,917', '0x51c8…77d0'],
-  RoundSettled: ['20:02:10', 'GlobalPool v1.3.0', 'Round #1,248 settled · prizes credited', '184,251,944', '0xd02b…4a13'],
+  RoundSettled: ['20:02:10', 'DEMO contract', 'Round #1,248 settled · prizes credited', '184,251,944', '0xd02b…4a13'],
   WithdrawalExecuted: ['18:51:02', 'Treasury', 'WD-20931 · 1,500.00 USDT', '184,243,010', '0x77e1…c5a2'],
   WithdrawalFailed: ['18:52:44', 'Treasury', 'WD-20950 · broadcast reverted — refund pending, funds stay owed', '184,243,051', '0xa90c…12ff'],
-  RefundClaimed: ['20:04:12', 'GlobalPool v1.3.0', 'Round #1,245 · 300.00 USDT refunded to @nova.k', '184,252,010', '0x1be7…8c60'],
+  RefundClaimed: ['20:04:12', 'DEMO contract', 'Round #1,245 · 300.00 USDT refunded to @nova.k', '184,252,010', '0x1be7…8c60'],
 } as const;
 
 export type EventName = keyof typeof EVENTS;
@@ -495,10 +495,11 @@ export const EVENT_NAMES = Object.keys(EVENTS) as EventName[];
 export function EventStreamRow({ event, demo = true }: { event: EventName; demo?: boolean }) {
   const [t, c, d, b, h] = EVENTS[event];
   return (
-    <div role="row" data-slot="event-row" data-event={event} className={cn('grid min-w-[1000px] grid-cols-[100px_170px_140px_1fr_110px_100px_140px] items-center gap-3 border-b border-border-subtle px-4 py-2.5', event === 'WithdrawalFailed' && 'bg-status-danger-tint')}>
+    <div role="row" data-slot="event-row" data-event={event} className={cn('grid min-w-[1060px] grid-cols-[100px_220px_140px_1fr_110px_100px_140px] items-center gap-3 border-b border-border-subtle px-4 py-2.5', event === 'WithdrawalFailed' && 'bg-status-danger-tint')}>
       <span role="cell" className="text-caption tabular-nums text-text-secondary">{t} UTC</span>
       <span role="cell" className="flex items-center gap-1.5 text-label-m">
-        {event === 'WithdrawalFailed' && <CircleAlert aria-hidden className="size-4 text-text-danger" />}
+        {/* every row reserves the icon slot, so the event names line up; only a failure fills it (icon + word, never colour alone) */}
+        {event === 'WithdrawalFailed' ? <CircleAlert aria-hidden className="size-4 shrink-0 text-text-danger" /> : <span aria-hidden className="size-4 shrink-0" />}
         {event}{demo && <DemoBadge size="xs" />}
       </span>
       <span role="cell" className="text-caption text-text-secondary">{c}</span>

@@ -71,7 +71,7 @@ function AgeOption({ value, title, body }: { value: 'yes' | 'no'; title: string;
       <RadioPrimitive.Item
         id={id}
         value={value}
-        className="flex size-5 shrink-0 items-center justify-center rounded-full border-2 border-border-strong bg-surface-default outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus data-[state=checked]:border-brand"
+        className="flex size-5 shrink-0 items-center justify-center rounded-full border-2 border-border-strong bg-surface-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus data-[state=checked]:border-brand"
       >
         <RadioPrimitive.Indicator className="size-2.5 rounded-full bg-brand" />
       </RadioPrimitive.Item>

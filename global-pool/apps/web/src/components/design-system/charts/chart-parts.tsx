@@ -232,7 +232,7 @@ export function ChartLegend({
                 onPointerLeave={() => onHover?.(null)}
                 onFocus={() => onHover?.(it.key)}
                 onBlur={() => onHover?.(null)}
-                className="flex min-h-7 w-full items-center gap-2 rounded-xs px-1 text-left outline-none hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-border-focus max-tablet:min-h-11"
+                className="flex min-h-7 w-full items-center gap-2 rounded-xs px-1 text-left hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-border-focus max-tablet:min-h-11"
               >
                 {body}
               </button>

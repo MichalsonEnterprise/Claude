@@ -179,7 +179,8 @@ export function ResultBannerSpec({
 }) {
   const r = RESULT[kind];
   const Icon = r.icon;
-  const signed = Number(net) !== 0;
+  const amount = new MoneyDecimal(net);
+  const signed = !amount.isZero();
   return (
     <div
       role="status"
@@ -194,7 +195,7 @@ export function ResultBannerSpec({
           <p className="text-caption text-text-secondary">{detail}</p>
         </div>
         <div className="flex flex-col items-end">
-          <span className={cn('text-number-s tabular-nums', Number(net) > 0 ? 'text-text-success' : Number(net) < 0 ? 'text-text-danger' : 'text-text-primary')}>
+          <span className={cn('text-number-s tabular-nums', amount.gt(0) ? 'text-text-success' : amount.lt(0) ? 'text-text-danger' : 'text-text-primary')}>
             <CreditsAmount value={net} signed={signed} />
           </span>
           <span className="text-caption text-text-tertiary">Net</span>
@@ -239,7 +240,7 @@ export function HistoryStrip({ game, items }: { game: HistoryGame; items: readon
               <span
                 className={cn(
                   'inline-flex h-8 min-w-14 items-center justify-center rounded-full border px-2.5 text-label-s tabular-nums',
-                  Number(v) > 50.5 ? 'border-border-brand bg-brand-tint-subtle text-text-brand' : 'border-border-default bg-surface-raised text-text-secondary',
+                  new MoneyDecimal(v).gt(DEMO_SEED.target) ? 'border-border-brand bg-brand-tint-subtle text-text-brand' : 'border-border-default bg-surface-raised text-text-secondary',
                   i === 0 && 'ring-2 ring-border-brand ring-offset-2 ring-offset-surface-default',
                 )}
               >
@@ -276,6 +277,33 @@ export function demoRoll(seed = DEMO_SEED): ReturnType<typeof dice.playDice> {
     { target: seed.target, condition: seed.condition },
   );
 }
+
+/** Stake of the illustrative dice rounds (DEMO credits, no cash value). */
+export const DEMO_DICE_STAKE = '10.00';
+/** A winning round of the DEMO seed pair (roll over 50.50) and the nonce range of the history strip: found by computing, then pinned by a test. */
+export const DEMO_WIN_NONCE = 422;
+export const DEMO_HISTORY_NONCES: readonly number[] = [422, 421, 420, 419, 418, 417];
+
+/**
+ * One illustrative Pool Dice round COMPUTED with the game's own maths at `nonce` (never a typed roll): the banner, the history
+ * strip and the verifier on the same page therefore agree — "Verify result" on a banner reproduces exactly what it prints.
+ */
+export function demoDiceRound(nonce: number): { nonce: number; roll: string; win: boolean; net: string; round: string; detail: string } {
+  const r = demoRoll({ ...DEMO_SEED, nonce });
+  const payout = dicePayoutOf(DEMO_DICE_STAKE, r.multiplier);
+  const net = r.win ? new MoneyDecimal(payout).minus(DEMO_DICE_STAKE).toFixed(2) : new MoneyDecimal(DEMO_DICE_STAKE).negated().toFixed(2);
+  return {
+    nonce,
+    roll: r.roll,
+    win: r.win,
+    net,
+    round: `Round D-${88213 + (nonce - DEMO_SEED.nonce)} · nonce ${nonce}`,
+    detail: `Pool Dice · roll ${DEMO_SEED.condition} ${DEMO_SEED.target} · roll ${r.roll}`,
+  };
+}
+
+/** The history strip of the Dice specimen: the rolls of nonces 422 … 417, newest first. */
+export const demoDiceHistory = (): string[] => DEMO_HISTORY_NONCES.map((n) => demoDiceRound(n).roll);
 
 /** Game/Seed Display (Active · Rotated). Active: commitment + client seed + nonce; Rotated: the previous seed is revealed and matches its hash. */
 export function SeedDisplaySpec({ state }: { state: 'active' | 'rotated' }) {

@@ -1024,6 +1024,10 @@ export function UserRgTab() {
         <ReadOnlyNote>
           Admins can never loosen a player&apos;s limits or end a self-exclusion early.
         </ReadOnlyNote>
+        <p className="text-caption text-text-tertiary" data-testid="rg-personal-data-note">
+          Whether a named player is on a break or self-excluded is personal data about that person, not an anonymous
+          figure: it is shown only with the rg.read permission.
+        </p>
       </Panel>
     </div>
   );

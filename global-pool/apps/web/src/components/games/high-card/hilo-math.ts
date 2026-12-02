@@ -182,7 +182,11 @@ export function statTiles(input: {
   settled: boolean;
 }): StatTile[] {
   const { round, bet, settled } = input;
-  const skips: StatTile = { id: 'skips', label: 'Skips', value: 'Free · no payout change', tone: 'neutral', short: 'Free' };
+  // games#0: after the card limit skipping is closed — the tile says so instead of "Free"
+  const skips: StatTile =
+    round && !settled && round.skipAllowed === false
+      ? { id: 'skips', label: 'Skips', value: 'Closed · card limit', tone: 'neutral', short: 'Closed' }
+      : { id: 'skips', label: 'Skips', value: 'Free · no payout change', tone: 'neutral', short: 'Free' };
   if (round && settled && bet) {
     return [
       { id: 'result', label: 'Run result', value: x(round.multiplier), tone: round.status === 'lost' ? 'danger' : 'brand' },

@@ -48,7 +48,10 @@ export interface BarDatum {
   /** Tooltip header in the long date format ("23 Nov 2026 · Round #1,244"). */
   header: string;
   parts: readonly { key: string; value: string }[];
-  /** In-place annotation of an outlier ("Refunded") — a bar-less slot is labelled, never shown as zero. */
+  /**
+   * In-place annotation of a bucket that needs one ("Stakes refunded · fee kept"): printed above the bar, repeated as a Status
+   * row in the tooltip and as a Status column in the table view. A bucket is labelled, never shown as a bare zero.
+   */
   note?: string;
   /** Token override of the single series (tonal companion for an accruing / open bucket). */
   token?: string;
@@ -74,6 +77,7 @@ export function BarChart({
   xLabelEvery = 2,
   hiddenSeries = [],
   highlightSeries = null,
+  initialActive = null,
   className,
 }: {
   data: readonly BarDatum[];
@@ -88,15 +92,18 @@ export function BarChart({
   hiddenSeries?: readonly string[];
   /** Legend hover: every other series dims. */
   highlightSeries?: string | null;
+  /** Bar whose tooltip is open on first render (used by tests that read the tooltip rows from static markup). */
+  initialActive?: number | null;
   className?: string;
 }) {
-  const [active, setActive] = React.useState<number | null>(null);
+  const [active, setActive] = React.useState<number | null>(initialActive);
   const refs = React.useRef<(HTMLButtonElement | null)[]>([]);
   const visible = series.filter((s) => !hiddenSeries.includes(s.key));
   const rows = data.map((d) => ({
     ...d,
     shown: d.parts.filter((p) => visible.some((s) => s.key === p.key)),
   }));
+  // number-ok: bar-height geometry only (the printed totals stay decimal strings)
   const totals = rows.map((r) => Number(stackTotal(r.shown)));
   const axisMax = niceMax(Math.max(0, ...totals) * 1.04);
   const ticks = niceTicks(axisMax, 4);
@@ -158,17 +165,16 @@ export function BarChart({
                   type="button"
                   tabIndex={i === (active ?? 0) ? 0 : -1}
                   aria-label={`${r.header}: ${
-                    r.note ??
-                    (mode === 'stacked'
+                    mode === 'stacked'
                       ? `${denseAggregate(stackTotal(r.shown), unit)} total`
-                      : chartMoney(stackTotal(r.shown), unit))
-                  }`}
+                      : chartMoney(stackTotal(r.shown), unit)
+                  }${r.note ? ` — ${r.note}` : ''}`}
                   onPointerEnter={() => setActive(i)}
                   onPointerLeave={() => setActive((a) => (a === i ? null : a))}
                   onFocus={() => setActive(i)}
                   onBlur={() => setActive((a) => (a === i ? null : a))}
                   onKeyDown={(e) => onKey(e, i)}
-                  className="group/bar relative flex h-full min-w-0 flex-1 items-end justify-center rounded-xs outline-none focus-visible:outline-2 focus-visible:outline-border-focus max-tablet:min-w-0"
+                  className="group/bar relative flex h-full min-w-0 flex-1 items-end justify-center rounded-xs focus-visible:outline-2 focus-visible:outline-border-focus max-tablet:min-w-0"
                 >
                   <span className="flex w-full max-w-6 flex-col-reverse gap-[2px]" style={{ height: '100%', justifyContent: 'flex-start' }}>
                     {segs.map((s, k) => {
@@ -206,7 +212,9 @@ export function BarChart({
                   {r.note && (
                     <span
                       aria-hidden
-                      className="absolute bottom-1 left-1/2 -translate-x-1/2 rotate-180 text-caption whitespace-nowrap text-text-tertiary [writing-mode:vertical-rl]"
+                      data-part="bar-note"
+                      className="absolute left-1/2 -translate-x-1/2 rotate-180 text-caption whitespace-nowrap text-text-tertiary [writing-mode:vertical-rl]"
+                      style={{ bottom: `calc(${top}% + 6px)` }}
                     >
                       {r.note}
                     </span>
@@ -219,19 +227,18 @@ export function BarChart({
             <ChartTooltip
               type={mode === 'stacked' ? 'multi' : 'single'}
               header={activeRow.header}
-              rows={
-                activeRow.note
-                  ? [{ key: 'note', name: 'Status', value: activeRow.note }]
-                  : activeRow.shown.map((p) => ({
-                      key: p.key,
-                      name: series.find((s) => s.key === p.key)?.label ?? p.key,
-                      value: mode === 'stacked' ? denseAggregate(p.value, unit) : chartMoney(p.value, unit),
-                      token: colorOf(p.key, activeRow).token,
-                      shape: 'rect' as const,
-                    }))
-              }
+              rows={[
+                ...activeRow.shown.map((p) => ({
+                  key: p.key,
+                  name: series.find((s) => s.key === p.key)?.label ?? p.key,
+                  value: mode === 'stacked' ? denseAggregate(p.value, unit) : chartMoney(p.value, unit),
+                  token: colorOf(p.key, activeRow).token,
+                  shape: 'rect' as const,
+                })),
+                ...(activeRow.note ? [{ key: 'note', name: 'Status', value: activeRow.note }] : []),
+              ]}
               total={
-                mode === 'stacked' && !activeRow.note
+                mode === 'stacked'
                   ? { name: 'Total', value: denseAggregate(stackTotal(activeRow.shown), unit) }
                   : undefined
               }
@@ -269,6 +276,7 @@ export function BarChartTable({
   unit?: string;
   caption: string;
 }) {
+  const hasNotes = data.some((d) => d.note);
   return (
     <TableContainer className="max-h-72 overflow-y-auto">
       <Table density="compact">
@@ -282,6 +290,7 @@ export function BarChartTable({
               </TableHead>
             ))}
             {mode === 'stacked' && <TableHead align="right">Total</TableHead>}
+            {hasNotes && <TableHead>Status</TableHead>}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -292,13 +301,12 @@ export function BarChartTable({
                 const p = d.parts.find((x) => x.key === s.key);
                 return (
                   <TableCell key={s.key} align="right">
-                    {d.note ? <span className="text-text-tertiary">{d.note}</span> : p ? chartMoney(p.value, unit) : '—'}
+                    {p ? chartMoney(p.value, unit) : '—'}
                   </TableCell>
                 );
               })}
-              {mode === 'stacked' && (
-                <TableCell align="right">{d.note ? '—' : chartMoney(stackTotal(d.parts), unit)}</TableCell>
-              )}
+              {mode === 'stacked' && <TableCell align="right">{chartMoney(stackTotal(d.parts), unit)}</TableCell>}
+              {hasNotes && <TableCell className="text-text-secondary">{d.note ?? '—'}</TableCell>}
             </TableRow>
           ))}
         </TableBody>

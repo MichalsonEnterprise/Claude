@@ -166,7 +166,7 @@ export function useStatefulRound<B extends StatefulBet>(opts: StatefulRoundOptio
         void qc.invalidateQueries({ queryKey: authKeys.accountStatus });
       }
       if (e.kind === 'network') setLostRequest(true);
-      if (e.kind === 'conflict' || e.kind === 'round_in_progress' || e.kind === 'network') void current.refetch();
+      if (e.kind === 'conflict' || e.kind === 'action_not_allowed' || e.kind === 'round_in_progress' || e.kind === 'network') void current.refetch();
       void qc.invalidateQueries({ queryKey: gameKeys.credits });
     },
   });

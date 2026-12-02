@@ -53,18 +53,41 @@ const ALL = 'all';
  * free text about a player's gambling or identity checks, delivery counts — verify4 security#7). Never an error, never "undefined":
  * a dash with a name for screen readers; `AuditDashNote` says what a dash can mean.
  */
-export function Dash({ what }: { what: string }) {
+export function Dash({ what, why }: { what: string; why?: string }) {
+  const label = why ? `${what}: ${why}` : `${what}: not recorded, or not shown to your role`;
   return (
-    <span className="text-text-tertiary" title={`${what}: not recorded, or not shown to your role`}>
+    <span className="text-text-tertiary" title={label} data-testid={why ? 'audit-dash-narrower' : undefined}>
       <span aria-hidden>—</span>
-      <span className="sr-only">{what}: not recorded, or not shown to your role</span>
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}
+
+/** What the dash of a free-text field on a row ABOUT A PLAYER says: the text exists, a narrower permission shows it (fx19, verify5 security#5). */
+export const NEEDS_NARROWER_PERMISSION = 'Needs a narrower permission';
+
+/** A row about a named person: the player is its target, or it is one of the families whose reason is free text about a player. */
+export function isPlayerRow(r: Pick<AuditRow, 'targetType' | 'action'>): boolean {
+  return r.targetType === 'user' || /^(user\.|kyc\.|rg\.|approval\.)/u.test(r.action);
+}
+
+/** The Reason of a feed row: the text, or — when the API left it out — a dash that says WHY on a row about a player. */
+export function ReasonCell({ r }: { r: Pick<AuditRow, 'reason' | 'targetType' | 'action'> }) {
+  if (r.reason) return <>{r.reason}</>;
+  if (!isPlayerRow(r)) return <Dash what="Reason" />;
+  // a dash WITH its label, visible: the text exists, a narrower permission shows it (not "empty", not an error)
+  const why = `${NEEDS_NARROWER_PERMISSION} (the free text written about a player)`;
+  return (
+    <span className="text-text-tertiary" title={`Reason: ${why}`} data-testid="audit-dash-narrower">
+      <span aria-hidden>—</span> <span className="text-caption">{NEEDS_NARROWER_PERMISSION}</span>
+      <span className="sr-only">. Reason: the free text written about a player is not shown to your role</span>
     </span>
   );
 }
 
 /** The one sentence under the feed that says what the dashes mean. */
 export const AUDIT_DASH_NOTE =
-  'A dash means the field is empty or is not shown to your role: who signed in and from where, the free text written about a player’s restrictions, identity checks or gambling, and the per-type delivery counts of a marketing send need a narrower permission. The row itself is never left out.';
+  'A dash means the field is empty or is not shown to your role: who signed in and from where, the free text written about a player’s restrictions, identity checks or gambling (the reason of any entry about a player: “Needs a narrower permission”), and the per-type delivery counts of a marketing send need a narrower permission. The row itself is never left out.';
 
 /** The per-type delivered counts of a `marketing.dispatched` row: numbers with the permission, a dash where the API left them out. */
 export function DispatchCounts({ metadata }: { metadata: Record<string, unknown> | null }) {
@@ -207,7 +230,7 @@ export function AuditEntry({ r, defaultOpen = false }: { r: AuditRow; defaultOpe
         </span>
         <TargetCell r={r} />
         <span className="hidden min-w-0 text-body-s text-text-secondary laptop:line-clamp-2">
-          {r.reason ?? <Dash what="Reason" />}
+          <ReasonCell r={r} />
         </span>
         <span className="hidden font-mono text-mono-s text-text-tertiary laptop:block">
           {r.ip ?? <Dash what="Source address" />}
@@ -238,7 +261,9 @@ export function AuditEntry({ r, defaultOpen = false }: { r: AuditRow; defaultOpe
           <dl className="flex flex-col gap-1.5 text-caption">
             <div className="laptop:hidden">
               <dt className="text-text-tertiary">Reason</dt>
-              <dd className="text-body-s text-text-primary">{r.reason ?? <Dash what="Reason" />}</dd>
+              <dd className="text-body-s text-text-primary">
+                <ReasonCell r={r} />
+              </dd>
             </div>
             <div>
               <dt className="text-text-tertiary">Entry</dt>

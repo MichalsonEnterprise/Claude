@@ -100,22 +100,41 @@ export class AdminAuthService {
       });
       throw new AppError('UNAUTHENTICATED', INVALID, slot.lockedNow ? { locked: true } : undefined);
     }
-    // Count the attempt BEFORE checking anything (row lock on the fresh row): parallel guesses cannot share one
+    // The password is checked FIRST (one argon2 verify, as before: a real one, or a dummy one for a locked account) but nothing is revealed
+    // before the attempt is counted. A REPLAY — right password, and a code that is valid for this factor but belongs to an already accepted
+    // step (a double click, a retry) — is recognised here, BEFORE an attempt is reserved: it never touches the counter, so a burst of any
+    // size cannot trip the lock and no `admin.login.locked` row is written for a request that was never a guess (verify5 runner#3 /
+    // power#7). A locked account skips this: it answers 403 as before.
+    const lockedAtRead = admin.lockedUntil !== null && admin.lockedUntil > now;
+    const passwordOk = await argon2.verify(admin.passwordHash, input.password).catch(() => false);
+    let factor = passwordOk && !lockedAtRead ? await this.totp.find({ adminUserId: admin.id }) : null;
+    if (factor?.status === 'active' && (await this.totp.isAcceptedReplay(factor, input.totpCode))) {
+      await this.audit.record({
+        actorType: 'admin',
+        actorId: admin.id,
+        actorLabel: admin.name,
+        action: 'admin.login.failed',
+        reason: 'replayed_totp',
+        outcome: 'failure',
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        requestId: meta.requestId,
+        metadata: { attempts: admin.failedLoginAttempts },
+      });
+      throw new AppError('UNAUTHENTICATED', INVALID);
+    }
+    // Count the attempt BEFORE checking anything else (row lock on the fresh row): parallel guesses cannot share one
     // stale counter, the lock lands on the last allowed attempt and a slow request can never clear it.
     const slot = await this.reserveAdminAttempt(admin.id, now);
-    if (slot.lockedUntil && !slot.lockedNow) {
-      await argon2.verify(await this.getDummyHash(), input.password).catch(() => false);
-      throw this.lockedError(slot.lockedUntil);
-    }
-    const passwordOk = await argon2.verify(admin.passwordHash, input.password).catch(() => false);
+    if (slot.lockedUntil && !slot.lockedNow) throw this.lockedError(slot.lockedUntil);
     let totpOk = false;
-    /** The password is right and the code is a valid one of an ALREADY ACCEPTED step: a double click or a retry, not a guess (verify4 security#5). */
+    /** The code is a valid one of an ALREADY ACCEPTED step that became so while this request ran (the first use and its repeats were simultaneous): a retry, not a guess (verify4 security#5). */
     let replay = false;
     if (passwordOk) {
-      const secret = await this.totp.find({ adminUserId: admin.id });
-      if (secret?.status === 'active') {
+      factor ??= await this.totp.find({ adminUserId: admin.id });
+      if (factor?.status === 'active') {
         // A locked TOTP factor is a plain failure here (generic 401), never a 423 that would confirm the password.
-        const outcome = await this.totp.verifyRow(secret, input.totpCode, { allowBackup: false });
+        const outcome = await this.totp.verifyRow(factor, input.totpCode, { allowBackup: false });
         totpOk = outcome.ok;
         replay = outcome.replay === true;
       }

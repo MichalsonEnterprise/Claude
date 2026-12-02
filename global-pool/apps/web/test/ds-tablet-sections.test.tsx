@@ -130,8 +130,8 @@ describe('CMP-11 Charts section', () => {
     // each card header has its own DEMO badge (tooltips add more)
     expect(count(c, /data-slot="demo-badge"/g)).toBeGreaterThanOrEqual(cards);
   });
-  it('renders three gauges, eight progress rings, two heat strips, a donut and bar charts with table views', () => {
-    expect(count(c, /data-slot="gauge"/g)).toBe(3);
+  it('renders three gauges + the four scale-position gauges, eight progress rings, two heat strips, a donut and bar charts with table views', () => {
+    expect(count(c, /data-slot="gauge"/g)).toBe(7); // 3 states + 4 positions (0 – 100 scale: 20 · 60 · 81 · 99.97)
     expect(count(c, /data-slot="progress-ring"/g)).toBe(8);
     expect(count(c, /data-slot="heat-strip"/g)).toBe(2);
     expect(count(c, /data-slot="donut-chart"/g)).toBe(1);
@@ -150,9 +150,11 @@ describe('CMP-11 Charts section', () => {
     expect(POOL_POINTS).toHaveLength(14);
     expect(POOL_POINTS.at(-1)).toMatchObject({ roundNumber: 1248, pool: '186400.00', status: 'open' });
     expect(POOL_POINTS.find((p) => p.status === 'cancelled')?.roundNumber).toBe(1245);
-    expect(FEES_PER_ROUND.find((f) => f.note)?.note).toBe('Refunded'); // cancelled ≠ zero: labelled
-    // a cancelled round refunds every entry in full: no fee was collected, so no bar — the label says why
-    expect(FEES_PER_ROUND.find((f) => f.note)?.parts).toEqual([{ key: 'fees', value: '0.00' }]);
+    // cancelled ≠ zero, and the ledger rule is: the STAKES of a cancelled round are refunded, its platform fee (0.05 per entry) is KEPT
+    // (docs/API.md; owner question b). So the bar is drawn at the retained fee and the label says both halves — "Refunded" alone
+    // would imply the fee went back too (ds#3).
+    expect(FEES_PER_ROUND.find((f) => f.note)?.note).toBe('Stakes refunded · fee kept');
+    expect(FEES_PER_ROUND.find((f) => f.note)?.parts).toEqual([{ key: 'fees', value: '206.00' }]); // 4,120 entries × 0.05
     expect(FEES_PER_ROUND.at(-1)?.token).toBe('chart-series-4'); // the accruing round uses the tonal companion
     expect(DEPOSITS_BY_NETWORK).toHaveLength(14);
     expect(LAST_50_SPINS).toHaveLength(50);
@@ -238,7 +240,7 @@ describe('chart components', () => {
       expect(g).toContain('role="meter"');
       expect(g).toContain('SLO');
       expect(g).toContain('98.00%');
-      expect(g).toContain('100%');
+      expect(g).toContain('100.00%');
     }
   });
 
@@ -450,7 +452,7 @@ describe('MOB-12 tablet sheet section', () => {
     expect(t).toContain('data-testid="switch-points"');
     expect(t).toContain('768 – 1279');
     expect(t).toContain('data-testid="pinned-demo"');
-    expect(t).toContain('tablet:max-laptop:[&amp;_tr&gt;:first-child]:sticky');
+    expect(t).toContain('tablet:max-laptop:[&amp;_tr&gt;:first-child:not([colspan])]:sticky');
     expect(count(t, /Deviation/g)).toBeGreaterThanOrEqual(2);
   });
 });

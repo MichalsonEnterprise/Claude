@@ -7,8 +7,10 @@ import { cn } from '@/lib/utils';
 
 /**
  * Button (Figma Button/Primary · Secondary · Ghost · Danger · Gold · Icon).
- * Sizes S 32 / M 40 / L 48. States: hover, pressed (:active), focus-visible (2px mint outline + 2px offset),
- * disabled, loading. Gold is reserved for jackpot / Global Pool participation CTAs (decision #14).
+ * Sizes S 32 / M 40 / L 48 on desktop (≥ 1024). Below 1024 (touch layouts) S and M grow to a 44 px minimum hit area — `max-lg:min-h-11`
+ * (and `min-w-11` for icon buttons) — so the desktop density is untouched (web#8, wave-4 verification; the brief asks for 44 px
+ * targets at 390 and 768). Text links (`variant="link"`) stay inline. States: hover, pressed (:active), focus-visible (2px mint
+ * outline + 2px offset), disabled, loading. Gold is reserved for jackpot / Global Pool participation CTAs (decision #14).
  */
 export const buttonVariants = cva(
   [
@@ -44,13 +46,13 @@ export const buttonVariants = cva(
         link: 'h-auto px-0 text-text-brand underline-offset-4 hover:underline disabled:text-text-disabled aria-disabled:text-text-disabled',
       },
       size: {
-        s: 'h-8 px-3 text-label-m [&_svg:not([class*=size-])]:size-4',
-        m: 'h-10 px-4 text-label-m [&_svg:not([class*=size-])]:size-[18px]',
+        s: 'h-8 px-3 text-label-m max-lg:min-h-11 [&_svg:not([class*=size-])]:size-4',
+        m: 'h-10 px-4 text-label-m max-lg:min-h-11 [&_svg:not([class*=size-])]:size-[18px]',
         l: 'h-12 px-5 text-label-l [&_svg:not([class*=size-])]:size-5',
       },
       block: { true: 'w-full' },
     },
-    compoundVariants: [{ variant: 'link', className: 'h-auto px-0' }],
+    compoundVariants: [{ variant: 'link', className: 'h-auto px-0 max-lg:min-h-0' }],
     defaultVariants: { variant: 'primary', size: 'm' },
   },
 );
@@ -153,7 +155,7 @@ export function Button({
   );
 }
 
-const iconButtonVariants = cva(
+export const iconButtonVariants = cva(
   [
     'inline-flex shrink-0 items-center justify-center rounded-md text-icon-default transition-colors duration-150 ease-standard',
     'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus',
@@ -167,8 +169,8 @@ const iconButtonVariants = cva(
           'border border-border-default bg-surface-raised hover:border-border-strong hover:bg-ink-600 active:bg-ink-550 disabled:bg-surface-default',
       },
       size: {
-        s: 'size-8 [&_svg:not([class*=size-])]:size-4',
-        m: 'size-10 [&_svg:not([class*=size-])]:size-5',
+        s: 'size-8 max-lg:min-h-11 max-lg:min-w-11 [&_svg:not([class*=size-])]:size-4',
+        m: 'size-10 max-lg:min-h-11 max-lg:min-w-11 [&_svg:not([class*=size-])]:size-5',
         l: 'size-12 [&_svg:not([class*=size-])]:size-6',
       },
     },

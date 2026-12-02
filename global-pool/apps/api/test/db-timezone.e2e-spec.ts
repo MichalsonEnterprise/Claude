@@ -24,7 +24,7 @@ import { PreferencesService } from '../src/modules/community/preferences.service
 import { WinnersService } from '../src/modules/community/winners.service';
 import { BetsQueryService } from '../src/modules/promotions/bets-query.service';
 
-import { bearer, createTestApp, newPlayer, uid, type TestApp } from './helpers';
+import { bearer, createTestApp, newPlayer, tamperGameResults, uid, type TestApp } from './helpers';
 
 let t: TestApp;
 const LA = 'America/Los_Angeles';
@@ -234,8 +234,11 @@ describe('the hazard and the explicit remedy', () => {
     // leave nothing behind: the huge amounts above would otherwise top every later "biggest win" list of the shared
     // test database (community.e2e-spec.ts orders by win) and the player would stay listed on the public boards
     await t.http().put('/community/preferences').set(bearer(p.token)).send({ showOnPublicBoards: false }).expect(200);
-    await t.prisma.gameResult.deleteMany({ where: { userId: p.userId } });
-    await t.prisma.gameSession.deleteMany({ where: { userId: p.userId } });
+    // settled bets are final (migration 20261204090000): the cleanup switches the guard off inside one transaction
+    await tamperGameResults(t.prisma, async (db) => {
+      await db.gameResult.deleteMany({ where: { userId: p.userId } });
+      await db.gameSession.deleteMany({ where: { userId: p.userId } });
+    });
     utcWins.invalidate();
     utcBoard.invalidate();
   });
@@ -327,7 +330,10 @@ describe('wave-2 windowed statements spell the UTC conversion out (verify3 money
         ['17.000000', '4.000000'],
       ]);
     }
-    await t.prisma.gameResult.deleteMany({ where: { userId: p.userId } });
-    await t.prisma.gameSession.deleteMany({ where: { userId: p.userId } });
+    // settled bets are final (migration 20261204090000): the cleanup switches the guard off inside one transaction
+    await tamperGameResults(t.prisma, async (db) => {
+      await db.gameResult.deleteMany({ where: { userId: p.userId } });
+      await db.gameSession.deleteMany({ where: { userId: p.userId } });
+    });
   });
 });

@@ -21,7 +21,7 @@ import { resolve } from 'node:path';
 import { ADMIN_ROLES, PERMISSIONS, PERMISSION_POLICY, ROLE_PERMISSIONS } from '@gp/shared/enums';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createTestApp, ensureRbac, type TestApp } from './helpers';
+import { createTestApp, ensureGameRow, ensureRbac, type TestApp } from './helpers';
 
 let t: TestApp;
 const apiRoot = resolve(__dirname, '..');
@@ -167,6 +167,7 @@ describe('RBAC catch-up migration', () => {
     await t.prisma.adminRolePermission.create({ data: { roleId: sup.id, permissionId: phantom.id } });
     // a title an OLD approval switched off (the activation mirrored enabled:false into games.enabled): restored by the migration
     const slug = 'fortune-ring';
+    await ensureGameRow(t.prisma, slug); // a freshly created _test database has no games row until some spec creates it (verify5 power#3)
     const hadActivation = (await t.prisma.gameConfigActivation.count({ where: { gameSlug: slug } })) > 0;
     await t.prisma.game.update({ where: { slug }, data: { enabled: false } });
     runSql(CLEANUP, 'cleanup migration');

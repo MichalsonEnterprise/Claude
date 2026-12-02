@@ -105,21 +105,146 @@ export function gameSettingsBounds(slug: string): GameSettingsBounds {
 }
 
 /**
- * What the engine PUBLISHES about its edge, worded the way docs/GAMES.md states it (no external certificate is on record, so
- * nothing here is called "certified"): Twenty-One is an approximation that assumes basic strategy; Pool Dice and Pinfall return
- * slightly less than the nominal 99.00 % once multipliers are truncated; Keno is a range per table.
+ * The edge a title PUBLISHES, with its exact range (verify5 games#3). Several titles truncate a multiplier (Pool Dice 4 decimals, Vault
+ * Sweeper and High Card 2 decimals, Pinfall and Keno tables are rounded by design), so their exact return is NOT the flat nominal figure:
+ * a tile or a rules page that says "1.00 % house edge, RTP 99.00 %" for them overstates the return. The ranges below are the exact
+ * enumerations of `test/fair/rtp.test.ts` and `test/fx19-games.test.ts`, rounded OUTWARD (the lower RTP down, the upper RTP up):
+ *
+ *  · Pool Dice      RTP 98.98–99.00 %   (edge 1.00–1.02 %)
+ *  · Vault Sweeper  RTP 98.28–99.00 %   (edge 1.00–1.72 %; the lowest is 1 mine after 4 gems)
+ *  · High Card      RTP 98.46–99.00 % PER CALL (edge 1.00–1.54 %); a run of k calls returns at most 0.99^k (two calls can return 97.37 %)
+ *  · Pool Keno      RTP 98.65–99.00 % per payout table (edge 1.00–1.35 %)
+ *  · Pinfall        RTP 98.98–99.02 % per board (edge 0.98–1.02 %); the designed 16-row Medium board returns 99.016 %
+ *  · Twenty-One     ≈ 0.50 % with basic strategy (an approximation: it depends on the player's decisions)
+ *
+ * Every other title returns its nominal figure exactly (Skyline and Orbit Rush within 0.000001 %, Fortune Ring exactly, Double Side
+ * 98.00 %, Roulette 97.30 %). No paytable is changed by this: it is wording. Nothing here is called "certified" (no external certificate
+ * is on record).
+ */
+export interface PublishedEdge {
+  slug: string;
+  /** The designed figures ('1.00' / '99.00'): what the old flat label said. Kept so a response field never changes shape. */
+  nominalHouseEdgePercent: string;
+  nominalRtpPercent: string;
+  /** The exact range in percent: the LOWEST edge (highest RTP) and the HIGHEST edge (lowest RTP). */
+  minHouseEdgePercent: string;
+  maxHouseEdgePercent: string;
+  minRtpPercent: string;
+  maxRtpPercent: string;
+  /** `edge` = exactly the nominal figure · `approx` = a range (truncation) or an approximation (Twenty-One). */
+  kind: 'edge' | 'approx';
+  /** A column / tile figure: `1.00%` · `1.00–1.72%` · `≈0.50%`. */
+  display: string;
+  /** The tile / list label (the `edgeLabel` of GET /games): `1.00–1.72% house edge`. */
+  label: string;
+  /** One honest sentence for the rules page; null when nothing needs explaining. */
+  detail: string | null;
+}
+
+const EXACT: Record<string, { minRtp: string; maxRtp: string; detail: string }> = {
+  'pool-dice': {
+    minRtp: '98.98',
+    maxRtp: '99.00',
+    detail: 'Nominal 1.00 %; the exact RTP is 98.98–99.00 % because the multiplier is truncated to 4 decimals.',
+  },
+  'vault-sweeper': {
+    minRtp: '98.28',
+    maxRtp: '99.00',
+    detail:
+      'Nominal 1.00 %; the exact RTP of a cash-out is 98.28–99.00 % because the multiplier is truncated to 2 decimals (the lowest is 1 mine after 4 gems), so the house edge is up to 1.72 %.',
+  },
+  'high-card': {
+    minRtp: '98.46',
+    maxRtp: '99.00',
+    detail:
+      'Nominal 1.00 % per call; one call returns 98.46–99.00 % (the run multiplier is truncated to 2 decimals), so the house edge is up to 1.54 % per call. A run of k calls returns at most 0.99^k (two calls can return as little as 97.37 %).',
+  },
+  'pool-keno': {
+    minRtp: '98.65',
+    maxRtp: '99.00',
+    detail: 'Nominal 1.00 %; the exact RTP is 98.65–99.00 % per payout table, so the house edge is up to 1.35 %.',
+  },
+  pinfall: {
+    minRtp: '98.98',
+    maxRtp: '99.02',
+    detail: 'Nominal 1.00 %; the exact RTP is 98.98–99.02 % per board (the designed 16-row Medium board returns 99.016 %).',
+  },
+};
+
+const hundred = (v: string) => money(100).minus(money(v)).toFixed(2);
+
+export function publishedEdge(info: Pick<FairGameInfo, 'slug' | 'houseEdgePercent' | 'rtpPercent'>): PublishedEdge {
+  const nominal = {
+    nominalHouseEdgePercent: info.houseEdgePercent,
+    nominalRtpPercent: info.rtpPercent,
+  };
+  if (info.slug === 'twenty-one') {
+    return {
+      slug: info.slug,
+      ...nominal,
+      minHouseEdgePercent: info.houseEdgePercent,
+      maxHouseEdgePercent: info.houseEdgePercent,
+      minRtpPercent: info.rtpPercent,
+      maxRtpPercent: info.rtpPercent,
+      kind: 'approx',
+      display: `≈${info.houseEdgePercent}%`,
+      label: `≈${info.houseEdgePercent}% house edge (with basic strategy)`,
+      detail: 'About 0.50 % with basic strategy; the real return depends on the player’s decisions.',
+    };
+  }
+  const exact = EXACT[info.slug];
+  if (!exact) {
+    return {
+      slug: info.slug,
+      ...nominal,
+      minHouseEdgePercent: info.houseEdgePercent,
+      maxHouseEdgePercent: info.houseEdgePercent,
+      minRtpPercent: info.rtpPercent,
+      maxRtpPercent: info.rtpPercent,
+      kind: 'edge',
+      display: `${info.houseEdgePercent}%`,
+      label: `${info.houseEdgePercent}% house edge`,
+      detail: null,
+    };
+  }
+  const min = hundred(exact.maxRtp);
+  const max = hundred(exact.minRtp);
+  const display = `${min}–${max}%`;
+  return {
+    slug: info.slug,
+    ...nominal,
+    minHouseEdgePercent: min,
+    maxHouseEdgePercent: max,
+    minRtpPercent: exact.minRtp,
+    maxRtpPercent: exact.maxRtp,
+    kind: 'approx',
+    display,
+    label: `${display} house edge${info.slug === 'high-card' ? ' per call' : ''}`,
+    detail: exact.detail,
+  };
+}
+
+/**
+ * The one-line "House edge / RTP" fact of the admin config page and the rules text, worded the way docs/GAMES.md states it (no external
+ * certificate is on record, so nothing here is called "certified"): Twenty-One is an approximation that assumes basic strategy; the
+ * titles that truncate a multiplier carry their exact RTP range and the upper bound of the edge.
  */
 export function publishedEdgeText(info: Pick<FairGameInfo, 'slug' | 'houseEdgePercent' | 'rtpPercent'>): string {
   const base = `${info.houseEdgePercent}% / ${info.rtpPercent}%`;
+  const e = publishedEdge(info);
   switch (info.slug) {
     case 'twenty-one':
       return `≈ ${info.houseEdgePercent}% / ≈ ${info.rtpPercent}% (with basic strategy; depends on the player's decisions)`;
     case 'pool-dice':
-      return `${base} nominal (exact RTP 98.98–99.00% after the multiplier is truncated to 4 decimals)`;
+      return `${base} nominal (exact RTP 98.98–99.00% after the multiplier is truncated to 4 decimals; house edge up to ${e.maxHouseEdgePercent}%)`;
     case 'pinfall':
-      return `${base} nominal (exact RTP 98.98–99.00% per board; the designed 16-row Medium board returns 99.016%)`;
+      return `${base} nominal (exact RTP 98.98–99.02% per board; the designed 16-row Medium board returns 99.016%)`;
     case 'pool-keno':
-      return `${base} nominal (exact RTP 98.65–99.00% per payout table)`;
+      return `${base} nominal (exact RTP 98.65–99.00% per payout table; house edge up to ${e.maxHouseEdgePercent}%)`;
+    case 'vault-sweeper':
+      return `${base} nominal (exact RTP 98.28–99.00% after the multiplier is truncated to 2 decimals; house edge up to ${e.maxHouseEdgePercent}%)`;
+    case 'high-card':
+      return `${base} nominal per call (exact RTP 98.46–99.00% per call after the multiplier is truncated to 2 decimals; house edge up to ${e.maxHouseEdgePercent}% per call; a run of k calls returns at most 0.99^k)`;
     default:
       return base;
   }

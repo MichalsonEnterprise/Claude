@@ -356,41 +356,44 @@ export const mockVerifierSample = (): VerifierSample => ({
 });
 
 /**
- * Latest VRF draw. While round #1,248 is open the latest draw is #1,247 (26 Nov; request id is a chart-only
- * DEMO value); between rounds it is #1,248 from @gp/shared/demo.
+ * EXAMPLE of how a draw looks (mock data source only — the API build reads the real latest settled round, see
+ * `fetchDrawRandomness` in ./queries.ts). It names no chain and says nothing is "verified on-chain": it is an
+ * illustration, labelled "Example of how a draw looks (DEMO)" on the page (web#3, wave-4 verification).
  */
 export const mockDrawRandomness = (scenario: HomeScenario): DrawRandomnessView => {
   const d = DEMO_ROUND_1248_DRAW;
   const latest = scenario.round === 'none';
   return {
     roundNumber: latest ? 1248 : 1247,
-    network: 'Arbitrum One',
+    provider: 'example',
+    network: null,
     requestIdDisplay: latest ? d.requestIdDisplay : '0x4b7e…a913',
     explorerUrl: null,
     status: 'settled',
+    recomputedMatches: null,
     steps: [
       {
         id: 'requested',
         title: 'Randomness requested',
-        description: 'Round closed at 20:00:00 UTC; the contract requested randomness.',
+        description: 'The round closes and the pool asks the randomness provider for one random word.',
         meta: '20:00:04 UTC',
       },
       {
         id: 'awaiting',
-        title: 'Awaiting VRF response',
-        description: 'Response delivered by the Chainlink oracle network.',
+        title: 'Waiting for the provider',
+        description: 'The provider answers with one random word; the platform cannot choose it.',
         meta: '37 s',
       },
       {
         id: 'fulfilled',
         title: 'Randomness fulfilled',
-        description: 'Random words verified on-chain — they can’t be altered.',
-        meta: `20:00:41 UTC · ${d.confirmations} confirmations`,
+        description: 'The random word is stored with the round and published.',
+        meta: '20:00:41 UTC',
       },
       {
         id: 'settled',
         title: 'Round settled',
-        description: `${PRIZES_PER_ROUND} winning entries selected by the contract; prizes credited to Owed.`,
+        description: `${PRIZES_PER_ROUND} winning entries selected by the published algorithm; prizes credited to Owed.`,
         meta: '20:02:10 UTC',
       },
     ],

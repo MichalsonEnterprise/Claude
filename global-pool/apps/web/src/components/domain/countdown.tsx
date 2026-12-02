@@ -3,6 +3,7 @@
 import { formatDateTimeUTC } from '@gp/shared/format';
 import * as React from 'react';
 
+import { serverClockOffsetMs, syncServerClock } from '@/lib/data/server-clock';
 import { cn } from '@/lib/utils';
 
 export interface CountdownParts {
@@ -29,23 +30,40 @@ function partsUntil(targetMs: number, nowMs: number): CountdownParts {
  * Ticks once a second toward an absolute ISO time. Never a fake timer (DEV_CONVENTIONS): the remaining time
  * is always derived from the real close time. `demoNow` anchors the clock at a DEMO "now" (e.g. the demo
  * sheet's 16:42:18 UTC) and then advances in real time — only for DEMO screens.
+ *
+ * `serverNowMs` (web#4): the SERVER-aligned clock reading in epoch ms (`useServerNow()` / `serverNowMs()`), re-rendered by
+ * the caller about once a second. When it is a number the countdown runs on it instead of the visitor's `Date.now()` — a
+ * device whose clock is minutes or hours off must see the same time left as everyone else. Without it (or while it is
+ * `null`) the countdown falls back to the device clock CORRECTED by the offset measured against the API
+ * (src/lib/data/server-clock.ts; 0 in the mock data source) — so callers that pass nothing are server-aligned too.
  */
-export function useCountdown(target: string | Date, demoNow?: string | Date): CountdownParts {
+export function useCountdown(
+  target: string | Date,
+  demoNow?: string | Date,
+  serverNowMs?: number | null,
+): CountdownParts {
   const targetMs = new Date(target).getTime();
   const anchorMs = demoNow ? new Date(demoNow).getTime() : null;
+  const aligned = typeof serverNowMs === 'number' && Number.isFinite(serverNowMs);
   const [mountedAt] = React.useState(() => Date.now());
   const compute = React.useCallback(
     () =>
-      partsUntil(targetMs, anchorMs !== null ? anchorMs + (Date.now() - mountedAt) : Date.now()),
+      partsUntil(
+        targetMs,
+        anchorMs !== null ? anchorMs + (Date.now() - mountedAt) : Date.now() + serverClockOffsetMs(),
+      ),
     [targetMs, anchorMs, mountedAt],
   );
   const [parts, setParts] = React.useState<CountdownParts>(compute);
   React.useEffect(() => {
+    if (aligned) return;
     setParts(compute());
+    // measure the offset once (shared, cached) and re-read; a failed probe leaves the device clock
+    void syncServerClock().then(() => setParts(compute()));
     const id = window.setInterval(() => setParts(compute()), 1000);
     return () => window.clearInterval(id);
-  }, [compute]);
-  return parts;
+  }, [compute, aligned]);
+  return aligned ? partsUntil(targetMs, serverNowMs) : parts;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -55,6 +73,8 @@ export interface CountdownProps {
   closesAt: string;
   /** DEMO clock anchor — see useCountdown. */
   demoNow?: string;
+  /** Server-aligned clock reading (epoch ms) — see useCountdown. Takes precedence over the device clock. */
+  nowMs?: number | null;
   size?: 's' | 'm' | 'l';
   /** Caption under the boxes. Default "Draw at 27 Nov 2026, 20:00 UTC". Pass null to hide. */
   caption?: React.ReactNode | null;
@@ -69,13 +89,14 @@ export interface CountdownProps {
 export function Countdown({
   closesAt,
   demoNow,
+  nowMs,
   size = 'm',
   caption,
   doneLabel = 'Round closed — drawing',
   label = 'Closes in',
   className,
 }: CountdownProps) {
-  const p = useCountdown(closesAt, demoNow);
+  const p = useCountdown(closesAt, demoNow, nowMs);
   const absolute = formatDateTimeUTC(closesAt);
   const units: [number, string, string][] = [
     [p.hours, 'h', 'hours'],

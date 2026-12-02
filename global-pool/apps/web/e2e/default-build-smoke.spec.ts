@@ -12,7 +12,8 @@
  *
  * Skipped unless E2E_DEFAULT_BUILD=1 (the other specs need the API data source).
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:4000';
 const API_ORIGIN = new URL(API).origin;

@@ -20,6 +20,7 @@ import {
   type GameConfigChange,
   type GameRequestDecision,
   type GameStatusRequest,
+  publicTextProblem,
 } from '@gp/shared/schemas';
 import type { AdminApproval } from '@prisma/client';
 
@@ -631,7 +632,13 @@ export class GameConfigAdminService {
       });
     }
     if (input.action === 'maintenance') {
-      // checked BEFORE the code is spent: how far ahead a window may start and how many may wait (verify4 power#1)
+      // checked BEFORE the code is spent. A window that is already over (`endsAt` in the past) could never be approved — the approver
+      // would get this very 409 after spending a fresh code, with the title's single open request slot held for 24 h — so it is refused
+      // here, with the same reason (verify5 power#5).
+      if (input.endsAt && new Date(input.endsAt).getTime() <= Date.now()) {
+        throw new AppError('CONFLICT', 'The maintenance window already ended — ask for a new one', { reason: 'WINDOW_PAST' });
+      }
+      // how far ahead a window may start and how many may wait (verify4 power#1)
       await this.assertWindowAllowed(slug, title.name, input.startsAt ? new Date(input.startsAt) : new Date(), new Date(), this.prisma);
     }
     await this.assertNoOpenRequest(slug, STATUS_ACTION, 'status request');
@@ -873,6 +880,16 @@ export class GameConfigAdminService {
       action === 'maintenance' && typeof p.startsAt === 'string' ? new Date(p.startsAt) : now;
     const endsAt =
       action === 'maintenance' && typeof p.endsAt === 'string' ? new Date(p.endsAt) : null;
+    // The public message is re-checked at approval (verify5 security#2): a request stored before the guard was hardened lives 24 h, and
+    // the guard of the request body ran only when it was created. Same refusal as a blocking finding: nothing is applied, the request
+    // stays pending (reject it and ask for a new one with plain text).
+    const messageProblem = typeof p.publicMessage === 'string' ? publicTextProblem(p.publicMessage) : null;
+    if (messageProblem) {
+      throw new AppError('CONFLICT', `${messageProblem} — reject this request and ask for a new one with plain text`, {
+        reason: 'BLOCKING_FINDINGS',
+        field: 'publicMessage',
+      });
+    }
     // A window that is already over by the time it is approved changes nothing — refuse instead of recording a no-op.
     if (endsAt && endsAt <= now) {
       throw new AppError('CONFLICT', 'The maintenance window already ended — ask for a new one', {

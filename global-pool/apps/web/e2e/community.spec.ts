@@ -14,7 +14,10 @@
  * more than one page of 15): a player's row is found by the rank the API reports for them.
  *
  * The privacy tests seed ONE settled DEMO win for the fresh player straight into the database (the engine's own row shape —
- * wins cannot be forced by playing). They need an explicit scratch database so the shared dev database is never touched:
+ * wins cannot be forced by playing) and REMOVE it again in beforeAll / afterAll (fx22, runner#2: the 6.8 billion payout used to
+ * stay and made the admin statistics read GGR -6,796,228,247.40 for every later spec; helpers/scratch-fixtures.ts switches the
+ * append-only guard on game_results off and on again inside one transaction). They need an explicit scratch database
+ * (E2E_DATABASE_URL = globalpool_<key>, never the shared ones) so no other database is touched:
  *
  *   E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/globalpool_<key> \
  *   E2E_BASE_URL=http://localhost:3128 E2E_API_URL=http://localhost:4228 \
@@ -22,9 +25,11 @@
  */
 import { execFileSync } from 'node:child_process';
 
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 import { assertDemoDatabase } from './helpers/db-guard';
+import { gameResultsGuardEnabled, removeSeededDemoWins, seedSettledDemoWin } from './helpers/scratch-fixtures';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:4000';
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3000';
@@ -51,19 +56,6 @@ function psql(sql: string): string {
     encoding: 'utf8',
     input: sql,
   }).trim();
-}
-
-/** A settled DEMO-credit win, in the shape the engine writes it (timestamps are UTC `timestamp(3)`). */
-function seedWin(userId: string, stake: string, payout: string): void {
-  psql(`
-    WITH g AS (SELECT id FROM games WHERE slug = 'pool-dice'),
-    s AS (
-      INSERT INTO game_sessions (id, user_id, game_id, status, server_seed_hash, client_seed, nonce, is_simulation, started_at, created_at, updated_at)
-      SELECT gen_random_uuid(), '${userId}', g.id, 'finished', repeat('b', 64), 'community-e2e', 0, true,
-             (now() at time zone 'utc'), (now() at time zone 'utc'), (now() at time zone 'utc') FROM g RETURNING id)
-    INSERT INTO game_results (id, session_id, nonce, outcome, stake, payout, user_id, game_id, status, currency, settled_at, created_at, updated_at)
-    SELECT gen_random_uuid(), s.id, 0, '{}'::jsonb, ${stake}, ${payout}, '${userId}', g.id, 'settled', 'DEMO',
-           (now() at time zone 'utc'), (now() at time zone 'utc'), (now() at time zone 'utc') FROM s, g;`);
 }
 
 // ── boards ──────────────────────────────────────────────────────────────────────────────────────
@@ -252,6 +244,17 @@ test.describe('Winners Hall + Leaderboard — real settled results only', () => 
 test.describe('Privacy: appear only by choice, hidden by default, gone at once when switched off', () => {
   test.setTimeout(240_000);
 
+  // The huge settled win of the first test is a fixture, not history (fx22, runner#2): it belongs to this spec's own fresh player
+  // and is removed again — before the run (a crashed earlier run) and after it — so the admin statistics and every later spec see the
+  // database as they found it. The guard on game_results is switched off and on again inside ONE transaction (helpers/scratch-fixtures.ts).
+  test.beforeAll(() => {
+    removeSeededDemoWins();
+  });
+  test.afterAll(() => {
+    removeSeededDemoWins();
+    expect(gameResultsGuardEnabled(), 'the append-only guard on game_results is ON again').toBe(true);
+  });
+
   test('a fresh player is hidden and unranked → opts in (masked, then handle) → appears → opts out → gone; the API never leaks the handle', async ({
     page,
     request,
@@ -265,7 +268,7 @@ test.describe('Privacy: appear only by choice, hidden by default, gone at once w
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     });
-    seedWin(p.userId, '10.00', payout);
+    seedSettledDemoWin(p.userId, '10.00', payout);
     await signIn(page, p);
 
     // 1) default OFF: the win is listed as "Hidden player" (amount public), the player is not ranked

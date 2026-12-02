@@ -13,10 +13,11 @@
  * Blocked states: Support can read but not propose; Marketing has no access to the section; the DEMO / no-key guarantees
  * are visible; no screen offers a transfer, a return of funds or an address editor; no horizontal overflow at 390.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 import { chooseCategory } from './helpers/admin-dialog';
 
-import { admin, adminCode, adminSignIn, API, psql, type DemoAdmin } from './integration/_journey';
+import { admin, adminCode, adminSignIn, API, psql, type DemoAdmin, psqlWrite } from './integration/_journey';
 
 const rand = () => Math.random().toString(16).slice(2, 10);
 const randomAddress = () =>
@@ -76,7 +77,7 @@ test.describe('ADMIN › Blockchain management', () => {
     // the spec makes its own data (a freshly seeded database has DEMO deposits on bnb / ethereum only): one Arbitrum
     // (the live network) DEMO deposit, so the Deposits filter has a row to show and the empty state is NOT on screen
     const depositUser = psql(`select id from users order by created_at limit 1`);
-    const depositNumber = psql(
+    const depositNumber = psqlWrite(
       `insert into deposits (id, user_id, network, token_address, tx_hash, log_index, block_number, from_address, to_address, amount, amount_onchain, confirmations, required_confirmations, status, detected_at, credited_at, is_demo, created_at, updated_at) values (gen_random_uuid(), '${depositUser}', 'arbitrum', null, '0x${(rand() + rand() + rand() + rand() + rand() + rand() + rand() + rand()).slice(0, 64).padEnd(64, 'd')}', 0, 4200000, '0x${rand().padEnd(40, '1')}', '0x${rand().padEnd(40, '2')}', '25.000000', '25.000000000000000000', 12, 12, 'credited', now(), now(), true, now(), now()) returning number`,
     ).split('\n')[0]!;
 
@@ -203,7 +204,7 @@ test.describe('ADMIN › Blockchain management', () => {
     const marin = admin('a.marin');
     const iyer = admin('s.iyer');
     const userId = psql(`select id from users order by created_at limit 1`);
-    const n = psql(
+    const n = psqlWrite(
       `insert into withdrawals (id, user_id, network, to_address, amount, network_fee, platform_fee, net_amount, status, idempotency_key, is_demo, created_at, updated_at) values (gen_random_uuid(), '${userId}', 'arbitrum', '0x${rand().padEnd(40, 'e')}', '180.00', '0.08', '0.00', '179.92', 'queued', 'e2e-chain-${rand()}', false, now() - interval '50 minutes', now() - interval '45 minutes') returning number`,
     ).split('\n')[0]!;
     const ref = `WD-${n}`;

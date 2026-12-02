@@ -50,7 +50,7 @@ export function useFaqs(): Faq[] {
       a: (
         <>
           <p>
-            It pays for running each draw — the Chainlink VRF request on Arbitrum — plus
+            It pays for running each draw — the randomness request — plus
             smart-contract operations, settlement and support. It is charged once per qualifying
             entry, shown as its own line before you confirm, and is never added to the prize pool.
           </p>
@@ -87,8 +87,9 @@ export function useFaqs(): Faq[] {
       q: 'How can I check that a draw was fair?',
       a: (
         <p>
-          Every Global Pool draw uses Chainlink VRF on Arbitrum — the random words and their proof
-          are on-chain, and the contract selects the 13 winning entries from them. Originals publish
+          Every Global Pool draw selects its 13 winning entries from one stored random word with a
+          published algorithm you can recompute. The design uses Chainlink VRF on Arbitrum (word and
+          proof on-chain); this testnet build runs a DEV mock provider instead. Originals publish
           a server-seed hash before you play and reveal the seed afterwards, so you can recompute
           every result in the verifier above.
         </p>
@@ -241,14 +242,16 @@ function SeoBlock() {
         <p className="text-body-s text-text-secondary">
           GLOBAL POOL runs one global jackpot round at a time. Every entry costs 10.00 USDT and goes
           into the pool in full; a separate 0.05 USDT platform fee per entry is shown before you
-          confirm. When the round closes, winners are drawn with Chainlink VRF on Arbitrum and paid
-          out on-chain.
+          confirm. When the round closes, winners are drawn from one random number — Chainlink VRF on
+          Arbitrum once the contract is live, a DEV mock provider in this testnet build — and
+          prizes are credited to your balance.
         </p>
         <p className="text-body-s text-text-secondary">
           Next to the pool you can play GLOBAL POOL Originals such as Orbit Rush, Vault Sweeper and
-          Pool Dice, table games like Pool Roulette and Twenty-One, GP Studios slots and illustrated
-          live tables — each with its house edge or RTP published on the game page. Every draw and
-          every bet can be checked in the provably-fair verifier.
+          Pool Dice and table games like Pool Roulette and Twenty-One — each with its house edge or
+          RTP published on the game page. Other titles, such as slots and live tables, are coming
+          soon and cannot be played yet. Every draw and every bet can be checked in the
+          provably-fair verifier.
         </p>
         <p className="text-body-s text-text-secondary">
           Deposits and withdrawals are in USDT on {enabled.join(', ') || 'supported networks'}

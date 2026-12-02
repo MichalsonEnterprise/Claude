@@ -37,6 +37,8 @@ function gate(lastRow: { createdAt: Date; ok: boolean; checked?: number } | null
       ),
       findUnique: vi.fn(() => Promise.resolve({ createdAt: new Date() })),
     },
+    // the reconciliation of the guarded config tables (verify5 power#0) reads with raw SQL: nothing found here
+    $queryRaw: vi.fn(() => Promise.resolve([])),
   } as unknown as PrismaService;
   const service = new AuditChainCheckService(prisma, { record, verify } as unknown as AuditService);
   return { service, record, verify };

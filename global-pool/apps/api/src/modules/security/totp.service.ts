@@ -148,6 +148,25 @@ export class TotpService {
   }
 
   /**
+   * READ-ONLY (verify5 runner#3 / power#7): is `code` a valid code of this factor for a step that was ALREADY accepted — a double click,
+   * two tabs, a retry — and not a guess? It changes nothing and takes no lock, so a caller that keeps a lockout counter of its own (the
+   * admin sign-in) can recognise a repeat BEFORE it reserves an attempt: a repeat then never touches the counter and can never trip the
+   * lock, however many arrive at once. A code that is valid for a NEW step, a wrong code, a locked factor and a factor that has never
+   * accepted a code are all "not a replay" (the caller's normal path, counting included, decides). `verifyRow` stays the authority when
+   * the first use and its repeats really are simultaneous: it recognises the loser there too (`replay: true`).
+   */
+  async isAcceptedReplay(row: TotpSecret, code: string): Promise<boolean> {
+    const trimmed = code.trim();
+    if (row.status !== 'active' || row.lastUsedStep === null || !/^\d{6}$/.test(trimmed)) return false;
+    if (row.lockedUntil && row.lockedUntil > new Date()) return false;
+    const secret = decryptSecret(row.secretEnc, this.config.totpKey);
+    const fresh = await verify({ secret, token: trimmed, epochTolerance: EPOCH_TOLERANCE_SECONDS, afterTimeStep: row.lastUsedStep });
+    if (fresh.valid) return false;
+    const again = await verify({ secret, token: trimmed, epochTolerance: EPOCH_TOLERANCE_SECONDS });
+    return again.valid && 'timeStep' in again && again.timeStep <= row.lastUsedStep;
+  }
+
+  /**
    * Low-level check with replay protection + lockout bookkeeping. Never throws for a wrong code or a locked factor:
    * a locked factor comes back as `{ ok: false, lockedUntil }` (callers that surface it use `throwInvalid`).
    *

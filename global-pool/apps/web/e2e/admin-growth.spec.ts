@@ -22,10 +22,11 @@
  *    them, Support has no access to Affiliate Management, nothing offers to edit a balance / pay out, and no screen scrolls
  *    sideways at 390 px.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 import { chooseCategory } from './helpers/admin-dialog';
 
-import { admin, adminCode, adminSignIn, API, createPlayer, json, psql, bearer, type DemoAdmin } from './integration/_journey';
+import { admin, adminCode, adminSignIn, API, createPlayer, json, psql, bearer, type DemoAdmin, psqlWrite } from './integration/_journey';
 
 const rand = () => Math.random().toString(36).slice(2, 8);
 
@@ -46,19 +47,19 @@ async function payoutFixture(request: Parameters<typeof createPlayer>[0], opts: 
   const me = await request.get(`${API}/referrals/me`, { headers: bearer(player.token) });
   expect(me.status()).toBe(200);
   const reference = psql(`select 'PO-' || nextval('referral_payout_ref_seq')`);
-  psql(
+  psqlWrite(
     `insert into referral_payout_requests (id, reference, user_id, amount, status, kyc_level_at_request, two_factor_method, terms_version, idempotency_key, is_demo, created_at, updated_at)
      values (gen_random_uuid(), '${reference}', '${player.userId}', 64.50, 'requested', 'level_2', 'totp', '2026-12-01.1', 'e2e-${rand()}', true, now() at time zone 'utc', now() at time zone 'utc')`,
   );
   if (opts.openFraudCase) {
     // an invited player + a review-severity flag: the database opens the review case
     const kid = await createPlayer(request, 'growthkid');
-    psql(
+    psqlWrite(
       `insert into referrals (id, referrer_user_id, referred_user_id, code, created_at, updated_at, status, is_demo)
        select gen_random_uuid(), '${player.userId}', '${kid.userId}', c.code, now() at time zone 'utc', now() at time zone 'utc', 'under_review', true
          from referral_codes c where c.user_id = '${player.userId}'`,
     );
-    psql(
+    psqlWrite(
       `insert into referral_fraud_flags (id, referral_id, referrer_user_id, referred_user_id, rule, severity, status, details, created_at)
        select gen_random_uuid(), r.id, r.referrer_user_id, r.referred_user_id, 'shared_ip', 'review', 'open', '{"sharedIp": true}'::jsonb, now() at time zone 'utc'
          from referrals r where r.referred_user_id = '${kid.userId}'`,
@@ -74,12 +75,12 @@ async function payoutFixture(request: Parameters<typeof createPlayer>[0], opts: 
  */
 async function accrualFixture(request: Parameters<typeof createPlayer>[0], affiliate: { userId: string }) {
   const kid = await createPlayer(request, 'growthacc');
-  psql(
+  psqlWrite(
     `insert into referrals (id, referrer_user_id, referred_user_id, code, created_at, updated_at, status, is_demo)
      select gen_random_uuid(), '${affiliate.userId}', '${kid.userId}', c.code, now() at time zone 'utc', now() at time zone 'utc', 'active', true
        from referral_codes c where c.user_id = '${affiliate.userId}'`,
   );
-  psql(
+  psqlWrite(
     `insert into referral_commissions (id, referral_id, referrer_user_id, referred_user_id, round_id, round_number, entry_count, fee_amount, rate_bps, amount, status, round_settled_at, is_demo, created_at)
      select gen_random_uuid(), r.id, r.referrer_user_id, r.referred_user_id, gen_random_uuid(), 900000000 + floor(random() * 90000000)::int,
             20000, 1000.000000, 2000, 200.000000, 'accrued', now() at time zone 'utc', true, now() at time zone 'utc'

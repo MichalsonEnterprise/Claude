@@ -21,6 +21,8 @@ import { ChainMark } from '@/components/brand/chain-mark';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
+import { EmptyState } from '@/components/ui/empty-state';
+import { ErrorState } from '@/components/ui/error-state';
 import {
   Select,
   SelectContent,
@@ -50,9 +52,11 @@ function Explainer() {
       </p>
       <h3 className="text-h3 text-text-primary">Every draw and every bet can be checked by you</h3>
       <p className="text-body-m text-text-secondary">
-        Global Pool winners are picked by Chainlink VRF on Arbitrum: a random number delivered with
-        an on-chain proof. Originals use a server-seed commitment — we publish the seed hash before
-        you play and reveal the seed afterwards, so you can recompute every result.
+        Global Pool winners are drawn from one random number by a published algorithm anyone can
+        recompute. The design uses Chainlink VRF on Arbitrum (a random number with an on-chain
+        proof); this testnet build runs a DEV mock provider until the contract is live. Originals
+        use a server-seed commitment — we publish the seed hash before you play and reveal the seed
+        afterwards, so you can recompute every result.
       </p>
       <div className="flex flex-wrap items-center gap-3 pt-1">
         <Button asChild>
@@ -71,26 +75,59 @@ function Explainer() {
   );
 }
 
+/** Provider wording of the draw card — never "Chainlink" or "on-chain" for a draw that was not (web#3). */
+export function drawProviderLabel(provider: 'chainlink' | 'mock' | 'example'): string {
+  return provider === 'chainlink'
+    ? 'Chainlink VRF'
+    : provider === 'mock'
+      ? 'DEV mock randomness (not Chainlink)'
+      : 'Example of how a draw looks (DEMO)';
+}
+
 function DrawRandomnessCard() {
   const { scenario } = useHomeView();
   const draw = useDrawRandomness(scenario);
   const d = draw.data;
+  const example = d?.provider === 'example';
   return (
-    <article className={cn(card, 'flex flex-col gap-5 p-6')}>
+    <article className={cn(card, 'flex flex-col gap-5 p-6')} data-testid="draw-randomness-card">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-h5 text-text-primary">Draw randomness</h3>
           <p className="flex items-center gap-1.5 text-caption text-text-tertiary">
-            <ChainMark chain="arbitrum" size={14} /> Chainlink VRF · {d?.network ?? 'Arbitrum One'}{' '}
-            · Round {d ? formatRoundNumber(d.roundNumber) : '…'}
+            {d?.provider === 'chainlink' && d.network && <ChainMark chain="arbitrum" size={14} />}
+            {d ? drawProviderLabel(d.provider) : 'Latest draw'}
+            {d?.network ? ` · ${d.network}` : ''}
+            {d && !example ? ` · Round ${formatRoundNumber(d.roundNumber)}` : ''}
           </p>
         </div>
-        <span className="flex items-center gap-2">
-          <StatusBadge status="confirmed" label="Settled" />
-          {d?.isDemo && <DemoBadge size="s" />}
-        </span>
+        {d && (
+          <span className="flex items-center gap-2">
+            <StatusBadge
+              status={d.status === 'settled' ? 'confirmed' : 'pending'}
+              label={d.status === 'settled' ? (example ? 'Example' : 'Settled') : 'Not settled yet'}
+            />
+            {d.isDemo && <DemoBadge size="s" />}
+          </span>
+        )}
       </header>
-      {d ? (
+      {draw.isError ? (
+        <ErrorState
+          variant="inline"
+          error={draw.error}
+          what="the latest draw"
+          onRetry={() => void draw.refetch()}
+          retrying={draw.isFetching}
+        />
+      ) : draw.isPending ? (
+        <Skeleton className="h-56 w-full" />
+      ) : !d ? (
+        <EmptyState
+          className="py-6"
+          title="No draw yet"
+          description="The first round has not been drawn. Once it is, its request, random word and winners are shown here."
+        />
+      ) : (
         <ol className="flex flex-col">
           {d.steps.map((s, i) => (
             <li key={s.id} className="relative flex gap-4 pb-5 last:pb-0">
@@ -113,32 +150,45 @@ function DrawRandomnessCard() {
             </li>
           ))}
         </ol>
-      ) : (
-        <Skeleton className="h-56 w-full" />
       )}
-      <div className="flex flex-col gap-3 rounded-lg bg-bg-secondary p-3 tablet:flex-row tablet:items-center">
-        <div className="px-1">
-          <p className="text-caption text-text-tertiary">VRF request ID</p>
-          <p className="text-caption text-text-secondary">{d?.network ?? 'Arbitrum One'}</p>
+      {d && (
+        <div className="flex flex-col gap-3 rounded-lg bg-bg-secondary p-3 tablet:flex-row tablet:items-center">
+          <div className="px-1">
+            <p className="text-caption text-text-tertiary">
+              {d.provider === 'chainlink' ? 'VRF request ID' : example ? 'Example request ID' : 'Mock request ID'}
+            </p>
+            <p className="text-caption text-text-secondary">
+              {d.provider === 'chainlink' ? (d.network ?? 'On-chain') : 'No on-chain request'}
+            </p>
+          </div>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3 rounded-md border border-border-default bg-surface-raised px-3 py-2 tablet:ml-auto tablet:flex-none">
+            <span className="flex min-w-0 items-center gap-2 font-mono text-[12px] break-all text-text-primary">
+              <Hash aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
+              {d.requestIdDisplay}
+            </span>
+            <CopyButton value={d.requestIdDisplay} label="Copy request ID" />
+            {d.provider === 'chainlink' && d.explorerUrl ? (
+              <>
+                <span aria-hidden className="h-4 w-px bg-border-default" />
+                <a
+                  href={d.explorerUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-caption text-text-brand hover:underline"
+                >
+                  View on explorer <ExternalLink aria-hidden className="size-3.5" />
+                  <span className="sr-only">(opens in a new tab)</span>
+                </a>
+              </>
+            ) : null}
+          </div>
         </div>
-        <div className="flex flex-1 flex-wrap items-center gap-3 rounded-md border border-border-default bg-surface-raised px-3 py-2 tablet:ml-auto tablet:flex-none">
-          <span className="flex items-center gap-2 font-mono text-[12px] text-text-primary">
-            <Hash aria-hidden className="size-3.5 text-icon-muted" />
-            {d?.requestIdDisplay ?? '…'}
-          </span>
-          <CopyButton value={d?.requestIdDisplay ?? ''} label="Copy VRF request ID" />
-          <span aria-hidden className="h-4 w-px bg-border-default" />
-          <span className="inline-flex items-center gap-1 text-caption text-text-brand">
-            View on explorer <ExternalLink aria-hidden className="size-3.5" />
-            <span className="sr-only">(available once the request is on-chain)</span>
-          </span>
-          {d?.isDemo && <DemoBadge size="xs" />}
-        </div>
-      </div>
+      )}
       <p className="flex items-start gap-2 text-caption text-text-tertiary">
         <ShieldCheck aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-brand" />
-        The result comes only from verifiable VRF randomness — it can’t be chosen or edited by
-        anyone.
+        {d?.provider === 'chainlink'
+          ? 'The result comes only from verifiable VRF randomness — it can’t be chosen or edited by anyone.'
+          : 'No admin route can choose or change a draw. In this testnet build the random word comes from a DEV mock provider, not from Chainlink VRF — nothing here is recorded on-chain.'}
       </p>
     </article>
   );

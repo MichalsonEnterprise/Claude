@@ -3,8 +3,9 @@
 /**
  * ADM-B7 Failed transactions — what failed or got stuck on-chain, and what the platform already did about it.
  * Money never moves from here: when a transfer fails the LEDGER returns the funds to the player's Available balance
- * automatically. The only action is a four-eyes request to hand ONE stuck withdrawal to the existing broadcaster again
- * (same amount, same destination — neither can be edited). There is no "return to player" and no manual payout.
+ * automatically. The only action is a four-eyes request to run the existing broadcaster once more for ONE stuck withdrawal —
+ * it runs INLINE when the second admin approves (the API process signs and sends there; nothing is queued), with the same
+ * amount to the same destination (neither can be edited). There is no "return to player" and no manual payout.
  */
 import type { ChainFailureRow, ChainFailuresResponse, ChainFailureView } from '@gp/shared/schemas';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
@@ -190,9 +191,10 @@ export function FailureDrawer({
         {row.retry.available ? (
           <>
             <p className="text-body-s text-text-secondary">
-              Hands this ONE withdrawal back to the existing broadcaster: the same amount to the
-              same destination, read from the stored withdrawal. Needs a reason, 2FA and a second
-              admin of a different role.
+              Asks for the existing broadcaster to run once more for this ONE withdrawal. It runs when the second admin
+              approves, inside that admin’s own request — the platform signs and sends the transfer at that moment; nothing
+              is queued for later. It sends the same amount to the same destination, read from the stored withdrawal. Needs a
+              reason, 2FA and a second admin of a different role.
             </p>
             <Button
               size="s"
@@ -244,7 +246,7 @@ export function FailuresPage() {
       <ChainHeader
         title="Failed transactions"
         crumb="Failed transactions"
-        description="On-chain operations that failed, got stuck or arrived in an unsupported form. When a transfer fails, the ledger returns the full amount to the player’s Available balance by itself — no admin can return, redirect or pay out funds. The one action is a request (reason, 2FA, second admin) to hand ONE stuck withdrawal to the existing broadcaster again; amounts and destinations can’t be edited."
+        description="On-chain operations that failed, got stuck or arrived in an unsupported form. When a transfer fails, the ledger returns the full amount to the player’s Available balance by itself — no admin can return, redirect or pay out funds. The one action is a request (reason, 2FA, second admin) to run the existing broadcaster once more for ONE stuck withdrawal — it runs when the second admin approves, not later; amounts and destinations can’t be edited."
       />
       <QueryView query={f} skeleton={<PageSkeleton tiles={3} rows={5} />}>
         {(data: ChainFailuresResponse) => {
@@ -329,7 +331,7 @@ export function FailuresPage() {
                     <EmptyState
                       type="no-data"
                       title="No retry request in the last 30 days"
-                      description="A request appears here when an admin asks for a stuck withdrawal to be handed to the broadcaster again."
+                      description="A request appears here when an admin asks for the broadcaster to run again for a stuck withdrawal."
                     />
                   ) : (
                     data.retryRequests.map((r) => <ChangeRequestCard key={r.id} row={r} />)

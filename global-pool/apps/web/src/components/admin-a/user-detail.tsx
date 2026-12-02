@@ -50,10 +50,13 @@ import {
   KycChip,
   Meter,
   NoPermission,
+  NeedsPermission,
   Panel,
+  QuotedReason,
   QueryErrorPanel,
   RiskChip,
 } from './primitives';
+import { ReasonCell } from './audit';
 import { useAdminSession } from './session';
 import { UserStatus } from './users-list';
 
@@ -333,7 +336,9 @@ export function UserSummaryTab() {
   const u = user.data;
   if (!u) return null;
   const activeRestrictions = u.restrictions.filter((r) => !r.liftedAt);
-  const openAml = u.amlAlerts.filter((a) =>
+  // `null` = the role has no `aml.read` ("not yours to see"); `[]` = no alerts. Never the same thing (fx19, verify5 security#0).
+  const amlHidden = u.amlAlerts === null || !can('aml.read');
+  const openAml = (u.amlAlerts ?? []).filter((a) =>
     ['open', 'under_review', 'escalated'].includes(a.status),
   );
   const pendingKyc = u.kyc.filter((k) => ['pending', 'in_review'].includes(k.status));
@@ -342,8 +347,12 @@ export function UserSummaryTab() {
     <div className="grid gap-4 laptop:grid-cols-[minmax(0,1fr)_380px]" data-testid="user-summary">
       <div className="flex min-w-0 flex-col gap-4">
         <Panel title="Open items" icon={CircleAlert} demo>
-          {activeRestrictions.length + openAml.length + pendingKyc.length === 0 ? (
-            <p className="text-body-s text-text-secondary">Nothing open for this player.</p>
+          {activeRestrictions.length + (amlHidden ? 0 : openAml.length) + pendingKyc.length === 0 ? (
+            <p className="text-body-s text-text-secondary">
+              {amlHidden
+                ? 'No open restriction or identity review.'
+                : 'Nothing open for this player.'}
+            </p>
           ) : (
             <ul className="flex flex-col gap-2">
               {activeRestrictions.map((r) => (
@@ -351,11 +360,11 @@ export function UserSummaryTab() {
                   <Ban aria-hidden className="mt-0.5 size-4 shrink-0 text-text-danger" />
                   <span>
                     {RESTRICTION_LABEL[r.type]} since {formatDateUTC(r.appliedAt)}
-                    <span className="block text-caption text-text-tertiary">“{r.reason}”</span>
+                    <QuotedReason reason={r.reason} className="block text-caption text-text-tertiary" />
                   </span>
                 </li>
               ))}
-              {openAml.map((a) => (
+              {(amlHidden ? [] : openAml).map((a) => (
                 <li key={a.id} className="flex items-start gap-2 text-body-s">
                   <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-text-warning" />
                   <span>
@@ -371,6 +380,12 @@ export function UserSummaryTab() {
               ))}
             </ul>
           )}
+          {amlHidden ? (
+            <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-text-tertiary" data-testid="aml-hidden-note">
+              <NeedsPermission permission="aml.read" what="this player’s AML alerts" />
+              <span>AML alerts are not shown to your role, so this list may not be complete.</span>
+            </p>
+          ) : null}
         </Panel>
 
         <Panel title="Lifetime activity" icon={History} demo>
@@ -562,7 +577,14 @@ export function UserSummaryTab() {
                   <span className="text-body-s text-text-primary">{r.action}</span>
                   <span className="text-caption text-text-tertiary">
                     {r.actorLabel ?? r.actorType}
-                    {r.reason ? ` · “${r.reason}”` : ''}
+                    {r.reason ? (
+                      ` · “${r.reason}”`
+                    ) : (
+                      <>
+                        {' · '}
+                        <ReasonCell r={r} />
+                      </>
+                    )}
                   </span>
                   <span className="ml-auto font-mono text-mono-s text-text-tertiary">
                     #{Number(r.seq).toLocaleString('en-US')}

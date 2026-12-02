@@ -14,7 +14,8 @@
  *   E2E_BASE_URL=http://localhost:3317 E2E_API_URL=http://localhost:4317 \
  *     pnpm --filter @gp/web exec playwright test e2e/web-money-pass2.spec.ts
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 import {
   API,

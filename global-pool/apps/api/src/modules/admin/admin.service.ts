@@ -15,6 +15,14 @@ import { maskEmail } from '../users/users.service';
 import { WithdrawalsService } from '../withdrawals/withdrawals.service';
 import { AdminSecurityService } from './admin-security.service';
 import { approvalViewPermission, FourEyesService } from './four-eyes.service';
+import {
+  RESTRICTION_TEXT_PERMISSIONS,
+  USER_PII_PERMISSION,
+  canReadAmlData,
+  canReadRestrictionText,
+  canSearchUserEmail,
+  looksLikeEmail,
+} from './user-visibility';
 
 /**
  * Admin back-office. By design there is NO capability to edit round results, choose winners, move funds
@@ -46,10 +54,12 @@ const SANCTIONS_ACTION = /^(?:compliance\.sanctions|sanctions\.|aml\.)/u;
 const SANCTIONS_METADATA_KEYS = ['from', 'title', 'requestReason', 'effect', 'reason', 'subject', 'query', 'match', 'matchedEntry', 'name', 'handle', 'note'];
 /** Rows whose reason / note describe a player's gambling, restrictions or identity checks → the permissions of which ANY one unlocks them. */
 const FREE_TEXT_RULES: readonly { re: RegExp; anyOf: readonly string[] }[] = [
-  { re: /^user\.restriction\./u, anyOf: ['users.restrict', 'aml.read', 'rg.read'] },
+  { re: /^user\.restriction\./u, anyOf: RESTRICTION_TEXT_PERMISSIONS },
   { re: /^kyc\./u, anyOf: ['kyc.read', 'kyc.review'] },
   { re: /^(?:user\.rg\.|rg\.|compliance\.rg)/u, anyOf: ['rg.read'] },
 ];
+/** The four-eyes rows (`approval.requested|approved|rejected|withdrawn`) about a person carry the requester's / decider's reason: the restriction family. */
+const APPROVAL_ACTION = /^approval\./u;
 const FREE_TEXT_METADATA_KEYS = ['reason', 'note', 'notes', 'requestReason', 'decisionReason', 'rejectionReason', 'comment', 'comments', 'message', 'text', 'explanation', 'details', 'context', 'narrative', 'summary'];
 const DISPATCH_COUNT_KEYS = ['delivered', 'batch'];
 
@@ -103,6 +113,15 @@ export function redactAuditRow<
       out = { ...out, reason: null, metadata: withoutKeys(out.metadata, FREE_TEXT_METADATA_KEYS) };
     }
   }
+  // verify5 security#5: the reason of ANY row about a person (`targetType` 'user': `user.pii.revealed`, the four-eyes rows of a
+  // restriction, …) is free text about a named player. A reader needs the personal-data right OR the own read right of the row's
+  // family (the family rules above already decided those; a row without a family needs `users.pii.read`).
+  if (out.targetType === 'user') {
+    const family = FREE_TEXT_RULES.find((r) => r.re.test(out.action))?.anyOf ?? (APPROVAL_ACTION.test(out.action) ? RESTRICTION_TEXT_PERMISSIONS : []);
+    if (!has(USER_PII_PERMISSION) && !family.some(has)) {
+      out = { ...out, reason: null, metadata: withoutKeys(out.metadata, FREE_TEXT_METADATA_KEYS) };
+    }
+  }
   if (out.action === 'marketing.dispatched' && !(has('rg.read') && has('aml.read'))) {
     out = { ...out, metadata: withoutKeys(out.metadata, DISPATCH_COUNT_KEYS) };
   }
@@ -124,16 +143,31 @@ export class AdminService {
     private readonly fourEyes: FourEyesService,
   ) {}
 
-  async listUsers(query: PaginationQuery & Partial<Omit<AdminUsersQuery, 'page' | 'pageSize'>>) {
+  /**
+   * The user list. WHAT A SEARCH MAY MATCH is what the row already shows the reader (verify5 security#1): the handle (contains) and the
+   * public id (equals). The e-mail address is shown masked, so it is never matched by a substring (`contains` rebuilt an address
+   * one query at a time, with no reveal and no audit row). A holder of `users.pii.read` may confirm ONE address by exact lower-case
+   * equality; every such search writes one `user.pii.search` audit row (the number of hits, never the searched text).
+   * AML data (`amlOpenAlerts`, `amlRiskLevel`) needs `aml.read` and is `null` otherwise (verify5 security#0).
+   */
+  async listUsers(
+    admin: Pick<AuthAdmin, 'id' | 'name' | 'permissions'>,
+    query: PaginationQuery & Partial<Omit<AdminUsersQuery, 'page' | 'pageSize'>>,
+    meta?: RequestMeta,
+  ) {
     const and: Prisma.UserWhereInput[] = [];
+    let emailSearch = false;
     if (query.q) {
-      and.push({
-        OR: [
-          { handle: { contains: query.q.toLowerCase().replace(/^@/, '') } },
-          { publicId: { equals: query.q.toUpperCase() } },
-          { email: { contains: query.q.toLowerCase() } },
-        ],
-      });
+      const term = query.q.trim().toLowerCase();
+      const or: Prisma.UserWhereInput[] = [
+        { handle: { contains: term.replace(/^@/, '') } },
+        { publicId: { equals: query.q.trim().toUpperCase() } },
+      ];
+      if (canSearchUserEmail(admin) && looksLikeEmail(term)) {
+        or.push({ email: { equals: term } });
+        emailSearch = true;
+      }
+      and.push({ OR: or });
     }
     if (query.status) and.push({ status: query.status });
     if (query.kycLevel) {
@@ -163,9 +197,23 @@ export class AdminService {
       }),
       this.prisma.user.count({ where }),
     ]);
+    if (emailSearch) {
+      // one row per search that was allowed to match an address: who, when, how many hits. NEVER the searched text.
+      await this.audit.record({
+        actorType: 'admin',
+        actorId: admin.id,
+        actorLabel: admin.name,
+        action: 'user.pii.search',
+        ip: meta?.ip ?? null,
+        userAgent: meta?.userAgent ?? null,
+        requestId: meta?.requestId ?? null,
+        metadata: { field: 'email', hits: total },
+      });
+    }
     // Ledger-derived totals (read-only) for the page — one query per row, page size ≤ 100.
     const balances = await Promise.all(rows.map((u) => this.ledger.userBalances(u.id)));
     const RANK = { low: 1, medium: 2, high: 3, critical: 4 } as const;
+    const showAml = canReadAmlData(admin);
     return paginate(
       rows.map((u, i) => ({
         id: u.id,
@@ -181,12 +229,14 @@ export class AdminService {
         createdAt: u.createdAt.toISOString(),
         lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
         totalBalance: balances[i]?.total ?? '0.00',
-        amlOpenAlerts: u.amlAlerts.length,
-        amlRiskLevel:
-          u.amlAlerts.reduce<keyof typeof RANK | null>(
-            (acc, a) => (acc === null || RANK[a.riskLevel] > RANK[acc] ? a.riskLevel : acc),
-            null,
-          ) ?? null,
+        // `null` = "not yours to see" (no `aml.read`), never 0: "no alerts" and "hidden" must stay different facts
+        amlOpenAlerts: showAml ? u.amlAlerts.length : null,
+        amlRiskLevel: showAml
+          ? (u.amlAlerts.reduce<keyof typeof RANK | null>(
+              (acc, a) => (acc === null || RANK[a.riskLevel] > RANK[acc] ? a.riskLevel : acc),
+              null,
+            ) ?? null)
+          : null,
         isDemo: u.isDemo,
       })),
       total,
@@ -194,7 +244,7 @@ export class AdminService {
     );
   }
 
-  async userDetail(id: string) {
+  async userDetail(admin: Pick<AuthAdmin, 'permissions'>, id: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
       include: {
@@ -215,6 +265,8 @@ export class AdminService {
       }),
       this.prisma.session.count({ where: { userId: id, revokedAt: null } }),
     ]);
+    const showAml = canReadAmlData(admin);
+    const showRestrictionText = canReadRestrictionText(admin);
     return {
       id: user.id,
       publicId: user.publicId,
@@ -231,10 +283,11 @@ export class AdminService {
       restrictions: user.restrictions.map((r) => ({
         id: r.id,
         type: r.type,
-        reason: r.reason,
+        // the sentence an agent wrote about the person: `users.restrict`, `aml.read` or `rg.read` (the audit feed's rule, one helper)
+        reason: showRestrictionText ? r.reason : null,
         appliedAt: r.appliedAt.toISOString(),
         liftedAt: r.liftedAt?.toISOString() ?? null,
-        liftReason: r.liftReason,
+        liftReason: showRestrictionText ? r.liftReason : null,
       })),
       kyc: user.kycRecords.map((k) => ({
         id: k.id,
@@ -243,13 +296,16 @@ export class AdminService {
         provider: k.provider,
         createdAt: k.createdAt.toISOString(),
       })),
-      amlAlerts: user.amlAlerts.map((a) => ({
-        id: a.id,
-        riskLevel: a.riskLevel,
-        rule: a.rule,
-        status: a.status,
-        createdAt: a.createdAt.toISOString(),
-      })),
+      // `null` without `aml.read` (the AML routes answer 403 to those roles); `[]` means "no alerts"
+      amlAlerts: showAml
+        ? user.amlAlerts.map((a) => ({
+            id: a.id,
+            riskLevel: a.riskLevel,
+            rule: a.rule,
+            status: a.status,
+            createdAt: a.createdAt.toISOString(),
+          }))
+        : null,
       recentTransactions: transactions.map((t) => ({
         reference: t.reference,
         type: t.type,

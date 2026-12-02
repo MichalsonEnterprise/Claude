@@ -43,16 +43,46 @@ import { cn } from '@/lib/utils';
 import { useUsers, useUserStats } from './hooks';
 import {
   AdminPageHeader,
+  AmlRiskCell,
   KpiTile,
   initialsOf,
   KycChip,
   Pagination,
   QueryErrorPanel,
-  RiskChip,
 } from './primitives';
 import { useAdminSession } from './session';
 
 const ALL = 'all';
+
+/**
+ * What the player search matches (fx19, verify5 security#1) — said next to the box, because the e-mail column is shown masked and a
+ * search must not look as if it could find a part of an address:
+ *  - everybody: the handle (a part of it) and the GP- id (exact);
+ *  - with `users.pii.read`: also ONE e-mail address typed in full, matched exactly (each such search is written to the audit log,
+ *    never the address itself).
+ */
+export const SEARCH_PLACEHOLDER = 'Handle, user id';
+export const SEARCH_PLACEHOLDER_WITH_EMAIL = 'Handle, user id or exact e-mail';
+export const SEARCH_HELP =
+  'Matches a handle (any part of it) or a user id (GP-…, exact). E-mail addresses are not searched with your role.';
+export const SEARCH_HELP_WITH_EMAIL =
+  'Matches a handle (any part of it), a user id (GP-…, exact) or ONE e-mail address typed in full (exact match; the search is logged, the address is not). A part of an address finds nothing.';
+/** A complete address: something@something.tld — what the API can match exactly. */
+const FULL_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/**
+ * A line under the box while the typed term contains an `@` — the one case where "no result" would mislead: a partial address never
+ * matches, and a role without the personal-data right never matches an address at all. `null` = nothing to say.
+ */
+export function emailSearchNote(typed: string, canSearchEmail: boolean): string | null {
+  const t = typed.trim();
+  if (!t.includes('@') || t.startsWith('@')) return null;
+  if (!canSearchEmail)
+    return 'E-mail addresses are not searched with your role — try the handle or the GP- id.';
+  if (!FULL_EMAIL.test(t))
+    return 'That is not a complete address. An e-mail is matched only when typed in full — a part of an address finds nothing.';
+  return 'Exact e-mail match. This search is written to the audit log (the address itself is not).';
+}
 
 export function relativeAgo(iso: string | null): string {
   if (!iso) return 'Never';
@@ -97,7 +127,9 @@ export function UsersListPage() {
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const { admin } = useAdminSession();
+  const { admin, can } = useAdminSession();
+  const canReadAml = can('aml.read');
+  const canSearchEmail = can('users.pii.read');
   const page = Math.max(1, Number(params.get('page') ?? 1) || 1);
   const status = params.get('status') ?? ALL;
   const kyc = params.get('kyc') ?? ALL;
@@ -149,6 +181,7 @@ export function UsersListPage() {
 
   const filtered = qParam || status !== ALL || kyc !== ALL || restricted !== ALL;
   const data = users.data;
+  const emailNote = emailSearchNote(q, canSearchEmail);
 
   return (
     <div className="flex flex-col gap-5" data-testid="admin-users">
@@ -209,7 +242,8 @@ export function UsersListPage() {
             size="m"
             groupClassName="laptop:max-w-[420px]"
             aria-label="Search players"
-            placeholder="Search @handle, GP-id or email"
+            aria-describedby="user-search-help"
+            placeholder={canSearchEmail ? SEARCH_PLACEHOLDER_WITH_EMAIL : SEARCH_PLACEHOLDER}
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onClear={() => setQ('')}
@@ -251,6 +285,17 @@ export function UsersListPage() {
             </Select>
           </div>
         </div>
+        <p id="user-search-help" data-testid="user-search-help" className="text-caption text-text-tertiary">
+          {canSearchEmail ? SEARCH_HELP_WITH_EMAIL : SEARCH_HELP}
+          {emailNote ? (
+            <>
+              {' '}
+              <strong data-testid="user-search-email-note" className="text-text-secondary">
+                {emailNote}
+              </strong>
+            </>
+          ) : null}
+        </p>
         <div className="flex flex-wrap items-center gap-3 text-caption text-text-tertiary">
           <span aria-live="polite">
             {data
@@ -295,7 +340,7 @@ export function UsersListPage() {
             title={filtered ? 'No players match these filters' : 'No players yet'}
             description={
               filtered
-                ? 'Try a different handle, GP-id or email, or clear the filters.'
+                ? `Try a different handle ${canSearchEmail ? 'or GP-id, a full e-mail address' : 'or GP-id'}, or clear the filters.`
                 : 'Players appear after their first sign-in.'
             }
           />
@@ -349,7 +394,7 @@ export function UsersListPage() {
                       <KycChip level={u.kycLevel} />
                     </TableCell>
                     <TableCell>
-                      <RiskChip level={u.amlRiskLevel ?? null} />
+                      <AmlRiskCell level={u.amlRiskLevel} openAlerts={u.amlOpenAlerts} canReadAml={canReadAml} />
                     </TableCell>
                     <TableCell className="hidden desktop:table-cell">{u.country ?? '—'}</TableCell>
                     <TableCell align="right" className="hidden laptop:table-cell">
@@ -386,7 +431,7 @@ export function UsersListPage() {
                   <span className="flex flex-wrap items-center gap-2">
                     <KycChip level={u.kycLevel} />
                     <UserStatus u={u} />
-                    <RiskChip level={u.amlRiskLevel ?? null} />
+                    <AmlRiskCell level={u.amlRiskLevel} openAlerts={u.amlOpenAlerts} canReadAml={canReadAml} />
                   </span>
                   <span className="flex justify-between text-caption text-text-tertiary">
                     <span>{u.totalBalance !== undefined ? formatUSDT(u.totalBalance) : '—'}</span>

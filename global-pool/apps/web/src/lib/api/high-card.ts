@@ -44,6 +44,12 @@ export interface HiloRoundView {
   /** What a cash-out pays right now (open run with ≥ 1 right call), else null. */
   cashOutValue: string | null;
   maxPayout: string;
+  /** Cards drawn so far (the start card counts as card 1). */
+  cardsDrawn?: number;
+  /** Cards after which SKIPPING is closed (200). A call and a cash-out stay allowed; absent on an older API. */
+  maxCards?: number;
+  /** false once `cardsDrawn ≥ maxCards`: skipping is closed, calling / cashing out are not. Absent = allowed (older API). */
+  skipAllowed?: boolean;
 }
 
 /** Settled outcome as stored (the whole state + the player's actions, input of the verifier). */

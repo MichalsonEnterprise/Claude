@@ -151,11 +151,11 @@ describe('pinned-column tables (MOB-12 topic 3)', () => {
 
   it('the pinned classes apply from tablet to just below laptop and use opaque fills + the strong border edge', () => {
     for (const c of PINNED_FIRST_COLUMN.split(' ')) expect(c.startsWith('tablet:max-laptop:'), c).toBe(true);
-    expect(PINNED_FIRST_COLUMN).toContain('[&_tr>:first-child]:sticky');
-    expect(PINNED_FIRST_COLUMN).toContain('[&_tr>:first-child]:left-0');
-    expect(PINNED_FIRST_COLUMN).toContain('[&_tbody_tr>:first-child]:bg-[var(--pin-bg,var(--color-surface-default))]'); // the card fill is overridable per table
+    expect(PINNED_FIRST_COLUMN).toContain('[&_tr>:first-child:not([colspan])]:sticky');
+    expect(PINNED_FIRST_COLUMN).toContain('[&_tr>:first-child:not([colspan])]:left-0');
+    expect(PINNED_FIRST_COLUMN).toContain('[&_tbody_tr>:first-child:not([colspan])]:bg-[var(--pin-bg,var(--color-surface-default))]'); // the card fill is overridable per table
     expect(PINNED_FIRST_COLUMN).toContain('--color-border-strong');
-    expect(PINNED_FIRST_COLUMN).toContain('[&[data-scrolled]_tr>:first-child]:shadow-');
+    expect(PINNED_FIRST_COLUMN).toContain('[&[data-scrolled]_tr>:first-child:not([colspan])]:shadow-');
     expect(SCROLLER_FOCUS).toContain('focus-visible:outline-border-focus');
   });
 
@@ -181,7 +181,7 @@ describe('pinned-column tables (MOB-12 topic 3)', () => {
   it('TableContainer renders the pinned classes, the scroll marker FIRST (the chevron strip sits above the table) and the same content', () => {
     const html = renderToStaticMarkup(table);
     expect(html).toContain('data-slot="table-container"');
-    expect(html).toContain('tablet:max-laptop:[&amp;_tr&gt;:first-child]:sticky');
+    expect(html).toContain('tablet:max-laptop:[&amp;_tr&gt;:first-child:not([colspan])]:sticky');
     expect(html.indexOf('data-slot="table-scroll-marker"')).toBeLessThan(html.indexOf('<table'));
     expect(html).toContain('WD-20931');
     // server render never shows the chevron (it is client-measured) and never claims overflow

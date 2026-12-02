@@ -17,7 +17,7 @@ import { FAIR_GAME_SLUGS, type defaultGameSettings } from '@gp/shared/fair';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { PublicStatusService } from '../src/modules/public-status/public-status.service';
-import { createAdmin, adminLogin, bearer, createTestApp, newPlayer, totp, uid, type TestApp } from './helpers';
+import { createAdmin, adminLogin, bearer, createTestApp, ensureChainChecked, newPlayer, totp, uid, type TestApp } from './helpers';
 
 let t: TestApp;
 
@@ -333,6 +333,7 @@ describe('power#16 · expiring several lapsed requests', () => {
     const again = await t.prisma.auditLog.count({ where: { action: 'approval.expired', targetId: { in: ['fortune-ring', 'pool-keno'] } } });
     expect(again).toBeGreaterThanOrEqual(2);
     expect(await t.prisma.auditLog.count({ where: { action: 'approval.expired', metadata: { path: ['approvalId'], equals: one.id } } })).toBe(1);
+    await ensureChainChecked(t);
     expect(((await t.http().get('/admin/audit-logs/verify').set(bearer(approver.token)).expect(200)).body as { ok: boolean }).ok).toBe(true);
   });
 });

@@ -24,6 +24,7 @@ import { PUBLIC_BOARDS_OFF_NOTE, PUBLIC_BOARDS_SURFACES } from '@/components/com
 
 import { CookieSettingsButton } from './cookie-consent';
 import type { InfoLink, InfoSection } from './info-page';
+import { kindLabel, storageOf, type StorageItem } from './storage-inventory';
 
 /**
  * DEMO summaries behind every legal link in the app (consent checkboxes, footer, KYC, licence card). They describe
@@ -73,6 +74,19 @@ const DEMO_NOTE =
   'DEMO / testnet build: real-money play is disabled, balances are test USDT on Arbitrum Sepolia and nothing here is an offer to gamble with real money.';
 
 const usdt = (v: string) => formatUSDT(v);
+
+/** One line per stored key: the key, where it lives, what it holds, how long (rendered from ./storage-inventory.ts). */
+function StorageList({ items }: { items: StorageItem[] }) {
+  return (
+    <ul>
+      {items.map((i) => (
+        <li key={i.key}>
+          <code className="font-mono text-mono-s">{i.prefix ? `${i.key}…` : i.key}</code> ({kindLabel(i.kind)}, {i.lifetime}) — {i.purpose}
+        </li>
+      ))}
+    </ul>
+  );
+}
 const link = 'text-text-brand hover:underline';
 
 const AML: LegalDoc = {
@@ -619,7 +633,8 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
     intro: (
       <p>
         Only essential storage is on. Preferences, analytics and marketing are off unless you switch them on — and this
-        build loads no analytics, advertising or marketing code at all, so your choice is recorded but changes nothing yet.{' '}
+        build loads no analytics, advertising or marketing code at all, so for analytics and marketing your choice is recorded
+        but changes nothing yet; Preferences only controls the sidebar layout.{' '}
         {DEMO_NOTE}
       </p>
     ),
@@ -628,25 +643,34 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
         id: 'essential',
         title: 'Essential storage (always on)',
         body: (
-          <ul>
-            <li>Sign-in session from our sign-in provider (Privy) — keeps you signed in.</li>
-            <li>Your 18+ confirmation and country check, so the gate is not repeated on every page.</li>
-            <li>Sidebar layout preference and dismissed notices — remembered on this device.</li>
-            <li>An unsent withdrawal draft — kept in this tab only, cleared when you finish.</li>
-            <li>The referral code of an invite link you opened (<code className="font-mono text-mono-s">gp_ref</code>, 30 days) — written only for a signed-out visitor, or a member who is still setting up an account, in a browser that has confirmed 18+, and never for a signed-in member with a finished account or from a restricted-region or under-18 visitor. It lasts only until you sign up or remove it on the invite page; it is shown in the sign-up form, never applied silently.</li>
-            <li>Your cookie choice itself (<code className="font-mono text-mono-s">gp.cookieConsent</code>, on this device).</li>
-          </ul>
+          <>
+            <p>
+              Needed to sign you in, keep you secure and honour your choices. Keys marked “this tab” disappear when the tab
+              closes; the per-tab keys of one account are cleared when you sign out, so the next account never inherits them.
+            </p>
+            <StorageList items={storageOf('essential').filter((i) => !i.scope)} />
+            <p>
+              Only in development and staff builds (a normal player session never writes these):
+            </p>
+            <StorageList items={storageOf('essential').filter((i) => i.scope)} />
+          </>
         ),
       },
       {
         id: 'optional',
         title: 'Optional categories (off by default)',
         body: (
-          <ul>
-            <li><strong>Preferences</strong> — nothing in this build uses it yet.</li>
-            <li><strong>Analytics</strong> — no analytics code is loaded, whatever you choose.</li>
-            <li><strong>Marketing</strong> — no advertising or marketing code is loaded, whatever you choose.</li>
-          </ul>
+          <>
+            <ul>
+              <li>
+                <strong>Preferences</strong> — remembers a display choice you make. In this build that is one thing: the
+                sidebar layout (below). Nothing is written until you switch Preferences on.
+              </li>
+              <li><strong>Analytics</strong> — no analytics code is loaded, whatever you choose.</li>
+              <li><strong>Marketing</strong> — no advertising or marketing code is loaded, whatever you choose.</li>
+            </ul>
+            <StorageList items={storageOf('preferences')} />
+          </>
         ),
       },
       {

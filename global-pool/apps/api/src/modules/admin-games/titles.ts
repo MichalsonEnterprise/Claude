@@ -1,4 +1,4 @@
-import { FAIR_GAMES, crash, fairGame, type FairGameInfo } from '@gp/shared/fair';
+import { FAIR_GAMES, crash, fairGame, publishedEdge, type FairGameInfo } from '@gp/shared/fair';
 import type { Game } from '@prisma/client';
 
 /**
@@ -111,7 +111,7 @@ export function globalSwitchBanner(switchedOff: boolean) {
 
 /**
  * Published edge text for the House edge column — what the engine rules state (docs/GAMES.md §3), not a certificate:
- *  · Pool Dice and Pinfall return slightly under 99.00 % once multipliers are truncated (exact RTP 98.98–99.00 %), Keno 98.65–99.00 %;
+ *  · the titles that truncate a multiplier (Pool Dice, Vault Sweeper, High Card, Pool Keno, Pinfall) show their exact range, see `publishedEdge`;
  *  · Twenty-One is an approximation that assumes basic strategy;
  *  · a catalogue-only title has NO edge on record: `kind: 'none'`, `display: null` (the web shows a dash).
  */
@@ -122,34 +122,9 @@ export function edgeDisplay(title: Title): {
 } {
   const e = title.engine;
   if (!e) return { kind: 'none', display: null, detail: null };
-  switch (e.slug) {
-    case 'twenty-one':
-      return {
-        kind: 'approx',
-        display: `≈${e.houseEdgePercent}%`,
-        detail: 'About 0.50 % with basic strategy; the real return depends on the player’s decisions.',
-      };
-    case 'pool-dice':
-      return {
-        kind: 'approx',
-        display: '1.00–1.02%',
-        detail: 'Nominal 1.00 %; exact RTP 98.98–99.00 % because multipliers are truncated to 4 decimals.',
-      };
-    case 'pinfall':
-      return {
-        kind: 'approx',
-        display: '0.98–1.02%',
-        detail: 'Exact RTP 98.98–99.02 % per board; the designed 16-row Medium board returns 99.016 %.',
-      };
-    case 'pool-keno':
-      return {
-        kind: 'approx',
-        display: '1.00–1.35%',
-        detail: 'Exact RTP 98.65–99.00 % per payout table.',
-      };
-    default:
-      return { kind: 'edge', display: `${e.houseEdgePercent}%`, detail: null };
-  }
+  // one source of truth with the player catalogue (GET /games): the exact ranges live in @gp/shared/fair `publishedEdge` (verify5 games#3)
+  const edge = publishedEdge(e);
+  return { kind: edge.kind, display: edge.display, detail: edge.detail };
 }
 
 /** The read-only engine facts of a round-based game (shown next to the editable settings, never editable). */

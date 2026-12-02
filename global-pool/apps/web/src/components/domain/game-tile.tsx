@@ -30,7 +30,10 @@ export interface GameTileProps {
   href: string;
   /** House edge / fee disclosure shown on hover (always present in the accessible name). */
   edgeLabel: string;
-  /** DEMO player count (badge top-right). */
+  /**
+   * Player count (badge top-right). Pass it ONLY when a live feed backs the number; a typed DEMO fixture is not a count
+   * (web#2) — with `demo` it is labelled "DEMO sample". Never shown on a `comingSoon` or restricted tile.
+   */
   players?: number | null;
   demo?: boolean;
   tag?: 'live' | 'hot' | 'new';
@@ -66,12 +69,12 @@ export function GameTile({
   const artKey = isGameArtKey(game) ? game : null;
   const gradient = TILE_GRADIENT_CLASS[artKey ? GAME_TILE_GRADIENT[artKey] : (gradientProp ?? 'sky')];
   const small = size === 's';
+  // a title with no play screen has no players: a count there can only be a fixture (web#2)
+  const showPlayers = players != null && !restricted && !comingSoon;
   const accessibleName = [
     name,
     edgeLabel,
-    players != null && !restricted
-      ? `${formatCount(players)} players${demo ? ' (demo)' : ''}`
-      : null,
+    showPlayers ? `${formatCount(players)} players${demo ? ' (DEMO sample)' : ' now'}` : null,
     restricted ? 'Not available in your region' : null,
     comingSoon && !restricted ? 'Coming soon' : null,
   ]
@@ -107,7 +110,7 @@ export function GameTile({
       {/* legibility shade for the title */}
       <div className="absolute inset-x-0 bottom-0 h-1/2 bg-linear-to-t from-ink-950/85 via-ink-950/45 to-transparent" />
 
-      {!small && (tag || comingSoon || (players != null && !restricted)) && (
+      {!small && (tag || comingSoon || showPlayers) && (
         <div className="absolute inset-x-2 top-2 flex items-center gap-1">
           {comingSoon && !restricted ? (
             <Tag tone="neutral" className="h-[18px]">
@@ -120,10 +123,10 @@ export function GameTile({
               </Tag>
             )
           )}
-          {players != null && !restricted && (
+          {showPlayers && (
             <span className="ml-auto inline-flex h-[18px] items-center gap-1 rounded-xs bg-ink-950/70 pr-0.5 pl-1.5 text-[11px] font-semibold text-text-primary tabular-nums">
               <Users aria-hidden className="size-3" />
-              {formatCount(players)}
+              {formatCount(players ?? 0)}
               {demo && <DemoBadge size="xs" className="ml-0.5 h-3.5 bg-transparent" />}
             </span>
           )}
@@ -192,7 +195,7 @@ export function GameTile({
   );
 
   const frame = cn(
-    'group/tile relative block shrink-0 overflow-hidden rounded-lg border-2 border-transparent bg-surface-default outline-none',
+    'group/tile relative block shrink-0 overflow-hidden rounded-lg border-2 border-transparent bg-surface-default',
     'aspect-[3/4] transition-[border-color,box-shadow] duration-150 ease-standard',
     small ? 'w-[100px] rounded-md' : 'w-40',
     !restricted &&

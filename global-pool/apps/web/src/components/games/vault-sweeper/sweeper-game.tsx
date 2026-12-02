@@ -28,6 +28,7 @@ import {
   StatefulGameLayout,
   VerifyDrawer,
   insufficientCopy,
+  moveRefusalCopy,
   parseStake,
   roundBlockingKind,
   stakeProblem,
@@ -335,10 +336,9 @@ export function VaultSweeperGame() {
       >
         The server may have received it. Reload the round to see exactly where it stands — a move is never applied twice.
       </PanelNotice>
-    ) : e.kind === 'conflict' ? (
-      <PanelNotice title="That round is already over">
-        The server no longer has this round open — it may have been finished in another tab or on another device, so that
-        move was not made and nothing was charged. The table shows how the round ended.
+    ) : moveRefusalCopy(e, 'round') ? (
+      <PanelNotice title={moveRefusalCopy(e, 'round')!.title} tone={e.kind === 'action_not_allowed' ? 'warning' : 'info'}>
+        {moveRefusalCopy(e, 'round')!.body}
       </PanelNotice>
     ) : (
       <RefusalNotice

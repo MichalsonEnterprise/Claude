@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 
 import { HistoryDeposits } from '@/components/rg-history/finance';
 
-export const metadata: Metadata = { title: 'Deposits · GLOBAL POOL' };
+export const metadata: Metadata = { title: 'Deposits' };
 
 /** USR-F1 — Deposit history. */
 export default function Page() {

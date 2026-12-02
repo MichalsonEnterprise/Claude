@@ -141,6 +141,7 @@ describe('Orbit Rush rounds / stats / my-bets summary (CR-05)', () => {
       net: '2.00',
       wins: 1,
       losses: 0,
+      outcomes: { win: 1, lose: 0, push: 0 }, // by net (fx19, verify5 games#1): a cash-out above the stake is the only "win"
       bestCashOut: '1.20',
     });
     const mineB = await get(b, '/games/orbit-rush/bets?result=lose').expect(200);

@@ -15,7 +15,8 @@
  *
  * Needs psql + E2E_DATABASE_URL (the TOTP step is chosen after the step last consumed there). Run one spec file at a time.
  */
-import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 import { chooseCategory } from './helpers/admin-dialog';
 
 import { admin, adminCode, adminSignIn, adminToken, API, type DemoAdmin } from './integration/_journey';
@@ -379,7 +380,12 @@ test.describe('ADMIN › fx9 UI fixes', () => {
     const inForce = cfg.body.inForce as { settings: Record<string, unknown>; version: number };
     const settings = inForce.settings;
     const bounds = cfg.body.bounds as { maxBet: { min: string; max: string } };
-    const maxBet = settings.maxBet === bounds.maxBet.min ? bounds.maxBet.max : bounds.maxBet.min;
+    // The request is only PROPOSED and withdrawn again, but a version row of the request stays in the history (fx22, verify5 runner#2).
+    // It used to ask for the NARROWEST bound (maxBet 0.10): had that request ever been approved — by a later spec that decides "the open
+    // request", or by a person — every later Pool Dice stake of 1.00 would have answered 400. It now asks for an ordinary alternative
+    // limit (500.00 ↔ 400.00, the pair admin-games.spec uses) that leaves the title playable whatever happens to the request.
+    const inBounds = (v: string) => Number(v) >= Number(bounds.maxBet.min) && Number(v) <= Number(bounds.maxBet.max);
+    const maxBet = ['500.00', '400.00'].find((v) => v !== String(settings.maxBet) && inBounds(v)) ?? bounds.maxBet.max;
     // one open request per game: clear a leftover of an earlier run first
     const pending = (await call(request, token, 'GET', '/admin/games/requests')).body as unknown as Array<{ approvalId: string; kind: string; status: string; game: { slug: string } }>;
     for (const p of pending.filter((r) => r.status === 'pending' && r.game.slug === 'pool-dice' && r.kind === 'config'))
@@ -411,9 +417,11 @@ test.describe('ADMIN › fx9 UI fixes', () => {
       await expect(row.getByRole('link', { name: 'Decide in its module' })).toHaveAttribute('href', /\/admin\/games\/config\?game=pool-dice/);
       await iyer.context.close();
     } finally {
-      await call(request, token, 'POST', `/admin/games/requests/${String(proposed.body.approvalId)}/withdraw`, {
+      // the clean-up must WORK: a request left pending holds the title's single open slot and is what a later spec might decide
+      const withdrawn = await call(request, token, 'POST', `/admin/games/requests/${String(proposed.body.approvalId)}/withdraw`, {
         reason: 'E2E fx9: clean up',
       });
+      expect(withdrawn.status, `the clean-up withdraw: ${JSON.stringify(withdrawn.body)}`).toBeLessThan(300);
     }
   });
 

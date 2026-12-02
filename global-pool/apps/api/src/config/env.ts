@@ -62,6 +62,12 @@ export const envSchema = z.object({
   APP_URL: z.url().default('http://localhost:3000'),
   CORS_ORIGINS: csv.default(['http://localhost:3000']),
   TRUST_PROXY: bool.default(false),
+  /**
+   * Serve Swagger UI (`/docs`) and the OpenAPI document (`/docs-json`), which list every route including the admin ones (verify5
+   * security#11). Unset = on outside production, OFF in production. NODE_ENV=development (the hosted preview) therefore still publishes
+   * the docs until the owner decides otherwise: set `SWAGGER_ENABLED=false` there.
+   */
+  SWAGGER_ENABLED: bool.optional(),
 
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1).default('redis://127.0.0.1:6379'),

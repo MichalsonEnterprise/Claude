@@ -5,7 +5,7 @@
  */
 import { expect, type APIRequestContext } from '@playwright/test';
 
-import { API, adminCode, adminToken, psql, type DemoAdmin } from '../integration/_journey';
+import { API, adminCode, adminToken, psqlWrite, type DemoAdmin } from '../integration/_journey';
 
 async function call(request: APIRequestContext, token: string, path: string, data: unknown) {
   const res = await request.post(`${API}${path}`, {
@@ -57,7 +57,7 @@ export async function ensureGamesOn(
   approver: DemoAdmin,
   tag: string,
 ): Promise<'already-on' | 'switched-on'> {
-  psql(`update admin_approvals set status = 'cancelled' where status = 'pending' and action like 'system.%'`);
+  psqlWrite(`update admin_approvals set status = 'cancelled' where status = 'pending' and action like 'system.%'`);
   if ((await gamesComponentStatus(request)) !== 'paused') return 'already-on';
   await setGamesSwitch(request, proposer, approver, true, `${tag} (restore)`);
   return 'switched-on';

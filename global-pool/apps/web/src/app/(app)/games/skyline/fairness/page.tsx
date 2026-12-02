@@ -5,7 +5,7 @@ import { GameSkeleton } from '@/components/games/kit';
 import { SkylineFairnessPage } from '@/components/games/skyline/skyline-pages';
 
 export const metadata: Metadata = {
-  title: 'Provably fair — Skyline · GLOBAL POOL',
+  title: 'Provably fair — Skyline',
   description:
     'Verify any Skyline round in your browser: commitment, revealed server seed, client seed, nonce and the published formula. DEMO credits only.',
 };

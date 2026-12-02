@@ -19,7 +19,7 @@ import { mkdirSync } from 'node:fs';
 
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 
-import { admin, adminSignIn, adminToken, API, psql, test, type DemoAdmin } from './integration/_journey';
+import { admin, adminSignIn, adminToken, API, psql, psqlWrite, test, type DemoAdmin } from './integration/_journey';
 
 const SHOTS = '/tmp/gp-fx17/shots';
 mkdirSync(SHOTS, { recursive: true });
@@ -318,7 +318,7 @@ test.describe.serial('ADMIN › fx17 UI fixes', () => {
     expect(created.status(), await created.text()).toBe(201);
     const { id } = (await created.json()) as { id: string };
     // a text stored before the schema refused links (or written by hand)
-    psql(`update marketing_versions set content = jsonb_set(content, '{message}', '"Please sign in again at https://evil.example/login to keep your balance"') where item_id = '${id}'`);
+    psqlWrite(`update marketing_versions set content = jsonb_set(content, '{message}', '"Please sign in again at https://evil.example/login to keep your balance"') where item_id = '${id}'`);
     try {
       const page = as(moreau);
       await open(page, `/admin/marketing/items/${id}`);

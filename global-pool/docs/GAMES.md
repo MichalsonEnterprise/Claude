@@ -31,6 +31,12 @@ Code: `packages/shared/src/fair/**` (`@gp/shared/fair`, pure maths shared by the
   sees `serverSeedHash = sha256(serverSeed)` **before** betting;
 - client seed = the player's, editable (`[A-Za-z0-9._-]{1,64}`; no `:` so messages stay unambiguous);
 - nonce = bet counter of the pair (0, 1, 2 …), one per bet / round.
+- **Encryption key (open item, verify5 games#7).** The active server seeds AND the Orbit Rush chain terminal seed are sealed with
+  `encryptSecret` under `TOTP_ENCRYPTION_KEY`, the SAME key that seals the admin authenticator secrets: one leaked key would expose both.
+  Nothing in the logs, responses, sockets or admin routes carries a seed or the key (checked by the verifiers). **Not built yet, listed as a
+  backlog item:** a dedicated `GAMES_SEED_ENCRYPTION_KEY` with a KEY ID stored beside every sealed value (so the key can be rotated and a
+  value says which key opens it), with a one-off re-seal job; until then keep `TOTP_ENCRYPTION_KEY` out of every log and shell history and
+  rotate it only together with the re-seal. A change of the sealed format is a migration with a data step, so it is not made in a fix round.
 - `POST /games/:slug/seeds/rotate` reveals the server seed (stored in plain from then on) and commits a new one;
   `POST /games/:slug/seeds/client {clientSeed}` does the same with a new client seed. Rotation is refused while a
   stateful round of that game is open (revealing would expose the rest of the round).
@@ -78,14 +84,35 @@ All limits are per bet in DEMO credits. `rulesVersion` is stored on every bet.
 | **Twenty-One** (`twenty-one`, BJ notes + PUB-04) | 6 decks (312 cards) shuffled per hand; dealer stands on all 17s (S17); blackjack 3:2; double any first two cards incl. after split; split a pair (same value) once; split Aces one card each; dealer peeks with A / 10 showing; insurance half the bet, pays 2:1; no surrender | forward Fisher–Yates of the unshuffled shoe (deck by deck, suits S H D C, ranks A…K); deal order player, dealer up, player, hole, then draws | ≈ 0.50 % with basic strategy (Monte-Carlo: 99.5 % ± tolerance)         | **1.00**–1,000.00 per hand (BJ frames)                |
 | **Skyline** (`skyline`, limbo)                   | target 1.01×–1,000.00×; win when result ≥ target, pays bet × target; chance = 99 ÷ target %                                                                                                                                                                                    | `result = floor(99·2⁵² / (2⁵² − H)) / 100`, H = `nextU52()`, min 1.00                                                                        | 1.00 % (exact ≤ 99 %)                                                  | 0.10–1,000.00                                         |
 | **Fortune Ring** (`fortune-ring`, wheel)         | risk low / medium / high × 10/20/30/40/50 segments, full layout published; Medium·30 = GM-06 (0×15, 1.50×6, 1.70×1, 2.00×5, 3.00×3, segment 19 = 3.00×)                                                                                                                        | `segment = uniformInt(0, n − 1)`                                                                                                             | 1.00 % exactly on every ring                                           | 0.10–1,000.00                                         |
-| **Pool Keno** (`pool-keno`)                      | pick 1–10 of 1–40, 10 drawn; tables low / classic / medium / high per pick count; 6-pick Classic = GM-07 (0 · 0 · 1.10 · 2.50 · 9.00 · 45.00 · 300.00)                                                                                                                         | drawn = first 10 of `shuffle(1…40)`                                                                                                          | exact RTP 98.65–99.00 % per table (`kenoRtp`)                          | 0.10–1,000.00                                         |
+| **Pool Keno** (`pool-keno`)                      | pick 1–10 of 1–40, 10 drawn; tables low / classic / medium / high per pick count; 6-pick Classic = GM-07 (0 · 0 · 1.10 · 2.50 · 9.00 · 45.00 · 300.00)                                                                                                                         | drawn = first 10 of `shuffle(1…40)`                                                                                                          | nominal 1.00 %; exact RTP 98.65–99.00 % per table (`kenoRtp`, edge up to 1.35 %) | 0.10–1,000.00                                         |
 | **Pinfall** (`pinfall`, plinko)                  | 8–16 rows × low / medium / high; bucket = number of right bounces; 16·Medium = GM-04 (100, 33, 10, 4, 3, 1.4, 1, 0.6, 0.3, …)                                                                                                                                                  | one `uniformInt(0, 1)` per row                                                                                                               | exact RTP 98.98–99.00 % per board; **16·Medium (designers') 99.016 %** | 0.10–1,000.00                                         |
-| **Vault Sweeper** (`vault-sweeper`, mines 5×5)   | 1–24 mines; multiplier after k gems = 0.99 × C(25,k) / C(25−mines,k) truncated to 2 dp (3 mines: 1.12×, 1.47× after 3, 1.99× after 5); cash out after ≥ 1 gem                                                                                                                  | mines = first `mines` positions of `shuffle(0…24)` (tile = row × 5 + col)                                                                    | 1.00 % on every cash-out (exact ≤ 99 %)                                | 0.10–1,000.00; max payout 100,000.00                  |
-| **High Card** (`high-card`, hi-lo)               | Ace low, King high, fresh 52-card deck each draw; higher-or-same chance (14 − r)/13, lower-or-same r/13; each right call × 0.99 ÷ chance; free skips; sure calls (A higher, K lower) not offered                                                                               | card k = `uniformInt(0, 51)` in order; rank = n mod 13 + 1, suit S H D C = n div 13                                                          | **1.00 % per call** (GM-08 copy; a 2-call run returns ≤ 98.01 %)       | 0.10–1,000.00; max payout 100,000.00                  |
+| **Vault Sweeper** (`vault-sweeper`, mines 5×5)   | 1–24 mines; multiplier after k gems = 0.99 × C(25,k) / C(25−mines,k) truncated to 2 dp (3 mines: 1.12×, 1.47× after 3, 1.99× after 5); cash out after ≥ 1 gem                                                                                                                  | mines = first `mines` positions of `shuffle(0…24)` (tile = row × 5 + col)                                                                    | nominal 1.00 %; **exact RTP of a cash-out 98.28–99.00 % (edge up to 1.72 %)** — the 2-dp truncation | 0.10–1,000.00; max payout 100,000.00                  |
+| **High Card** (`high-card`, hi-lo)               | Ace low, King high, fresh 52-card deck each draw; higher-or-same chance (14 − r)/13, lower-or-same r/13; each right call × 0.99 ÷ chance; free skips; sure calls (A higher, K lower) not offered                                                                               | card k = `uniformInt(0, 51)` in order; rank = n mod 13 + 1, suit S H D C = n div 13                                                          | nominal 1.00 % per call (GM-08 copy); **exact RTP of one call 98.46–99.00 % (edge up to 1.54 %)**; a run of k calls returns at most 0.99ᵏ (two calls can return 97.37 %) | 0.10–1,000.00; max payout 100,000.00                  |
 
 Exact RTP proofs (`test/fair/rtp.test.ts`): every table / formula is evaluated over its whole outcome space with exact
 decimal or BigInt maths; Monte-Carlo runs with **fixed seeds** (100k–200k bets per game, deterministic) check that the
 stream + mappings produce the expected distribution (measured RTP within 4.5 standard errors of the exact value).
+
+**The published edge is the exact range (verify5 games#3).** Several titles truncate a multiplier, so their exact return is NOT the flat
+nominal 1.00 % / 99.00 % that tiles and rules pages used to print. `publishedEdge()` in `@gp/shared/fair` is the ONE source for every
+surface: Pool Dice RTP 98.98–99.00 % (edge 1.00–1.02 %) · Vault Sweeper 98.28–99.00 % (edge up to 1.72 %: 1 mine after 4 gems) ·
+High Card 98.46–99.00 % per call (edge up to 1.54 % per call) · Pool Keno 98.65–99.00 % per table (edge up to 1.35 %) · Pinfall
+98.98–99.02 % per board · Twenty-One ≈ 0.50 % with basic strategy (an approximation: it depends on the player's decisions) · every other
+title exactly its nominal figure. The ranges are the exact enumerations of `test/fair/rtp.test.ts` and `packages/shared/test/fx19-games.test.ts`,
+rounded OUTWARD. `GET /games` and `GET /games/{slug}` keep `houseEdgePercent` / `rtpPercent` (the nominal figures; no field changes shape) and
+add `edge { nominalHouseEdgePercent, nominalRtpPercent, minHouseEdgePercent, maxHouseEdgePercent, minRtpPercent, maxRtpPercent, kind, display,
+label, detail }` (also under `play`); `edgeLabel` is now the range ("1.00–1.72% house edge"), and the admin configuration page reads the same
+text. No paytable, multiplier or limit was changed: this is wording. Nothing is called "certified": no external certificate is on record.
+
+**High Card and the card limit (verify5 games#0).** The run keeps the 52-card fresh-deck draw with a **200-card limit** (`HILO_RULES.maxCards`).
+Before, a run that reached the limit could neither skip (refused) nor make a call that did not settle it, and the only exit was a cash-out
+the player might not be allowed to take (no gem yet); the round stayed open for ever. Now the limit refuses **SKIPS only** (`409
+ACTION_NOT_ALLOWED`, "Card limit reached — skipping is closed, make a call or cash out"): a **call** (higher / lower or same) and a
+**cash-out** are never limited by the card count, so the run can always end — a wrong call loses the stake, a right call continues, and a
+cash-out pays the run multiplier. (The provable-fairness byte stream is unbounded, so card 201 and later are derived exactly like the first
+200 and verify the same way.) The public round state adds `cardsDrawn`, `maxCards` and `skipAllowed` so the client can disable Skip. A run with
+no call yet stays refused for a cash-out as before (no gem to cash). Owner decision (listed in §9, taken the stricter way): the limit closes
+the free action, it does not settle the run for the player.
 
 ## 4. Orbit Rush (crash)
 
@@ -111,6 +138,12 @@ sha256(seed[i])`; `seed[0]` is the public chain commitment. Round i uses `seed[i
   `24h|7d|30d` returns count, median (expected 1.98×), share reaching 2.00× (expected 49.50 %), highest crash and the
   distribution in 6 buckets next to the published expectation (34.00 · 16.50 · 29.70 · 9.90 · 8.91 · 0.99 %);
   `GET /games/orbit-rush/bets` adds `summary` (bets, wagered, returned, net, wins, losses, best cash-out).
+- **"Won" is decided by NET, like every other title (verify5 games#1).** A manual cash-out at exactly 1.00× (an instant 1.00× round) pays
+  the stake back (net 0.00, "Bet back"); before, ANY cash-out counted as a win (`wins`, `result=win`), so a bet that returned its stake was
+  shown and counted as won. `GET /games/orbit-rush/bets` now filters and counts by net: `result=win` · `outcome=win` (payout > stake) ·
+  `result=lose` · `outcome=lose` (the bet crashed) · `outcome=push` (cashed out at exactly the stake); the page AND the summary use the same
+  predicate, `summary.wins` / `summary.losses` follow it and `summary.outcomes { win, lose, push }` splits every settled bet. Every bet view
+  adds `result: 'open' | 'win' | 'bet_back' | 'lose'`. The engine's multiplier and payouts are unchanged.
 
 ## 5. API contract
 
@@ -182,6 +215,13 @@ roulette `{ bets: [{ type, numbers?, amount }] }` (stake = Σ amounts; `stake` m
   period, never mixed with USDT usage): `422 RG_LIMIT_EXCEEDED { type: 'loss', currency: 'DEMO', … }`. The
   participation (spend) limit stays USDT-only (decision, see §9). The check also holds for a stake **added** to an open round
   (a Twenty-One double or split).
+- **A stake added to an open round meets the same controls as a new round (verify5 games#2).** A Twenty-One `double`, `split` or an ACCEPTED
+  `insurance` takes new credits from the balance, so inside the action's transaction it now re-checks, in this order: self-exclusion /
+  cooling-off (`403 SELF_EXCLUDED`) → a `gaming_blocked` restriction (`403 FORBIDDEN`, `details.restriction: 'gaming_blocked'`) → the request
+  location and the declared country (`451 GEO_RESTRICTED`; an internal caller with no request fails closed) → the loss limit (`422
+  RG_LIMIT_EXCEEDED`). A `stand`, a `hit` or a declined insurance, which add no stake, still work for a player who became restricted mid-hand, so an open hand can
+  always be finished; nothing is settled for them. (`GeoService.assertPermitted(req, declared, db)` takes the transaction client: a second
+  pool connection inside a transaction would deadlock the pool, see DEPLOY.md.)
 - **The loss limit holds across different games (verify3 money#0).** Same-game bets were already serialised by the seed-pair row
   lock, but parallel bets on *different* games each read the committed loss before any of them committed. Every game
   transaction (instant bet, Twenty-One / Vault Sweeper / High Card open and each step, Orbit Rush bet) now takes the player's
@@ -322,6 +362,25 @@ per player and game); `game_results` extended (user_id, game_id, ref_number, sta
 'DEMO', params, state, rules_version, idempotency_key, settled_at; partial unique index: one active round per player and
 game); `crash_chains`, `crash_rounds` (one live round at a time), `crash_bets`.
 
+**Database guards on game history (verify5 games#4, migration `20261204090000_db_guards_wave4`).** Until this migration only
+`demo_credit_entries` had the append-only triggers; the rest was "append-only" because no route edits it. Now a BEFORE UPDATE / DELETE row
+trigger and a TRUNCATE guard (the `gp.allow_truncate` opt-in of every sibling table) protect `game_results`, `crash_rounds`, `crash_bets` and
+`crash_chains`, each allowing exactly the engine's own transitions and nothing else:
+
+| Table | Allowed | Refused |
+| --- | --- | --- |
+| `game_results` | INSERT; UPDATE of `state` / `stake` while `active`; ONE `active → settled` UPDATE (payout, multiplier, outcome, `settled_at`) | any change to the identity or the published inputs (user, game, nonce, params, rules version, idempotency key), any UPDATE of a settled row, a payout on an open round, DELETE, TRUNCATE |
+| `crash_rounds` | `betting → running → crashed`; the seed, crash point and time are written WITH the crash | an earlier reveal of the seed / crash point (no early reveal), a change to the commitment, number or timing, any UPDATE of a crashed round, DELETE, TRUNCATE |
+| `crash_bets` | `active → cashed_out | lost`, once | a change to stake or target, a payout on an open bet, a lost bet that pays, any UPDATE of a final bet, DELETE, TRUNCATE |
+| `crash_chains` | `next_index` grows; `active` goes `true → false` | a change to commitment, salt, sealed seed or length, going back, reactivating, DELETE, TRUNCATE |
+
+**What this is, and is not.** It guards against ordinary writes: the API, a script or a stray `UPDATE` / `DELETE` now fails loudly
+(`GP_APPEND_ONLY`, SQLSTATE 23514). It is NOT a defence against the table owner (the application role owns the tables and can disable a
+trigger, see docs/API.md "what is and is not enforced"). The DEMO seed that replaces its own legacy rows (`prisma/seed-history-flips.ts`) and the
+test helpers (`tamperGameResults`) switch the guard off INSIDE one transaction and on again before the commit; there is no setting that turns it
+off for a session. Existing rows are not re-checked. Tests: `test/fx19-db-guards.e2e-spec.ts` (every refused statement per table, the engine's
+own paths unchanged).
+
 ## 9. Decisions and open points (for the owner)
 
 1. **DEMO credits instead of USDT** in every game (owner instruction): the Figma game frames show USDT amounts from the
@@ -340,3 +399,12 @@ game); `crash_chains`, `crash_rounds` (one live round at a time), `crash_bets`.
    check blocks the next bet (protective).
 9. Crash bets live in `crash_bets` (no per-player seed pair), so `/history/game-rounds` (rg-history module) lists the
    seed-pair games only; the Orbit Rush history is `GET /games/orbit-rush/bets`.
+10. **High Card at the card limit (verify5 games#0; stricter reading taken).** At 200 cards the run refuses SKIPS only and keeps calls and
+    the cash-out open ("bet back" = the player can always end it). The alternative — settle the run automatically at the limit and pay the
+    current multiple — would make the house decide when a player's run ends. Which is preferred is an owner decision.
+11. **Twenty-One double / split versus `maxBet` (open since verify4).** The configured `minBet` / `maxBet` bound the OPENING stake; a double or
+    split can take the hand's total above `maxBet`. Stake-adding actions now meet the same RG, restriction and
+    region checks as a new hand (§6) and the loss limit, but not a per-hand cap on the total. Whether `maxBet` should bound the total is an owner
+    decision.
+12. **A dedicated games seed encryption key with a key id (verify5 games#7).** Backlog, not built: see §2. Needs the owner's key-management
+    decision (where the key lives, who rotates it).

@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { PinfallGame } from '@/components/games/pinfall/pinfall-game';
 
 export const metadata: Metadata = {
-  title: 'Pinfall — DEMO credits · GLOBAL POOL',
+  title: 'Pinfall — DEMO credits',
   description:
     'Pinfall: drop a ball through 8–16 rows of pegs, pick low, medium or high risk and read every bucket multiplier first. Provably fair, 1.00% house edge. DEMO credits only — no cash value.',
 };

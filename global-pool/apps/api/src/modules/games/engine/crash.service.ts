@@ -546,6 +546,18 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
           .minus(money(credits(b.stake)))
           .toFixed(),
       ),
+      /**
+       * The result by NET (verify5 games#1), whatever the status says: `win` = cashed out above the stake, `bet_back` = cashed out at
+       * exactly the stake (1.00x, net 0.00 — never "won"), `lose` = crashed, `open` = not settled yet.
+       */
+      result:
+        b.status === 'active'
+          ? ('open' as const)
+          : b.status === 'lost'
+            ? ('lose' as const)
+            : money(b.payout.toFixed()).gt(money(b.stake.toFixed()))
+              ? ('win' as const)
+              : ('bet_back' as const),
       cashOutKind: b.cashOutKind,
       cashedOutAt: b.cashedOutAt?.toISOString() ?? null,
       currency: DEMO.currency,
@@ -741,25 +753,30 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
   }
 
   /**
-   * My crash bets (newest first) + a summary over the same filters (additive: `from`, `result`): bets, wagered,
-   * returned, net, wins (cashed out), losses and the best cash-out multiplier. DEMO credits only.
+   * My crash bets (newest first) + a summary over the same filters (additive: `from`, `result`, `outcome`): bets, wagered, returned, net,
+   * wins, losses, `outcomes` and the best cash-out multiplier. DEMO credits only.
+   *
+   * A result is classified by NET, like every other game (verify5 games#1): a cash-out at 1.00x pays exactly the stake — "Bet back", net
+   * 0.00 — and is NOT a win; `wins` counts cash-outs that paid MORE than the stake, `losses` the bets that crashed, and `outcomes` splits
+   * every settled bet into win · lose · push. (The engine's multiplier and payouts are unchanged.)
    */
   async myBets(
     userId: string,
     page: number,
     pageSize: number,
-    filters: { from?: Date; result?: 'win' | 'lose' } = {},
+    filters: { from?: Date; result?: 'win' | 'lose'; outcome?: string } = {},
   ) {
+    const stakeCol = this.prisma.crashBet.fields.stake;
+    const winWhere: Prisma.CrashBetWhereInput = { status: 'cashed_out', payout: { gt: stakeCol } };
+    const pushWhere: Prisma.CrashBetWhereInput = { status: 'cashed_out', payout: { equals: stakeCol } };
+    const loseWhere: Prisma.CrashBetWhereInput = { status: 'lost' };
+    const wanted = filters.outcome === 'win' || filters.outcome === 'lose' || filters.outcome === 'push' ? filters.outcome : filters.result;
     const where: Prisma.CrashBetWhereInput = {
       userId,
       ...(filters.from ? { createdAt: { gte: filters.from } } : {}),
-      ...(filters.result === 'win'
-        ? { status: 'cashed_out' }
-        : filters.result === 'lose'
-          ? { status: 'lost' }
-          : {}),
+      ...(wanted === 'win' ? winWhere : wanted === 'lose' ? loseWhere : wanted === 'push' ? pushWhere : {}),
     };
-    const [rows, total, sums, wins, losses, best] = await Promise.all([
+    const [rows, total, sums, wins, losses, pushes, best] = await Promise.all([
       this.prisma.crashBet.findMany({
         where,
         orderBy: { createdAt: 'desc' },
@@ -769,8 +786,9 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
       }),
       this.prisma.crashBet.count({ where }),
       this.prisma.crashBet.aggregate({ where, _sum: { stake: true, payout: true } }),
-      this.prisma.crashBet.count({ where: { ...where, status: 'cashed_out' } }),
-      this.prisma.crashBet.count({ where: { ...where, status: 'lost' } }),
+      this.prisma.crashBet.count({ where: { AND: [where, winWhere] } }),
+      this.prisma.crashBet.count({ where: { AND: [where, loseWhere] } }),
+      this.prisma.crashBet.count({ where: { AND: [where, pushWhere] } }),
       this.prisma.crashBet.aggregate({ where, _max: { cashOutMultiplier: true } }),
     ]);
     const wagered = credits(sums._sum.stake);
@@ -788,6 +806,8 @@ export class CrashEngineService implements OnApplicationBootstrap, OnModuleDestr
         net: credits(money(returned).minus(money(wagered)).toFixed()),
         wins,
         losses,
+        /** Settled bets by net result: cashed out above the stake · crashed · cashed out at exactly the stake (a bet back). */
+        outcomes: { win: wins, lose: losses, push: pushes },
         bestCashOut: best._max.cashOutMultiplier
           ? money(best._max.cashOutMultiplier.toFixed()).toFixed(2)
           : null,

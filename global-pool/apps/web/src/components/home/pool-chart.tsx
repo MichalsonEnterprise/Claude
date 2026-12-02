@@ -144,7 +144,7 @@ export function PoolBalanceChart({
         }
         onKeyDown={onKey}
         onBlur={() => setHover(null)}
-        className="rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
+        className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
       >
         <span id={titleId} className="sr-only">
           Closing pool per daily round, {points[0] ? shortDate(points[0].closesAt) : ''} to{' '}

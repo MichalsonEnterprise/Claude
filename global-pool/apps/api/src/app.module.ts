@@ -1,9 +1,10 @@
 import { Module } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
 import { ZodValidationPipe } from 'nestjs-zod';
 
+import { CacheControlInterceptor } from './common/cache-control';
 import { AllExceptionsFilter } from './common/http-exception.filter';
 import { RejectNulPipe } from './common/reject-nul.pipe';
 import { AppConfig } from './config/app-config';
@@ -120,6 +121,8 @@ import { WithdrawalsModule } from './modules/withdrawals/withdrawals.module';
     { provide: APP_PIPE, useClass: ZodValidationPipe },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Cache-Control: private, no-store on the player-authenticated routes; no-cache on the public JSON routes (a route's own header wins)
+    { provide: APP_INTERCEPTOR, useClass: CacheControlInterceptor },
   ],
 })
 export class AppModule {}

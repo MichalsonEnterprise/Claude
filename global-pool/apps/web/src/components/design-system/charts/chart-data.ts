@@ -191,6 +191,13 @@ export function chartProbability(percent: string, approximate = false): string {
   return `${approximate ? '≈ ' : ''}${d.toFixed(2)}%`;
 }
 
+/** Percent change from → to as an exact decimal string (`chartDelta` rounds it for display); `from` must not be zero. */
+export function percentChange(from: string, to: string): string {
+  const f = new MoneyDecimal(from);
+  if (f.isZero()) throw new Error('percentChange: the base is zero');
+  return new MoneyDecimal(to).minus(f).div(f).times(100).toFixed();
+}
+
 export interface DeltaView {
   text: string;
   direction: 'up' | 'down' | 'flat';
@@ -216,9 +223,9 @@ export function chartMultiplier(value: string): string {
   return `${groupDecimal(new MoneyDecimal(value).toDecimalPlaces(2, MoneyDecimal.ROUND_DOWN).toFixed(2))}×`;
 }
 
-/** Counts: integers with comma thousands and a unit word. */
-export function chartCount(value: number | string, unit: string): string {
-  return `${group(new MoneyDecimal(value).toDecimalPlaces(0, MoneyDecimal.ROUND_DOWN).toFixed(0))} ${unit}`;
+/** Counts: integers with comma thousands and a unit word (no unit → just the grouped integer, e.g. the numerator of "5,000 / 20,000 pts"). */
+export function chartCount(value: number | string, unit = ''): string {
+  return `${group(new MoneyDecimal(value).toDecimalPlaces(0, MoneyDecimal.ROUND_DOWN).toFixed(0))}${unit ? ` ${unit}` : ''}`;
 }
 
 /** Axis date "14 Nov" from an ISO date (always UTC). */
@@ -231,7 +238,7 @@ export function axisDate(iso: string): string {
 export const chartSeconds = (s: number | string): string =>
   `${new MoneyDecimal(s).toDecimalPlaces(1, MoneyDecimal.ROUND_DOWN).toFixed(1)} s`;
 
-/** Accessible one-line summary of a series ("Pool balance 14 – 27 Nov: low 46,850.00 on 24 Nov (cancelled), latest 186,400.00"). */
+/** Accessible one-line summary of a series ("Pool balance 14 – 27 Nov: low 41,200.00 on 24 Nov (cancelled), latest 186,400.00"). */
 export function seriesSummary(title: string, range: string, parts: readonly string[]): string {
   return `${title} ${range}: ${parts.join(', ')}`;
 }
@@ -312,6 +319,48 @@ export function gaugeFraction(value: string, min: string, max: string): number {
   if (span.lte(0)) return 0;
   const f = new MoneyDecimal(value).minus(min).div(span).toNumber();
   return Math.min(1, Math.max(0, f));
+}
+
+/** Sum of decimal strings, exact (decimal.js) and printed in full: never `Number()` / `+` on amounts. */
+export function sumMoney(values: readonly string[]): string {
+  return values.reduce((s, v) => s.plus(v), new MoneyDecimal(0)).toFixed();
+}
+
+export interface GaugeGeometry {
+  /** Full half-circle track, left → over the top → right. */
+  track: string;
+  /** The value arc (same circle, same start, shorter sweep) or `null` for a zero value. */
+  value: string | null;
+  /** The SLO tick across the ring, from the inner to the outer end. */
+  tick: { x1: number; y1: number; x2: number; y2: number };
+  /** Where the "SLO" label is centred: inside the ring (outside the ring it would leave the viewBox near the right end). */
+  label: { x: number; y: number };
+}
+
+/** Gauge viewBox (user units == CSS px at the 220 px card minimum; the SVG scales with its card). */
+export const GAUGE_VIEWBOX = { w: 220, h: 132, cx: 110, cy: 110, r: 90, stroke: 16 } as const;
+
+/**
+ * Half-circle gauge geometry (CMP-11). The sweep of a half gauge is at most 180°, so the SVG large-arc flag is ALWAYS 0:
+ * a value above 50 % used to set it to 1, which makes the browser draw the other, longer arc on a different circle
+ * (the "Degraded" 99.62 ring ran off the card). Built on `arcPath` so the track and the value arc share one definition.
+ */
+export function gaugeGeometry(fraction: number, sloFraction: number): GaugeGeometry {
+  const { cx, cy, r } = GAUGE_VIEWBOX;
+  const f = Math.min(1, Math.max(0, fraction));
+  const s = Math.min(1, Math.max(0, sloFraction));
+  // arcPath degrees run clockwise from 12 o'clock: 270° = 9 o'clock (the left end), +180° = 3 o'clock (the right end)
+  const slo = ((-180 + s * 180) * Math.PI) / 180; // standard maths angle of the tick: -180° (left) … 0° (right)
+  const at = (radius: number) => ({ x: cx + radius * Math.cos(slo), y: cy + radius * Math.sin(slo) });
+  const inner = at(r - 12);
+  const outer = at(r + 10);
+  const label = at(r - 30);
+  return {
+    track: arcPath(cx, cy, r, 270, 450),
+    value: f > 0 ? arcPath(cx, cy, r, 270, 270 + f * 180) : null,
+    tick: { x1: inner.x, y1: inner.y, x2: outer.x, y2: outer.y },
+    label: { x: label.x, y: label.y },
+  };
 }
 
 /** Ring progress: stroke-dasharray of a circle of radius r for `percent` (0 … 100). */

@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyDecimal } from '@gp/shared/money';
 import { Check, CircleAlert, CircleCheck, CircleX, TriangleAlert } from 'lucide-react';
 import * as React from 'react';
 
@@ -10,12 +11,15 @@ import {
   chartMoney,
   cssVar,
   donutAngles,
+  GAUGE_VIEWBOX,
   gaugeFraction,
+  gaugeGeometry,
   moveFocusIndex,
   pocketColour,
   ringDash,
   sharePercent,
   spinShares,
+  sumMoney,
   type PocketColour,
 } from './chart-data';
 import { ChartLegend } from './chart-parts';
@@ -53,10 +57,10 @@ export function DonutChart({
   className?: string;
 }) {
   const [active, setActive] = React.useState<number | null>(null);
-  const total = parts.reduce((s, p) => s + Number(p.value), 0);
+  // the centre total and every share come from the EXACT decimal sum (0.10 + 0.70 = 0.80, never 0.7999…)
+  const sum = sumMoney(parts.map((p) => p.value));
   const angles = donutAngles(parts.map((p) => p.value));
   const gap = 1.6; // degrees per side ≈ 2 px at r = 88
-  const sum = String(total);
   const view = active === null ? null : parts[active];
 
   return (
@@ -116,7 +120,7 @@ export function DonutChart({
                 }}
                 onFocus={() => setActive(i)}
                 onBlur={() => setActive(null)}
-                className="min-h-7 rounded-xs px-2 text-caption text-text-tertiary outline-none hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus max-tablet:min-h-11"
+                className="min-h-7 rounded-xs px-2 text-caption text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus max-tablet:min-h-11"
               >
                 {p.label}
               </button>
@@ -161,41 +165,47 @@ export function Gauge({
 }) {
   const g = GAUGE[status];
   const Icon = g.icon;
-  const R = 90;
   const f = gaugeFraction(value, min, max);
   const sloF = gaugeFraction(slo, min, max);
-  const sloAngle = -180 + sloF * 180;
-  const sx = 110 + (R + 16) * Math.cos((sloAngle * Math.PI) / 180);
-  const sy = 110 + (R + 16) * Math.sin((sloAngle * Math.PI) / 180);
-  const ix = 110 + (R - 12) * Math.cos((sloAngle * Math.PI) / 180);
-  const iy = 110 + (R - 12) * Math.sin((sloAngle * Math.PI) / 180);
+  const geo = gaugeGeometry(f, sloF);
+  const { w, h, stroke } = GAUGE_VIEWBOX;
+  // number-ok: ARIA wants numbers; these are percent-scale positions, not amounts
+  const aria = { min: Number(min), max: Number(max), now: Number(value) };
   return (
     <div className={cn('flex w-full max-w-[360px] flex-col items-center gap-2', className)} data-slot="gauge" data-status={status}>
       <div
         role="meter"
         aria-label={`Uptime ${value} percent, ${g.label}`}
-        aria-valuemin={Number(min)}
-        aria-valuemax={Number(max)}
-        aria-valuenow={Number(value)}
+        aria-valuemin={aria.min}
+        aria-valuemax={aria.max}
+        aria-valuenow={aria.now}
         aria-valuetext={`${value}% — ${g.label} (SLO ${slo}%)`}
         className="relative w-full"
       >
-        <svg viewBox="0 0 220 132" className="block w-full" aria-hidden>
-          <path d={`M20 110 A90 90 0 0 1 200 110`} fill="none" strokeWidth="16" strokeLinecap="round" style={{ stroke: cssVar('chart-grid') }} />
-          {f > 0 && (
+        <svg viewBox={`0 0 ${w} ${h}`} className="block w-full" aria-hidden>
+          <path data-part="track" d={geo.track} fill="none" strokeWidth={stroke} strokeLinecap="round" style={{ stroke: cssVar('chart-grid') }} />
+          {geo.value && (
             <path
-              d={`M20 110 A90 90 0 ${f > 0.5 ? 1 : 0} 1 ${(110 + R * Math.cos(((-180 + f * 180) * Math.PI) / 180)).toFixed(2)} ${(110 + R * Math.sin(((-180 + f * 180) * Math.PI) / 180)).toFixed(2)}`}
+              data-part="value"
+              d={geo.value}
               fill="none"
-              strokeWidth="16"
+              strokeWidth={stroke}
               strokeLinecap="round"
               style={{ stroke: `var(--gp-${g.token})` }}
             />
           )}
-          <line x1={ix} y1={iy} x2={sx} y2={sy} strokeWidth="2" style={{ stroke: 'var(--gp-text-primary)' }} />
-          <text x={sx + (sloF > 0.5 ? 4 : -4)} y={sy - 2} textAnchor={sloF > 0.5 ? 'start' : 'end'} className="fill-text-secondary text-[10px]">
-            SLO
-          </text>
+          <line data-part="slo-tick" x1={geo.tick.x1} y1={geo.tick.y1} x2={geo.tick.x2} y2={geo.tick.y2} strokeWidth="2" style={{ stroke: 'var(--gp-text-primary)' }} />
         </svg>
+        {/* The SLO label is HTML (Caption, 12 px at every card width) laid over the SVG: SVG text scaled with the card and fell
+            to 8.3 px at 768. It sits INSIDE the ring: outside it, near the right end of the scale, it left the viewBox and was clipped. */}
+        <span
+          aria-hidden
+          data-part="slo-label"
+          className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 text-caption text-text-secondary"
+          style={{ left: `${(geo.label.x / w) * 100}%`, top: `${(geo.label.y / h) * 100}%` }}
+        >
+          SLO
+        </span>
         <div className="absolute inset-x-0 bottom-3 flex flex-col items-center gap-1">
           <p className="text-number-l text-text-primary">
             {value}
@@ -208,8 +218,8 @@ export function Gauge({
         </div>
       </div>
       <div className="flex w-full justify-between px-1 text-caption tabular-nums text-text-tertiary" aria-hidden>
-        <span>{Number(min).toFixed(2)}%</span>
-        <span>{Number(max)}%</span>
+        <span>{new MoneyDecimal(min).toFixed(2)}%</span>
+        <span>{new MoneyDecimal(max).toFixed(2)}%</span>
       </div>
       {caption && <p className="text-caption text-text-tertiary">{caption}</p>}
     </div>

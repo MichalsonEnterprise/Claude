@@ -15,7 +15,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { utcNow, utcTs } from '../../infra/prisma/utc';
 import { AuditService } from '../audit/audit.service';
 import { MarketingAudienceService } from './marketing-audience.service';
-import { itemRef, servedTextProblem } from './marketing-model';
+import { itemRef, servedHref, servedTextProblem } from './marketing-model';
 
 export const MARKETING_QUEUE = 'marketing';
 export const MARKETING_TICK = 'marketing.dispatch';
@@ -139,7 +139,7 @@ export class MarketingDispatchService {
     const data = JSON.stringify({
       ref,
       version,
-      ...(('ctaHref' in c && c.ctaHref) ? { href: c.ctaHref } : {}),
+      ...(('ctaHref' in c && servedHref(c.ctaHref)) ? { href: servedHref(c.ctaHref) } : {}),
       ...(('statusHref' in c && c.statusHref && isAnnouncementLinkAllowed(c.statusHref)) ? { href: c.statusHref } : {}),
       marketing: !service,
       ...('type' in c ? { notice: c.type } : {}),

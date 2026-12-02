@@ -220,7 +220,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
     category: 'security',
     q: 'Will you ever ask for my seed phrase?',
     a:
-      'Never. We never ask for a seed phrase, private keys or an authenticator code, in any message. Players have no passwords, and every email from us shows the anti-phishing code you chose. Anything else is a scam.',
+      'Never. We never ask for a seed phrase, private keys or an authenticator code, in any message. Players have no passwords, and once email is switched on every email from us will show the anti-phishing code you chose (this DEMO build sends none yet). Anything else is a scam.',
     links: [
       { label: 'Security Center', href: '/security' },
       { label: 'Official channels', href: '/official-channels' },

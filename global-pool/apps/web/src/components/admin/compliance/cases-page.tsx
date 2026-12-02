@@ -44,7 +44,7 @@ import { SearchInput } from '@/components/ui/search-input';
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { toast } from '@/components/ui/sonner';
 import { useCan } from '@/lib/api/admin-b';
-import { isOutcomeUnknown } from '@/lib/api/client';
+import { writeOutcomeUnknown } from '@/components/admin-b/reason-logic';
 import {
   useAddCaseNote,
   useCaseDetail,
@@ -111,7 +111,7 @@ function NotesBox({ detail }: { detail: CaseDetail }) {
     } catch (err) {
       // A note is append-only: after a lost answer it may already be in the file, so say that instead of "try again".
       setError(
-        isOutcomeUnknown(err)
+        writeOutcomeUnknown(err)
           ? 'We did not get an answer, so the note may already be in the case file. Check the notes above before adding it again.'
           : err instanceof Error
             ? err.message

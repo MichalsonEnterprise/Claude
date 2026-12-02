@@ -1,4 +1,5 @@
 import { crash } from '@gp/shared/fair';
+import { MoneyDecimal } from '@gp/shared/money';
 import { tokens } from '@gp/tokens';
 
 /**
@@ -293,14 +294,16 @@ export const storyboardMs = (s: Storyboard): number => tokens.motion.duration[s.
 
 /**
  * Pool tick-up frames: integer-cent interpolation between two totals with the token easing. Display only — the real
- * pool value always comes from the server. Returns decimal strings (no float money).
+ * pool value always comes from the server. The money maths is decimal.js (cents × the easing fraction, rounded half up to a
+ * whole cent) and the result a decimal string: no float arithmetic touches an amount, only the easing progress (a plain ratio).
  */
 export function tickValue(fromCents: number, toCents: number, elapsedMs: number, durationMs: number, ease: CubicBezier): string {
   const p = durationMs <= 0 ? 1 : bezierProgress(ease, Math.min(1, Math.max(0, elapsedMs / durationMs)));
-  const cents = Math.round(fromCents + (toCents - fromCents) * p);
-  const whole = Math.trunc(cents / 100);
-  const frac = String(Math.abs(cents % 100)).padStart(2, '0');
-  return `${whole}.${frac}`;
+  const from = new MoneyDecimal(fromCents);
+  const cents = from
+    .plus(new MoneyDecimal(toCents).minus(from).times(p.toFixed(6)))
+    .toDecimalPlaces(0, MoneyDecimal.ROUND_HALF_UP);
+  return cents.div(100).toFixed(2);
 }
 
 /**

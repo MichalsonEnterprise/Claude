@@ -59,8 +59,8 @@ const PRINCIPLES: { icon: React.ElementType; title: string; body: string }[] = [
 const VALIDATOR: { verdict: 'PASS' | 'FAIL' | 'ACCEPTED'; title: string; body: string }[] = [
   {
     verdict: 'PASS',
-    title: 'Slots 1 → 3 (mint, sky, gold) in this order',
-    body: 'CVD separation worst adjacent ΔE 19.6 (deutan) · normal-vision floor 21.3 · chroma ≥ 0.10 · contrast ≥ 3:1 on surface/default.',
+    title: 'Slots 1 → 3 (mint, sky, gold) in this order — PASS except the accepted lightness band',
+    body: 'CVD separation worst adjacent ΔE 19.6 (deutan) · normal-vision floor 21.3 · chroma ≥ 0.10 · contrast ≥ 3:1 on surface/default. validate_palette.js’s overall verdict on these three slots is FAILED only because of the dark lightness band (next row, accepted).',
   },
   {
     verdict: 'FAIL',
@@ -70,7 +70,7 @@ const VALIDATOR: { verdict: 'PASS' | 'FAIL' | 'ACCEPTED'; title: string; body: s
   {
     verdict: 'ACCEPTED',
     title: 'Lightness band (dark 0.48 – 0.70)',
-    body: 'Brand hues sit above the band (L 0.72 – 0.86: neon on charcoal). Accepted brand decision, mitigated by ≥ 3:1 contrast, 2px surface gaps and labels. Logged in the decisions log.',
+    body: 'Brand hues sit above the band (L 0.72 – 0.86: neon on charcoal). Accepted brand decision (decision 25 in design/figma-build/decisions.md), mitigated by ≥ 3:1 contrast, 2px surface gaps and labels.',
   },
   {
     verdict: 'PASS',
@@ -148,7 +148,7 @@ const A11Y: { title: string; body: string }[] = [
   },
   {
     title: 'Contrast',
-    body: 'Every series hue clears 3:1 on surface/default (validated). All text uses text tokens at ≥ 4.5:1 — axis ticks text/tertiary 5.0:1. Focus = 2px border/focus outside, on legend items, bars and cells.',
+    body: 'Every series hue clears 3:1 on surface/default (validated). All text uses text tokens at ≥ 4.5:1 — axis ticks text/tertiary 5.1:1. Focus = a 2px border/focus outline on legend items, bars, donut chips, chart state tabs and replay tracks (checked in a real browser by e2e/fx21-focus-ring.spec.ts).',
   },
   {
     title: 'Keyboard & screen readers',
@@ -323,7 +323,7 @@ export function DataVizSection() {
           ))}
         </ul>
         <p className="text-caption text-text-tertiary">
-          Figma DS-08 numbers, reproduced with the dataviz skill’s validate_palette.js (dark mode, surface #2B2F30). Re-run it whenever a brand token changes; a FAIL blocks the release of the palette.
+          Figma DS-08 numbers, reproduced with the dataviz skill’s validate_palette.js (dark mode, surface #2B2F30). Re-run it whenever a brand token changes: any failing check other than the accepted lightness band is a reason to change the palette before it ships.
         </p>
       </div>
 

@@ -493,6 +493,27 @@ export interface EssentialNoticeScan {
   hasServiceTopic: boolean;
 }
 
+/** The start of a clause: the text begins, or a sentence / list item / colon ends, so a verb standing here is an INSTRUCTION to the reader. */
+const CLAUSE_START = String.raw`(?:^|[.!?:;] |\d[.)] )(?:please |now |just |then |and |so |go and |feel free to )?`;
+
+/**
+ * INVITING phrasings that no service sentence needs (fx19, verify5 security#7), shared by the essential-notice scan and the public-page
+ * scan so they can no longer drift apart: re-engagement ("come on back", "hop in", "fresh start"), "have fun / a go", "enjoy yourself",
+ * "log in and have a go", "start a new session", the call to a game of chance ("try your luck", "spin to win", "place your bets", "get
+ * started now") and a GENERAL IMPERATIVE: a verb of starting, going or trying at the start of a clause with a game or return noun within
+ * two words ("Go and enjoy yourself", "Head back to the lobby", "Start a new session", "Try a round"). The verbs "take", "make", "get" and
+ * "have" are NOT in the general rule ("Take a break if play stops being fun" is safer-gambling copy); "have fun / a go" is its own phrase.
+ * Plain nouns (bonus, prize, table, round number) are not here: a public page DESCRIBES them, and the notice scan has its own noun list.
+ */
+const INVITE_PHRASES: readonly string[] = [
+  String.raw`\bcome on back\b|\bhop (?:in|back|on|right)\b|\bfresh start\b`,
+  String.raw`\bhave (?:fun|a go|another go|a try|another try|a flutter|a blast|a great time)\b|\benjoy (?:yourself|yourselves|the (?:games?|play|ride|tables?|action|fun)|our (?:games?|tables?))\b|\bgo and enjoy\b`,
+  String.raw`\b(?:log|sign) ?in and (?:have|play|enjoy|start|join|spin|bet|try|get|win|jump|dive)\b`,
+  String.raw`\b(?:start|begin|resume) (?:a |your |the |another )?(?:new |fresh )?session\b`,
+  String.raw`\btry your luck\b|\bfeel(?:ing)? lucky\b|\bspin to win\b|\b(?:bet|play) to win\b|\bplace your bets?\b|\bplace (?:a|another) (?:bet|wager)\b|\bget started (?:now|today|here|right away|immediately)\b|\bhave (?:a|another) (?:go|try|spin|flutter)\b|\bjump (?:back )?in\b`,
+  String.raw`${CLAUSE_START}(?:start|begin|resume|continue|try|go|head|hop|jump|dive|come|enjoy|spin|bet|place|grab)\b(?: [a-z']+){0,2}? (?:sessions?|games?|rounds?|fun|go|luck|play|lobby|back|spins?|bets?|action|tables?|yourself|yourselves|ahead)\b(?! (?:responsibly|safely|history|data|limits?|is|are|was|were|stops?)\b)`,
+];
+
 /**
  * INVITING forms (fx16, verify4 security#1 / security#2). The first essential scan (fx14) blocked every NOUN of the product
  * (loss, winnings, payouts, odds, games, entries, rounds, play history) and so refused ordinary service and regulatory sentences
@@ -526,6 +547,8 @@ const ESSENTIAL_INVITE_RE = new RegExp(
     String.raw`\b(?:next|new|upcoming|coming) (?:round|draw|game|hand|tournament)s?\b`,
     // the catalogue and the lobby
     String.raw`\b(?:newest|latest|new) (?:games?|releases?|titles?|slots?|tables?|originals)\b|\bnewest\b|\breleases\b|\btitles\b|\blobby\b|\bfavou?rite (?:games?|tables?)\b`,
+    // fx19 (verify5 security#7): the phrasings the first lists missed, shared with the public-page scan
+    ...INVITE_PHRASES,
   ].join('|'),
 );
 /**
@@ -578,8 +601,6 @@ export function scanEssentialNotice(texts: readonly string[]): EssentialNoticeSc
 
 // ── public pages (CMS): the inviting forms ───────────────────────────────────────────────────────────────────────────
 
-/** The start of a clause: the text begins, or a sentence / list item / colon ends, so a verb standing here is an INSTRUCTION to the reader. */
-const CLAUSE_START = String.raw`(?:^|[.!?:;] |\d[.)] )(?:please |now |just |then |and |so )?`;
 
 /**
  * INVITING forms for a PUBLIC PAGE (a CMS page: terms, help, a promotion's key-terms page — fx18, verify4 runner#3). A page is shown to
@@ -613,6 +634,10 @@ export const PUBLIC_PAGE_INVITE_RE = new RegExp(
     // rewards as a call
     String.raw`${CLAUSE_START}(?:claim|grab|get) (?:your|a|an|the|this|today'?s|our) (?:(?:free|welcome|daily|bonus|extra|demo|weekly) )*(?:bonus|reward|prize|gift|spins?|credits?|cashback|rakeback|offer|welcome)\b`,
     String.raw`\b(?:double|triple|2x|3x) (?:credits|bonus|rewards?|prizes?|winnings|points)\b`,
+    // fx19 (verify5 security#7): the invitations the essential-notice scan already knew, and a bare add-funds imperative ("Top up your balance.")
+    ...INVITE_PHRASES,
+    String.raw`${CLAUSE_START}(?:top ?up|re-?fill|reload)\b(?! (?:the |this |your )?(?:page|app|site|website|browser|tab|window|screen|status|list|view))(?: (?:your|the|more|some|extra|funds?|credits?|balance|account|wallet|usdt))`,
+    String.raw`\bfancy (?:a|another)\b|\bwelcome back\b|\bback in the game\b`,
   ].join('|'),
 );
 

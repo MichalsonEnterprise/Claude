@@ -12,10 +12,11 @@ const cell = (o: { chance: string; multiplier: string } | null) => (o ? `${o.cha
 export const HILO_CONTENT: GameContent = {
   tagline:
     'Call whether the next card is higher or lower. Each right call multiplies your run — cash out whenever you like, or skip a card for free.',
-  heroFacts: ['House edge 1.00% per call', 'Ace low · King high', 'Max payout 100,000.00'],
+  heroFacts: ['House edge 1.00–1.54% per call', 'Ace low · King high', 'Max payout 100,000.00'],
   facts: [
-    ['House edge', '1.00%', 'on every call'],
-    ['Per-call multiplier', '0.99 ÷ chance', 'a run of k calls returns 0.99ᵏ'],
+    // games#3: the per-call multiplier is truncated to 2 decimals, so one call returns 98.46–99.00% and a run of k calls AT MOST 0.99ᵏ
+    ['House edge', '1.00–1.54%', 'per call: 1.00% before the multiplier is rounded down to 2 decimals'],
+    ['Per-call multiplier', '0.99 ÷ chance', 'a run of k calls returns at most 0.99ᵏ of the stake'],
     ['Min bet', '0.10', 'DEMO credits per run'],
     ['Max bet', '1,000.00', 'DEMO credits per run'],
     ['Skips', 'Free', 'no change to your multiplier'],
@@ -40,7 +41,7 @@ export const HILO_CONTENT: GameContent = {
       const o = hilo.hiloOffer(i + 1);
       return [n, cell(o.higher_or_same), cell(o.lower_or_same), '7.69% — wins either call'];
     }),
-    foot: 'Multiplier per call = 0.99 ÷ chance (higher or same: (14 − rank) ÷ 13, lower or same: rank ÷ 13), truncated for display. The run multiplier is the product of every right call, truncated to 2 decimals for the cash-out value.',
+    foot: 'Multiplier per call = 0.99 ÷ chance (higher or same: (14 − rank) ÷ 13, lower or same: rank ÷ 13), truncated for display. The run multiplier is the product of every right call, truncated to 2 decimals for the cash-out value — so a run of k calls returns at most 0.99ᵏ of the stake, and slightly less after truncation.',
   },
   pf: {
     title: 'Provably fair — every card is checkable',

@@ -15,8 +15,8 @@
  * It never creates results, winners, entries, randomness or ledger rows (the round's POOL ledger account is created
  * lazily by the first purchase, as for every round), and there is NO HTTP endpoint for it.
  *
- * Safety: it writes only through `E2E_DATABASE_URL` (the connection the specs already use) and only after
- * `assertDemoDatabase()` — a local `globalpool` / `globalpool_test` / `globalpool_<key>` database and
+ * Safety: it writes only through `E2E_DATABASE_URL`, which MUST be set (there is no default for a write, fx22 ds#11), and only
+ * after `requireExplicitDatabase()` — a local `globalpool` / `globalpool_test` / `globalpool_<key>` database and
  * REAL_MONEY_ENABLED not "true". Rounds it created are removed again by `releaseEnsuredRounds()` when nobody entered
  * them (call it in `test.afterAll`); the shared seed round is only ever extended, never removed.
  *
@@ -27,9 +27,7 @@
  */
 import { execFileSync } from 'node:child_process';
 
-import { DB } from '../integration/_journey';
-
-import { assertDemoDatabase } from './db-guard';
+import { requireExplicitDatabase } from './db-guard';
 
 /** Same advisory lock RoundsService.open() takes for round numbering. */
 const ROUND_LOCK = 7262201;
@@ -43,8 +41,11 @@ const created = new Set<number>();
 
 /** Runs a script through psql on stdin (several statements, one transaction when it says so). */
 function run(sql: string): string {
-  assertDemoDatabase(DB);
-  return execFileSync('psql', [DB, '-At', '-X', '-v', 'ON_ERROR_STOP=1', '-f', '-'], {
+  // a helper that WRITES never falls back to a default database (fx22, verify5 ds#11): E2E_DATABASE_URL names the database of the API
+  // under test, and it must be a local DEMO one
+  const url = process.env.E2E_DATABASE_URL;
+  requireExplicitDatabase(url);
+  return execFileSync('psql', [url!, '-At', '-X', '-v', 'ON_ERROR_STOP=1', '-f', '-'], {
     encoding: 'utf8',
     input: sql,
   }).trim();
@@ -106,7 +107,7 @@ function makeEnterable(open: CurrentRow | null): void {
  */
 // eslint-disable-next-line @typescript-eslint/require-await -- psql is driven synchronously (like _journey.psql); async by the shared helper contract
 export async function ensureOpenRound(): Promise<{ roundId: number }> {
-  assertDemoDatabase(DB);
+  requireExplicitDatabase(process.env.E2E_DATABASE_URL);
   for (let attempt = 0; attempt < 5; attempt++) {
     const open = currentOpen();
     if (open && open.started && open.roomy) return { roundId: open.number };

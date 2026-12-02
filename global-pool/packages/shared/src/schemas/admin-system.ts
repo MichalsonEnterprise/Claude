@@ -254,6 +254,26 @@ export interface SecurityAdminRow {
   lastLoginAt: string | null;
 }
 
+/**
+ * fx19 (verify5 power#0): the audit chain recomputes AUDIT rows only; it cannot see a guarded config row that was written without its
+ * approval or its audit row (the application role owns the tables and can disable the database triggers). The S5 check therefore also
+ * reconciles, read-only, every row of the four guarded config tables against the approval and audit rows that must exist for it.
+ * `unmatched` counts rows with NO approved four-eyes request or NO audit row of the same approval / the same value; `sample` names up to 5
+ * of them (a game slug + version, a flag key, a country code — never free text).
+ */
+export interface ReconciliationTable {
+  rows: number;
+  unmatched: number;
+  sample: string[];
+}
+export interface ConfigReconciliation {
+  ok: boolean;
+  gameStatusEvents: ReconciliationTable;
+  gameConfigActivations: ReconciliationTable;
+  featureFlags: ReconciliationTable;
+  geoRules: ReconciliationTable;
+}
+
 export interface AuditChainCheck {
   /** When the chain was recomputed (= `computedAt`). */
   at: string;
@@ -276,6 +296,12 @@ export interface AuditChainCheck {
    * then `false` and `checked` 0 — read it as "not checked", never as "broken". Absent / `checked` on every real result.
    */
   state?: 'checked' | 'never_checked';
+  /**
+   * fx19 (verify5 power#0): the reconciliation of the guarded config tables, run with the chain check and recorded with it. `ok` above is
+   * the HASH CHAIN only; this says whether every game status event / config activation / feature-flag value / restricted-country rule has
+   * the approval and audit row it needs. Absent on a result recorded before the reconciliation existed and on `never_checked`.
+   */
+  reconciliation?: ConfigReconciliation;
 }
 
 export interface SecurityResponse {

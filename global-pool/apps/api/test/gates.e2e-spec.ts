@@ -22,7 +22,7 @@ import { GeoDecision } from '../src/infra/openapi/response-schemas';
 import { PrismaService } from '../src/infra/prisma/prisma.service';
 import { PLAYER_POLICY, type PlayerPolicyOptions } from '../src/modules/auth/guards';
 import { GeoService } from '../src/modules/compliance/geo.service';
-import { bearer, newPlayer, openRound, uid, type TestApp } from './helpers';
+import { bearer, newPlayer, openRound, tamperGeoRules, uid, type TestApp } from './helpers';
 
 const CDN = 'x-country';
 
@@ -160,14 +160,14 @@ describe('GET /compliance/geo — geo decision behind a trusted CDN header', () 
   it('a GeoRule row decides (blocked rule for a country that is not on the env list)', async () => {
     const geo = cdn.app.get(GeoService);
     const country = 'NZ';
-    await cdn.prisma.geoRule.deleteMany({ where: { countryCode: country } });
+    await tamperGeoRules(cdn.prisma, (db) => db.geoRule.deleteMany({ where: { countryCode: country } }));
     geo.invalidate();
     expect((await cdn.http().get('/compliance/geo').set(CDN, country)).body.decision).toBe(
       'permitted',
     );
-    await cdn.prisma.geoRule.create({
-      data: { countryCode: country, status: 'blocked', reason: 'e2e gates test' },
-    });
+    await tamperGeoRules(cdn.prisma, (db) =>
+      db.geoRule.create({ data: { countryCode: country, status: 'blocked', reason: 'e2e gates test' } }),
+    );
     try {
       geo.invalidate();
       const res = await cdn.http().get('/compliance/geo').set(CDN, country).expect(200);
@@ -177,7 +177,7 @@ describe('GET /compliance/geo — geo decision behind a trusted CDN header', () 
         countryName: 'New Zealand',
       });
     } finally {
-      await cdn.prisma.geoRule.deleteMany({ where: { countryCode: country } });
+      await tamperGeoRules(cdn.prisma, (db) => db.geoRule.deleteMany({ where: { countryCode: country } }));
       geo.invalidate();
     }
   });

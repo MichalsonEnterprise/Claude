@@ -61,8 +61,8 @@ const BET_THROTTLE = { default: { limit: betLimit, ttl: 60_000 } };
 
 /**
  * Continuing an open round (hit / stand / reveal / cash out) needs a signed-in, onboarded, not suspended player.
- * Actions that add a stake (double, split, insurance) re-check self-exclusion in the service; NEW rounds use the
- * full GAMING_POLICY (region, self-exclusion, gaming_blocked).
+ * Actions that add a stake (double, split, insurance) re-check self-exclusion, `gaming_blocked` and the request location in the service
+ * (verify5 games#2); NEW rounds use the full GAMING_POLICY (region, self-exclusion, gaming_blocked).
  */
 const CONTINUE_POLICY: PlayerPolicyOptions = { onboarded: true, blockedBy: ['account_suspended'] };
 
@@ -136,8 +136,9 @@ export class GamesPlayController {
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: BlackjackActionDto,
+    @Req() req: Request,
   ) {
-    return this.stateful.blackjackAction(user, id, body);
+    return this.stateful.blackjackAction(user, id, body, req);
   }
 
   // ── Vault Sweeper ──────────────────────────────────────────────────────────────────────────────
@@ -281,6 +282,7 @@ export class CrashController {
     return this.crash.myBets(user.id, q.page, q.pageSize, {
       from: q.from ? new Date(q.from) : undefined,
       result: q.result,
+      outcome: q.outcome,
     });
   }
 

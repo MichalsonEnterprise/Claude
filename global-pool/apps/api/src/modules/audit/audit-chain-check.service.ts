@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { AuditChainCheck } from '@gp/shared/schemas';
+import type { AuditChainCheck, ConfigReconciliation, ReconciliationTable } from '@gp/shared/schemas';
 
 import type { RequestMeta } from '../../common/request';
 import { PrismaService } from '../../infra/prisma/prisma.service';
@@ -92,6 +92,7 @@ export class AuditChainCheckService {
       headHash: typeof m.headHash === 'string' ? m.headHash : '',
       firstBrokenSeq: typeof m.firstBrokenSeq === 'string' ? m.firstBrokenSeq : null,
       problem: typeof m.problem === 'string' ? m.problem : null,
+      ...(isReconciliation(m.reconciliation) ? { reconciliation: m.reconciliation } : {}),
     };
   }
 
@@ -156,6 +157,7 @@ export class AuditChainCheckService {
     now: Date,
   ): Promise<AuditChainCheck> {
     const result = await this.audit.verify();
+    const reconciliation = await this.reconcile();
     const entry = await this.audit.record({
       actorType: 'admin',
       actorId: admin.id,
@@ -173,6 +175,7 @@ export class AuditChainCheckService {
         headHash: result.headHash,
         firstBrokenSeq: result.firstBrokenSeq,
         problem: result.problem,
+        reconciliation,
       },
     });
     const at = await this.prisma.auditLog.findUnique({
@@ -194,6 +197,120 @@ export class AuditChainCheckService {
       headHash: result.headHash,
       firstBrokenSeq: result.firstBrokenSeq,
       problem: result.problem,
+      reconciliation,
     };
   }
+
+  /**
+   * READ-ONLY reconciliation of the four guarded config tables (verify5 power#0). The hash chain proves the audit rows were not
+   * rewritten; it says nothing about a `game_status_events`, `game_config_activations`, `feature_flags` or `geo_rules` row written by
+   * someone who owns the tables and switched the triggers off. Every such row must be backed by what the approval path writes:
+   *  - a status event / config activation: an APPROVED four-eyes request for that very title (and version), decided by the admin the row
+   *    names and not by its requester, AND the `games.status.applied` / `games.config.applied` audit row of that approval;
+   *  - a feature flag: the latest audit row for its key (`system.flag.changed` or `pool.circuit_breaker.applied`, by an admin) says the
+   *    value the row holds — or, for a flag that is ON (the default of every flag), no audit row at all;
+   *  - a restricted-country rule: the latest `compliance.geo_rule.applied|seeded` audit row for the country says what the rule says.
+   * It reports; it never repairs, rewrites or deletes anything, and it does not change `ok` (the chain itself).
+   */
+  async reconcile(): Promise<ConfigReconciliation> {
+    const status = await this.prisma.$queryRaw<{ label: string }[]>`
+      SELECT e.game_slug || ' #' || e.ref_number::text AS label
+        FROM game_status_events e
+        LEFT JOIN admin_approvals ap
+          ON ap.id = e.approval_id AND ap.action = 'games.status.change' AND ap.target_type = 'game_status'
+         AND ap.target_id = e.game_slug AND ap.status = 'approved'
+         AND ap.decided_by_admin_id = e.approved_by_admin_id AND ap.requested_by_admin_id = e.requested_by_admin_id
+         AND ap.decided_by_admin_id <> ap.requested_by_admin_id
+       WHERE ap.id IS NULL
+          OR NOT EXISTS (
+            SELECT 1 FROM audit_logs al
+             WHERE al.action = 'games.status.applied' AND al.target_type = 'game_status' AND al.target_id = e.game_slug
+               AND al.actor_type::text = 'admin' AND al.actor_id = e.approved_by_admin_id::text
+               AND al.metadata ->> 'approvalId' = e.approval_id::text)
+       ORDER BY e.ref_number DESC LIMIT 5`;
+    const statusUnmatched = await this.prisma.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM game_status_events e
+       WHERE NOT EXISTS (
+               SELECT 1 FROM admin_approvals ap
+                WHERE ap.id = e.approval_id AND ap.action = 'games.status.change' AND ap.target_type = 'game_status'
+                  AND ap.target_id = e.game_slug AND ap.status = 'approved'
+                  AND ap.decided_by_admin_id = e.approved_by_admin_id AND ap.requested_by_admin_id = e.requested_by_admin_id
+                  AND ap.decided_by_admin_id <> ap.requested_by_admin_id)
+          OR NOT EXISTS (
+               SELECT 1 FROM audit_logs al
+                WHERE al.action = 'games.status.applied' AND al.target_type = 'game_status' AND al.target_id = e.game_slug
+                  AND al.actor_type::text = 'admin' AND al.actor_id = e.approved_by_admin_id::text
+                  AND al.metadata ->> 'approvalId' = e.approval_id::text)`;
+    const [statusRows] = await this.prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM game_status_events`;
+
+    const activations = await this.prisma.$queryRaw<{ label: string }[]>`
+      SELECT c.game_slug || ' v' || c.version::text AS label
+        FROM game_config_activations c
+       WHERE NOT EXISTS (
+               SELECT 1 FROM game_config_versions v JOIN admin_approvals ap ON ap.id = v.approval_id
+                WHERE v.id = c.version_id AND v.game_slug = c.game_slug AND v.version = c.version
+                  AND ap.action = 'games.config.change' AND ap.target_type = 'game_config' AND ap.target_id = c.game_slug
+                  AND ap.status = 'approved' AND ap.decided_by_admin_id = c.approved_by_admin_id
+                  AND ap.requested_by_admin_id = v.requested_by_admin_id AND ap.decided_by_admin_id <> ap.requested_by_admin_id
+                  AND EXISTS (
+                    SELECT 1 FROM audit_logs al
+                     WHERE al.action = 'games.config.applied' AND al.target_type = 'game_config' AND al.target_id = c.game_slug
+                       AND al.actor_type::text = 'admin' AND al.actor_id = c.approved_by_admin_id::text
+                       AND al.metadata ->> 'approvalId' = v.approval_id::text))
+       ORDER BY c.created_at DESC`;
+    const [activationRows] = await this.prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM game_config_activations`;
+
+    const flags = await this.prisma.$queryRaw<{ label: string }[]>`
+      SELECT f.key AS label
+        FROM feature_flags f
+        LEFT JOIN LATERAL (
+          SELECT CASE WHEN al.action = 'system.flag.changed' THEN al.metadata ->> 'to'
+                      WHEN al.metadata ->> 'action' = 'resume_new_entries' THEN 'true' ELSE 'false' END AS v
+            FROM audit_logs al
+           WHERE al.target_id = f.key AND al.actor_type::text = 'admin'
+             AND ((al.action = 'system.flag.changed' AND al.target_type = 'system_flag')
+               OR (al.action = 'pool.circuit_breaker.applied' AND al.target_type = 'feature_flag'))
+           ORDER BY al.seq DESC LIMIT 1
+        ) l ON true
+       WHERE f.key <> 'real_money.enabled'
+         AND ((l.v IS NULL AND NOT f.enabled) OR (l.v IS NOT NULL AND l.v <> f.enabled::text))
+       ORDER BY f.key`;
+    const [flagRows] = await this.prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM feature_flags`;
+
+    const geo = await this.prisma.$queryRaw<{ label: string }[]>`
+      SELECT g.country_code::text AS label
+        FROM geo_rules g
+        LEFT JOIN LATERAL (
+          SELECT al.metadata ->> 'after' AS v FROM audit_logs al
+           WHERE al.target_type = 'geo_rule' AND al.target_id = g.country_code::text
+             AND al.action IN ('compliance.geo_rule.applied', 'compliance.geo_rule.seeded') AND al.actor_type::text = 'admin'
+           ORDER BY al.seq DESC LIMIT 1
+        ) l ON true
+       WHERE l.v IS DISTINCT FROM (CASE WHEN g.status::text = 'blocked' THEN 'restricted' ELSE 'permitted' END)
+       ORDER BY g.country_code`;
+    const [geoRows] = await this.prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM geo_rules`;
+
+    const table = (rows: number | undefined, unmatched: number, labels: { label: string }[]): ReconciliationTable => ({
+      rows: rows ?? 0,
+      unmatched,
+      sample: labels.slice(0, 5).map((l) => l.label),
+    });
+    const out = {
+      gameStatusEvents: table(statusRows?.n, statusUnmatched[0]?.n ?? 0, status),
+      gameConfigActivations: table(activationRows?.n, activations.length, activations),
+      featureFlags: table(flagRows?.n, flags.length, flags),
+      geoRules: table(geoRows?.n, geo.length, geo),
+    };
+    return {
+      ok: Object.values(out).every((t) => t.unmatched === 0),
+      ...out,
+    };
+  }
+}
+
+function isReconciliation(v: unknown): v is ConfigReconciliation {
+  if (!v || typeof v !== 'object') return false;
+  const o = v as Record<string, unknown>;
+  const t = (x: unknown) => !!x && typeof x === 'object' && typeof (x as ReconciliationTable).unmatched === 'number' && Array.isArray((x as ReconciliationTable).sample);
+  return typeof o.ok === 'boolean' && t(o.gameStatusEvents) && t(o.gameConfigActivations) && t(o.featureFlags) && t(o.geoRules);
 }

@@ -5,7 +5,7 @@ import { CoinflipFairnessPage } from '@/components/games/coinflip/fairness';
 import { GameSkeleton } from '@/components/games/kit';
 
 export const metadata: Metadata = {
-  title: 'Provably fair — Double Side · GLOBAL POOL',
+  title: 'Provably fair — Double Side',
   description:
     'Verify any Double Side flip in your browser: commitment, revealed server seed, client seed, nonce and HMAC-SHA256. DEMO credits only.',
 };

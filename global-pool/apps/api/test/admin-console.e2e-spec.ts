@@ -5,6 +5,7 @@ import {
   bearer,
   createAdmin,
   createTestApp,
+  ensureChainChecked,
   newPlayer,
   totp,
   uid,
@@ -178,6 +179,7 @@ describe('four-eyes restrictions (withdrawal hold needs a second admin)', () => 
     });
     expect(detail.body.auditTrail).toHaveLength(3);
 
+    await ensureChainChecked(t); // the requester reads the LAST recorded check: it must exist whatever file ran first
     const verify = await t.http().get('/admin/audit-logs/verify').set(bearer(reqToken)).expect(200);
     expect(verify.body.ok).toBe(true);
   });
@@ -435,11 +437,15 @@ describe('user tabs, PII reveal and RBAC on the console reads', () => {
       .get(`/admin/users?q=${player.handle}&restricted=no`)
       .set(bearer(st))
       .expect(200);
+    // support has no aml.read: the AML columns are `null` ("not yours to see"), never 0 (fx19, verify5 security#0)
     expect(list.body.items[0]).toMatchObject({
       handle: player.handle,
       totalBalance: '0.00',
-      amlOpenAlerts: 0,
+      amlOpenAlerts: null,
+      amlRiskLevel: null,
     });
+    const complianceList = await t.http().get(`/admin/users?q=${player.handle}&restricted=no`).set(bearer(ct)).expect(200);
+    expect(complianceList.body.items[0]).toMatchObject({ handle: player.handle, amlOpenAlerts: 0, amlRiskLevel: null });
     const stats = await t.http().get('/admin/user-stats').set(bearer(st)).expect(200);
     expect(stats.body.totalUsers).toBeGreaterThan(0);
   });

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   checkStakeAgainstSettings,
@@ -10,6 +10,7 @@ import {
 import type { Request } from 'express';
 
 import { AppError } from '../../common/errors';
+import { PublicTextWithholder } from '../../common/public-text-guard';
 import { PrismaService, type Db } from '../../infra/prisma/prisma.service';
 import { utcTs } from '../../infra/prisma/utc';
 import { GeoService } from '../compliance/geo.service';
@@ -115,12 +116,14 @@ interface StatusEventRow {
   created_at: Date;
 }
 type StatusEvent = Parameters<typeof resolveStatus>[0][number];
+/** verify5 security#2: a public message that fails the public-text guard (an old request, a hand-written row) is withheld on every read. */
+const statusTexts = new PublicTextWithholder(new Logger('GameStatus'));
 const toEvent = (r: StatusEventRow): StatusEvent => ({
   state: r.state,
   startsAt: r.starts_at,
   endsAt: r.ends_at,
   refNumber: r.ref_number,
-  publicMessage: r.public_message,
+  publicMessage: statusTexts.clean(`${statusRef(r.ref_number)} public message`, r.public_message),
   createdAt: r.created_at,
 });
 

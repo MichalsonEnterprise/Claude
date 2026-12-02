@@ -131,7 +131,7 @@ export const FAIR_GAMES = {
     rulesVersion: 'pool-keno/1',
     refPrefix: 'PK',
     rules: [
-      'Pick 1–10 numbers from 1–40; 10 are drawn. The payout table for your picks and risk is shown before you bet (exact RTP 98.65–99.00 % per table).',
+      'Pick 1–10 numbers from 1–40; 10 are drawn. The payout table for your picks and risk is shown before you bet (exact RTP 98.65–99.00 % per table: house edge 1.00 % nominal, up to 1.35 %).',
     ],
   }),
   pinfall: g({
@@ -146,7 +146,7 @@ export const FAIR_GAMES = {
     rulesVersion: 'pinfall/1',
     refPrefix: 'PF',
     rules: [
-      '8–16 rows, risk low / medium / high; each peg bounces left or right with equal chance (exact RTP per board 98.98–99.02 %).',
+      '8–16 rows, risk low / medium / high; each peg bounces left or right with equal chance (exact RTP per board 98.98–99.02 %; the designed 16-row Medium board returns 99.016 %).',
     ],
   }),
   'vault-sweeper': g({
@@ -162,7 +162,8 @@ export const FAIR_GAMES = {
     rulesVersion: 'vault-sweeper/1',
     refPrefix: 'VS',
     rules: [
-      '1–24 mines on a 5×5 board. Multiplier = 0.99 ÷ chance that all your picks are gems (2 decimals). Max payout 100,000.00.',
+      '1–24 mines on a 5×5 board. Multiplier = 0.99 ÷ chance that all your picks are gems (truncated to 2 decimals). Max payout 100,000.00.',
+      'The multiplier is truncated, so the exact return of a cash-out is 98.28–99.00 % (house edge 1.00 % nominal, up to 1.72 %).',
     ],
   }),
   'high-card': g({
@@ -178,7 +179,9 @@ export const FAIR_GAMES = {
     rulesVersion: 'high-card/1',
     refPrefix: 'HC',
     rules: [
-      'Ace low, King high, fresh 52-card deck each draw. Each right call multiplies the run by 0.99 ÷ chance (1.00 % edge per call). Skips are free.',
+      'Ace low, King high, fresh 52-card deck each draw. Each right call multiplies the run by 0.99 ÷ chance (1.00 % nominal edge per call). Skips are free.',
+      'The run multiplier is truncated to 2 decimals: one call returns 98.46–99.00 % (house edge up to 1.54 % per call) and a run of k calls returns at most 0.99^k.',
+      'Skipping stops after 200 cards have been drawn; a call and a cash-out (after a right call) stay available, so a run can always end.',
     ],
   }),
   'twenty-one': g({

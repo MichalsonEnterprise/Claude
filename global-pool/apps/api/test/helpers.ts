@@ -9,6 +9,7 @@ import {
   ROLE_PERMISSIONS,
   type AdminRole,
 } from '@gp/shared/enums';
+import { DEMO } from '@gp/shared/demo';
 import { generate, generateSecret } from 'otplib';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -230,6 +231,99 @@ export async function tamperApprovals<T>(
     await db.$executeRawUnsafe('ALTER TABLE admin_approvals DISABLE TRIGGER admin_approvals_guard');
     const out = await run(db);
     await db.$executeRawUnsafe('ALTER TABLE admin_approvals ENABLE TRIGGER admin_approvals_guard');
+    return out;
+  });
+}
+
+/**
+ * Test-only: remove status events a test (or an earlier run on the same `_test` database) left behind — `game_status_events` is
+ * append-only (`game_status_events_append_only`, migration 20261203140000). The trigger is disabled and re-enabled INSIDE one
+ * transaction, so a failure rolls the DDL back too and the guard stays on for every other statement of every other test. This is what
+ * makes the 10-windows-per-title specs re-runnable (verify5 runner#8). Production code never does that.
+ */
+export async function tamperStatusEvents<T>(
+  prisma: PrismaService,
+  run: (db: Parameters<Parameters<PrismaService['$transaction']>[0]>[0]) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (db) => {
+    await db.$executeRawUnsafe('ALTER TABLE game_status_events DISABLE TRIGGER game_status_events_append_only');
+    const out = await run(db);
+    await db.$executeRawUnsafe('ALTER TABLE game_status_events ENABLE TRIGGER game_status_events_append_only');
+    return out;
+  });
+}
+
+/**
+ * Make sure the `games` row of a catalogue title exists. The DEMO seed writes it; a freshly created `_test` database has none until some
+ * spec creates it, so a spec that reads or updates a `games` row must not rely on an earlier spec (verify5 power#3). Idempotent: an
+ * existing row is left as it is.
+ */
+export async function ensureGameRow(prisma: PrismaService, slug: string) {
+  const g = DEMO.games.find((x) => x.slug === slug);
+  if (!g) throw new Error(`ensureGameRow: "${slug}" is not in the DEMO catalogue`);
+  return prisma.game.upsert({
+    where: { slug },
+    create: {
+      slug: g.slug,
+      name: g.name,
+      category: g.category,
+      mechanic: g.mechanic,
+      houseEdgePercent: g.houseEdgePercent,
+      edgeLabel: g.edgeLabel,
+      icon: g.icon,
+      details: g.details,
+      mode: g.slug === 'global-pool' ? 'pool' : 'simulation',
+      isDemo: true,
+    },
+    update: {},
+  });
+}
+
+/**
+ * Make sure the audit chain has been CHECKED at least once (verify5 power#3 class). `GET /admin/audit-logs/verify` answers a reader
+ * without `system.read` (Finance, Compliance …) with the LAST recorded check — and on a database where nobody ever ran one, with the
+ * honest `state: 'never_checked'`, `ok: false`. A spec that asserts `ok: true` as such a reader must not depend on an earlier spec
+ * having run a check (file order is not guaranteed and differs between a first and a second run): a Super Admin (`system.read`) runs
+ * it here. The check is cooled down, so a second call returns the cached result and costs nothing.
+ */
+export async function ensureChainChecked(t: TestApp): Promise<void> {
+  const checker = await createAdmin(t, 'super_admin', `Chain checker ${uid()}`);
+  const token = await adminLogin(t, checker);
+  await t.http().post('/admin/system/security/audit-chain/verify').set(bearer(token)).send({}).expect(200);
+}
+
+/**
+ * Test-only: write `geo_rules` the way no code path may (a stray INSERT / UPDATE with no audit row, or a DELETE). Migration
+ * 20261204090000 makes a rule commit only with the audit row of the approving admin and refuses DELETE; both triggers are disabled and
+ * re-enabled INSIDE one transaction, so a failure rolls the DDL back too and the guard stays on for every other statement of every
+ * other test. Production code never does that.
+ */
+export async function tamperGeoRules<T>(
+  prisma: PrismaService,
+  run: (db: Parameters<Parameters<PrismaService['$transaction']>[0]>[0]) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (db) => {
+    await db.$executeRawUnsafe('ALTER TABLE geo_rules DISABLE TRIGGER geo_rules_require_audit');
+    await db.$executeRawUnsafe('ALTER TABLE geo_rules DISABLE TRIGGER geo_rules_no_delete');
+    const out = await run(db);
+    await db.$executeRawUnsafe('ALTER TABLE geo_rules ENABLE TRIGGER geo_rules_require_audit');
+    await db.$executeRawUnsafe('ALTER TABLE geo_rules ENABLE TRIGGER geo_rules_no_delete');
+    return out;
+  });
+}
+
+/**
+ * Test-only: delete or rewrite game history the way no code path may (`game_results_guard`, migration 20261204090000: settled rows are
+ * final, no DELETE). Switched off and on again INSIDE one transaction. Production code never does that.
+ */
+export async function tamperGameResults<T>(
+  prisma: PrismaService,
+  run: (db: Parameters<Parameters<PrismaService['$transaction']>[0]>[0]) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (db) => {
+    await db.$executeRawUnsafe('ALTER TABLE game_results DISABLE TRIGGER game_results_guard');
+    const out = await run(db);
+    await db.$executeRawUnsafe('ALTER TABLE game_results ENABLE TRIGGER game_results_guard');
     return out;
   });
 }

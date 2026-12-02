@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { MyBallsPage } from '@/components/games/pinfall/pinfall-pages';
 
 export const metadata: Metadata = {
-  title: 'My balls — Pinfall · GLOBAL POOL',
+  title: 'My balls — Pinfall',
   description: 'Your Pinfall balls with seeds and nonces to verify them. DEMO credits only — no cash value.',
 };
 

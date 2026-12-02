@@ -218,7 +218,52 @@ export function PrizesPage() {
             }
             demo={round.isDemo}
           />
-          <TableContainer className="-mx-5 w-auto rounded-none border-0 bg-transparent [--pin-bg:var(--color-surface-default)] tablet:-mx-6">
+          {/* MOB-12 / MOB-10: from 768 the table scrolls INSIDE its card (pinned first column); below 768 the same rows are stacked
+              cards, so the page never scrolls sideways at 390 (the tablet sheet says "never a horizontal scroll at 390") */}
+          <ul
+            aria-label="Prize tiers"
+            className="flex flex-col gap-3 tablet:hidden"
+            data-testid="prize-tier-cards"
+          >
+            {tiers.map((t) => (
+              <li
+                key={t.tier}
+                className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-bg-secondary p-4"
+              >
+                <p className="text-label-l text-text-gold">
+                  {t.winners > 1 ? 'Runner-up' : t.label}
+                </p>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-caption">
+                  <CardStat
+                    label="Share of pool"
+                    value={
+                      t.winners > 1
+                        ? `${t.sharePercent}% each · ${Number(t.sharePercent) * t.winners}%`
+                        : `${t.sharePercent}%`
+                    }
+                  />
+                  <CardStat
+                    label="Winning entries"
+                    value={t.winners > 1 ? 'Ten winning entries' : 'One winning entry'}
+                  />
+                  <CardStat label="Prize per winner" value={formatUSDT(t.amountEach)} strong />
+                  <CardStat label="Tier total" value={formatUSDT(t.amountTotal)} strong />
+                  <CardStat label="Chance per entry" value={chance(t.winners)} />
+                </dl>
+              </li>
+            ))}
+            <li className="flex flex-col gap-1 rounded-lg border border-border-default bg-bg-secondary p-4">
+              <p className="text-label-m text-text-primary">Whole pool is paid out · 13 prizes</p>
+              <p className="text-label-l text-text-gold tabular-nums">{formatUSDT(pool)}</p>
+              <p className="text-caption text-text-secondary tabular-nums">
+                {n > 0 ? `${approxPercent(oddsFor(1, n).anyPrizePercent)} for any prize` : '—'}
+              </p>
+            </li>
+          </ul>
+          <TableContainer
+            scrollLabel="Prize tiers"
+            className="-mx-5 hidden w-auto rounded-none border-0 bg-transparent [--pin-bg:var(--color-surface-default)] tablet:-mx-6 tablet:block"
+          >
             <table className="w-full min-w-[720px] text-body-s">
               <thead className="text-left text-caption text-text-tertiary">
                 <tr>
@@ -381,40 +426,54 @@ export function PrizesPage() {
         ) : past.isError ? (
           <QueryError error={past.error} onRetry={() => void past.refetch()} />
         ) : (
-          <TableContainer className="-mx-5 w-auto rounded-none border-0 bg-transparent [--pin-bg:var(--color-surface-default)] tablet:-mx-6">
-            <table className="w-full min-w-[760px] text-body-s">
-              <thead className="text-left text-caption text-text-tertiary">
-                <tr>
-                  <th scope="col" className="px-5 py-2 font-medium tablet:px-6">
-                    Round
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    Pool
-                  </th>
-                  <th scope="col" className="px-3 py-2 font-medium">
-                    1st prize
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    2nd
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    3rd
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-medium">
-                    Runner-up each
-                  </th>
-                  <th scope="col" className="px-5 py-2 font-medium tablet:px-6">
-                    Status
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {past.data.items.map((r) => (
-                  <PastRow key={r.id} round={r} />
-                ))}
-              </tbody>
-            </table>
-          </TableContainer>
+          <>
+            <ul
+              aria-label="Recent rounds"
+              className="flex flex-col gap-3 tablet:hidden"
+              data-testid="past-round-cards"
+            >
+              {past.data.items.map((r) => (
+                <PastCard key={r.id} round={r} />
+              ))}
+            </ul>
+            <TableContainer
+              scrollLabel="Recent rounds"
+              className="-mx-5 hidden w-auto rounded-none border-0 bg-transparent [--pin-bg:var(--color-surface-default)] tablet:-mx-6 tablet:block"
+            >
+              <table className="w-full min-w-[760px] text-body-s">
+                <thead className="text-left text-caption text-text-tertiary">
+                  <tr>
+                    <th scope="col" className="px-5 py-2 font-medium tablet:px-6">
+                      Round
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right font-medium">
+                      Pool
+                    </th>
+                    <th scope="col" className="px-3 py-2 font-medium">
+                      1st prize
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right font-medium">
+                      2nd
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right font-medium">
+                      3rd
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right font-medium">
+                      Runner-up each
+                    </th>
+                    <th scope="col" className="px-5 py-2 font-medium tablet:px-6">
+                      Status
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {past.data.items.map((r) => (
+                    <PastRow key={r.id} round={r} />
+                  ))}
+                </tbody>
+              </table>
+            </TableContainer>
+          </>
         )}
       </section>
       <LicenceStrip />
@@ -422,10 +481,103 @@ export function PrizesPage() {
   );
 }
 
-function PastRow({ round }: { round: PoolRoundView }) {
+/** What one past round prints (the table row and the stacked card read the same values). */
+function pastRound(round: PoolRoundView) {
   const cancelled = round.status === 'cancelled';
   const t = prizeBreakdown(cancelled ? '0' : round.poolBalance).tiers;
   const first = round.winners[0];
+  return {
+    cancelled,
+    pool: formatUSDT(
+      cancelled ? money(round.entryPrice).times(round.entries).toFixed(2) : round.poolBalance,
+      { symbol: false },
+    ),
+    first: formatUSDT(first?.amount ?? t[0]!.amountEach),
+    firstName: first ? publicPlayerLabel(first) : '—',
+    second: formatUSDT(t[1]!.amountEach, { symbol: false }),
+    third: formatUSDT(t[2]!.amountEach, { symbol: false }),
+    runnerUp: formatUSDT(t[3]!.amountEach, { symbol: false }),
+  };
+}
+
+const CANCELLED_NOTE = 'No prizes — round cancelled · stakes refunded to Owed';
+
+function CardStat({
+  label,
+  value,
+  strong,
+}: {
+  label: string;
+  value: React.ReactNode;
+  strong?: boolean;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <dt className="text-text-tertiary">{label}</dt>
+      <dd
+        className={cn(
+          'tabular-nums',
+          strong ? 'text-label-m text-text-primary' : 'text-text-secondary',
+        )}
+      >
+        {value}
+      </dd>
+    </div>
+  );
+}
+
+/** Below 768 (MOB-10): one past round as a card — no horizontal scroll. */
+function PastCard({ round }: { round: PoolRoundView }) {
+  const v = pastRound(round);
+  return (
+    <li className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-bg-secondary p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <Link
+            href={POOL_ROUTES.round(round.number)}
+            className="text-label-l text-text-primary hover:underline"
+          >
+            {formatRoundNumber(round.number)}
+          </Link>
+          <span className="block text-caption text-text-tertiary">
+            {formatDateUTC(round.closesAt)}
+          </span>
+        </div>
+        <span className="flex shrink-0 items-center gap-1.5">
+          <RoundStatusBadge status={round.status} />
+          {round.isDemo && <DemoBadge size="xs" />}
+        </span>
+      </div>
+      {v.cancelled ? (
+        <>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-caption">
+            <CardStat label="Stakes taken in" value={v.pool} strong />
+          </dl>
+          <p className="text-caption text-text-warning">{CANCELLED_NOTE}</p>
+        </>
+      ) : (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-caption">
+          <CardStat label="Pool" value={v.pool} strong />
+          <CardStat
+            label="1st prize"
+            value={
+              <>
+                <span className="text-label-m text-text-gold">{v.first}</span>
+                <span className="block text-text-tertiary">{v.firstName}</span>
+              </>
+            }
+          />
+          <CardStat label="2nd" value={v.second} />
+          <CardStat label="3rd" value={v.third} />
+          <CardStat label="Runner-up each" value={v.runnerUp} />
+        </dl>
+      )}
+    </li>
+  );
+}
+
+function PastRow({ round }: { round: PoolRoundView }) {
+  const v = pastRound(round);
   return (
     <tr className="border-t border-border-subtle">
       <td className="px-5 py-3 tablet:px-6">
@@ -439,35 +591,20 @@ function PastRow({ round }: { round: PoolRoundView }) {
           {formatDateUTC(round.closesAt)}
         </span>
       </td>
-      <td className="px-3 py-3 text-right text-text-primary tabular-nums">
-        {formatUSDT(
-          cancelled ? money(round.entryPrice).times(round.entries).toFixed(2) : round.poolBalance,
-          { symbol: false },
-        )}
-      </td>
-      {cancelled ? (
+      <td className="px-3 py-3 text-right text-text-primary tabular-nums">{v.pool}</td>
+      {v.cancelled ? (
         <td colSpan={4} className="px-3 py-3 text-text-warning">
-          No prizes — round cancelled · stakes refunded to Owed
+          {CANCELLED_NOTE}
         </td>
       ) : (
         <>
           <td className="px-3 py-3">
-            <span className="text-label-m text-text-gold tabular-nums">
-              {formatUSDT(first?.amount ?? t[0]!.amountEach)}
-            </span>
-            <span className="block text-caption text-text-tertiary">
-              {first ? publicPlayerLabel(first) : '—'}
-            </span>
+            <span className="text-label-m text-text-gold tabular-nums">{v.first}</span>
+            <span className="block text-caption text-text-tertiary">{v.firstName}</span>
           </td>
-          <td className="px-3 py-3 text-right text-text-secondary tabular-nums">
-            {formatUSDT(t[1]!.amountEach, { symbol: false })}
-          </td>
-          <td className="px-3 py-3 text-right text-text-secondary tabular-nums">
-            {formatUSDT(t[2]!.amountEach, { symbol: false })}
-          </td>
-          <td className="px-3 py-3 text-right text-text-secondary tabular-nums">
-            {formatUSDT(t[3]!.amountEach, { symbol: false })}
-          </td>
+          <td className="px-3 py-3 text-right text-text-secondary tabular-nums">{v.second}</td>
+          <td className="px-3 py-3 text-right text-text-secondary tabular-nums">{v.third}</td>
+          <td className="px-3 py-3 text-right text-text-secondary tabular-nums">{v.runnerUp}</td>
         </>
       )}
       <td className="px-5 py-3 tablet:px-6">

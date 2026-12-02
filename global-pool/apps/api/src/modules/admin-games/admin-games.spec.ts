@@ -356,6 +356,10 @@ describe('catalogue helpers', () => {
     expect(edgeDisplay(toTitle({ ...rawOf('pinfall', 'simulation'), category: 'originals' }))).toMatchObject({
       display: '0.98–1.02%',
     });
+    // fx19 (verify5 games#3): Vault Sweeper and High Card truncate a multiplier too: their exact range, from the same source as GET /games
+    expect(edgeDisplay(toTitle({ ...rawOf('vault-sweeper', 'simulation'), category: 'originals' }))).toMatchObject({ kind: 'approx', display: '1.00–1.72%' });
+    expect(edgeDisplay(toTitle({ ...rawOf('high-card', 'simulation'), category: 'originals' }))).toMatchObject({ kind: 'approx', display: '1.00–1.54%' });
+    expect(edgeDisplay(toTitle({ ...rawOf('pool-keno', 'simulation'), category: 'originals' }))).toMatchObject({ display: '1.00–1.35%' });
     expect(edgeDisplay(toTitle({ ...rawOf('skyline', 'simulation'), category: 'originals' }))).toEqual({
       kind: 'edge',
       display: '1.00%',

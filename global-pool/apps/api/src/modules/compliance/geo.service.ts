@@ -165,14 +165,14 @@ export class GeoService {
    * Gaming / financial actions: both the request location and the declared country must be permitted.
    * Fails closed in production when the location cannot be determined.
    */
-  async assertPermitted(req: Request, declaredCountry: string | null): Promise<void> {
-    const check = await this.checkRequest(req);
+  async assertPermitted(req: Request, declaredCountry: string | null, db: Db = this.prisma): Promise<void> {
+    const check = await this.checkRequest(req, db);
     if (!check.permitted) {
       throw new AppError('GEO_RESTRICTED', 'GLOBAL POOL is not available in your region', {
         country: check.country,
       });
     }
-    if (declaredCountry && !(await this.isPermitted(declaredCountry))) {
+    if (declaredCountry && !(await this.isPermitted(declaredCountry, db))) {
       throw new AppError(
         'GEO_RESTRICTED',
         'GLOBAL POOL is not available in your country of residence',

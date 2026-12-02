@@ -60,7 +60,7 @@ import { cn } from '@/lib/utils';
 
 import { approvalStatusBadge, ApprovalReviewDialog, ConfirmWithReasonDialog } from './four-eyes';
 import { useApprovalsInbox, useUser } from './hooks';
-import { Panel, QueryErrorPanel } from './primitives';
+import { Panel, QueryErrorPanel, QuotedReason } from './primitives';
 import { useAdminSession } from './session';
 import { useUserId } from './user-detail';
 
@@ -227,7 +227,7 @@ export function UserRestrictionsTab() {
                         since {formatDateTimeUTC(r.appliedAt)}
                       </span>
                     </span>
-                    <span className="text-body-s text-text-secondary">“{r.reason}”</span>
+                    <QuotedReason reason={r.reason} className="text-body-s text-text-secondary" />
                     <span className="text-caption text-text-tertiary">
                       {RESTRICTION_IMPACT[r.type]}
                     </span>
@@ -318,8 +318,16 @@ export function UserRestrictionsTab() {
                 >
                   <span className="text-label-m">{RESTRICTION_LABEL[r.type]}</span>
                   <span className="text-caption text-text-tertiary">
-                    Applied {formatDateTimeUTC(r.appliedAt)} · reason: “{r.reason}” · lifted{' '}
-                    {r.liftedAt ? formatDateTimeUTC(r.liftedAt) : ''} · “{r.liftReason ?? '—'}”
+                    Applied {formatDateTimeUTC(r.appliedAt)} · lifted{' '}
+                    {r.liftedAt ? formatDateTimeUTC(r.liftedAt) : ''} ·{' '}
+                    {r.reason === null ? (
+                      // both sentences are hidden together: say it once
+                      <QuotedReason reason={null} />
+                    ) : (
+                      <>
+                        reason: <QuotedReason reason={r.reason} /> · lift: “{r.liftReason ?? '—'}”
+                      </>
+                    )}
                   </span>
                 </li>
               ))}

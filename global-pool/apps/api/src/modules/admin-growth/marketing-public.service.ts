@@ -19,7 +19,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { utcTs } from '../../infra/prisma/utc';
 import { GeoService } from '../compliance/geo.service';
 import { MarketingAudienceService } from './marketing-audience.service';
-import { itemRef, servedTextProblem } from './marketing-model';
+import { itemRef, servedHref, servedTextProblem } from './marketing-model';
 
 const VERDICT_CACHE_MAX = 5_000;
 
@@ -126,13 +126,14 @@ export class MarketingPublicService {
       keyTerms,
       showAgeBadge: c.showAgeBadge,
       showTermsLink: c.showTermsLink,
-      termsHref: c.termsHref,
+      termsHref: servedHref(c.termsHref),
       approvedAt: row.approved_at?.toISOString() ?? null,
     };
   }
 
   private async promotionLive(ref: string, now: Date) {
-    const rows = await this.live('promotion', now);
+    // a promotion whose served text (its key terms included) fails the guard is not in force for a banner or a page that links it
+    const rows = await this.liveClean('promotion', now);
     const row = rows.find((r) => itemRef(r) === ref);
     if (!row) return null;
     const terms = keyTermsSchema.safeParse((row.content as { keyTerms?: unknown }).keyTerms);
@@ -177,12 +178,12 @@ export class MarketingPublicService {
         headline: c.headline,
         body: c.body,
         ctaLabel: c.ctaLabel,
-        ctaHref: c.ctaHref,
+        ctaHref: servedHref(c.ctaHref),
         promotionRef: c.linkedPromotionRef,
         keyTermsLine: c.keyTermsLine ?? null,
         showAgeBadge: c.showAgeBadge,
         showTermsLink: c.showTermsLink,
-        termsHref: c.termsHref,
+        termsHref: servedHref(c.termsHref),
         /** A countdown exists only for a real end time of the schedule (never a looping timer). */
         countdownEndsAt:
           c.countdown === 'promotion_end' ? (promo.endsAt ?? contentSchedule('banner', c).endsAt) : null,

@@ -31,6 +31,7 @@ import { DemoBadge } from '@/components/ui/demo-badge';
 
 import { regionAttrs } from '@/components/design-system/scroll-box';
 import { DsSection, Specimen } from './ds';
+import { DEFERRED_SECTIONS } from './section-meta';
 
 /**
  * CMP-16 User components and CMP-17 Admin components (Figma 23:5438). Spec-level sets composed from the real UI kit; the
@@ -50,13 +51,9 @@ function Scroll({ children, label, min = 1000 }: { children: React.ReactNode; la
   );
 }
 
-export function UserComponentsSection() {
+export function UserComponentsBody() {
   return (
-    <DsSection
-      id="user-components"
-      title="User components (CMP-16)"
-      description="KYC status chip, two-factor status, device and session rows, notification item. Statuses always pair an icon with a word; destructive actions (Revoke) are never the only choice on a flagged device; every row can be used with a keyboard."
-    >
+    <>
       <div className="flex items-center gap-2"><DemoBadge size="m" /><span className="text-body-s text-text-secondary">Example devices, places and times are DEMO values.</span></div>
 
       <Specimen label="User/KYC Status Chip — Status Not started · Pending · Approved · Rejected · Expired × Level L1 · L2 · L3" bodyClassName="block">
@@ -97,19 +94,24 @@ export function UserComponentsSection() {
       <Specimen label="User/Notification Item — Type Security · Transaction · Round · Promotion × Read No · Yes" bodyClassName="grid gap-4 tablet:grid-cols-2 laptop:grid-cols-4 items-start">
         {NOTE_TYPES.flatMap((t) => [<NotificationItem key={t} type={t} read={false} />, <NotificationItem key={`${t}-r`} type={t} read />])}
       </Specimen>
+    </>
+  );
+}
+
+/** The section as the catalogue shows it: the heading (server-rendered anchor) + the body. */
+export function UserComponentsSection() {
+  return (
+    <DsSection {...DEFERRED_SECTIONS['user-components']}>
+      <UserComponentsBody />
     </DsSection>
   );
 }
 
-export function AdminComponentsSection() {
+export function AdminComponentsBody() {
   const levels: RiskLevel[] = ['low', 'medium', 'high', 'critical'];
   const slas: SlaState[] = ['on-track', 'at-risk', 'breached'];
   return (
-    <DsSection
-      id="admin-components"
-      title="Admin components (CMP-17)"
-      description="Admin building blocks for the operations console. Controlled operations only: no component offers result editing, winner selection, arbitrary payouts, ledger edits or balance adjustments."
-    >
+    <>
       <div className="flex items-center gap-2"><DemoBadge size="m" /><span className="text-body-s text-text-secondary">Names, ids, hashes and amounts are DEMO values.</span></div>
       <ComplianceCallout>
         Controlled operations only. Sensitive actions route through the confirm-with-reason dialog and the four-eyes approval card; the circuit-breaker pause
@@ -196,6 +198,15 @@ export function AdminComponentsSection() {
       <Specimen label="Admin/Confirm With Reason Dialog — Default · Ready · Error · Submitted" bodyClassName="grid gap-4 tablet:grid-cols-2 items-start">
         {(['default', 'ready', 'error', 'submitted'] as const).map((s) => <ConfirmWithReasonSpec key={s} state={s} />)}
       </Specimen>
+    </>
+  );
+}
+
+/** The section as the catalogue shows it: the heading (server-rendered anchor) + the body. */
+export function AdminComponentsSection() {
+  return (
+    <DsSection {...DEFERRED_SECTIONS['admin-components']}>
+      <AdminComponentsBody />
     </DsSection>
   );
 }

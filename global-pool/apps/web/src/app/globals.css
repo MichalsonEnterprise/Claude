@@ -72,7 +72,18 @@
   /* Shell metrics used by sticky offsets (topbar 64, mobile topbar 56, tab bar 56 + safe area). */
   --gp-topbar-h: 64px;
   --gp-mobile-topbar-h: 56px;
-  --gp-tabbar-h: 56px;
+  --gp-tabbar-base: 56px;
+  --gp-tabbar-h: var(--gp-tabbar-base);
+  /* Height of the first-visit cookie banner while it is shown (set by CookieConsent; 0 otherwise). */
+  --gp-cookie-h: 0px;
+}
+
+/*
+ * While the cookie banner is shown, everything positioned "above the tab bar" (sticky game / bet bars, toasts, the footer padding)
+ * is positioned above the banner too — `--gp-tabbar-h` grows by the banner's height. The banner itself sits on `--gp-tabbar-base`.
+ */
+html[data-gp-cookie='open'] {
+  --gp-tabbar-h: calc(var(--gp-tabbar-base) + var(--gp-cookie-h));
 }
 
 @layer base {

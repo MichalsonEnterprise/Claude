@@ -6,7 +6,8 @@
  *   E2E_BASE_URL=http://localhost:3314 E2E_API_URL=http://localhost:4314 \
  *     pnpm --filter @gp/web exec playwright test e2e/states.spec.ts
  */
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 const BASE = (process.env.E2E_BASE_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 const API = (process.env.E2E_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');

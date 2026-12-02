@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { RouletteHistoryPage } from '@/components/games/roulette/roulette-pages';
 
 export const metadata: Metadata = {
-  title: 'My bets · Pool Roulette — DEMO credits · GLOBAL POOL',
+  title: 'My bets · Pool Roulette — DEMO credits',
   description: 'Your Pool Roulette spins with pockets, per-bet settlement and the seeds to verify them. DEMO credits only — no cash value.',
 };
 

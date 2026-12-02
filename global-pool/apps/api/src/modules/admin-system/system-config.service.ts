@@ -13,6 +13,7 @@ import {
   type SystemConfigResponse,
   type SystemHistoryRow,
   type WebComponentWriteInput,
+  publicTextProblem,
 } from '@gp/shared/schemas';
 
 import { AppError, notFound } from '../../common/errors';
@@ -155,6 +156,16 @@ export class SystemConfigService {
       },
       execute: async ({ tx, approval, approver, requesterName, decisionReason, meta }) => {
         const p = approval.payload as { value: MaintenanceSetting; expectedVersion: number | null };
+        // The public text is re-checked at approval (verify5 security#2): a request stored before the guard was hardened lives 24 h, and
+        // the guard of the request body ran only when it was created. Same refusal as a blocking finding: nothing is applied and the
+        // request stays pending (reject it and ask for a new one with plain text).
+        const textProblem = publicTextProblem(p.value.title) ?? publicTextProblem(p.value.message);
+        if (textProblem) {
+          throw new AppError('CONFLICT', `${textProblem} — reject this request and ask for a new one with plain text`, {
+            reason: 'BLOCKING_FINDINGS',
+            field: publicTextProblem(p.value.title) ? 'title' : 'message',
+          });
+        }
         const rec = await this.settings.put(
           {
             key: SETTING_KEYS.maintenance,

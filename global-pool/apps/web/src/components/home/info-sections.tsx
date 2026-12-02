@@ -32,6 +32,7 @@ import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ROUTES } from '@/components/shell/nav-config';
+import { FACTS } from '@/components/info/facts';
 import { useNetworks } from '@/lib/data/hooks';
 import type { NetworkView } from '@/lib/data/types';
 import { cn } from '@/lib/utils';
@@ -202,8 +203,8 @@ export function HowItWorksSection() {
         <StepCard
           n={4}
           icon={ShieldCheck}
-          title="Chainlink VRF draw"
-          body="At close the contract requests randomness from Chainlink VRF. No one — including us — can choose the winners."
+          title="Verifiable draw"
+          body="At close the pool requests randomness — Chainlink VRF once the contract is live, a DEV mock provider in this testnet build. No one — including us — can choose the winners."
           diagram={
             <Diagram>
               {[
@@ -304,8 +305,21 @@ function NetworkStatus({ n }: { n: NetworkView }) {
 }
 
 function NetworkCard({ n }: { n: NetworkView }) {
+  // web#3: a planned chain states no fees, confirmation counts or minimums — /networks and PUB-09 say "no fees or times
+  // are stated" for them, and the numbers of a chain that does not exist yet would be a claim nobody can back.
+  const rows = n.enabled
+    ? [
+        ['Confirmations', n.confirmationsLabel],
+        ['Withdrawal network fee', formatUSDT(n.withdrawalNetworkFee)],
+        ['Min deposit', formatUSDT(n.minDeposit)],
+      ]
+    : [];
   return (
-    <li className={cn(card, 'flex w-[68%] shrink-0 snap-start flex-col gap-3 p-4 tablet:w-auto')}>
+    <li
+      className={cn(card, 'flex w-[68%] shrink-0 snap-start flex-col gap-3 p-4 tablet:w-auto')}
+      data-network={n.key}
+      data-enabled={n.enabled ? 'true' : 'false'}
+    >
       <div className="flex items-center gap-2.5">
         <ChainMark chain={n.key} size={28} />
         <div className="min-w-0">
@@ -314,20 +328,22 @@ function NetworkCard({ n }: { n: NetworkView }) {
         </div>
       </div>
       <NetworkStatus n={n} />
-      <dl className="flex flex-col gap-2.5 border-t border-border-subtle pt-3">
-        {[
-          ['Confirmations', n.confirmationsLabel],
-          ['Withdrawal network fee', formatUSDT(n.withdrawalNetworkFee)],
-          ['Min deposit', formatUSDT(n.minDeposit)],
-        ].map(([k, v]) => (
-          <div key={k}>
-            <dt className="text-caption text-text-tertiary">{k}</dt>
-            <dd className="text-label-m text-text-primary tabular-nums">{v}</dd>
-          </div>
-        ))}
-      </dl>
+      {n.enabled ? (
+        <dl className="flex flex-col gap-2.5 border-t border-border-subtle pt-3">
+          {rows.map(([k, v]) => (
+            <div key={k}>
+              <dt className="text-caption text-text-tertiary">{k}</dt>
+              <dd className="text-label-m text-text-primary tabular-nums">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="border-t border-border-subtle pt-3 text-caption text-text-secondary">
+          Planned. Not available — no fees or times are stated.
+        </p>
+      )}
       <p className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-text-tertiary">
-        {n.isDemo && <DemoBadge size="xs" />} Typical · varies with load
+        {n.isDemo && <DemoBadge size="xs" />} {n.enabled ? 'Typical · varies with load' : 'Not live'}
       </p>
     </li>
   );
@@ -413,7 +429,7 @@ export function NetworksSection() {
           ? list.map((n) => <NetworkCard key={n.key} n={n} />)
           : Array.from({ length: 5 }, (_, i) => (
               <li key={i} className="w-[68%] shrink-0 tablet:w-auto">
-                <Skeleton className="h-[294px] rounded-xl" />
+                <Skeleton className="h-[238px] rounded-xl" />
               </li>
             ))}
       </ul>
@@ -431,46 +447,53 @@ export function NetworksSection() {
 const SECURITY: { icon: LucideIcon; title: string; body: string; cta: string; href: string }[] = [
   {
     icon: Lock,
-    title: 'Segregated custody',
-    body: 'Player balances sit in segregated wallets and are reconciled against the ledger every hour.',
+    title: 'Ledger-backed balances',
+    // web#1 (wave-4 verification): there is no wallet segregation and no scheduled reconciliation job — only this is built:
+    // balances are computed from an append-only double-entry ledger, and chain balances are read from the chain.
+    body: 'Balances are computed from an append-only double-entry ledger; the backend is never the authority for on-chain balances.',
     cta: 'How custody works',
     href: '/security#custody',
   },
   {
     icon: Box,
-    title: 'Audited contracts',
-    body: 'GlobalPool v1.3.0, VRFConsumer v1.1.2 and Treasury v1.0.4. Audit reports: DEMO placeholder.',
-    cta: 'View contracts',
-    href: '/security#contracts',
+    // web#0: there is no audit and no deployed contract — say so, with no invented version numbers.
+    title: 'Unaudited contracts — testnet only',
+    body: 'The pool contract has not been audited and no audit report is published. It only handles test USDT on a testnet.',
+    cta: 'View contract status',
+    // web#5: the Security center section is id="contract" (not "contracts")
+    href: '/security#contract',
   },
   {
     icon: Smartphone,
     title: '2FA protection',
-    body: 'Authenticator 2FA on sign-in and every withdrawal, plus an anti-phishing code in our emails.',
+    // sign-in is the sign-in provider's (email code / wallet); the authenticator code protects withdrawals, address
+    // changes and security settings (step-up). No email is sent in this build, so the anti-phishing code is future tense.
+    body: 'Authenticator codes protect withdrawals, address changes and security settings. Set an anti-phishing code now for the emails we will send.',
     cta: 'Set up 2FA',
     href: '/account/security',
   },
   {
     icon: ShieldCheck,
     title: 'Address whitelisting',
-    body: 'Withdraw only to approved addresses. New addresses unlock after a 24-hour cooldown.',
+    body: `Withdraw only to approved addresses. New addresses unlock after a ${FACTS.addressCooldownHours}-hour cooldown.`,
     cta: 'Manage addresses',
     href: '/wallet/whitelist',
   },
   {
     icon: Hash,
-    title: 'Chainlink VRF draws',
-    body: 'Winners come from verifiable randomness. Admins cannot pick winners or edit results.',
+    title: 'Verifiable draws',
+    body: 'Winners come from verifiable randomness: Chainlink VRF once the pool contract is live, a DEV mock provider in this testnet build. Admins cannot pick winners or edit results.',
     cta: 'Verify a draw',
     href: ROUTES.provablyFair,
   },
 ];
 
 const TRUST: { icon: LucideIcon; label: string; demo?: boolean }[] = [
-  { icon: Link2, label: 'Chainlink VRF' },
-  { icon: Box, label: 'On-chain settlement' },
+  { icon: Link2, label: 'Verifiable randomness' },
+  { icon: Box, label: 'Testnet only' },
   { icon: ShieldCheck, label: '2FA & whitelisting' },
-  { icon: FileText, label: 'Audits — DEMO placeholder', demo: true },
+  // web#0: a plain statement, not a "DEMO placeholder" for a report that does not exist
+  { icon: FileText, label: 'No audit yet' },
 ];
 
 export function SecuritySection() {

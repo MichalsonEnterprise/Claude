@@ -17,6 +17,7 @@ import {
   bearer,
   createAdmin,
   createTestApp,
+  ensureChainChecked,
   newPlayer,
   totp,
   uid,
@@ -391,6 +392,7 @@ describe('admin-chain · no RPC, no contract (honest states)', () => {
       );
       expect(dump).not.toMatch(/2222222222/);
       expect(dump).not.toContain('mfaCode');
+      await ensureChainChecked(t);
       const chain = await t.http().get('/admin/audit-logs/verify').set(bearer(finance.token));
       expect(chain.body.valid ?? chain.body.ok).toBe(true);
     });

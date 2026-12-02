@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { HiloFairnessPage } from '@/components/games/high-card/hilo-pages';
 
 export const metadata: Metadata = {
-  title: 'Verify a run · High Card — GLOBAL POOL',
+  title: 'Verify a run · High Card',
   description:
     'Recompute any High Card run in your browser: every card is re-derived from the committed server seed, client seed and nonce.',
 };

@@ -36,6 +36,7 @@ import {
   type TestApp,
   tamperApprovals,
   tamperFlags,
+  tamperGeoRules,
 } from './helpers';
 
 let t: TestApp;
@@ -152,7 +153,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await t.prisma.geoRule.deleteMany({ where: { countryCode: { in: ['NZ', 'IS', 'US'] } } });
+  await tamperGeoRules(t.prisma, (db) => db.geoRule.deleteMany({ where: { countryCode: { in: ['NZ', 'IS', 'US'] } } })); // geo_rules refuses DELETE (migration 20261204090000)
   t.app.get(GeoService).invalidate();
   await tamperFlags(t.prisma, (db) => db.featureFlag.updateMany({ where: { key: { in: ['deposits.enabled', 'games.simulation.enabled'] } }, data: { enabled: true } }));
   t.app.get(FeatureFlagsService).invalidate();
@@ -904,7 +905,9 @@ describe('ADM-S5 · security', () => {
     const runs = () => t.prisma.auditLog.count({ where: { action: 'audit.chain.verified' } });
     const res = (await post(auditor, '/admin/system/security/audit-chain/verify').expect(200)).body;
     expect(res).toMatchObject({ ok: true, firstBrokenSeq: null, problem: null });
-    expect(res.checked).toBeGreaterThan(10);
+    // a real chain was checked (>0): the result may be the CACHED one an earlier spec's `ensureChainChecked` recorded a few rows ago, so no
+    // absolute row count can be asserted (fx19, verify5 power#3: the file order is not guaranteed)
+    expect(res.checked).toBeGreaterThan(0);
     expect(res.headHash).toMatch(/^[0-9a-f]{64}$/);
     expect(res.computedAt).toEqual(expect.any(String));
     expect(res.nextRunAt).toEqual(expect.any(String));

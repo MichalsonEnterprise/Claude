@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { RouletteFairnessPage } from '@/components/games/roulette/roulette-pages';
 
 export const metadata: Metadata = {
-  title: 'Verify a spin · Pool Roulette — GLOBAL POOL',
+  title: 'Verify a spin · Pool Roulette',
   description: 'Recompute any Pool Roulette spin in your browser from its committed server seed, client seed and nonce.',
 };
 

@@ -9,7 +9,8 @@
  *   (E2E_DATABASE_URL, default postgresql://postgres@127.0.0.1:5432/globalpool, must be the API's database: the
  *   admin TOTP step is chosen after the step last consumed there.)
  */
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, type Browser, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 // The DEMO admins are shared by every agent / run and each TOTP step is accepted ONCE per admin: codes come from
 // adminCode(), which reads totp_secrets.last_used_step and picks the next unused step (never a replay → no

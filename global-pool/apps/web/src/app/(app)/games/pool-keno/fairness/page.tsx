@@ -5,7 +5,7 @@ import { GameSkeleton } from '@/components/games/kit';
 import { PoolKenoFairnessPage } from '@/components/games/pool-keno/keno-pages';
 
 export const metadata: Metadata = {
-  title: 'Provably fair — Pool Keno · GLOBAL POOL',
+  title: 'Provably fair — Pool Keno',
   description:
     'Verify any Pool Keno draw in your browser: commitment, revealed server seed, client seed, nonce and the shuffle behind all 10 numbers. DEMO credits only.',
 };

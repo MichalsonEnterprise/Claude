@@ -30,6 +30,7 @@ import {
 } from '@tanstack/react-query';
 
 import { useAuth } from '@/lib/auth';
+import { publishedEdgeLabel } from '@/lib/data/edge-labels';
 import { DATA_SOURCE, mockResolve } from '@/lib/data/source';
 
 import { ApiRequestError, apiRequest, newIdempotencyKey } from './client';
@@ -61,6 +62,13 @@ export type CatalogueGame = Game & {
   realMoney?: false;
   /** `playable: false` = no engine yet ("Coming soon"). */
   play: GamePlayInfo | { playable: false };
+  /**
+   * The catalogue's player figure is a typed DEMO fixture (`games.players_demo`), never a measured count (web#2 / games#6,
+   * wave-4 verification). It is moved to `playersSample` — shown only as "DEMO sample" and used for the "Popular" sort — and
+   * `players` (what tiles print) is always `null` here: a count is shown only where a live feed backs it (Orbit Rush's
+   * current round, the Global Pool round's participants), see `useOrbitRushLive` and `tileFacts`.
+   */
+  playersSample?: number | null;
 };
 
 export interface DemoPlaySummary {
@@ -257,7 +265,13 @@ export function playInfoOf(slug: string): GamePlayInfo | { playable: false } {
 }
 
 function withPlay(g: Game & { isDemo?: boolean; play?: CatalogueGame['play'] }): CatalogueGame {
-  return { ...g, play: g.play ?? playInfoOf(g.slug) };
+  return {
+    ...g,
+    edgeLabel: publishedEdgeLabel(g.slug, g.edgeLabel),
+    players: null,
+    playersSample: g.players ?? null,
+    play: g.play ?? playInfoOf(g.slug),
+  };
 }
 
 // ── calls ─────────────────────────────────────────────────────────────────────────────────────
@@ -273,6 +287,14 @@ export const gamesApi = {
     if (DATA_SOURCE !== 'api') {
       const g = DEMO_GAMES.find((x) => x.slug === slug);
       return g ? withPlay(structuredClone(g)) : null;
+    }
+    // Titles with no engine rules (catalogue-only games, the Global Pool): `GET /games/:slug` answers 500 ("No engine rules for game
+    // …") on the API at HEAD 9a4979d — `GameConfigService` is asked for a configuration they cannot have (handed to the API owner).
+    // The list route serves them correctly (`play: { playable: false }`), so read them from it: their details pages work either way.
+    if (!fairGame(slug)) {
+      const list = await apiRequest<CatalogueGame[]>('/games', { auth: 'none' });
+      const found = list.find((x) => x.slug === slug);
+      return found ? withPlay(found) : null;
     }
     try {
       return withPlay(await apiRequest<CatalogueGame>(`/games/${enc(slug)}`, { auth: 'none' }));
@@ -332,6 +354,35 @@ export const useGameCatalogue = () =>
 
 export const useCatalogueGame = (slug: string) =>
   useQuery({ queryKey: gameKeys.game(slug), queryFn: () => gamesApi.game(slug), staleTime: 60_000 });
+
+/**
+ * Orbit Rush is the one title with a public live feed (GET /games/orbit-rush/state): the bets in the CURRENT round. A real
+ * count (0 included) while the feed answers; `null` in the mock data source, before the first answer or when it fails —
+ * never a fixture. One bet per player per round, so `bets` is also the number of players in the round.
+ */
+export function orbitRushLiveOf(
+  snapshot: { round: unknown; bets: readonly unknown[] } | undefined,
+): { live: boolean; bets: number | null } {
+  if (!snapshot) return { live: false, bets: null };
+  return { live: snapshot.round !== null, bets: snapshot.round !== null ? snapshot.bets.length : null };
+}
+
+export function useOrbitRushLive() {
+  return useQuery({
+    queryKey: ['games-live', 'orbit-rush'] as const,
+    queryFn: () => apiRequest<CrashSnapshotLite>('/games/orbit-rush/state', { auth: 'none' }),
+    enabled: DATA_SOURCE === 'api',
+    staleTime: 10_000,
+    refetchInterval: 15_000,
+    select: orbitRushLiveOf,
+  });
+}
+
+/** The two fields of GET /games/orbit-rush/state the lobby reads (full shape: lib/api/orbit-rush.ts → CrashSnapshot). */
+interface CrashSnapshotLite {
+  round: { status: string } | null;
+  bets: unknown[];
+}
 
 function useMember() {
   return useAuth().status === 'member';
@@ -446,6 +497,9 @@ export type GameErrorKind =
   | 'bet_limits'
   | 'invalid'
   | 'round_in_progress'
+  /** 409 CONFLICT reason ACTION_NOT_ALLOWED: this MOVE is refused (the round itself is still open and the stake is held). */
+  | 'action_not_allowed'
+  /** 409 CONFLICT for any other reason — ROUND_OVER means the round is closed; the rest are not "already over". */
   | 'conflict'
   | 'unauthenticated'
   | 'onboarding'
@@ -492,6 +546,9 @@ export function classifyGameError(err: unknown): GameError {
     case 'CONFLICT':
       if (reason === 'REALITY_CHECK_DUE') return { kind: 'reality_check', ...base };
       if (reason === 'ROUND_IN_PROGRESS') return { kind: 'round_in_progress', ...base };
+      // games#0 (wave-4 verification): a refused MOVE is not a finished round — the old catch-all told the player "that
+      // run is already over — nothing was charged" while the run was open and the stake held
+      if (reason === 'ACTION_NOT_ALLOWED') return { kind: 'action_not_allowed', ...base };
       return { kind: 'conflict', ...base };
     case 'BAD_REQUEST':
     case 'VALIDATION_FAILED':

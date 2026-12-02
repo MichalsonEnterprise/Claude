@@ -31,7 +31,7 @@ export function ContactPage() {
           <FactCard icon={<ShieldAlert />} tone="warning" title="Anti-phishing notice">
             <p>
               We will never ask for a seed phrase, private keys or an authenticator code, and players have no passwords.
-              Real emails show your anti-phishing code.
+              Once email is on, real emails will show your anti-phishing code (this DEMO build sends none yet).
             </p>
           </FactCard>
           <PageSection title="Faster than a message" className="gap-3">

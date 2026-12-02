@@ -25,6 +25,8 @@ import { getCurrentRound, getMyRoundEntries } from '@/lib/api/pool';
 import { walletApi, walletKeys } from '@/lib/api/wallet';
 import { useAuth, type AuthContextValue } from '@/lib/auth';
 import { DATA_SOURCE } from '@/lib/data/source';
+import { isAllowed, readConsent } from '@/components/legal/cookie-storage';
+import { GuestPageHeading } from '@/components/shell/guest-heading';
 import { publicEnv } from '@/lib/env';
 import { MQ } from '@/lib/hooks/use-media-query';
 import { cn } from '@/lib/utils';
@@ -159,7 +161,10 @@ export function AppShellFrame({
     setMode(next);
     try {
       if (next === 'auto') window.localStorage.removeItem(SIDEBAR_PREF_KEY);
-      else window.localStorage.setItem(SIDEBAR_PREF_KEY, next);
+      // web#11: the sidebar layout is a "Preferences" item (cookie policy) — remembered only when the visitor switched that
+      // category on; otherwise the choice applies to this visit only. Reading a saved value stays unconditional (it can only
+      // exist if it was saved with consent).
+      else if (isAllowed(readConsent(), 'functional')) window.localStorage.setItem(SIDEBAR_PREF_KEY, next);
     } catch {
       /* ignore */
     }
@@ -260,9 +265,13 @@ export function AppShellFrame({
             tabIndex={-1}
             className={cn('flex-1 px-4 pt-6 pb-16 outline-none tablet:px-6 laptop:px-8')}
           >
-            <div className="mx-auto w-full max-w-desktop">{children}</div>
+            <div className="mx-auto w-full max-w-desktop">
+              {/* web#13: a guest on a member-only route sees only a sign-in panel — give the page its heading */}
+              {auth === 'guest' && <GuestPageHeading pathname={pathname} />}
+              {children}
+            </div>
           </main>
-          <FooterMega className="pb-[calc(var(--gp-tabbar-h)+32px)] tablet:pb-8" />
+          <FooterMega className="pb-[calc(var(--gp-tabbar-h)+32px)] tablet:pb-[calc(var(--gp-cookie-h,0px)+32px)]" />
         </div>
       </div>
       <MobileTabBar
@@ -484,6 +493,7 @@ function ConnectedShell({
       withdrawalsUnknown={withdrawalsUnknown}
       poolAmount={live.poolAmount}
       collapseSidebar={overrides.collapseSidebar}
+      demoBar={publicEnv.demoMode && !overrides.hideDemoBar}
       connection={connection}
       platformBanner={<PlatformBanners />}
     >

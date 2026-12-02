@@ -27,7 +27,7 @@ import * as React from 'react';
 import { GameArt, TILE_GRADIENT_CLASS } from '@/components/brand/game-art';
 import { RegulatoryNotice } from '@/components/compliance/regulatory-state';
 import { GameTile } from '@/components/domain/game-tile';
-import { CREDITS_LABEL, GAMES_ROUTES, GAME_COPY, playStateOf, useWithdrawalsHold } from '@/components/games/kit';
+import { CREDITS_LABEL, GAMES_ROUTES, GAME_COPY, playStateOf, tileFacts, useWithdrawalsHold, type TileLive } from '@/components/games/kit';
 import { useCurrentRound, useRegionStatus } from '@/components/pool/use-pool';
 import { ShellOverride } from '@/components/shell/shell-overrides';
 import { AgeBadge } from '@/components/ui/badge';
@@ -44,7 +44,7 @@ import {
 } from '@/components/ui/select';
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useGameCatalogue, type CatalogueGame } from '@/lib/api/games';
+import { useGameCatalogue, useOrbitRushLive, type CatalogueGame } from '@/lib/api/games';
 import { statePreviewEnabled } from '@/lib/home-preview';
 import { useFavourites } from '@/lib/api/rg-history';
 import { useAuth } from '@/lib/auth';
@@ -75,7 +75,8 @@ const SECTIONS: { id: Exclude<LobbyTab, 'all' | 'jackpot'>; title: string; note:
 
 type SortKey = 'popular' | 'az' | 'edge';
 const SORTS: { id: SortKey; label: string }[] = [
-  { id: 'popular', label: 'Most played' },
+  // the order comes from the typed DEMO sample figure (games.players_demo), not from measured play — say so (web#2)
+  { id: 'popular', label: 'Popular (DEMO)' },
   { id: 'az', label: 'A–Z' },
   { id: 'edge', label: 'House edge (low first)' },
 ];
@@ -126,33 +127,46 @@ export function filterGames(games: CatalogueGame[], f: Filters, favourites: Set<
   if (f.sort === 'az') out.sort((a, b) => a.name.localeCompare(b.name));
   else if (f.sort === 'edge')
     out.sort((a, b) => (a.houseEdgePercent ?? '99').padStart(6, '0').localeCompare((b.houseEdgePercent ?? '99').padStart(6, '0')));
-  else out.sort((a, b) => (b.players ?? -1) - (a.players ?? -1));
+  else out.sort((a, b) => (b.playersSample ?? -1) - (a.playersSample ?? -1));
   return out;
 }
 
 export function tileHref(g: CatalogueGame): string {
-  if (g.slug === 'global-pool') return '/pool';
-  return playStateOf(g.slug) === 'playable' ? GAMES_ROUTES.play(g.slug) : GAMES_ROUTES.details(g.slug);
+  return tileFacts(g.slug).href;
+}
+
+/** What the live feeds say for the lobby tiles: the open pool round and Orbit Rush's current round (both deduplicated queries). */
+export function useLobbyTileLive(): TileLive {
+  const round = useCurrentRound();
+  const orbit = useOrbitRushLive();
+  const r = round.data;
+  return {
+    orbitRushBets: orbit.data?.bets ?? null,
+    orbitRushLive: orbit.data?.live ?? false,
+    poolOpen: r?.status === 'open',
+    poolParticipants: r?.status === 'open' ? (r.participants ?? null) : null,
+  };
 }
 
 export function LobbyTile({ game, restricted, size = 'm' }: { game: CatalogueGame; restricted: boolean; size?: 'm' | 's' }) {
   const art = tileArtFor(game.slug);
-  const state = playStateOf(game.slug);
-  const comingSoon = game.slug !== 'global-pool' && state !== 'playable';
+  // the same play-state logic as the home lobby: a title with no play screen is "Coming soon" with no count and no tag; a
+  // count / LIVE tag only when a live feed backs it (web#2)
+  const facts = tileFacts(game.slug, useLobbyTileLive());
   return (
     <GameTile
       game={'artKey' in art ? art.artKey : game.slug}
       art={'art' in art ? art.art : undefined}
       gradient={'gradient' in art ? art.gradient : undefined}
       name={game.name}
-      subtitle={SUBTITLE[game.category]}
-      href={tileHref(game)}
+      subtitle={facts.comingSoon ? 'COMING SOON' : SUBTITLE[game.category]}
+      href={facts.href}
       edgeLabel={game.edgeLabel}
-      players={game.players}
-      demo={Boolean(game.isDemo)}
+      players={facts.players}
+      demo={game.slug === 'global-pool' ? Boolean(game.isDemo) : false}
       restricted={restricted}
-      comingSoon={comingSoon}
-      tag={!comingSoon && game.slug === 'global-pool' ? 'live' : undefined}
+      comingSoon={facts.comingSoon}
+      tag={facts.tag}
       size={size}
       className="w-full"
     />
@@ -178,15 +192,15 @@ function Chip({ on, onClick, icon: Icon, children }: { on: boolean; onClick: () 
   );
 }
 
-function LobbyBanner({ count }: { count: number }) {
+function LobbyBanner({ count, playable }: { count: number; playable: number }) {
   return (
     <section className="relative overflow-hidden rounded-xl border border-border-subtle bg-surface-raised">
       <div className="relative z-10 flex max-w-[620px] flex-col gap-3 p-5 tablet:p-8">
-        <p className="text-overline uppercase text-text-brand">{count} original games · results you can verify</p>
+        <p className="text-overline uppercase text-text-brand">{playable} playable now · {count - playable} coming soon · results you can verify</p>
         <h1 className="text-h2 text-text-primary tablet:text-h1">Games lobby</h1>
         <p className="text-body-m text-text-secondary">
-          Instant originals, table games, GP Studios slots, illustrated live tables and scheduled draws. Every tile shows its
-          house edge or RTP before you play.
+          Instant originals and table games you can play now, plus GP Studios slots, illustrated live tables and scheduled draws that
+          are marked “Soon”. Every tile shows its house edge or RTP before you play.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border-brand bg-brand-tint-subtle px-2.5 text-label-s text-text-brand">
@@ -243,7 +257,7 @@ function JackpotSpotlight({ restricted }: { restricted: boolean }) {
         {r && (
           <p className="text-body-s text-text-secondary">
             {r.status === 'open' ? `Closes ${formatDateTimeUTC(r.closesAt)}` : r.statusLabel} · {formatCount(r.participants)}{' '}
-            participants · drawn on-chain with Chainlink VRF
+            participants · drawn from verifiable randomness
           </p>
         )}
         <div className="flex flex-wrap items-center gap-2">
@@ -437,7 +451,7 @@ export function GamesLobby({ previewRestricted = false }: { previewRestricted?: 
         › <span className="text-text-secondary">Games</span>
       </nav>
 
-      <LobbyBanner count={games.length || 33} />
+      <LobbyBanner count={games.length || 33} playable={games.length ? games.filter((g) => g.slug === 'global-pool' || playStateOf(g.slug) === 'playable').length : 12} />
 
       {restricted && (
         // ERR-05 regional restriction — the shared compliance copy (withdraw first, restricted countries, no bypass hints)
@@ -483,7 +497,7 @@ export function GamesLobby({ previewRestricted = false }: { previewRestricted?: 
         />
         <div className="hidden flex-wrap items-center gap-2 tablet:flex">{chips}</div>
         <div className="hidden laptop:ml-auto tablet:block">{sortSelect}</div>
-        <div className="grid grid-cols-2 gap-2 tablet:hidden">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] gap-2 tablet:hidden">
           <Button variant="secondary" className="min-h-11" onClick={() => setSheet(true)} leadingIcon={<ListFilter aria-hidden />}>
             Filters{filtering ? ' · on' : ''}
           </Button>

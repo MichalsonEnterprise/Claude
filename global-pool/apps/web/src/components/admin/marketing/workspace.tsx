@@ -21,7 +21,8 @@ import { CheckboxField } from '@/components/ui/checkbox';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field, Textarea } from '@/components/ui/input';
 import { toast } from '@/components/ui/sonner';
-import { ApiRequestError, isOutcomeUnknown } from '@/lib/api/client';
+import { writeOutcomeUnknown } from '@/components/admin-b/reason-logic';
+import { ApiRequestError } from '@/lib/api/client';
 import {
   growthKeys,
   useCommentItem,
@@ -220,7 +221,7 @@ function Comments({ d }: { d: MarketingItemDetail }) {
             setBody('');
           } catch (e) {
             setErr(
-              isOutcomeUnknown(e)
+              writeOutcomeUnknown(e)
                 ? 'We did not get an answer, so the comment may already be saved. Check the comments above before posting it again.'
                 : 'The comment could not be saved. Nothing was changed — try again.',
             );

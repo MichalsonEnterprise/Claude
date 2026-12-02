@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { RouletteRulesPage } from '@/components/games/roulette/roulette-pages';
 
 export const metadata: Metadata = {
-  title: 'Rules & payouts · Pool Roulette — GLOBAL POOL',
+  title: 'Rules & payouts · Pool Roulette',
   description: 'European single-zero roulette: where each bet goes, payouts, limits and the 2.70% house edge on every bet. DEMO credits only.',
 };
 

@@ -82,11 +82,16 @@ import {
   type ApprovalDetail,
   type ApprovalItem,
 } from '@/lib/api/admin-a';
-import { ApiRequestError, isOutcomeUnknown } from '@/lib/api/client';
+import { ApiRequestError } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 
 import { RequesterNotice, requesterBlocksApproval } from '../admin-b/primitives';
-import { adminWriteErrorMessage, adminWriteErrorToast } from '../admin-b/reason-logic';
+import {
+  adminWriteErrorMessage,
+  adminWriteErrorToast,
+  typedConflictMessage,
+  writeOutcomeUnknown,
+} from '../admin-b/reason-logic';
 import { approvalSummaryTitle } from './approval-titles';
 import { useApproval } from './hooks';
 import { initialsOf, QueryErrorPanel, RoleChip } from './primitives';
@@ -123,6 +128,13 @@ export function actionErrorMessage(err: unknown): {
     if (err.code === 'VALIDATION_FAILED' && err.details?.field === 'reason') {
       return { field: 'reason', message: err.message };
     }
+    if (err.code === 'FORBIDDEN' && err.details?.reason === 'ACK_NOT_ALLOWED') {
+      // fx19, verify5 security#9: an alert the role may read but not acknowledge. Say which permissions would do it.
+      const any = (err.details?.anyOfPermissions as Permission[] | undefined) ?? [];
+      return {
+        message: `Your role can read this alert but not acknowledge it${any.length ? ` — acknowledging needs one of: ${any.map((p) => PERMISSION_LABEL[p] ?? p).join(', ')}` : ''}.`,
+      };
+    }
     if (err.code === 'FORBIDDEN') {
       const missing = err.details?.missingPermissions as Permission[] | undefined;
       return {
@@ -132,7 +144,10 @@ export function actionErrorMessage(err: unknown): {
       };
     }
     // A definite refusal (4xx) says what the API said; no answer / 5xx / 408 / in-flight 409 may have been applied (truth#1).
-    if (isOutcomeUnknown(err)) return { message: adminWriteErrorMessage(err) };
+    if (writeOutcomeUnknown(err)) return { message: adminWriteErrorMessage(err) };
+    // A typed 409 (BLOCKING_FINDINGS, WINDOW_PAST …) is a definite refusal with its own sentence (fx19, verify5 security#2 / power#5).
+    const typed = typedConflictMessage(err);
+    if (typed) return { message: `${typed}${err.requestId ? ` (ref ${err.requestId})` : ''}` };
     return { message: `${err.message}${err.requestId ? ` (ref ${err.requestId})` : ''}` };
   }
   return { message: adminWriteErrorMessage(err) };

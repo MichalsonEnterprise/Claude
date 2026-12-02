@@ -7,7 +7,8 @@
  */
 import { createHmac } from 'node:crypto';
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 const uniq = () => Math.random().toString(36).slice(2, 8);
 

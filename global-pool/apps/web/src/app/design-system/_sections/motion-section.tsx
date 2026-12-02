@@ -28,6 +28,7 @@ import { SwitchField } from '@/components/ui/switch';
 
 import { regionAttrs } from '@/components/design-system/scroll-box';
 import { DsSection } from './ds';
+import { DEFERRED_SECTIONS } from './section-meta';
 
 /**
  * DS-07 Motion specs (Figma 23:15576): duration tokens, easing tokens plotted from the stored cubic-béziers, the eight
@@ -63,16 +64,12 @@ function ReducedMotionSwitch() {
   );
 }
 
-export function MotionSection() {
+export function MotionBody() {
   const durations = Object.entries(tokens.motion.duration) as [DurationName, number][];
   const eases = Object.keys(tokens.motion.ease) as EaseName[];
   return (
     <MotionPreviewProvider>
-      <DsSection
-        id="motion"
-        title="Motion (DS-07)"
-        description="Motion explains what changed — it never pressures. Durations and easings live in the Motion token collection (motion/duration/*, motion/ease/*). Every animation reflects a real event and has a reduced-motion fallback."
-      >
+      <>
         <div className="flex flex-wrap items-center gap-2">
           <DemoBadge size="m" />
           <span className="text-body-s text-text-secondary">All values in the storyboards are DEMO; real-time animations only run on confirmed server events.</span>
@@ -172,7 +169,16 @@ export function MotionSection() {
             </table>
           </div>
         </div>
-      </DsSection>
+      </>
     </MotionPreviewProvider>
+  );
+}
+
+/** The section as the catalogue shows it: the heading (server-rendered anchor) + the body. */
+export function MotionSection() {
+  return (
+    <DsSection {...DEFERRED_SECTIONS['motion']}>
+      <MotionBody />
+    </DsSection>
   );
 }

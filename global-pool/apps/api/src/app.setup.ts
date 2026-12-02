@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { cleanupOpenApiDoc } from 'nestjs-zod';
 
+import { adminNoStore } from './common/cache-control';
 import { AppConfig } from './config/app-config';
 import { applyResponseSchemas } from './infra/openapi/response-schemas';
 import { GpIoAdapter } from './infra/socket-io.adapter';
@@ -41,6 +42,11 @@ export function buildOpenApi(app: INestApplication): OpenAPIObject {
   return applyResponseSchemas(cleanupOpenApiDoc(SwaggerModule.createDocument(app, config)));
 }
 
+/** `/docs` and `/docs-json` list every operation, admin ones included: on outside production, off in production, `SWAGGER_ENABLED` decides. */
+export function swaggerEnabled(config: AppConfig): boolean {
+  return config.env.SWAGGER_ENABLED ?? config.env.NODE_ENV !== 'production';
+}
+
 /** HTTP hardening + docs shared by main.ts and the e2e tests. */
 export function configureApp(app: NestExpressApplication): void {
   const config = app.get(AppConfig);
@@ -62,6 +68,9 @@ export function configureApp(app: NestExpressApplication): void {
       crossOriginResourcePolicy: { policy: 'same-site' },
     }),
   );
+  // Cache-Control: private, no-store on every /admin request, answered or refused (the player routes and the public JSON routes are
+  // handled by the CacheControlInterceptor, which needs the route's metadata)
+  app.use(adminNoStore);
   app.enableCors({
     origin: config.env.CORS_ORIGINS,
     credentials: true,
@@ -83,9 +92,11 @@ export function configureApp(app: NestExpressApplication): void {
       keyPrefix: config.env.BULLMQ_PREFIX,
     }),
   );
-  SwaggerModule.setup('docs', app, () => buildOpenApi(app), {
-    jsonDocumentUrl: 'docs-json',
-    customSiteTitle: 'GLOBAL POOL API (DEMO)',
-  });
+  if (swaggerEnabled(config)) {
+    SwaggerModule.setup('docs', app, () => buildOpenApi(app), {
+      jsonDocumentUrl: 'docs-json',
+      customSiteTitle: 'GLOBAL POOL API (DEMO)',
+    });
+  }
   app.enableShutdownHooks();
 }

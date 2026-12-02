@@ -6,7 +6,7 @@
  */
 import { expect, type APIRequestContext } from '@playwright/test';
 
-import { API, adminCode, adminToken, psql, type DemoAdmin } from '../integration/_journey';
+import { API, adminCode, adminToken, psqlWrite, type DemoAdmin } from '../integration/_journey';
 
 async function call(
   request: APIRequestContext,
@@ -71,7 +71,7 @@ export async function ensureGameLive(
   tag: string,
 ): Promise<'already-live' | 'resumed'> {
   // scratch / dev database only (the specs already do the same in their beforeAll): free the title of a half-finished request
-  psql(
+  psqlWrite(
     `update admin_approvals set status = 'cancelled' where target_type = 'game_status' and target_id = '${slug}' and status = 'pending'`,
   );
   if ((await gameState(request, slug)) === 'live') return 'already-live';

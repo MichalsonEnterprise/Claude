@@ -66,7 +66,7 @@ export function HomePage({
     snapshot?.current?.id,
   );
   const balance = useViewerBalance(viewer === 'member' && playerData);
-  const now = useServerNow(snapshot?.serverNow, snapshotQuery.dataUpdatedAt);
+  const now = useServerNow(snapshot?.serverNow);
   // P4-Q15b: a signed-in member's gambling CTAs stay neutral until GET /auth/account-status has answered (and for an
   // account whose gaming is paused) — the lobby never offers "Enter round" to a player on a break for the second the
   // check takes. A failed check keeps the documented behaviour: the page renders, the API refuses gaming.

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { DEMO_CREDITS_CURRENCY, DEMO_CREDITS_LABEL, GAME_BET_FEE, fairGame } from '@gp/shared/fair';
+import { DEMO_CREDITS_CURRENCY, DEMO_CREDITS_LABEL, GAME_BET_FEE, fairGame, publishedEdge } from '@gp/shared/fair';
 import type { Game, GameCategory } from '@prisma/client';
 
 import { notFound } from '../../common/errors';
@@ -50,6 +50,10 @@ export class GamesService {
   }
 
   view(g: Game, effective?: Effective, switchedOff = false) {
+    // a playable engine title publishes its EXACT range where a multiplier is truncated (verify5 games#3): `edgeLabel` carries it, and the
+    // additive `edge` object says it field by field. The flat `houseEdgePercent` stays the nominal figure (no shape changes).
+    const info = fairGame(g.slug);
+    const edge = info && g.mode === 'simulation' ? publishedEdge(info) : null;
     return {
       id: g.id,
       slug: g.slug,
@@ -57,7 +61,8 @@ export class GamesService {
       category: g.category,
       mechanic: g.mechanic,
       houseEdgePercent: g.houseEdgePercent?.toFixed(2) ?? null,
-      edgeLabel: g.edgeLabel,
+      edgeLabel: edge && edge.kind === 'approx' ? edge.label : g.edgeLabel,
+      edge,
       icon: g.icon,
       players: g.playersDemo,
       details: g.details,
@@ -109,6 +114,8 @@ export class GamesService {
             : { state: 'live' as const, until: null, message: null },
       houseEdgePercent: info.houseEdgePercent,
       rtpPercent: info.rtpPercent,
+      // the exact range where a multiplier is truncated (verify5 games#3): show `edge.display` / `edge.detail`, not the nominal pair alone
+      edge: publishedEdge(info),
       rulesVersion: info.rulesVersion,
       rules: info.rules,
       provablyFair: true,

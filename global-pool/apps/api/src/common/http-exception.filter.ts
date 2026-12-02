@@ -22,7 +22,7 @@ import { ZodValidationException } from 'nestjs-zod';
 import { ZodError } from 'zod';
 
 import { AppError } from './errors';
-import { pathOnly } from '../infra/logging';
+import { ensureRequestId, pathOnly } from '../infra/logging';
 import { requestIdOf } from './request';
 
 const STATUS_CODE: Partial<Record<number, ErrorCode>> = {
@@ -38,6 +38,9 @@ const STATUS_CODE: Partial<Record<number, ErrorCode>> = {
   451: 'GEO_RESTRICTED',
   503: 'SERVICE_UNAVAILABLE',
 };
+
+/** What V8's JSON.parse says about a body it cannot read: it quotes a slice of the body, which must never be echoed. */
+const JSON_PARSE_MESSAGE = /\bis not valid JSON\b|\bUnexpected token\b|\bUnexpected (?:end|non-whitespace)\b|\bin JSON at position\b|\bJSON\.parse\b|\bBad control character\b|\bUnterminated string\b|\bExpected (?:property name|double-quoted)\b/u;
 
 /** An error thrown by the body parser (`http-errors`): a string `type` such as `entity.too.large` and an HTTP `status`. */
 function bodyParserError(
@@ -83,7 +86,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const req = ctx.getRequest<Request>();
     const res = ctx.getResponse<Response>();
-    const requestId = requestIdOf(req) ?? undefined;
+    // a body the parser rejected never reached the logger middleware, so the request has no id yet: give it one (verify5 security#11)
+    const requestId = requestIdOf(req) ?? ensureRequestId(req, res);
 
     const envelope = this.toEnvelope(exception, req);
     envelope.error.requestId = requestId;
@@ -135,7 +139,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const body = exception.getResponse();
       if (isErrorEnvelope(body)) return structuredClone(body);
       const code = STATUS_CODE[status] ?? (status >= 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST');
-      const message =
+      let message =
         status === 404
           ? `Cannot ${req.method} ${req.path}`
           : typeof body === 'string'
@@ -143,6 +147,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
             : typeof (body as { message?: unknown }).message === 'string'
               ? (body as { message: string }).message
               : exception.message;
+      // the JSON parser's own message quotes the first bytes of the body ("Unexpected token 'G', "{"email": GARB"... is not valid JSON"):
+      // never sent back (verify5 security#11)
+      if (status === 400 && JSON_PARSE_MESSAGE.test(message)) message = 'Malformed JSON body';
       return makeErrorEnvelope(code, message, { statusCode: status });
     }
     if (exception instanceof Prisma.PrismaClientKnownRequestError) {

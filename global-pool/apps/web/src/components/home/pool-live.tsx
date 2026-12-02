@@ -380,7 +380,7 @@ function ThresholdCard() {
           ? both
             ? `Both minimums are met, so this round will draw at ${formatTimeUTC(round.closesAt, { seconds: true })}.`
             : 'If either minimum is not met at close, the round is cancelled and every entry is refunded to Owed.'
-          : `Round ${formatRoundNumber(round.number)} met both minimums and was drawn with Chainlink VRF.`}
+          : `Round ${formatRoundNumber(round.number)} met both minimums and was drawn from stored randomness.`}
       </p>
     </article>
   );

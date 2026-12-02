@@ -45,7 +45,7 @@ export const PINFALL_CONTENT: GameContent = {
     ...FAIR_GAMES.pinfall.rules,
     `Bucket k (counting from the left, 0 to rows) has chance C(rows, k) ÷ 2^rows — for 16 rows the edge buckets are 1 in 65,536 each and the centre bucket is 19.64%.`,
     `Payout = bet × the bucket multiplier of your board, truncated to 6 decimals. Buckets under 1× return part of your bet; only buckets above 1× are a profit.`,
-    `Exact RTP of the designed 16-row Medium board: ${rtpLabel({ rows: 16, risk: 'medium' })}% (the other boards: 98.98–99.00%).`,
+    `Exact RTP of the designed 16-row Medium board: ${rtpLabel({ rows: 16, risk: 'medium' })}% (every board: 98.98–99.02%).`,
   ],
   payouts: {
     headers: ['Bucket', 'Chance (both sides)', 'Multiplier', '10.00 bet returns'],

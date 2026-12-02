@@ -286,20 +286,39 @@ async function seedCatalogue(tx: Tx) {
     .split(',')
     .map((c) => c.trim().toUpperCase())
     .filter(Boolean);
-  await tx.geoRule.createMany({
-    data: [
-      ...restricted.map((c) => ({
-        countryCode: c,
-        status: 'blocked' as const,
-        reason: 'PLACEHOLDER list — the restricted-jurisdiction list is a legal decision',
-      })),
+  const geoRules = [
+    ...restricted.map((c) => ({
+      countryCode: c,
+      status: 'blocked' as const,
+      reason: 'PLACEHOLDER list — the restricted-jurisdiction list is a legal decision',
+    })),
+    {
+      countryCode: 'PT',
+      status: 'allowed' as const,
+      reason: 'DEMO permitted example (Portugal)',
+    },
+  ];
+  await tx.geoRule.createMany({ data: geoRules });
+  // geo_rules has a database guard (migration 20261204090000): a row commits only together with an audit row of the same transaction
+  // by an existing admin. The seeded Super Admin is created earlier in this very transaction; the rows say what they are (`seeded`,
+  // a DEMO seed — not a four-eyes decision).
+  const seedAdmin = DEMO.admins.find((a) => a.role === 'super_admin') ?? DEMO.admins[0]!;
+  const seedAudit = new AuditService(prisma as unknown as PrismaService);
+  for (const rule of geoRules) {
+    await seedAudit.record(
       {
-        countryCode: 'PT',
-        status: 'allowed' as const,
-        reason: 'DEMO permitted example (Portugal)',
+        actorType: 'admin',
+        actorId: seedAdmin.id,
+        actorLabel: seedAdmin.name,
+        action: 'compliance.geo_rule.seeded',
+        targetType: 'geo_rule',
+        targetId: rule.countryCode,
+        reason: 'DEMO seed: initial restricted-country list (placeholder)',
+        metadata: { seed: true, after: rule.status === 'blocked' ? 'restricted' : 'permitted' },
       },
-    ],
-  });
+      tx,
+    );
+  }
   await tx.featureFlag.createMany({ data: DEFAULT_FLAGS });
   await tx.affiliate.createMany({
     data: [

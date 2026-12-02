@@ -18,6 +18,19 @@ import { classifyLayout, classifyTabletNav, layoutProbe, navProbe } from '../scr
 const SHOTS = path.join(import.meta.dirname, '..', 'test-results', 'visual', 'ds-tablet');
 mkdirSync(SHOTS, { recursive: true });
 
+/**
+ * The five heavy sections (motion, charts, game-components, user-components, admin-components) mount LAZILY when they come
+ * near the viewport (deferred-section.tsx). Their heading is server-rendered, their specimens are not: scroll the section
+ * into view and wait until its body says it is ready before asserting anything inside it.
+ */
+async function openSection(page: Page, id: string) {
+  const section = page.locator(`#${id}`);
+  await section.scrollIntoViewIfNeeded();
+  const body = section.locator('[data-deferred]').first();
+  if (await body.count()) await expect(body, `${id} body mounted`).toHaveAttribute('data-deferred', 'ready');
+  if (await section.locator('[aria-label="Loading specimens"]').count()) await expect(section.locator('[aria-label="Loading specimens"]')).toHaveCount(0);
+}
+
 const SECTIONS = [
   'motion',
   'dataviz',
@@ -55,7 +68,7 @@ test.describe('design system — new catalogue sections', () => {
       for (const id of SECTIONS) {
         const section = page.locator(`#${id}`);
         await expect(section, id).toBeVisible();
-        await section.scrollIntoViewIfNeeded();
+        await openSection(page, id);
         await section.screenshot({ path: path.join(SHOTS, `${id}_${w}.png`), animations: 'disabled' }).catch(() => undefined);
       }
       await noHorizontalScroll(page);
@@ -66,6 +79,7 @@ test.describe('design system — new catalogue sections', () => {
   test('DS-07: durations come from the tokens, the reduced-motion preview switches every storyboard to its fallback', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto('/design-system');
+    await openSection(page, 'motion');
     const motion = page.locator('#motion');
     await expect(motion.getByTestId('duration-table').locator('tbody tr')).toHaveCount(13);
     await expect(motion.getByTestId('easing-cards').locator('li')).toHaveCount(6);
@@ -84,6 +98,7 @@ test.describe('design system — new catalogue sections', () => {
     const ctx = await browser.newContext({ reducedMotion: 'no-preference', viewport: { width: 1440, height: 1000 } });
     const page = await ctx.newPage();
     await page.goto('/design-system');
+    await openSection(page, 'motion');
     const motion = page.locator('#motion');
     await expect(motion.getByTestId('reduced-state')).toContainText('animating normally');
     const pool = motion.getByTestId('storyboard-pool-tick');
@@ -100,6 +115,7 @@ test.describe('design system — new catalogue sections', () => {
   test('CMP-11: legend toggles hide a series without repainting the others; keyboard moves bar to bar and shows the tooltip; table view', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto('/design-system');
+    await openSection(page, 'charts');
     const card = page.locator('#charts').locator('[data-slot="chart-card"]', { hasText: 'Deposits by network' }).first();
     const bars = card.locator('[data-slot="bar-chart"]');
     await expect(bars.locator('[data-segment="arbitrum"]')).toHaveCount(14);
@@ -127,6 +143,7 @@ test.describe('design system — new catalogue sections', () => {
   test('CMP-11: the five chart states of Line-Area (loading never flashes over data; error offers retry)', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto('/design-system');
+    await openSection(page, 'charts');
     const charts = page.locator('#charts');
     const group = charts.getByRole('group', { name: 'Chart state' });
     await group.getByRole('button', { name: 'Updating' }).click();
@@ -144,6 +161,7 @@ test.describe('design system — new catalogue sections', () => {
   test('CMP-15: the verifier is computed — Verified matches, Failed shows the real mismatch', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto('/design-system');
+    await openSection(page, 'game-components');
     const games = page.locator('#game-components');
     await expect(games.locator('[data-slot="pf-verifier"][data-state="verified"]')).toContainText('Verified — this round was fair');
     await expect(games.locator('[data-slot="pf-verifier"][data-state="failed"]')).toContainText('Verification failed');
@@ -152,11 +170,33 @@ test.describe('design system — new catalogue sections', () => {
     await expect(games.getByText('no cash value').first()).toBeVisible();
   });
 
-  test('CMP-17: admin specimens expose no edit/payout controls; the confirm dialog needs a reason + code', async ({ page }) => {
+  test('CMP-17: no control of the admin specimens (buttons, links, selects, inputs, tabs, switches …) offers an edit / delete / override / winner / adjust / payout / seed / outcome action; the confirm dialog needs a reason + code', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto('/design-system');
+    await openSection(page, 'admin-components');
     const admin = page.locator('#admin-components');
-    await expect(admin.getByRole('button', { name: /edit|delete|override|winner|adjust|payout/i })).toHaveCount(0);
+    // EVERY interactive element, not only role=button: its accessible text (visible text, aria-label, title, placeholder, value, label)
+    const controls = await admin
+      .locator('button, a[href], input, select, textarea, summary, [role="button"], [role="tab"], [role="menuitem"], [role="switch"], [role="checkbox"], [role="radio"], [role="link"], [role="combobox"], [tabindex="0"]')
+      .evaluateAll((els) =>
+        els.map((el) => {
+          const e = el as HTMLElement & { value?: string; placeholder?: string; labels?: NodeListOf<HTMLLabelElement> };
+          const labelled = e.getAttribute('aria-labelledby')?.split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ') ?? '';
+          const text = [e.textContent, e.getAttribute('aria-label'), e.getAttribute('title'), e.placeholder, e.tagName === 'SELECT' ? '' : e.value, labelled, ...(e.labels ? Array.from(e.labels).map((l) => l.textContent) : [])]
+            .filter(Boolean)
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          return { tag: e.tagName.toLowerCase(), role: e.getAttribute('role'), text };
+        }),
+      );
+    expect(controls.length, 'the inventory is not vacuous (buttons + a link + a select + an input at least)').toBeGreaterThan(15);
+    expect(new Set(controls.map((c) => c.tag)).size, 'several kinds of control were inspected').toBeGreaterThanOrEqual(3);
+    // select OPTIONS count too (an option "Edit result" would be a control)
+    const options = await admin.locator('option').allTextContents();
+    const FORBIDDEN = /\b(edit|delete|override|winner|adjust|payout|seed|outcome)\b/i;
+    const bad = [...controls.map((c) => `${c.tag}${c.role ? `[${c.role}]` : ''}: ${c.text}`), ...options.map((o) => `option: ${o}`)].filter((t) => FORBIDDEN.test(t));
+    expect(bad, `controls with a forbidden word: ${bad.join(' | ')}`).toEqual([]);
     await expect(admin.locator('[data-slot="confirm-reason"][data-state="default"]').getByRole('button', { name: 'Submit for approval' })).toBeDisabled();
     await expect(admin.locator('[data-slot="confirm-reason"][data-state="ready"]').getByRole('button', { name: 'Submit for approval' })).toBeEnabled();
     await expect(admin.locator('[data-slot="audit-row"][data-state="chain-alert"]')).toContainText('Chain break');

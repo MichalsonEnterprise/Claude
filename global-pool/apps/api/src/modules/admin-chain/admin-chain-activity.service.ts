@@ -1117,7 +1117,7 @@ export class AdminChainActivityService {
       rules: {
         stuckAfterMinutes: STUCK_AFTER_MINUTES,
         retryNote:
-          'A retry hands ONE stuck withdrawal back to the existing broadcaster: same amount, same destination, read from the stored withdrawal — neither can be edited. It needs a written reason, 2FA and a second admin of a different role.',
+          'Approving a retry runs the existing broadcaster ONCE for ONE stuck withdrawal, inside the approver’s own request (nothing is queued for later): same amount, same destination, read from the stored withdrawal — neither can be edited. It needs a written reason, 2FA and a second admin of a different role.',
         returnNote:
           'There is no manual return or payout: when a transfer fails, the ledger returns the full amount to the player’s Available balance automatically.',
       },

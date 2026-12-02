@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { FortuneRingGame } from '@/components/games/fortune-ring/ring-game';
 
 export const metadata: Metadata = {
-  title: 'Fortune Ring — DEMO credits · GLOBAL POOL',
+  title: 'Fortune Ring — DEMO credits',
   description:
     'Fortune Ring: pick a risk level and a ring of 10–50 segments, read every multiplier first, then spin. Provably fair, 1.00% house edge. DEMO credits only — no cash value.',
 };

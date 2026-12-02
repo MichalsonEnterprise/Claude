@@ -7,7 +7,8 @@
  *   E2E_ADMINS_FILE=/tmp/gp-fx13/creds/demo-admins.json \
  *     pnpm --filter @gp/web exec playwright test e2e/fx13-screens.spec.ts
  */
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './helpers/test';
 
 import { admin, adminSignIn } from './integration/_journey';
 

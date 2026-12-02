@@ -7,7 +7,8 @@
  * Needs a round that is OPEN for entries right now (opensAt ≤ now < closesAt).
  *   E2E_BASE_URL=http://localhost:3105 E2E_API_URL=http://localhost:4105 pnpm --filter @gp/web test:e2e -- e2e/pool.spec.ts
  */
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 import { ensureOpenRound, releaseEnsuredRounds } from './helpers/open-round';
 

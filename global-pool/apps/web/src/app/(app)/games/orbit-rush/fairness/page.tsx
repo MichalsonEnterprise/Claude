@@ -5,7 +5,7 @@ import { CrashFairnessPage, CrashSubpage } from '@/components/games/crash/crash-
 import { GameSkeleton } from '@/components/games/kit';
 
 export const metadata: Metadata = {
-  title: 'Verify a round · Orbit Rush — GLOBAL POOL',
+  title: 'Verify a round · Orbit Rush',
   description: 'Recompute any Orbit Rush crash point in your browser from its revealed seed, the published commitment and the hash chain.',
 };
 

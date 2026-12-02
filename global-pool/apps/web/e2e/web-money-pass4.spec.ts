@@ -16,7 +16,8 @@
  *   E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/globalpool_webmoney \
  *     pnpm --filter @gp/web exec playwright test e2e/web-money-pass4.spec.ts
  */
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, type Page, type Route } from '@playwright/test';
+import { test } from './helpers/test';
 
 import { ensureOpenRound, releaseEnsuredRounds } from './helpers/open-round';
 import {

@@ -52,6 +52,15 @@ const RETRY_REASON_CATEGORIES = [
 const FOUR_EYES =
   'A different admin holding a different role (Super Admin, Finance or Compliance) must approve this with their own reason and a fresh 2FA code. Nothing changes until then, and the request lapses after 24 hours.';
 
+
+/**
+ * What approving a retry really does (fx19, verify5 power#8): the existing broadcaster runs ONCE, right then, INSIDE the approving
+ * admin's own request — the API process signs and sends the transfer at that moment; nothing is queued for a later job. The amount and
+ * destination are read from the stored withdrawal, so nothing can be edited. Said wherever a retry is asked for or approved.
+ */
+export const RETRY_INLINE_NOTE =
+  'Approving runs the existing broadcaster once, right away, inside the approving admin’s own request: the platform signs and sends this transfer at that moment — nothing is queued for later. The same amount to the same destination are read from the stored withdrawal; neither can be changed and no other transfer can be created.';
+
 export function ChangeStatusPill({ row }: { row: Pick<ChainChangeRow, 'status'> }) {
   return (
     <Pill
@@ -237,7 +246,7 @@ export function ChangeRequestCard({ row }: { row: ChainChangeRow }) {
         description={
           decision === 'approve'
             ? isRetry
-              ? 'Hands this ONE withdrawal back to the existing broadcaster. Amount and destination are read from the stored withdrawal and cannot be changed.'
+              ? RETRY_INLINE_NOTE
               : 'Records your approval in the audit log. The address is NOT changed from here — it changes when the configuration is rolled out through the normal path.'
             : 'The request closes and nothing is changed.'
         }
@@ -420,7 +429,7 @@ export function RetryRequestDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={`Request a retry of ${reference}`}
-      description="Asks the existing withdrawal broadcaster to run once more for this withdrawal — the same amount to the same destination, read from the stored withdrawal. Nothing about the transfer can be edited and no other transfer can be created."
+      description={`Asks for the existing withdrawal broadcaster to run once more for this withdrawal. ${RETRY_INLINE_NOTE}`}
       categories={RETRY_REASON_CATEGORIES}
       fourEyes={FOUR_EYES}
       confirmLabel="Send for approval"

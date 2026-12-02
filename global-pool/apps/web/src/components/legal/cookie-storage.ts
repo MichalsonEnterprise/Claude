@@ -25,14 +25,14 @@ export const COOKIE_CATEGORIES: readonly CookieCategory[] = [
     label: 'Essential',
     purpose: 'Sign-in and security, fraud checks, region and age checks, and remembering this choice.',
     inThisBuild:
-      'Always on — the site cannot work without it. It also keeps your sidebar layout and dismissed notices on this device.',
+      'Always on — the site cannot work without it. It also keeps dismissed notices and your last Roulette bet slip in this tab.',
     locked: true,
   },
   {
     id: 'functional',
     label: 'Preferences',
     purpose: 'Remember your language, display settings and game sound.',
-    inThisBuild: 'Nothing in this build uses it yet.',
+    inThisBuild: 'In this build it remembers one thing: whether you collapsed the sidebar. Nothing else uses it yet.',
     locked: false,
   },
   {

@@ -16,6 +16,8 @@
  * strip on a 429), runner#5 / #6 (role labels, denial wording).
  *
  * Needs psql + E2E_DATABASE_URL (the TOTP step is chosen after the step last consumed there). Run one spec file at a time.
+ * runner#4 spends the public community budget: it reads the limit from the API's X-RateLimit-Limit header (240 / minute by default,
+ * `COMMUNITY_THROTTLE_LIMIT=60` on the API makes it quicker). Give every run its own output folder: PW_OUTPUT_DIR=/tmp/gp-<key>/pw-out.
  */
 import { expect, type Browser, type Page } from '@playwright/test';
 
@@ -29,6 +31,7 @@ import {
   API,
   createPlayer,
   psql,
+  psqlWrite,
   test,
   type DemoAdmin,
 } from './integration/_journey';
@@ -53,7 +56,7 @@ const moreau = admin('l.moreau'); // Marketing
 test.describe.serial('ADMIN › fx15 UI fixes', () => {
   test.beforeAll(() => {
     // a request left open by an aborted run would block the next proposal for the same title
-    psql(`update admin_approvals set status = 'cancelled' where target_type in ('game_config','game_status') and status = 'pending'`);
+    psqlWrite(`update admin_approvals set status = 'cancelled' where target_type in ('game_config','game_status') and status = 'pending'`);
   });
 
   // ── runner#0 + truth#14 + a keyboard-only decision dialog ──────────────────────────────────────────────────────────────
@@ -547,7 +550,7 @@ test.describe.serial('ADMIN › fx15 UI fixes', () => {
     request,
   }) => {
     test.setTimeout(420_000);
-    psql(`update admin_approvals set status = 'cancelled' where status = 'pending' and action like 'system.%'`);
+    psqlWrite(`update admin_approvals set status = 'cancelled' where status = 'pending' and action like 'system.%'`);
     const { context, page } = await signedIn(browser, iyer);
     try {
       // switched off through the audited API (a request by one admin, an approval by a different one); `finally` puts it back
@@ -605,7 +608,7 @@ test.describe.serial('ADMIN › fx15 UI fixes', () => {
     request,
   }) => {
     test.setTimeout(420_000);
-    psql(`update admin_approvals set status = 'cancelled' where target_type = 'game_status' and status = 'pending'`);
+    psqlWrite(`update admin_approvals set status = 'cancelled' where target_type = 'game_status' and status = 'pending'`);
     // Compliance asks for a pause of Pool Keno (through the API, as the console does)
     const to = await adminToken(request, osei);
     const proposed = await request.post(`${API}/admin/games/status/pool-keno/requests`, {
@@ -617,7 +620,7 @@ test.describe.serial('ADMIN › fx15 UI fixes', () => {
     let context: Awaited<ReturnType<Browser['newContext']>> | null = null;
     try {
       // ops disables the requester's account (there is no admin-disable route in this build: an ops action on the database)
-      psql(`update admin_users set status = 'disabled' where email = '${osei.email}'`);
+      psqlWrite(`update admin_users set status = 'disabled' where email = '${osei.email}'`);
       const s = await signedIn(browser, iyer);
       context = s.context;
       const page = s.page;
@@ -656,8 +659,8 @@ test.describe.serial('ADMIN › fx15 UI fixes', () => {
       await expect(dialog).toBeHidden();
       await expect(page.getByText(/None open/).first()).toBeVisible();
     } finally {
-      psql(`update admin_users set status = 'active' where email = '${osei.email}'`);
-      psql(`update admin_approvals set status = 'cancelled' where target_type = 'game_status' and status = 'pending'`);
+      psqlWrite(`update admin_users set status = 'active' where email = '${osei.email}'`);
+      psqlWrite(`update admin_approvals set status = 'cancelled' where target_type = 'game_status' and status = 'pending'`);
       await context?.close();
     }
   });
@@ -668,10 +671,18 @@ test.describe.serial('ADMIN › fx15 UI fixes', () => {
     request,
   }) => {
     test.setTimeout(360_000);
-    // spend the public budget (60 / minute / IP): the server-side prefetch of the home page and the browser then both get 429
+    // spend the public budget (COMMUNITY_THROTTLE_DEFAULT = 240 / minute / IP since fx18; the API announces its own limit in
+    // `X-RateLimit-Limit`): the server-side prefetch of the home page and the browser then both get 429. The loop follows the limit
+    // the API reports instead of assuming one (fx22, verify5 runner#7: it assumed 60 and could never reach a 429 once the limit
+    // was raised); an API started with COMMUNITY_THROTTLE_LIMIT=60 makes it faster, nothing more.
     let throttled = 0;
-    for (let i = 0; i < 90 && throttled < 5; i++) {
+    let budget = 300;
+    for (let i = 0; i < budget && throttled < 5; i++) {
       const res = await request.get(`${API}/community/winners?scope=all&period=7d&pageSize=12`);
+      if (i === 0) {
+        const limit = Number(res.headers()['x-ratelimit-limit']);
+        if (Number.isFinite(limit) && limit > 0) budget = limit + 40;
+      }
       if (res.status() === 429) throttled++;
     }
     expect(throttled, 'the winners route answered 429').toBeGreaterThanOrEqual(5);
@@ -682,8 +693,10 @@ test.describe.serial('ADMIN › fx15 UI fixes', () => {
     // no skeleton is left in the activity section, and both strips carry their own retry
     await expect(page.locator('#activity .animate-pulse')).toHaveCount(0);
     await expect(page.locator('#activity').getByRole('button', { name: /Try again/ })).toHaveCount(2);
-    // the cookie banner sits over the strip on a phone: decline it (a visitor's choice, never pre-made) before the screenshots
-    await page.getByRole('button', { name: 'Reject non-essential' }).click();
+    // every spec starts as a returning visitor (e2e/helpers/test.ts), so the cookie banner is normally not there; a banner that IS
+    // there covers the strip on a phone: decline it (a visitor's choice, never pre-made) before the screenshots
+    const decline = page.getByRole('button', { name: 'Reject non-essential' });
+    if ((await decline.count()) > 0) await decline.click();
     await page.locator('#activity').scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${SHOTS}/home-winners-429-1440.png` });
     await expect(page.locator('#activity')).not.toContainText('The latest 0 settled wins');

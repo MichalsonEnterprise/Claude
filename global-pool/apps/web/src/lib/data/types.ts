@@ -145,11 +145,19 @@ export interface VrfStep {
 
 export interface DrawRandomnessView {
   roundNumber: number;
-  network: string;
+  /**
+   * Randomness provider of THIS draw. `mock` = the DEV mock provider (testnet build, no Chainlink request exists);
+   * `chainlink` = a real Chainlink VRF request; `example` = a typed illustration (mock data source), never a real round.
+   */
+  provider: 'chainlink' | 'mock' | 'example';
+  /** Chain name only when a real on-chain request exists (provider `chainlink`); null otherwise. */
+  network: string | null;
   requestIdDisplay: string;
   explorerUrl: string | null;
   steps: VrfStep[];
   status: 'settled' | 'pending';
+  /** The published algorithm recomputed the stored winners (GET /pool/rounds/:n/verify `recomputed`); null = not checked. */
+  recomputedMatches: boolean | null;
   isDemo: boolean;
 }
 

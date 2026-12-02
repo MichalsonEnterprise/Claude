@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { RouletteGame } from '@/components/games/roulette/roulette-game';
 
 export const metadata: Metadata = {
-  title: 'Pool Roulette — DEMO credits · GLOBAL POOL',
+  title: 'Pool Roulette — DEMO credits',
   description:
     'Pool Roulette: European single-zero roulette with inside and outside bets. Provably fair, 2.70% house edge on every bet. DEMO credits only — no cash value.',
 };

@@ -724,7 +724,10 @@ export class AdminConsoleService {
       title: string;
       body: string;
       href: string | null;
+      /** Who may SEE it (a read permission, null = every admin with dashboard.read). */
       permission: Permission | null;
+      /** Who may ACKNOWLEDGE it: ANY ONE of these WRITE permissions of the alert's own module (verify5 security#9). */
+      ackPermissions?: readonly Permission[];
     };
     const list: Alert[] = [];
     if (!health.ledger.ok) {
@@ -864,13 +867,17 @@ export class AdminConsoleService {
         permission: 'kyc.read',
       });
     }
-    const visible = list.filter((a) => !a.permission || admin.permissions.includes(a.permission));
+    const visible = list
+      .map((a) => ({ ...a, ackPermissions: alertAckPermissions(a.key) }))
+      .filter((a) => !a.permission || admin.permissions.includes(a.permission));
     const ackOf = (key: string) => acks.find((a) => a.targetId === key);
-    const items = visible.map((a) => {
+    const items = visible.map(({ ackPermissions, ...a }) => {
       const ack = ackOf(a.key);
       return {
         ...a,
         acknowledged: ack ? { by: ack.actorLabel, at: ack.createdAt.toISOString() } : null,
+        // the console shows the acknowledge button only when this is true; the route refuses the rest (403 ACK_NOT_ALLOWED)
+        canAcknowledge: (ackPermissions ?? []).some((p) => admin.permissions.includes(p)),
       };
     });
     const sev = { high: 0, warning: 1, info: 2 } as const;
@@ -894,7 +901,16 @@ export class AdminConsoleService {
     meta: RequestMeta,
   ) {
     const current = await this.alerts(admin);
-    if (!current.items.some((a) => a.key === key)) throw notFound('Alert');
+    const alert = current.items.find((a) => a.key === key);
+    if (!alert) throw notFound('Alert');
+    // An acknowledgement is a WRITE shown to everybody ("acknowledged by <name>"): reading an alert (dashboard.read, which every role
+    // holds) is not enough. The permission is a write permission of the alert's own module (verify5 security#9).
+    if (!alert.canAcknowledge) {
+      throw new AppError('FORBIDDEN', 'Your role can read this alert but not acknowledge it', {
+        reason: 'ACK_NOT_ALLOWED',
+        anyOfPermissions: alertAckPermissions(key),
+      });
+    }
     const entry = await this.audit.record({
       actorType: 'admin',
       actorId: admin.id,
@@ -916,6 +932,24 @@ export class AdminConsoleService {
     const u = await this.prisma.user.findUnique({ where: { id }, select: { id: true } });
     if (!u) throw notFound('User');
   }
+}
+
+/**
+ * Who may acknowledge an alert: ANY ONE of these write permissions, each from the module the alert is about (verify5 security#9; the
+ * Read-only auditor and Marketing hold none of them and used to acknowledge a high AML alert for everybody). No new permission:
+ *  - AML alerts → `aml.note` / `aml.screen` / `aml.resolve` (Compliance, Super Admin);
+ *  - withdrawals, deposits and ledger alerts → the finance decisions `withdrawals.approve` / `withdrawals.reject` (Finance, Compliance, Super Admin);
+ *  - KYC → `kyc.review`; randomness → `rounds.schedule`;
+ *  - services, queues, workers and kill switches → `system.config.manage` (Compliance, Super Admin).
+ * An unknown key gets the strictest list (`system.config.manage`).
+ */
+export function alertAckPermissions(key: string): readonly Permission[] {
+  if (key === 'aml.open') return ['aml.note', 'aml.screen', 'aml.resolve'];
+  if (key === 'kyc.pending') return ['kyc.review'];
+  if (key === 'vrf.pending') return ['rounds.schedule', 'system.config.manage'];
+  if (key === 'ledger.reconciliation' || key === 'withdrawals.failed24h' || key === 'withdrawals.under_review' || key === 'deposits.confirming')
+    return ['withdrawals.approve', 'withdrawals.reject'];
+  return ['system.config.manage'];
 }
 
 function summariseAgent(ua: string | null): string {

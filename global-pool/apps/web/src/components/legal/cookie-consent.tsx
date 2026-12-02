@@ -3,6 +3,7 @@
 import { Cookie } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -57,7 +58,57 @@ export const BANNER_COPY = {
   title: 'Cookies on GLOBAL POOL',
   body:
     'We use essential storage to keep you signed in and secure and to check your region and age. Preference, analytics and marketing categories are off until you switch them on — and this build loads no analytics or marketing code at all, whatever you choose.',
+  /** One line for the compact (≤ 640 px) bar: the same facts, shorter; the full text is in the preferences panel and the policy. */
+  short: 'Essential storage only until you choose. No analytics or marketing code loads.',
 } as const;
+
+/** The three choices share one class: at ≤ 640 px they sit in one row, equal width, wrapping their label instead of clipping it. */
+const CHOICE_COMPACT =
+  'max-[640px]:h-auto max-[640px]:min-h-11 max-[640px]:flex-1 max-[640px]:px-1.5 max-[640px]:py-1 max-[640px]:text-label-s max-[640px]:leading-4 max-[640px]:whitespace-normal';
+
+/** CSS variable the banner publishes while it is shown: its height + breathing room, in px (0 / unset when hidden). */
+export const COOKIE_BANNER_VAR = '--gp-cookie-h';
+
+/**
+ * Reserve room for the banner (runner#1 + ds#7, wave-4 verification): while it is shown, `--gp-cookie-h` on <html> carries its
+ * height (a ResizeObserver keeps it current) and `data-gp-cookie="open"` raises `--gp-tabbar-h` by the same amount (globals.css),
+ * so the footer, the 18+ / RG line and every sticky / fixed bottom bar that is positioned above the tab bar stay clear of it.
+ */
+export function useCookieBannerSpace(el: HTMLElement | null, shown: boolean): void {
+  React.useEffect(() => {
+    const root = document.documentElement;
+    if (!shown || !el) return;
+    const set = () => root.style.setProperty(COOKIE_BANNER_VAR, `${Math.ceil(el.getBoundingClientRect().height) + 16}px`);
+    root.setAttribute('data-gp-cookie', 'open');
+    set();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(set);
+    ro?.observe(el);
+    return () => {
+      ro?.disconnect();
+      root.style.removeProperty(COOKIE_BANNER_VAR);
+      root.removeAttribute('data-gp-cookie');
+    };
+  }, [el, shown]);
+}
+
+/**
+ * Where the banner is rendered: a container that is the FIRST child of <body>, so keyboard and screen-reader users reach it
+ * before the page (the focus order starts inside the landmark) while it is still drawn at the bottom of the viewport.
+ */
+function useFirstInBody(): HTMLElement | null {
+  const [host, setHost] = React.useState<HTMLElement | null>(null);
+  React.useEffect(() => {
+    const el = document.createElement('div');
+    el.setAttribute('data-gp-cookie-host', '');
+    document.body.prepend(el);
+    setHost(el);
+    return () => {
+      setHost(null);
+      el.remove();
+    };
+  }, []);
+  return host;
+}
 
 /**
  * PUB-23 cookie consent: a non-blocking banner (three equal buttons — Accept all, Reject non-essential, Preferences;
@@ -72,6 +123,9 @@ export function CookieConsent() {
   const [choice, setChoice] = React.useState<ConsentChoice | null | undefined>(undefined);
   const [open, setOpen] = React.useState(false);
   const [picks, setPicks] = React.useState<Record<OptionalCategory, boolean>>({ ...NO_OPTIONAL });
+  const host = useFirstInBody();
+  const [bannerEl, setBannerEl] = React.useState<HTMLElement | null>(null);
+  useCookieBannerSpace(bannerEl, choice === null && !open);
 
   React.useEffect(() => {
     setChoice(readConsent());
@@ -111,38 +165,45 @@ export function CookieConsent() {
 
   return (
     <>
-      {choice === null && !open && (
-        <section
-          aria-label="Cookie consent"
-          data-testid="cookie-banner"
-          className="fixed inset-x-3 bottom-[calc(var(--gp-tabbar-h)+12px)] z-[45] mx-auto flex max-w-[960px] flex-col gap-4 rounded-xl border border-border-default bg-surface-overlay p-4 shadow-elevation-4 tablet:inset-x-6 tablet:bottom-6 tablet:p-5 lg:flex-row lg:items-center"
-        >
-          <span aria-hidden className="hidden size-10 shrink-0 items-center justify-center rounded-md bg-brand-tint text-icon-brand lg:flex">
-            <Cookie className="size-5" />
-          </span>
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <h2 className="text-label-l text-text-primary">{BANNER_COPY.title}</h2>
-            <p className="text-body-s text-text-secondary">
-              {BANNER_COPY.body}{' '}
-              <Link href="/legal/cookies" className="text-text-brand hover:underline">
-                Cookie policy
-              </Link>
-            </p>
-          </div>
-          {/* Equal prominence: the same variant and size for all three choices. */}
-          <div className="flex shrink-0 flex-col gap-2 tablet:flex-row">
-            <Button variant="secondary" size="l" onClick={() => decide(acceptAll())}>
-              Accept all
-            </Button>
-            <Button variant="secondary" size="l" onClick={() => decide(rejectNonEssential())}>
-              Reject non-essential
-            </Button>
-            <Button variant="secondary" size="l" onClick={() => setOpen(true)}>
-              Preferences
-            </Button>
-          </div>
-        </section>
-      )}
+      {choice === null && !open && host &&
+        createPortal(
+          <section
+            ref={setBannerEl}
+            aria-label="Cookie consent"
+            data-testid="cookie-banner"
+            className="fixed inset-x-3 bottom-[calc(var(--gp-tabbar-base)+12px)] z-[45] mx-auto flex max-w-[960px] flex-col gap-4 rounded-xl border border-border-default bg-surface-overlay p-4 shadow-elevation-4 max-[640px]:inset-x-2 max-[640px]:gap-2 max-[640px]:p-3 tablet:inset-x-6 tablet:bottom-6 tablet:p-5 lg:flex-row lg:items-center"
+          >
+            <span aria-hidden className="hidden size-10 shrink-0 items-center justify-center rounded-md bg-brand-tint text-icon-brand lg:flex">
+              <Cookie className="size-5" />
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1 max-[640px]:gap-0">
+              {/* the title stays in the accessibility tree on the compact bar */}
+              <h2 className="text-label-l text-text-primary max-[640px]:sr-only">{BANNER_COPY.title}</h2>
+              <p className="text-body-s text-text-secondary max-[640px]:text-caption">
+                <span className="max-[640px]:hidden">{BANNER_COPY.body}</span>
+                <span className="hidden max-[640px]:inline" data-testid="cookie-banner-short">
+                  {BANNER_COPY.short}
+                </span>{' '}
+                <Link href="/legal/cookies" className="text-text-brand hover:underline">
+                  Cookie policy
+                </Link>
+              </p>
+            </div>
+            {/* Equal prominence: the same variant and size for all three choices — one row at every width ≤ 640 px. */}
+            <div className="flex shrink-0 flex-col gap-2 tablet:flex-row max-[640px]:flex-row max-[640px]:gap-1.5">
+              <Button variant="secondary" size="l" className={CHOICE_COMPACT} onClick={() => decide(acceptAll())}>
+                Accept all
+              </Button>
+              <Button variant="secondary" size="l" className={CHOICE_COMPACT} onClick={() => decide(rejectNonEssential())}>
+                Reject non-essential
+              </Button>
+              <Button variant="secondary" size="l" className={CHOICE_COMPACT} onClick={() => setOpen(true)}>
+                Preferences
+              </Button>
+            </div>
+          </section>,
+          host,
+        )}
       {wide ? (
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogContent size="m" aria-describedby="cookie-prefs-desc" data-testid="cookie-preferences">

@@ -469,12 +469,18 @@ describe('ADM-G2 versioned, dual-approved configuration', () => {
       'games.config.applied',
       'games.config.requested',
     ]);
+    // The approver (Compliance) holds audit.read but not system.read, so this route hands him the LAST recorded chain check — and on a
+    // database where nobody ever ran one the honest answer is `state: 'never_checked'`, `ok: false`. The spec must not depend on an
+    // earlier spec having run a check (verify5 games#5 / power#3): a Super Admin (system.read) runs it first.
+    const checker = await actor('super_admin', 'S. Chain checker');
+    const ran = await post(checker, '/admin/system/security/audit-chain/verify', {}).expect(200);
+    expect(ran.body).toMatchObject({ ok: true, firstBrokenSeq: null });
     const verify = await t
       .http()
       .get('/admin/audit-logs/verify')
       .set(bearer(approver.token))
       .expect(200);
-    expect(verify.body.ok ?? verify.body.valid).not.toBe(false);
+    expect(verify.body).toMatchObject({ ok: true, state: 'checked' });
 
     // restore the published limits (a new version, again dual-approved)
     const restored = await changeConfig('pool-dice', { minBet: '0.10', maxBet: '1000.00' });

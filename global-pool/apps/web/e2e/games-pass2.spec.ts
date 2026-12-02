@@ -8,7 +8,8 @@
  *
  *   E2E_BASE_URL=http://localhost:3318 E2E_API_URL=http://localhost:4318 pnpm --filter @gp/web exec playwright test e2e/games-pass2.spec.ts
  */
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:4000';
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3000';

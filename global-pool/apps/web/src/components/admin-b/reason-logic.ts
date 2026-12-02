@@ -8,29 +8,77 @@
  *  - when the form is reset (`shouldResetOnOpen`, truth#6): on the open transition only, never because a parent passed a
  *    new `categories` array.
  */
+import { formatTimeUTC } from '@gp/shared/format';
+
 import { ApiRequestError, isOutcomeUnknown } from '@/lib/api/client';
 
 /** Said when a write got no definite answer. Never claims that nothing happened. */
 export const OUTCOME_UNKNOWN_MESSAGE =
   'We did not get an answer, so this may already have been applied. Check the request list or the audit log before trying again.';
 
+/**
+ * A 409 that names its own `details.reason` (OPEN_REQUEST, ALREADY_LIVE, WINDOW_PAST, BLOCKING_FINDINGS …) is a DEFINITE business
+ * refusal: the API looked at the request and said no. Only the reason-less 409 CONFLICT means "the same idempotency key is still being
+ * processed" (promotions.ts / vip.ts make the same distinction). The shared `isOutcomeUnknown` treats every `CONFLICT` as unknown, which
+ * hid the reason behind "we did not get an answer" on the approval dialogs (fx22, verify5 security#2 / power#5).
+ */
+export function isTypedConflict(err: unknown): err is ApiRequestError {
+  return (
+    err instanceof ApiRequestError &&
+    err.status === 409 &&
+    err.code === 'CONFLICT' &&
+    typeof err.details?.reason === 'string' &&
+    err.details.reason.length > 0
+  );
+}
+
 /** True when a failed write may nevertheless have been applied (no answer, 5xx / 408, in-flight idempotency 409). */
-export const writeOutcomeUnknown = (err: unknown): boolean => isOutcomeUnknown(err);
+export const writeOutcomeUnknown = (err: unknown): boolean => isOutcomeUnknown(err) && !isTypedConflict(err);
+
+/**
+ * The 409s of the public-text and window guards, said with what they mean for the request (fx19, verify5 security#2 / power#5):
+ *  - `BLOCKING_FINDINGS`: the text of a stored request no longer passes the public-text guard at APPROVAL — nothing is applied and the
+ *    request stays open until somebody rejects it;
+ *  - `WINDOW_PAST`: a maintenance window that is already over — refused when it is REQUESTED (nothing is sent for approval), and an old
+ *    request that can no longer be approved says so.
+ * Any other typed 409 keeps the API's own sentence.
+ */
+export function typedConflictMessage(err: unknown, phase: 'request' | 'decision' = 'decision'): string | null {
+  if (!isTypedConflict(err)) return null;
+  const base = err.message.trim().replace(/[.!?…]+$/u, '');
+  switch (err.details?.reason) {
+    case 'BLOCKING_FINDINGS':
+      return `Not approved: ${base}. Nothing was applied and the request is still open.`;
+    case 'WINDOW_PAST':
+      return phase === 'request'
+        ? `${base}. Nothing was sent for approval — choose an end time in the future.`
+        : `${base}. Nothing was applied: this request can no longer be approved — reject it and ask for a new one.`;
+    default:
+      return null;
+  }
+}
 
 const endSentence = (s: string): string => (/[.!?…]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
 
 /** What a failed write says on its form (the API message for a definite refusal, the "no answer" text otherwise). */
-export function adminWriteErrorMessage(err: unknown): string {
-  if (isOutcomeUnknown(err)) {
+export function adminWriteErrorMessage(err: unknown, opts: { phase?: 'request' | 'decision' } = {}): string {
+  if (writeOutcomeUnknown(err)) {
     const ref = err instanceof ApiRequestError && err.requestId ? ` (ref ${err.requestId})` : '';
     return `${OUTCOME_UNKNOWN_MESSAGE}${ref}`;
   }
-  return (err as ApiRequestError).message;
+  // fx22 (PRO-08 "2FA locked after 5 wrong codes"): the lock says until WHEN, like the inbox dialogs do (`actionErrorMessage`)
+  if (err instanceof ApiRequestError && err.code === 'STEP_UP_LOCKED') {
+    const until = typeof err.details?.lockedUntil === 'string' ? err.details.lockedUntil : null;
+    return `Too many incorrect codes — sensitive actions are paused${until ? ` until ${formatTimeUTC(until)}` : ' for a while'}.`;
+  }
+  return typedConflictMessage(err, opts.phase) ?? (err as ApiRequestError).message;
 }
 
 /** The same failure as a toast (the form is gone): "Nothing was changed" is added for a definite 4xx only. */
 export function adminWriteErrorToast(err: unknown): string {
-  if (isOutcomeUnknown(err)) return adminWriteErrorMessage(err);
+  if (writeOutcomeUnknown(err)) return adminWriteErrorMessage(err);
+  const typed = typedConflictMessage(err);
+  if (typed) return typed;
   return `${endSentence((err as ApiRequestError).message)} Nothing was changed.`;
 }
 

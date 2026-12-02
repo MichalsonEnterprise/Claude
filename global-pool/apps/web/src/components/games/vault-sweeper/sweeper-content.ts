@@ -26,10 +26,11 @@ const ROWS: [number, number][] = [
 export const SWEEPER_CONTENT: GameContent = {
   tagline:
     'Reveal gems on a 5×5 board and avoid the mines. Every gem raises your multiplier; cash out any time after your first gem — or lose the stake on a mine.',
-  heroFacts: ['House edge 1.00%', '1–24 mines', 'Max payout 100,000.00'],
+  heroFacts: ['House edge up to 1.72%', '1–24 mines', 'Max payout 100,000.00'],
   facts: [
-    ['House edge', '1.00%', 'on every cash-out'],
-    ['Return to player', '99.00%', 'theoretical, over the long run'],
+    // games#3: the multiplier is truncated to 2 decimals, so the exact return is a RANGE (1 mine, 4 gems is the worst case: 98.28%)
+    ['House edge', 'up to 1.72%', '1.00% before the multiplier is rounded down to 2 decimals'],
+    ['Return to player', '98.28–99.00%', 'theoretical, over the long run — exact per board'],
     ['Min bet', '0.10', 'DEMO credits per round'],
     ['Max bet', '1,000.00', 'DEMO credits per round'],
     ['Mines', '1–24', 'you choose before the round'],
@@ -58,7 +59,7 @@ export const SWEEPER_CONTENT: GameContent = {
       const chance = p.toDecimalPlaces(2, 1).toFixed(2);
       return [`${m} mine${m === 1 ? '' : 's'} · ${g} gem${g === 1 ? '' : 's'}`, `${chance}%`, `${mult}×`, `${fmt(payoutPreview('10.00', mult))} DEMO`];
     }),
-    foot: 'Multiplier after k gems = 0.99 × C(25, k) ÷ C(25 − mines, k), truncated to 2 decimals (the chance column is the exact probability that every pick is a gem; the multiplier is 0.99 ÷ that chance).',
+    foot: 'Multiplier after k gems = 0.99 × C(25, k) ÷ C(25 − mines, k), truncated to 2 decimals — so the exact return is at most 99.00% and as low as 98.28% (the chance column is the exact probability that every pick is a gem; the multiplier is about 0.99 ÷ that chance).',
   },
   pf: {
     title: 'Provably fair — the board is committed first',

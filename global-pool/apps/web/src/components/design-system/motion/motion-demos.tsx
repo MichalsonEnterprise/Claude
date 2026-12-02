@@ -429,7 +429,7 @@ export function EaseTrack({ cubic, durationMs = 1200 }: { cubic: string; duratio
       type="button"
       onClick={run}
       aria-label={`Replay the ${cubic} easing`}
-      className="group relative block h-6 w-full rounded-full bg-bg-secondary outline-none [container-type:inline-size] focus-visible:outline-2 focus-visible:outline-border-focus max-tablet:h-11"
+      className="group relative block h-6 w-full rounded-full bg-bg-secondary [container-type:inline-size] focus-visible:outline-2 focus-visible:outline-border-focus max-tablet:h-11"
     >
       <span ref={dot} aria-hidden className="absolute top-1/2 left-0 size-3 -translate-y-1/2 rounded-full bg-brand" style={{ translate: '0 0' }} />
     </button>

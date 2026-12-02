@@ -9,7 +9,8 @@
  *   (E2E_DATABASE_URL, default postgresql://postgres@127.0.0.1:5432/globalpool, must be the API's database: the
  *   admin TOTP step is chosen after the step last consumed there.)
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 import { chooseCategory } from './helpers/admin-dialog';
 
 // Shared DEMO admins: every TOTP step is accepted once per admin, so codes come from adminCode() (next step after

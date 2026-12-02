@@ -213,8 +213,9 @@ export function SecurityCenterPage() {
             steal them. Five wrong codes lock the check for {FACTS.stepUpLockMinutes} minutes.
           </Protection>
           <Protection icon={<MailCheck />} title="Anti-phishing code" href="/account/anti-phishing" cta="Choose your code">
-            A word you choose appears in every email we send, so a fake is easy to spot. Your code is private: this site
-            never shows anyone’s real code.
+            A word you choose will appear in every email we send, so a fake is easy to spot. This DEMO build sends no emails
+            yet — choose your code now and it applies once email is switched on. Your code is private: this site never shows
+            anyone’s real code.
           </Protection>
           <Protection icon={<Fingerprint />} title="Withdrawal address whitelist" href="/wallet/whitelist" cta="Manage addresses">
             Withdraw only to saved addresses. A new address waits {FACTS.addressCooldownHours} hours before its first use.
@@ -232,8 +233,8 @@ export function SecurityCenterPage() {
         <Card padding="l" className="gap-4">
           <BulletList items={[...NEVER_ASK]} marker={<X className="text-text-danger" />} className="text-body-m" />
           <p className="text-body-s text-text-secondary">
-            Players have no passwords. Real emails from us show the anti-phishing code you chose — no code, or the wrong
-            one, means do not click anything. The only official channels are listed on{' '}
+            Players have no passwords. Once email is switched on, real emails from us will show the anti-phishing code you
+            chose — no code, or the wrong one, will mean do not click anything. (This DEMO build sends no emails yet.) The only official channels are listed on{' '}
             <Link href="/official-channels" className="text-text-brand hover:underline">Official channels</Link>.
           </p>
         </Card>

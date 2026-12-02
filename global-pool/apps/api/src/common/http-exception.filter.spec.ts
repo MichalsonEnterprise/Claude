@@ -7,8 +7,14 @@ import { AllExceptionsFilter } from './http-exception.filter';
 
 /** A minimal Express-like response/request pair and the `ArgumentsHost` around them. */
 function harness() {
+  const headers: Record<string, string> = {};
   const res = {
     headersSent: false,
+    headers,
+    getHeader: (name: string) => headers[name],
+    setHeader: (name: string, value: string) => {
+      headers[name] = value;
+    },
     locals: {} as Record<string, unknown>,
     statusCode: 0,
     body: undefined as unknown,

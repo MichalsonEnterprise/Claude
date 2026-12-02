@@ -15,7 +15,8 @@
  *   E2E_ADMINS_FILE=<demo-admins.json written by the seed of that database> \
  *     pnpm --filter @gp/web exec playwright test e2e/web-money-pass5.spec.ts
  */
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 import {
   admin,

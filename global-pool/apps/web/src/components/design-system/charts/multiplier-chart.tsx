@@ -1,5 +1,9 @@
+'use client';
+
 import { crash } from '@gp/shared/fair';
 import { CircleCheck, CircleX } from 'lucide-react';
+import { MoneyDecimal } from '@gp/shared/money';
+import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
@@ -21,9 +25,73 @@ export interface CashOutMark {
   label: string;
 }
 
-const W = 640;
-const H = 300;
+/** Narrowest chart the layout is designed for (a 390 px phone card is ≈ 326 px wide). */
+const MIN_W = 280;
+/** Axis text size in CSS px at EVERY width: the SVG is drawn at its rendered size (1 user unit = 1 px), so nothing scales. */
+export const AXIS_FONT_PX = 11;
 const PAD = { l: 48, r: 16, t: 16, b: 30 };
+const PILL_H = 20;
+
+/**
+ * Drawing size for a card of `width` CSS px. The chart is drawn at its measured width (1 user unit = 1 CSS px) instead of a
+ * fixed viewBox that the browser scales: scaled SVG text was 5.6 px on a phone and 18.9 px on a wide card (ds#9).
+ */
+export function chartBox(width: number): { w: number; h: number } {
+  const w = Math.max(MIN_W, Math.round(width));
+  return { w, h: Math.min(300, Math.max(200, Math.round(w * 0.47))) };
+}
+
+/** Width of a cash-out pill for its label at AXIS_FONT_PX (approximation: tabular digits ≈ 6.2 px + 18 px of padding). */
+export const pillWidth = (label: string): number => Math.round(label.length * 6.2 + 18);
+
+export interface PlacedMark {
+  who: string;
+  label: string;
+  cx: number;
+  cy: number;
+  /** Left edge and vertical centre of the pill. */
+  lx: number;
+  ly: number;
+  w: number;
+}
+
+/**
+ * Pills sit above-left of their dot, never outside the plot, and never on top of each other: from the lowest dot upwards each
+ * pill is pushed up until it clears the previous one by 4 px (three cash-outs at 11 px text used to collide on a phone).
+ */
+export function placeMarks(
+  marks: readonly { who: string; label: string; cx: number; cy: number }[],
+  box: { w: number; h: number },
+): PlacedMark[] {
+  const lowestFirst = [...marks].sort((a, b) => b.cy - a.cy);
+  let prevY = Infinity;
+  const placed: PlacedMark[] = [];
+  for (const m of lowestFirst) {
+    const w = pillWidth(m.label);
+    const lx = Math.max(PAD.l, Math.min(box.w - PAD.r - w, m.cx - w - 6));
+    const ly = Math.max(PAD.t + PILL_H / 2, Math.min(m.cy - 18, prevY - (PILL_H + 4)));
+    prevY = ly;
+    placed.push({ ...m, lx, ly, w });
+  }
+  return placed;
+}
+
+/** The measured width of an element (re-measured on resize); `initial` is what the server renders. */
+function useMeasuredWidth(initial: number) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const [width, setWidth] = React.useState(initial);
+  React.useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setWidth(Math.round(el.getBoundingClientRect().width) || initial);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [initial]);
+  return [ref, width] as const;
+}
 
 export function MultiplierChart({
   state,
@@ -40,6 +108,8 @@ export function MultiplierChart({
   cashOuts?: readonly CashOutMark[];
   className?: string;
 }) {
+  const [boxRef, measured] = useMeasuredWidth(640);
+  const { w: W, h: H } = chartBox(measured);
   const end = state === 'crashed' ? crashPoint : headMultiplier;
   const endMs = crash.timeToReachMs(end);
   const maxMs = Math.max(8000, Math.ceil(endMs / 4000) * 4000 + 2000);
@@ -60,7 +130,18 @@ export function MultiplierChart({
   const xTicks = Array.from({ length: Math.floor(maxMs / 2000) + 1 }, (_, i) => i * 2);
   const crashed = state === 'crashed';
   const stroke = crashed ? 'var(--gp-status-danger)' : cssVar('chart-series-1');
-  const marks = cashOuts.filter((c) => !crashed || Number(c.at) <= Number(crashPoint));
+  const marks = cashOuts.filter((c) => !crashed || new MoneyDecimal(c.at).lte(crashPoint));
+  // on a phone the pill keeps who + multiplier ("@nova.k 1.85×"); the net (· +17.00) is on the wide card, where the pill fits beside its dot
+  const compact = W < 480;
+  const placed = placeMarks(
+    marks.map((c) => ({
+      who: c.who,
+      label: compact ? (c.label.split(' · ')[0] ?? c.label) : c.label,
+      cx: x(crash.timeToReachMs(c.at)),
+      cy: y(Number(c.at)),
+    })),
+    { w: W, h: H },
+  );
 
   return (
     <figure className={cn('flex min-w-0 flex-col gap-3', className)} data-slot="multiplier-chart" data-state={state}>
@@ -88,11 +169,15 @@ export function MultiplierChart({
           )}
         </p>
       </div>
+      <div ref={boxRef} className="w-full min-w-0">
       <svg
         viewBox={`0 0 ${W} ${H}`}
+        width={W}
+        height={H}
         role="img"
         aria-label={`Orbit Rush round multiplier curve: ${chartMultiplier(end)} after ${chartSeconds(endMs / 1000)}${crashed ? ', crashed' : ''}. ${marks.length} cash-outs shown.`}
         className="block h-auto w-full"
+        data-testid="multiplier-svg"
       >
         <defs>
           <linearGradient id={`mc-${state}`} x1="0" y1="0" x2="0" y2="1">
@@ -103,35 +188,30 @@ export function MultiplierChart({
         {yTicks.map((v) => (
           <g key={v}>
             <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} strokeWidth="1" style={{ stroke: cssVar(v === 1 ? 'chart-baseline' : 'chart-grid') }} />
-            <text x={PAD.l - 8} y={y(v) + 4} textAnchor="end" className="fill-text-tertiary text-[11px] tabular-nums">
+            <text x={PAD.l - 8} y={y(v) + 4} textAnchor="end" className="fill-text-tertiary tabular-nums" style={{ fontSize: AXIS_FONT_PX }}>
               {chartMultiplier(String(v))}
             </text>
           </g>
         ))}
         {xTicks.map((t) => (
-          <text key={t} x={x(t * 1000)} y={H - 8} textAnchor="middle" className="fill-text-tertiary text-[11px] tabular-nums">
+          <text key={t} x={x(t * 1000)} y={H - 8} textAnchor="middle" className="fill-text-tertiary tabular-nums" style={{ fontSize: AXIS_FONT_PX }}>
             {t} s
           </text>
         ))}
         <path d={area} fill={`url(#mc-${state})`} />
         <path d={d} fill="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ stroke }} />
-        {marks.map((c, i) => {
-          const ms = crash.timeToReachMs(c.at);
-          const cx = x(ms);
-          const cy = y(Number(c.at));
-          const labelW = c.label.length * 6.2 + 18;
-          const lx = Math.max(PAD.l, Math.min(W - PAD.r - labelW, cx - labelW - 6));
-          const ly = cy - 18 - (i % 2) * 2;
-          return (
-            <g key={c.who}>
-              <circle cx={cx} cy={cy} r={4.5} strokeWidth="2" style={{ fill: cssVar('chart-series-1'), stroke: 'var(--gp-surface-default)' }} />
-              <rect x={lx} y={ly - 11} width={labelW} height={20} rx={10} style={{ fill: 'var(--gp-surface-overlay)', stroke: 'var(--gp-border-subtle)' }} />
-              <text x={lx + 9} y={ly + 3} className="fill-text-primary text-[11px]">
-                ✓ {c.label}
-              </text>
-            </g>
-          );
-        })}
+        {placed.map((m) => (
+          <g key={`pill-${m.who}`}>
+            <rect x={m.lx} y={m.ly - PILL_H / 2} width={m.w} height={PILL_H} rx={PILL_H / 2} style={{ fill: 'var(--gp-surface-overlay)', stroke: 'var(--gp-border-subtle)' }} />
+            <text x={m.lx + 9} y={m.ly + 4} className="fill-text-primary" style={{ fontSize: AXIS_FONT_PX }}>
+              ✓ {m.label}
+            </text>
+          </g>
+        ))}
+        {/* the dots are drawn after every pill so a pill never hides the point it names */}
+        {placed.map((m) => (
+          <circle key={`dot-${m.who}`} cx={m.cx} cy={m.cy} r={4.5} strokeWidth="2" style={{ fill: cssVar('chart-series-1'), stroke: 'var(--gp-surface-default)' }} />
+        ))}
         <circle
           cx={x(endMs)}
           cy={y(Number(end))}
@@ -140,6 +220,7 @@ export function MultiplierChart({
           style={{ fill: crashed ? 'var(--gp-status-danger)' : cssVar('chart-series-1'), stroke: 'var(--gp-surface-default)' }}
         />
       </svg>
+      </div>
       <figcaption className="text-caption text-text-tertiary">
         {crashed
           ? `The crash point ${chartMultiplier(crashPoint)} was fixed before the round started (seed hash committed before take-off) — verify it in Provably fair. The curve m(t) = e^(${crash.CRASH_RULES.growthPerSecond}·t) is the game's own.`

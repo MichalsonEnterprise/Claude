@@ -13,7 +13,8 @@
  *   E2E_BASE_URL=http://localhost:3312 E2E_API_URL=http://localhost:4312 \
  *     pnpm --filter @gp/web test:e2e -- e2e/web-closeout.spec.ts
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 import {
   API,

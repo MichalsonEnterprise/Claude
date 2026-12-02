@@ -354,6 +354,82 @@ export function RiskChip({
   );
 }
 
+/**
+ * A value the API left out because the signed-in role may not see it (fx19 sends `null`, never `0` / `[]`, so "none" and "not yours
+ * to see" stay different facts). Said in words — never an empty cell, a zero or an error (fx22, verify5 security#0).
+ */
+export function NeedsPermission({
+  permission,
+  what,
+  className,
+}: {
+  permission: Permission;
+  what: string;
+  className?: string;
+}) {
+  return (
+    <span
+      data-testid="needs-permission"
+      className={cn('inline-flex items-center gap-1 text-caption text-text-tertiary', className)}
+      title={`${what}: needs the ${permission} permission`}
+    >
+      <Lock aria-hidden className="size-3 shrink-0" />
+      <span>Needs {permission}</span>
+      <span className="sr-only"> to see {what}</span>
+    </span>
+  );
+}
+
+/**
+ * The free text an agent wrote about a person (the reason of a restriction, of a lift) is shown only to a role that holds
+ * `users.restrict`, `aml.read` or `rg.read` (fx19, verify5 security#0 / #5). Where the API sends `null`, say so — never a blank,
+ * never an empty pair of quotes, never an error.
+ */
+export const REASON_HIDDEN_LABEL = 'Reason hidden for your role';
+export const REASON_HIDDEN_NEEDS = 'users.restrict, aml.read or rg.read';
+
+export function ReasonHidden({ className }: { className?: string }) {
+  return (
+    <span
+      data-testid="reason-hidden"
+      className={cn('inline-flex items-center gap-1 text-caption text-text-tertiary', className)}
+      title={`${REASON_HIDDEN_LABEL}: it needs ${REASON_HIDDEN_NEEDS}`}
+    >
+      <Lock aria-hidden className="size-3 shrink-0" />
+      {REASON_HIDDEN_LABEL}
+      <span className="sr-only"> (needs {REASON_HIDDEN_NEEDS})</span>
+    </span>
+  );
+}
+
+/** A quoted reason, or `ReasonHidden` when the API left the text out for this role. */
+export function QuotedReason({ reason, className }: { reason: string | null | undefined; className?: string }) {
+  // the caller's classes (a block line, a colour) go on a wrapper, so the inline-flex of the lock + words is never overridden by `block`
+  return (
+    <span className={className}>
+      {reason === null || reason === undefined ? <ReasonHidden /> : <>“{reason}”</>}
+    </span>
+  );
+}
+
+/** Whether a player's AML data is shown to this reader: the role holds `aml.read` AND the API did not send `null`. */
+export const amlVisible = (canReadAml: boolean, openAlerts: number | null | undefined): boolean =>
+  canReadAml && openAlerts !== null;
+
+/** The AML risk of a user-list row: the chip, or `Needs aml.read` where the API (or the role) hides it. */
+export function AmlRiskCell({
+  level,
+  openAlerts,
+  canReadAml,
+}: {
+  level: keyof typeof RISK_TONE | null | undefined;
+  openAlerts: number | null | undefined;
+  canReadAml: boolean;
+}) {
+  if (!amlVisible(canReadAml, openAlerts)) return <NeedsPermission permission="aml.read" what="AML risk" />;
+  return <RiskChip level={level} />;
+}
+
 const KYC_SHORT: Record<string, string> = {
   none: '—',
   level_1: 'L1',

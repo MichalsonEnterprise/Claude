@@ -303,7 +303,7 @@ export function lastRoundCaption(last: Pick<RoundView, 'status' | 'winners' | 'd
     case 'cancelled':
       return 'Round cancelled — every entry refunded to Owed';
     case 'drawing':
-      return 'Drawing winners with Chainlink VRF';
+      return 'Drawing winners from verifiable randomness';
     case 'closed':
       return 'Entries closed — the draw starts shortly';
     case 'open':
@@ -532,11 +532,19 @@ function HeroCarousel() {
 
 // ── side promos ─────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Side promo tile (Tile/Promo). Layout contract (web#7 / runner#5, wave-4 verification): the illustration lives in its OWN
+ * column on the right — above the link row, clipped to the tile — and every line of copy stops short of that column, so art can
+ * never cover text, the DEMO badge or the "Terms apply" link (a required disclosure). `--promo-art` is the column width:
+ * 88 px, 120 px once the tile is ≥ 300 px wide (container query on the tile, not the viewport — the 768 grid makes tiles ~229 px).
+ * The link row is positioned above the art in z-order as well.
+ */
 function PromoCard({
   overline,
   title,
   link,
   art,
+  backdrop,
   className,
   demo = true,
   extra,
@@ -544,27 +552,42 @@ function PromoCard({
   overline: React.ReactNode;
   title: React.ReactNode;
   link: React.ReactNode;
+  /** Objects drawn in the art column (clipped to the tile, never reaching the link row). */
   art: React.ReactNode;
+  /** Optional full-tile decoration behind everything (angled colour block). */
+  backdrop?: React.ReactNode;
   className?: string;
   demo?: boolean;
   extra?: React.ReactNode;
 }) {
   return (
     <article
+      data-testid="promo-card"
       className={cn(
-        'relative isolate flex min-h-[152px] w-[78%] shrink-0 snap-start flex-col overflow-hidden rounded-lg border border-border-subtle p-4 tablet:w-auto',
+        '@container/promo relative isolate flex min-h-[152px] w-[78%] shrink-0 snap-start flex-col overflow-hidden rounded-lg border border-border-subtle p-4 [--promo-art:88px] tablet:w-auto @min-[300px]/promo:[--promo-art:120px]',
         className,
       )}
     >
-      <div aria-hidden className="absolute top-0 right-0 bottom-0 -z-10 w-[52%]">
+      {backdrop && (
+        <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+          {backdrop}
+        </div>
+      )}
+      <div
+        aria-hidden
+        data-testid="promo-art"
+        className="pointer-events-none absolute top-0 right-0 bottom-[56px] -z-10 w-(--promo-art) overflow-hidden"
+      >
         {art}
       </div>
-      <p className="flex items-center gap-2 text-overline tracking-[0.08em] uppercase">
-        {overline}
-      </p>
-      <h3 className="mt-1.5 max-w-[62%] text-label-l leading-[1.3] text-text-primary">{title}</h3>
-      {extra}
-      <div className="mt-auto flex items-center justify-between gap-2 pt-2">
+      <div className="flex flex-col pr-[calc(var(--promo-art)+8px)]" data-testid="promo-copy">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-overline tracking-[0.08em] uppercase">
+          {overline}
+        </p>
+        <h3 className="mt-1.5 text-label-l leading-[1.3] text-text-primary">{title}</h3>
+        {extra}
+      </div>
+      <div className="relative z-10 mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pt-2">
         {link}
         {demo && <DemoBadge size="s" />}
       </div>
@@ -639,14 +662,14 @@ function PromoRow() {
         overline={<span className="text-text-secondary">Provably fair</span>}
         title="Verify any draw yourself"
         link={<ArrowLink href={ROUTES.provablyFair}>Verify a draw</ArrowLink>}
-        art={<ShieldCheckArt className="absolute top-2 right-3 w-[104px]" />}
+        art={<ShieldCheckArt className="absolute top-2 right-2 w-[72px] @min-[300px]/promo:w-[100px]" />}
       />
       <PromoCard
         className="bg-[linear-gradient(100deg,var(--color-violet-950)_0%,var(--color-violet-950)_35%,var(--color-violet-700)_100%)]"
         overline={<span className="text-text-secondary">VIP Club</span>}
         title="Weekly DEMO credit rewards from Silver"
         link={<ArrowLink href={ROUTES.vip}>See VIP tiers</ArrowLink>}
-        art={<CrownArt className="absolute top-5 right-2 w-[112px]" />}
+        art={<CrownArt className="absolute top-4 right-2 w-[72px] @min-[300px]/promo:w-[104px]" />}
       />
       {viewer === 'member' && !viewerIsDemoPlayer(viewer) ? (
         // API data source: rakeback is not live, so no amount is shown as this member's (R37 / Q02).
@@ -656,7 +679,7 @@ function PromoRow() {
           overline={<span className="text-text-brand">Rakeback</span>}
           title={`${RAKEBACK.sharePercent}% of the house edge back`}
           extra={
-            <p className="mt-1 max-w-[62%] text-caption text-text-secondary">
+            <p className="mt-1 text-caption text-text-secondary">
               Accrues as bets settle · credited when you claim · DEMO credits · no wagering
             </p>
           }
@@ -669,6 +692,7 @@ function PromoRow() {
               />
             </span>
           }
+          backdrop={<WelcomeBackdrop />}
           art={<WelcomeArt />}
         />
       ) : viewer === 'member' ? (
@@ -695,6 +719,7 @@ function PromoRow() {
               />
             </span>
           }
+          backdrop={<WelcomeBackdrop />}
           art={<WelcomeArt />}
         />
       ) : (
@@ -727,6 +752,7 @@ function PromoRow() {
               />
             </span>
           }
+          backdrop={<WelcomeBackdrop />}
           art={<WelcomeArt />}
         />
       )}
@@ -734,13 +760,21 @@ function PromoRow() {
   );
 }
 
+/** Angled colour block behind the whole welcome / rakeback tile. */
+function WelcomeBackdrop() {
+  return <div className="absolute top-[30%] right-[-30%] bottom-[-20%] w-[80%] -skew-x-[24deg] bg-brand/15" />;
+}
+
+/** Chips in the art column: the big one always, the small one only once the tile is ≥ 280 px wide (it would crowd the copy). */
 function WelcomeArt() {
   return (
     <>
-      <div className="absolute top-[30%] right-[-30%] bottom-[-20%] w-[80%] -skew-x-[24deg] bg-brand/15" />
-      <ChipArt value="500" tone="violet" className="absolute top-1 right-1 w-[58px]" />
-      <ChipArt value="100" tone="ink" className="absolute top-[52px] right-[-26px] w-[52px]" />
-      <ChipArt value="25" tone="mint" className="absolute right-3 bottom-2 w-[62px]" />
+      <ChipArt value="500" tone="violet" className="absolute top-1 right-2 w-[52px] @min-[300px]/promo:w-[58px]" />
+      <ChipArt
+        value="25"
+        tone="mint"
+        className="absolute top-[56px] right-[-10px] hidden w-[46px] @min-[280px]/promo:block @min-[300px]/promo:top-[60px] @min-[300px]/promo:w-[54px]"
+      />
     </>
   );
 }
@@ -757,6 +791,7 @@ function DrawCard() {
     myEntries,
     balance,
     demoNow,
+    now,
     signUp,
     countryName,
   } = useHomeView();
@@ -808,6 +843,7 @@ function DrawCard() {
           <Countdown
             closesAt={snapshot.next.opensAt}
             demoNow={demoNow}
+            nowMs={now}
             doneLabel="Round open — refresh to enter"
             label="Opens in"
             caption={
@@ -873,7 +909,8 @@ function DrawCard() {
         <Countdown
           closesAt={round.closesAt}
           demoNow={demoNow}
-          caption={<>Draw at {formatDateTimeUTC(round.closesAt)} · Chainlink VRF</>}
+          nowMs={now}
+          caption={<>Draw at {formatDateTimeUTC(round.closesAt)} · verifiable draw</>}
         />
       </div>
       {viewer === 'member' && myEntries && !restricted ? (

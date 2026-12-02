@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { MyFlipsPage } from '@/components/games/coinflip/my-flips';
 
 export const metadata: Metadata = {
-  title: 'My flips — Double Side · GLOBAL POOL',
+  title: 'My flips — Double Side',
   description: 'Your Double Side flips with seeds and nonces to verify them. DEMO credits only — no cash value.',
 };
 

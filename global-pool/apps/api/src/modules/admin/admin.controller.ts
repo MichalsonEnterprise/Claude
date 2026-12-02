@@ -144,14 +144,24 @@ export class AdminController {
 
   @Get('users')
   @RequirePermissions('users.read')
-  users(@Query() query: UsersQueryDto) {
-    return this.admin.listUsers(query);
+  // a search is the only way to ask "is this person a player": throttled like the admin refresh route (3x the sign-in limit per minute and IP)
+  @Throttle({ default: { limit: () => loginLimit() * 3, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'User list. The search matches the handle (contains) and the public id (equals); an e-mail address only by exact equality and only with users.pii.read (one user.pii.search audit row per such search). AML fields are null without aml.read.',
+  })
+  users(@CurrentAdmin() admin: AuthAdmin, @Query() query: UsersQueryDto, @ReqMeta() meta: RequestMeta) {
+    return this.admin.listUsers(admin, query, meta);
   }
 
   @Get('users/:id')
   @RequirePermissions('users.read')
-  user(@Param('id', ParseUUIDPipe) id: string) {
-    return this.admin.userDetail(id);
+  @ApiOperation({
+    summary:
+      'User detail. amlAlerts is null without aml.read; restrictions[].reason / liftReason are null without users.restrict, aml.read or rg.read.',
+  })
+  user(@CurrentAdmin() admin: AuthAdmin, @Param('id', ParseUUIDPipe) id: string) {
+    return this.admin.userDetail(admin, id);
   }
 
   @Post('users/:id/restrictions')

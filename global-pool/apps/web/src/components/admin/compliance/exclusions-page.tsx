@@ -42,7 +42,7 @@ export const EXCLUSION_VIEW_OPTIONS: { value: ExclusionView; label: string }[] =
 
 /** Said wherever the handle column shows a dash (verify4 security#6: the @handle names a person, `users.pii.read` only). */
 export const HANDLE_NEEDS_PII = 'Handle shown only with the personal-data permission';
-/** The pseudonymous id the register can always be searched by. */
+/** The internal GP- id the register can always be searched by (a platform id: it stays linkable to the person through the user record). */
 const GP_ID = /^GP-[A-Z0-9-]{3,}$/i;
 
 /** What the search box sends: with the permission anything typed; without it only an exact GP- id (a typed name is never sent, so it can never confirm that somebody is in the register). */
@@ -52,7 +52,7 @@ export function searchTermFor(typed: string, canSearchHandle: boolean | undefine
   return canSearchHandle === false && !GP_ID.test(t) ? undefined : t;
 }
 
-/** The player cell: the @handle (permission) or the pseudonymous GP- id with a dash for the handle and the reason it is not shown. */
+/** The player cell: the @handle (permission) or the internal GP- id with a dash for the handle and the reason it is not shown. */
 export function PlayerCell({ player, canSeeHandle }: { player: ExclusionRow['player']; canSeeHandle: boolean }) {
   if (player.handle) {
     return (
@@ -144,7 +144,7 @@ export function ExclusionsPage() {
       <ModuleHeader
         module="Compliance"
         title="Self-exclusion & cooling-off"
-        description="Breaks and exclusions the players started themselves. While one is active the player can still sign in and withdraw; play, entries, deposits and promotions stop. Admins can only view and export."
+        description="Breaks and exclusions the players started themselves. While one is active the player can still sign in and withdraw; play, entries, deposits and promotions stop. Admins can only view and export. The register is personal data: a GP- id is not anonymous, it stays linkable to the named player through the user record."
         actions={
           <Button
             size="s"
@@ -164,7 +164,7 @@ export function ExclusionsPage() {
               open={exportOpen}
               onOpenChange={setExportOpen}
               title="Export for the regulator"
-              description="A watermarked CSV of the current view: pseudonymous player reference, kind, dates and status. Never names, emails or birth dates."
+              description="A watermarked CSV of the current view: the internal GP- id of each player, kind, dates and status. Never names, emails or birth dates — but a GP- id stays linkable to the person, so handle the file as personal data."
               canIncludePersonalData={d.controls.canSeePersonalData}
               includeLabel="Include @handles"
               onExport={(v) => exporter.mutateAsync({ ...v, view })}

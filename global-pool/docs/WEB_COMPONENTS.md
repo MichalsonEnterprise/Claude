@@ -1209,12 +1209,14 @@ screen-reader labels of a specimen cannot widen the page at 390 px. Everything o
 every chart header and tooltip, the shared DEMO set: round #1,248, pool 186,400.00, fees 932.00). Tests:
 `test/ds-tablet-logic.test.ts` (pure functions), `test/ds-tablet-sections.test.tsx` (rendered state matrices),
 `test/ds-tablet-mob12.test.tsx` (pinned column, server/client boundary guard); browser proof `e2e/ds-tablet.spec.ts`.
+Wave-4 fix round (fx21) added `test/fx21-focus-ring.test.ts`, `fx21-ds-charts.test.tsx`, `fx21-ds-data.test.tsx`, `fx21-pinned-tables.test.tsx` and
+the browser specs `e2e/fx21-focus-ring.spec.ts`, `fx21-ds-geometry.spec.ts`, `fx21-pinned-tables.spec.ts`; see "Wave-4 fix round" below for what each one proves.
 
 | Section | What it documents | Source of truth |
 | --- | --- | --- |
 | **Motion (DS-07, `#motion`)** | Duration + easing token tables (`DURATION_USAGE` / `EASE_USAGE`, a unit test pins one usage row per token in `tokens.motion`), the easing curves plotted from the stored cubic-béziers (`parseCubicBezier`, `cubicBezierPoints`, `bezierProgress`), eight storyboards (pool tick-up, ticket shimmer, wheel spin, crash multiplier, coin flip, card deal, toast, skeleton) and the principles + reduced-motion table. Each storyboard thumbnail is the SAME pure function of elapsed time at four documented times; **Replay** runs that function against the clock. The reduced-motion preview honours the OS `prefers-reduced-motion` OR a switch (`MotionPreviewProvider`, `useMotionPreview`): every storyboard then shows its settled/fallback state. | `@gp/tokens` (`tokens.motion.duration/ease`); crash frames use the game's own `crash.multiplierAt` (growth 0.1117/s), pool ticks use `tickValue()` on integer cents (never a float) |
-| **Data-viz style guide (DS-08, `#dataviz`)** | Form-first rules, the categorical palette in its validated order (slot 1 mint, 2 sky, 3 gold; slot 4 = tonal companion of 1 for hover/accruing; slot 5 = green only where the data means success; the tail folds into `chart/other`), ordinal prize ramp, sequential/diverging/status/structure roles, anatomy, mark specs, Do/Don't specimens, number-formatting table (produced by the real formatters), accessibility rules, the DEMO rule. The "Validator results" card reproduces the Figma numbers; they were re-run with the dataviz skill's `validate_palette.js` (dark mode, surface #2B2F30): slots 1-3 PASS (CVD ΔE 19.6 deutan, normal floor 21.3), the five-brand set FAILS (mint↔mint-400 ΔE 6.0, mint↔gold 2.1 protan, success↔secondary 11.8) which is why slots 4 and 5 are role-restricted, the brand lightness band is an accepted deviation, the prize ramp steps ΔL 0.084-0.095 with 4.33:1 as the lowest contrast. | `chart/*` semantic tokens (below) |
-| **Charts (CMP-11, `#charts`)** | Line-Area (the real `PoolBalanceChart`, five states), Bar vertical + stacked (legend toggles, pattern mode, table view), Donut, Sparkline (real admin `Sparkline`), Multiplier Curve, Heat Strip (roulette last 50), Histogram (real admin `Histogram`), Gauge, Progress Ring, Round Timeline, Tooltip, Legend. | `components/design-system/charts/*` |
+| **Data-viz style guide (DS-08, `#dataviz`)** | Form-first rules, the categorical palette in its validated order (slot 1 mint, 2 sky, 3 gold; slot 4 = tonal companion of 1 for hover/accruing; slot 5 = green only where the data means success; the tail folds into `chart/other`), ordinal prize ramp, sequential/diverging/status/structure roles, anatomy, mark specs, Do/Don't specimens, number-formatting table (produced by the real formatters), accessibility rules, the DEMO rule. The "Validator results" card reproduces the Figma numbers; they were re-run with the dataviz skill's `validate_palette.js` (dark mode, surface #2B2F30): slots 1-3 PASS except the accepted dark lightness band (CVD ΔE 19.6 deutan, normal floor 21.3 pass; `validate_palette.js`'s OVERALL verdict on those three slots is FAILED only because of the lightness band, decision 25 in `design/figma-build/decisions.md`), the five-brand set FAILS (mint↔mint-400 ΔE 6.0, mint↔gold 2.1 protan, success↔secondary 11.8) which is why slots 4 and 5 are role-restricted, the brand lightness band is an accepted deviation, the prize ramp steps ΔL 0.084-0.095 with 4.33:1 as the lowest contrast. | `chart/*` semantic tokens (below) |
+| **Charts (CMP-11, `#charts`)** | Line-Area (the real `PoolBalanceChart`, five states), Bar vertical + stacked (legend toggles, pattern mode, table view), Donut, Sparkline (real admin `Sparkline`), Multiplier Curve, Heat Strip (roulette last 50), Histogram (real admin `Histogram`), Gauge (3 states + a "Scale positions" geometry strip at 20 · 60 · 81 · 99.97), Progress Ring, Round Timeline, Tooltip, Legend. | `components/design-system/charts/*` |
 | **Game components (CMP-15, `#game-components`)** | Chip, Bet Slip (real `BetSlip`, 3 states), Odds Display, Result Banner (5 equal-weight outcomes; gold only for blackjack), History Strip, Seed Display, Provably Fair Verifier (empty / verified / failed are **recomputed live**: SHA-256 + `dice.playDice` of the shared fair maths), Playing Card, Die, Coin, Roulette Wheel (real), Roulette Cell, Multiplier Readout, Crash Curve (real `CrashCurve`). | `game-parts.tsx` + the real game components |
 | **User components (CMP-16, `#user-components`)** | KYC status chip (5 statuses × L1-L3), 2FA status, Device row, Session row, Notification item (icon + word for every status; Revoke is never the only choice on a flagged device). | `account-admin-parts.tsx` |
 | **Admin components (CMP-17, `#admin-components`)** | KPI tile, Queue card (SLA states), Risk score meter, Role chip (the real `RoleChip`), Permission cell, Audit log header/row (immutable: no edit affordance, chain-alert state), Reconciliation row, Approval request card, Contract card, Event stream, Filter bar, Confirm-with-reason (disabled until category + reason + code), Compliance callout. **No specimen offers a control that edits a result, picks a winner, sets odds, edits a ledger row, adjusts a balance or pays out funds**; an e2e asserts it. | `account-admin-parts.tsx` |
@@ -1240,8 +1242,12 @@ every chart header and tooltip, the shared DEMO set: round #1,248, pool 186,400.
   table" toggle), `ChartLegend` (toggle / hover / off state), `ChartTooltip` (single / delta / multi / bin, same content on hover and
   keyboard focus), `ChartStateFrame` (default / refetch at 40 % opacity / loading / empty / error with retry — loading never flashes
   over data), `BarChart` + `BarChartTable`, `DonutChart`, `Gauge`, `ProgressRing`, `HeatStrip`, `RoundTimeline`,
-  `MultiplierChart` (uses `crash.multiplierAt`, so the specimen reveals nothing about a crash point). Every chart has a table view
-  and arrow-key roving focus; a cancelled round is labelled "Refunded" (never drawn as a zero bar or a fabricated value).
+  `MultiplierChart` (uses `crash.multiplierAt`, so the specimen reveals nothing about a crash point). A table view ("View as table")
+  exists for the line chart, the two bar charts and the histogram; the donut, gauge, progress ring, round timeline, heat strip and
+  multiplier curve have NO table twin: they print every value as visible text beside the mark (legend values, centre readout,
+  step times, cell numbers, readout + cash-out labels). Bars, the line chart and the legend / donut chips move with the arrow
+  keys. A cancelled round is drawn at its RETAINED fee and labelled "Stakes refunded · fee kept" (never a zero bar, and "Refunded"
+  never stands alone: only the stakes go back, the 0.05 per entry stays in the fee account — docs/API.md).
 
 ### Pinned-column tables at 768 (MOB-12)
 
@@ -1255,9 +1261,61 @@ same pieces. **Server/client gotcha:** the class constants and the pure `scrollS
 dropped it and no pinned class was emitted (the unit test could not see it). `test/ds-tablet-mob12.test.tsx` has a boundary
 guard for this. Pass `pinFirstColumn={false}` for a table whose first column is not a key.
 
+**Fills (ds#6).** A pinned cell paints what its row paints: body cells take `--pin-bg`; header / footer cells take `--pin-head-bg`
+if the table sets it, else the fill the `thead` / `tfoot` or its row really has (class tokens `bg-bg-secondary/60` — the `TableHeader`
+/ `TableFooter` primitives —, `bg-bg-secondary`, `bg-surface-default`, `bg-surface-raised`, written literally in `table-pin.ts` so Tailwind
+emits them), else the card fill (a header with no fill, as on `/pool/prizes`). A header fill outside that list sets
+`[--pin-head-bg:…]` on its container (`test/fx21-pinned-tables.test.tsx` scans every `TableContainer` file for it). A first cell with a
+`colspan` is never pinned (`:first-child:not([colspan])` on every rule); the label inside such a cell is sticky instead (`left-5`,
+`w-fit`), so a group row reads "Same for every tier" while the table scrolls. **Names:** `TableContainer` takes `scrollLabel`; the
+scroller is named "<label> (scrolls sideways)" (caption, then "Table", as fallback): two tables on one page must not share a name
+(`/pool/prizes`: "Prize tiers", "Recent rounds"). **`/pool/prizes` at 390** shows both tables as stacked cards (the page never
+scrolls sideways, as the MOB-12 sheet says); from 768 the tables return with the pinned column. **RTL is not supported** (the product
+is `lang="en"` only): the pin uses physical `left-0`, so with `dir="rtl"` the key column would scroll away; use logical `start-0` if RTL ever ships.
+
 Modules fixed from the 768 crawl (small, local): `/networks` and `/pool/history` (a card clipped its table: now a
 `TableContainer`), `/pool/prizes` and `/vip` tier comparison (pinned container with matching `--pin-bg`), the shell burger
 (40 → 44 px below 1024) and the cookie banner (the text column was ~130 px wide at 768: it stacks below 1024).
+
+### Wave-4 fix round (fx21): what changed and what is verified
+
+- **Focus rings (ds#1).** In Tailwind v4 `.outline-none` sets `--tw-outline-style: none`, so `outline-none` + `focus-visible:outline-2`
+  computes to `outline: <colour> none 2px`: no ring is drawn. Nine elements had that pair (chart legend items, bars, donut chips, the
+  Replay tracks, the chart / timeline state tabs, the line-chart slider in `home/pool-chart.tsx`, the age-gate radio, the game tile);
+  `outline-none` was removed from each (the `focus-visible:outline-2` utility replaces the UA outline by itself). **Rule: never combine
+  `outline-none` / `outline-hidden` with a `focus(-visible):outline-<width>` utility** (use `focus-visible:shadow-focus-ring` if you want a
+  shadow ring instead). Verified: `test/fx21-focus-ring.test.ts` parses every file under `src/` (TypeScript AST, className / `cn()` /
+  `cva()` groups, multi-line strings) and fails for the pair (it found 9 on the pre-fix source); `e2e/fx21-focus-ring.spec.ts`
+  keyboard-focuses a legend item, a bar, a donut chip, the line-chart slider, a chart state tab, a timeline tab, a Replay track, a game tile and the age-gate radio
+  in Chromium and asserts `:focus-visible` matches, `outline-style` is not `none` and the width is not 0, takes a before / after picture of two of
+  them (the pixels change; 0 changed before the fix) and re-adds `outline-none` to show that the check sees the old bug. Not verified: forced-colours mode.
+- **Gauge (ds#0).** The value arc of a half gauge used to set the SVG large-arc flag to 1 above 50 %, which draws the other, longer arc on a different circle
+  (Degraded 99.62 left its card). `gaugeGeometry()` (`chart-data.ts`) builds both arcs with `arcPath()` and the flag is always 0; the "SLO" label is HTML
+  (Caption size at every width) placed inside the ring. Verified: the unit tests derive the circle centre a browser would use from the path flags
+  (it is (110, 110) for every value; the old path has another centre) and check the bounding boxes; `e2e/fx21-ds-geometry.spec.ts` compares `getBBox()` of
+  the value arc with the track for the 3 states + 4 scale positions (f = 0.2 · 0.6 · 0.81 · 0.9997) at 1440 / 768 / 390 and that the label is inside the gauge.
+- **Chart text size (ds#9).** `MultiplierChart` draws at its measured width (1 user unit = 1 CSS px, `chartBox()`), axis text is 11 px at every width and the
+  cash-out pills are placed so they cannot overlap (`placeMarks()`); the gauge label is HTML. Verified: the e2e measures the rendered size of every `<text>` in
+  the chart cards at 390 / 768 / 1440 (none below 10 px or above 14 px; it was 5.6 px at 390 and 18.9 px at 1440). Not covered: the roulette wheel of CMP-15
+  (game artwork, 9 px pocket numbers at 390 in a 280 px specimen).
+- **Money maths (ds#2).** `DonutChart` sums with `sumMoney()` (decimal.js): 0.10 + 0.70 = 0.80; the pool tick-up animation does its cent maths in decimal too.
+  `Number()` remains only for geometry, ARIA values and counts and every such line says so (`number-ok`); `test/fx21-ds-charts.test.tsx` scans
+  `components/design-system/**` and `app/design-system/**` and fails for `Number()` / `parseFloat()` on an amount-like name without the marker.
+- **Reconciled data (ds#3, ds#5).** The histogram bins sum to the 1,000 rolls (bin 45.00 – 49.99 holds 52, the tooltip reads it), the multi tooltip prints the day
+  it names (26 Nov), the "Fold the tail" card sums the same per-network arrays as the stacked chart (Polygon + Solana = Other every day), the fees note counts
+  12 settled + 1 cancelled + 1 accruing, the line chart and the timeline caption read the shared DEMO round #1,245 (41,200.00 stakes, 206.00 fee kept).
+  `test/fx21-ds-data.test.tsx` sums the arrays and compares them with every printed total.
+- **Dice specimens (ds#4).** The "You won" / "No win" banners and the history strip are computed with `demoDiceRound(nonce)` from the DEMO seed pair (nonce 422 wins,
+  nonce 417 — the verifier's — loses); an independent HMAC implementation in the test reproduces the rolls.
+- **Lazy sections (runner#6, ds#17).** `motion`, `charts`, `game-components`, `user-components` and `admin-components` are `DeferredSection`s
+  (`_sections/deferred-section.tsx`): the heading, anchor and description are server-rendered (`section-meta.ts`), the specimens are separate chunks loaded when the
+  section comes within 1,200 px of the viewport, when `#id` is the URL hash, or on `hashchange`; `data-deferred="pending|ready"` marks the body. Browser tests call
+  `openSection()` first. `page.tsx` must not import the section modules (a unit test checks it). **First load of `/design-system`: 578 kB → 434 kB** (API-data build, `next build` table; route chunk 61.3 → 28.0 kB; the build of the commit before wave 4 was 426 kB).
+  The +4 – 8 kB on ~150 other routes (`/vip`, `/sign-in`, `/admin/*`) is NOT from the catalogue: measured per route from `app-build-manifest.json` (same numbers as the build table), a tree
+  at the pre-wave-4 commit `7270925` already sits ≈ 4.5 kB above the round-3 build; the six table files of wave 4 (`ui/table*`, `admin-b/primitives`, `admin-a/roles`, `home/activity`) add ≈ 1 kB on
+  ~130 routes, the shell chunk (topbar, cookie banner) grew 0.2 kB. The rest entered with wave-3 round 4 (shared schemas / web) and is not attributed to a file: run a bundle analyser on `5c6393d` vs `7270925`.
+- **Not verified / known gaps:** forced-colours rendering; the line chart's own "Live · 186,400.00" end label (`home/pool-chart.tsx`, fx20) still says Live on static DEMO data;
+  contrast of chart text tokens other than the series hues and `text/tertiary`.
 
 ### Crawler: tablet layout probe
 
@@ -1278,8 +1336,11 @@ pinned or whose scroller is not keyboard-reachable are listed as **advisories** 
   DS-07 caption; the DS-07 frame values (1.84×, 3.27×) and the CMP-11 "3.12× / 10.2 s" frame are replaced by computed values
   (4.12× crashes at 12.7 s).
 - **Chart datasets are DEMO values** chosen so the cards reconcile (pool 186,400.00 → fees 932.00 → 1st prize 93,200.00); the
-  Figma bars between #1,235 and #1,243 are not data, so the fees headline (11,004.05) differs from the frame's (10,984.65).
-  A cancelled round collects no fee: its bar is absent and labelled "Refunded".
+  Figma bars between #1,235 and #1,243 are not data (rounds #1,244 – #1,248 are the shared DEMO rounds), so the fees headline
+  differs from the frame's (10,984.65). Every printed total is derived from the arrays that are drawn (`demo-data.ts`).
+  The cancelled round #1,245 keeps its platform fee: 4,120 entries × 0.05 = 206.00 USDT is drawn, counted in the total and
+  labelled "Stakes refunded · fee kept" (the Figma frame has a small bar too). Whether the fee of a cancelled round should be
+  refunded is an OWNER decision (NEXT_TASKS.md, question b); the ledger and docs/API.md say not, and the specimen follows them.
 - **Verifier specimen** shows the committed hash, revealed seed, client seed, nonce and computed result; Figma's extra game
   select / round-ID rows and "How verification works" link belong to the Provably Fair page, not this specimen.
 - **Tablet shell**: between 1024 and 1279 the shell shows the 72 px rail (decision #19) instead of the sheet's drawer; some

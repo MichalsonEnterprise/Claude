@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { GameConfigService } from '../src/modules/admin-games/game-config.service';
 import { AuditService } from '../src/modules/audit/audit.service';
-import { adminLogin, bearer, createAdmin, createTestApp, newPlayer, totp, uid, type TestApp } from './helpers';
+import { adminLogin, bearer, createAdmin, createTestApp, newPlayer, tamperStatusEvents, totp, uid, type TestApp } from './helpers';
 
 let t: TestApp;
 const H = 3_600_000;
@@ -42,8 +42,21 @@ beforeAll(async () => {
   }
 });
 afterAll(async () => {
+  await clearWaitingWindows(WINDOW_TITLES).catch(() => undefined);
   await t?.close();
 });
+
+/**
+ * Windows that are still waiting to start on `slugs` — left by an earlier run on the same `_test` database. They are append-only rows, so
+ * they are removed with the guard switched off inside ONE transaction (`tamperStatusEvents`); the specs that fill a title up to the cap
+ * call this first and again at the end, which is what makes this file re-runnable (verify5 runner#8: the second full run used to fail
+ * with "pool-keno already has 10 windows").
+ */
+const WINDOW_TITLES = ['pool-roulette', 'pool-keno', 'fortune-ring'];
+async function clearWaitingWindows(slugs: string[]) {
+  await tamperStatusEvents(t.prisma, (db) => db.gameStatusEvent.deleteMany({ where: { gameSlug: { in: slugs }, state: 'maintenance', startsAt: { gt: new Date() } } }));
+  t.app.get(GameConfigService).invalidate();
+}
 
 interface Seed {
   state: 'live' | 'paused' | 'maintenance';
@@ -210,6 +223,7 @@ describe('power#1: how far ahead a window may start and how many may wait', () =
 
   it(`a title with ${GAME_STATUS_MAX_OPEN_WINDOWS} windows waiting to start refuses an 11th at the request (409 TOO_MANY_WINDOWS)`, async () => {
     const slug = 'pool-roulette';
+    await clearWaitingWindows([slug]);
     await fillUp(slug, 10);
     expect(await waiting(slug)).toBeGreaterThanOrEqual(GAME_STATUS_MAX_OPEN_WINDOWS);
     const over = await propose(slug, window(60));
@@ -223,8 +237,7 @@ describe('power#1: how far ahead a window may start and how many may wait', () =
 
   it('the same limit is checked again when the request is APPROVED: a request made with room is refused when the room is gone, and stays pending', async () => {
     const slug = 'pool-keno';
-    if ((await waiting(slug)) >= GAME_STATUS_MAX_OPEN_WINDOWS)
-      throw new Error(`${slug} already has ${GAME_STATUS_MAX_OPEN_WINDOWS} windows waiting from an earlier run: recreate the _test database (docs/DEV_CONVENTIONS.md)`);
+    await clearWaitingWindows([slug]); // an earlier run on this database left its windows behind: this spec starts from none (runner#8)
     const made = await propose(slug, window(30));
     expect(made.res.status).toBe(201);
     try {

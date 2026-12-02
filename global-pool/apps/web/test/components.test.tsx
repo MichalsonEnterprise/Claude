@@ -63,7 +63,7 @@ describe('game tile', () => {
     );
     expect(out).toContain('href="/games/orbit-rush"');
     expect(out).toContain('1.00% house edge');
-    expect(out).toContain('1,062 players (demo)');
+    expect(out).toContain('1,062 players (DEMO sample)');
   });
   it('restricted tiles are not links', () => {
     const out = html(

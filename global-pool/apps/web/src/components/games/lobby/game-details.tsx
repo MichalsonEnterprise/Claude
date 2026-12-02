@@ -21,13 +21,14 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { GameArt, GAME_TILE_GRADIENT, TILE_GRADIENT_CLASS } from '@/components/brand/game-art';
-import { CREDITS_LABEL, GAMES_ROUTES, GAME_COPY, MoreGamesRail, playStateOf } from '@/components/games/kit';
+import { CREDITS_LABEL, GAMES_ROUTES, GAME_COPY, MoreGamesRail, playStateOf, tileFacts, type TileLive } from '@/components/games/kit';
+import { useCurrentRound } from '@/components/pool/use-pool';
 import { AgeBadge } from '@/components/ui/badge';
 import { Button, IconButton } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useCatalogueGame, type CatalogueGame } from '@/lib/api/games';
+import { useCatalogueGame, useOrbitRushLive, type CatalogueGame } from '@/lib/api/games';
 import { useFavourites, useToggleFavourite } from '@/lib/api/rg-history';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
@@ -116,12 +117,38 @@ function PlayButton({ game, noPlayScreen, className }: { game: CatalogueGame; no
 }
 
 /**
+ * The "how many are playing" pill of a details page (games#6, wave-4 verification): a count appears only where a live feed
+ * backs it — the open pool round's participants, the bets in Orbit Rush's current round. Any other playable title shows
+ * its typed DEMO sample figure labelled "DEMO sample" (never "playing now"); a title that cannot be played shows nothing.
+ */
+export function presenceOf(
+  slug: string,
+  comingSoon: boolean,
+  sample: number | null,
+  live: TileLive,
+): { text: string; live: boolean; sample: boolean } | null {
+  if (comingSoon) return null;
+  const facts = tileFacts(slug, live);
+  if (slug === 'global-pool')
+    return facts.players !== null
+      ? { text: `${formatCount(facts.players)} participants in this round`, live: true, sample: false }
+      : null;
+  if (slug === 'orbit-rush')
+    return facts.players !== null
+      ? { text: `${formatCount(facts.players)} bets in this round · live`, live: true, sample: false }
+      : null;
+  return sample !== null ? { text: `${formatCount(sample)}`, live: false, sample: true } : null;
+}
+
+/**
  * PUB-04 Game Details (public, works logged out): hero, at a glance, how to play, payouts (computed with
  * @gp/shared/fair), rules, provably-fair explainer, play / limits rail, RG card, related games.
  * `fallback` = rendered at /games/<slug> because the game has no play screen in this build.
  */
 export function GameDetails({ slug, fallback = false }: { slug: string; fallback?: boolean }) {
   const q = useCatalogueGame(slug);
+  const orbit = useOrbitRushLive();
+  const poolRound = useCurrentRound();
   const g = q.data;
   if (q.isPending)
     return (
@@ -151,6 +178,12 @@ export function GameDetails({ slug, fallback = false }: { slug: string; fallback
   const state = playStateOf(slug);
   const noPlayScreen = fallback;
   const comingSoon = !pool && (state !== 'playable' || noPlayScreen);
+  const presence = presenceOf(slug, comingSoon, g.playersSample ?? null, {
+    orbitRushBets: orbit.data?.bets ?? null,
+    orbitRushLive: orbit.data?.live ?? false,
+    poolOpen: poolRound.data?.status === 'open',
+    poolParticipants: poolRound.data?.status === 'open' ? (poolRound.data.participants ?? null) : null,
+  });
 
   return (
     <div className="flex flex-col gap-6 tablet:gap-8">
@@ -169,11 +202,17 @@ export function GameDetails({ slug, fallback = false }: { slug: string; fallback
             › <span className="text-text-secondary">{g.name}</span>
           </span>
         </nav>
-        {g.players != null && (
-          <span className="inline-flex h-8 items-center gap-2 rounded-full border border-border-subtle bg-surface-default px-3 text-label-s text-text-primary">
-            <span aria-hidden className="size-2 rounded-full bg-status-success" />
-            {formatCount(g.players)} {pool ? 'in this round' : 'playing now'}
-            {g.isDemo && <DemoBadge size="xs" />}
+        {presence && (
+          <span
+            className="inline-flex h-8 items-center gap-2 rounded-full border border-border-subtle bg-surface-default px-3 text-label-s text-text-primary"
+            data-testid="game-presence"
+          >
+            <span
+              aria-hidden
+              className={cn('size-2 rounded-full', presence.live ? 'bg-status-success' : 'bg-border-strong')}
+            />
+            {presence.text}
+            {presence.sample && <DemoBadge size="xs" label="DEMO sample" />}
           </span>
         )}
       </div>
@@ -187,7 +226,7 @@ export function GameDetails({ slug, fallback = false }: { slug: string; fallback
             </span>
             <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border-subtle px-2.5 text-label-s text-text-secondary">
               <ShieldCheck aria-hidden className="size-3.5 text-icon-brand" />
-              {pool ? 'Chainlink VRF draw' : info ? 'Provably fair' : 'Fairness disclosed at launch'}
+              {pool ? 'Verifiable draw' : info ? 'Provably fair' : 'Fairness disclosed at launch'}
             </span>
             {comingSoon && (
               <span className="inline-flex h-7 items-center rounded-full border border-status-warning bg-status-warning-tint px-2.5 text-label-s text-text-warning">
@@ -198,7 +237,7 @@ export function GameDetails({ slug, fallback = false }: { slug: string; fallback
           <h1 className="text-h2 text-text-primary tablet:text-h1">{g.name}</h1>
           <p className="max-w-[560px] text-body-m text-text-secondary tablet:text-body-l">
             {pool
-              ? 'One shared USDT pool and one draw a day. Each entry costs 10.00 USDT plus a 0.05 USDT platform fee (its own line); Chainlink VRF picks 13 winning entries on-chain.'
+              ? 'One shared USDT pool and one draw a day. Each entry costs 10.00 USDT plus a 0.05 USDT platform fee (its own line); a verifiable random draw picks 13 winning entries.'
               : c.tagline}
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -323,7 +362,7 @@ export function GameDetails({ slug, fallback = false }: { slug: string; fallback
                     'One round per day: opens 08:00 UTC, closes 20:00 UTC. No entries are accepted after the close.',
                     'Each entry costs 10.00 USDT. The 0.05 USDT platform fee per qualifying entry is charged separately and is never part of the pool.',
                     'A round draws only with at least 500 participants and a 50,000.00 USDT pool; otherwise every entry is refunded.',
-                    'Winners are drawn by Chainlink VRF on Arbitrum. Nobody — including GLOBAL POOL staff — can choose winners or change a result.',
+                    'Winners are drawn from one random number by a published algorithm (Chainlink VRF by design; a DEV mock provider in this testnet build). Nobody — including GLOBAL POOL staff — can choose winners or change a result.',
                   ]
                 : c.rules
               ).map((r) => (
@@ -341,11 +380,11 @@ export function GameDetails({ slug, fallback = false }: { slug: string; fallback
               <div className="flex flex-col gap-3">
                 <h2 id="pf-h" className="flex items-center gap-2 text-h4 text-text-primary">
                   <ShieldCheck aria-hidden className="size-5 text-icon-brand" />
-                  {pool ? 'Drawn by Chainlink VRF — verify any round' : c.pf.title}
+                  {pool ? 'Verifiable draw — check any round' : c.pf.title}
                 </h2>
                 <p className="text-body-s text-text-secondary">
                   {pool
-                    ? 'When the round closes, the GlobalPool contract requests a random number from Chainlink VRF on Arbitrum; the proof is checked on-chain before winners are assigned.'
+                    ? 'When the round closes, the pool requests one random number and selects the winners from it with a published algorithm. The design uses Chainlink VRF on Arbitrum with the proof checked on-chain; this testnet build runs a DEV mock provider.'
                     : c.pf.body}
                 </p>
                 <ol className="flex flex-col gap-2">

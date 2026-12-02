@@ -5,7 +5,7 @@ import { GameSkeleton } from '@/components/games/kit';
 import { PinfallFairnessPage } from '@/components/games/pinfall/pinfall-pages';
 
 export const metadata: Metadata = {
-  title: 'Provably fair — Pinfall · GLOBAL POOL',
+  title: 'Provably fair — Pinfall',
   description:
     'Verify any Pinfall ball in your browser: commitment, revealed server seed, client seed, nonce and every row decision. DEMO credits only.',
 };

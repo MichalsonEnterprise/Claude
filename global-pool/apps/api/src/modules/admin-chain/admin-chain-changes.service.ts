@@ -66,8 +66,10 @@ type ApprovalWithNames = AdminApproval & {
  *     Super Admin / Finance / Compliance decides it with their own reason and a fresh 2FA code. Approving records the
  *     decision in the audit chain and nothing else: the address changes only through the normal configuration path
  *     (the deployment's environment / key store), never from this console, and no key or secret is ever entered here.
- *  2. Ask for ONE stuck withdrawal to be handed to the existing withdrawal broadcaster again. The broadcaster reads
- *     amount and destination from the stored withdrawal — nothing can be edited, no other transfer can be built.
+ *  2. Ask for ONE stuck withdrawal to go through the existing withdrawal broadcaster again. APPROVING runs the broadcaster
+ *     (`broadcast(id)` / `trackOne(id)`) INLINE, in the approver's own request — the API process signs and sends there; nothing is
+ *     queued for a later job (verify5 power#8). The broadcaster reads amount and destination from the stored withdrawal —
+ *     nothing can be edited, no other transfer can be built.
  *
  * Requests lapse after CHANGE_REQUEST_TTL_HOURS and then change nothing. Every step writes a hash-chained audit row
  * inside the same transaction as the state change.

@@ -28,6 +28,7 @@ import {
   bearer,
   createAdmin,
   createTestApp,
+  ensureChainChecked,
   newPlayer,
   tamperApprovals,
   totp,
@@ -81,6 +82,7 @@ describe('power#1: a reader without system.read gets the last audit-chain result
     const compliance = await actor('compliance');
     expect(ROLE_PERMISSIONS.finance).toContain('audit.read');
     expect(ROLE_PERMISSIONS.finance).not.toContain('system.read');
+    await ensureChainChecked(t); // a reader without system.read gets the LAST check: one must exist whatever file ran first
     const before = await chainRows();
     for (const who of [finance, compliance]) {
       const res = await get(who, '/admin/audit-logs/verify').expect(200);

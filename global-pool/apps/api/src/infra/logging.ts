@@ -103,6 +103,20 @@ export function serializeReq(req: Record<string, unknown>): Record<string, unkno
   const { raw: _raw, url, query, ...rest } = req;
   return { ...rest, url: pathOnly(url), query: redactQuery(query) };
 }
+/**
+ * The id of a request that failed BEFORE the logger middleware gave it one (a body the parser could not read: invalid JSON, a 413, a 415).
+ * Same rule as `genReqId`: a well-formed `X-Request-Id` of the caller, otherwise a new one; sent back as `X-Request-Id` (verify5
+ * security#11: those envelopes carried no requestId).
+ */
+export function ensureRequestId(req: IncomingMessage, res: ServerResponse): string {
+  const sent = res.getHeader('X-Request-Id');
+  if (typeof sent === 'string' && sent) return sent;
+  const incoming = req.headers['x-request-id'];
+  const id = typeof incoming === 'string' && REQUEST_ID.test(incoming) ? incoming : randomUUID();
+  if (!res.headersSent) res.setHeader('X-Request-Id', id);
+  return id;
+}
+
 /** pino-http config: request ids (X-Request-Id in/out), secret redaction, quiet health checks. */
 export function loggerParams(config: AppConfig): Params {
   const pretty = config.env.NODE_ENV === 'development' && process.stdout.isTTY;

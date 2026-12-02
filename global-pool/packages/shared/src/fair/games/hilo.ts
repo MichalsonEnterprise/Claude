@@ -5,6 +5,11 @@
  * every call); the run multiplier is truncated to 2 decimals for the cash-out value. Skips are free and do not
  * change the multiplier. A call that cannot lose (Ace "higher or same", King "lower or same") is not offered.
  * Max payout per run 100,000.00 (reached → cashed out there).
+ * CARD LIMIT (verify5 games#0): a run may SKIP until 200 cards have been drawn (the start card counts as card 1). From then on a skip
+ * is refused (409 ACTION_NOT_ALLOWED) but a CALL is still allowed — the stream has no end, so card 201, 202, … are derived exactly
+ * as before — and a run that has a right call may be cashed out: a run can ALWAYS end (a call always exists: an Ace offers "lower or
+ * same", a King "higher or same", every other card both). Nothing is paid, refunded or re-priced differently because of the limit,
+ * so every run that never reaches it, its payout and the published RTP are untouched.
  * PF: card k of a run (k = 0 is the start card) = uniformInt(0, 51) read in order from the run's byte stream;
  * rank = card mod 13 + 1, suit = S H D C by card div 13.
  */
@@ -16,6 +21,7 @@ import { RANKS, SUITS } from './blackjack';
 export const HILO_RULES = {
   houseEdgePercentPerCall: '1.00',
   maxPayout: '100000.00',
+  /** Cards drawn after which SKIPS are refused (calls and cash-out stay allowed). */
   maxCards: 200,
   multiplierDecimals: 2,
 } as const;
@@ -109,6 +115,11 @@ export function hiloCurrent(s: HiloState): string {
   return s.steps.length ? s.steps[s.steps.length - 1]!.card : s.start;
 }
 
+/** Whether the run may still skip (a call and a cash-out are never limited by the card count). */
+export function hiloSkipAllowed(s: Pick<HiloState, 'status' | 'cardsDrawn'>): boolean {
+  return s.status === 'active' && s.cardsDrawn < HILO_RULES.maxCards;
+}
+
 export function hiloPlay(
   s: HiloState,
   deck: HiloDeck,
@@ -117,10 +128,14 @@ export function hiloPlay(
 ): HiloState {
   if (s.status !== 'active') throw new FairError('This run is over', 'ROUND_OVER');
   if (deck.drawn !== s.cardsDrawn) throw new FairError('Deck position mismatch', 'INTERNAL');
-  if (s.cardsDrawn >= HILO_RULES.maxCards)
-    throw new FairError('Card limit reached — cash out', 'ACTION_NOT_ALLOWED');
   const rank = rankOf(hiloCurrent(s));
   if (action === 'skip') {
+    if (!hiloSkipAllowed(s)) {
+      throw new FairError(
+        'Card limit reached — skipping is closed, make a call or cash out',
+        'ACTION_NOT_ALLOWED',
+      );
+    }
     const c = deck.next();
     s.steps.push({ action: 'skip', card: c.code, win: null, stepMultiplier: null });
     s.cardsDrawn = deck.drawn;

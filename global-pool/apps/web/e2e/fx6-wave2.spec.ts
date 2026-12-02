@@ -11,14 +11,8 @@
  * error of "Show older weeks"; the one public-boards help with a name preview and a refetch of the pool pages; and the 44 px
  * touch targets of the VIP, referral and promotion pages at 390.
  */
-import {
-  expect,
-  test,
-  type APIRequestContext,
-  type Browser,
-  type BrowserContext,
-  type Page,
-} from '@playwright/test';
+import { expect, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:4000';
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3000';
@@ -166,6 +160,9 @@ test.describe('a member who has not finished onboarding gets the finish-setup st
 // ── privacy#0 ───────────────────────────────────────────────────────────────────────────────────────────────
 
 test.describe('a member who has not onboarded is held behind the 18+ question like a guest', () => {
+  // These tests ARE about the first visit: the 18+ question / the cookie banner. Every other spec starts as a returning visitor
+  // (helpers/test.ts, fx22 runner#1); this block opts out explicitly.
+  test.use({ firstVisit: true });
   test('/r/<code>: the modal opens, no click is posted and no gp_ref cookie is written until the answer; then the click and the cookie follow', async ({
     browser,
     request,

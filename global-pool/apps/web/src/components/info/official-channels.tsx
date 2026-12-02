@@ -76,7 +76,7 @@ export function OfficialChannelsPage({ channels = validChannels() }: { channels?
           <FactCard icon={<ShieldCheck />} title="Check before you trust">
             <BulletList
               items={[
-                'Real emails from us show the anti-phishing code you chose in Account → Security.',
+                'Once email is switched on, real emails from us will show the anti-phishing code you chose in Account → Security (this DEMO build sends none yet).',
                 'Type the site address yourself or use your own bookmark — do not follow links in messages.',
                 'Questions about your account are answered in your account pages, not in group chats.',
               ]}

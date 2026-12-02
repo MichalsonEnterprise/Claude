@@ -129,43 +129,72 @@ export function ReconnectOverlay({
   );
 }
 
+/**
+ * Result class of a settled Orbit Rush bet — by NET, like every other game (games#1, wave-4 verification): a cash-out in the first
+ * frame pays exactly the stake (1.00×, net 0.00) and is "Bet back", never "You won". `win` = net > 0, `even` = net = 0,
+ * `lose` = net < 0 (the stake lost, or less than the stake came back).
+ */
+export function crashResultClass(bet: Pick<CrashMyBet, 'net'>): 'win' | 'even' | 'lose' {
+  try {
+    const n = money(bet.net);
+    return n.gt(0) ? 'win' : n.isZero() ? 'even' : 'lose';
+  } catch {
+    return 'lose';
+  }
+}
+
 /** CR-04 result card — only from my settled bet as the server reported it (no fabricated wins). */
 export function ResultCard({ bet, crashPoint, at }: { bet: CrashMyBet; crashPoint: string | null; at: string | null }) {
-  const win = bet.status === 'cashed_out';
+  const cashed = bet.status === 'cashed_out';
+  const result = crashResultClass(bet);
+  const how = `${bet.cashOutKind === 'auto' ? 'Auto cash-out' : bet.cashOutKind === 'cap' ? 'Max-multiplier cash-out' : 'You cashed out'} at ${fmtX(bet.cashOutMultiplier)}${crashPoint ? ` before the crash at ${fmtX(crashPoint)}` : ''}`;
   return (
     <div
       role="status"
       data-testid="crash-result"
-      data-result={win ? 'win' : 'lose'}
+      data-result={result}
       className={cn(
         'flex flex-col gap-3 rounded-xl border p-4',
-        win ? 'border-border-brand bg-brand-tint-subtle' : 'border-border-danger bg-status-danger-tint',
+        result === 'win' && 'border-border-brand bg-brand-tint-subtle',
+        result === 'even' && 'border-border-default bg-surface-default',
+        result === 'lose' && 'border-border-danger bg-status-danger-tint',
       )}
     >
       <div className="flex items-start gap-3">
-        {win ? (
+        {result === 'win' ? (
           <CircleCheck aria-hidden className="size-7 shrink-0 text-icon-brand" />
+        ) : result === 'even' ? (
+          <CircleCheck aria-hidden className="size-7 shrink-0 text-icon-muted" />
         ) : (
           <CircleX aria-hidden className="size-7 shrink-0 text-text-danger" />
         )}
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <p className="text-body-l font-semibold text-text-primary">
-            {win ? (
+            {result === 'win' ? (
               <>
                 You won <CreditsAmount value={bet.net} />
               </>
+            ) : result === 'even' ? (
+              'Bet back — no profit'
+            ) : cashed ? (
+              'Less than your bet came back'
             ) : (
               'No win this round'
             )}
           </p>
           <p className="text-body-s text-text-secondary">
-            {win
-              ? `${bet.cashOutKind === 'auto' ? 'Auto cash-out' : bet.cashOutKind === 'cap' ? 'Max-multiplier cash-out' : 'You cashed out'} at ${fmtX(bet.cashOutMultiplier)}${crashPoint ? ` before the crash at ${fmtX(crashPoint)}` : ''} · paid ${bet.payout} DEMO to your DEMO balance`
+            {cashed
+              ? `${how} · paid ${bet.payout} DEMO to your DEMO balance`
               : `Crashed at ${fmtX(crashPoint)}${bet.autoCashOut ? ` before your ${fmtX(bet.autoCashOut)} target` : ' before you cashed out'} · stake ${bet.stake} DEMO lost`}
           </p>
         </div>
         <div className="flex flex-col items-end">
-          <span className={cn('text-number-m tabular-nums', money(bet.net).gt(0) ? 'text-text-success' : 'text-text-danger')}>
+          <span
+            className={cn(
+              'text-number-m tabular-nums',
+              result === 'win' ? 'text-text-success' : result === 'even' ? 'text-text-primary' : 'text-text-danger',
+            )}
+          >
             <CreditsAmount value={bet.net} signed unit={false} />
           </span>
           <span className="text-caption text-text-tertiary">Net</span>

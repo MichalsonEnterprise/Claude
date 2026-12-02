@@ -8,7 +8,7 @@ type Params = Promise<{ slug: string }>;
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { slug } = await params;
   const name = demoGame(slug)?.name ?? 'Game';
-  return { title: `${name} — rules, house edge & limits · GLOBAL POOL` };
+  return { title: `${name} — rules, house edge & limits` };
 }
 
 /**

@@ -20,10 +20,13 @@ import * as React from 'react';
 
 import { isGameArtKey, type GameArtKey } from '@/components/brand/game-art';
 import { GameTile } from '@/components/domain/game-tile';
+import { playStateOf } from '@/components/games/kit/registry';
+import { playableSlugs, tileFacts, type TileLive } from '@/components/games/kit/tile-facts';
 import { AgeBadge } from '@/components/ui/badge';
 import { Button, IconButton } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ROUTES } from '@/components/shell/nav-config';
+import { useOrbitRushLive } from '@/lib/api/games';
 import { useGames } from '@/lib/data/hooks';
 import type { GameView } from '@/lib/data/types';
 import { cn } from '@/lib/utils';
@@ -34,15 +37,17 @@ import { HomeSection } from './primitives';
 
 interface TileSpec {
   slug: GameArtKey;
-  tag?: 'live' | 'hot' | 'new';
   subtitle?: string;
 }
 
+// Tags (LIVE) and player counts are NOT written here: a tile may only claim what `tileFacts()` can back with a live feed,
+// and a title with no play screen is "Coming soon" (web#2 / games#6, wave-4 verification) — the same play-state logic
+// as the /games lobby.
 const ORIGINALS: TileSpec[] = [
-  { slug: 'global-pool', tag: 'live', subtitle: 'JACKPOT ROUNDS' },
-  { slug: 'orbit-rush', tag: 'hot' },
+  { slug: 'global-pool', subtitle: 'JACKPOT ROUNDS' },
+  { slug: 'orbit-rush' },
   { slug: 'vault-sweeper' },
-  { slug: 'skyline', tag: 'new' },
+  { slug: 'skyline' },
   { slug: 'pinfall' },
   { slug: 'fortune-ring' },
   { slug: 'pool-dice' },
@@ -51,15 +56,28 @@ const ORIGINALS: TileSpec[] = [
 
 const LIVE = 'LIVE · ILLUSTRATED';
 const TABLE_LIVE: TileSpec[] = [
-  { slug: 'live-pool-roulette', tag: 'live', subtitle: LIVE },
+  { slug: 'live-pool-roulette', subtitle: LIVE },
   { slug: 'pool-roulette' },
   { slug: 'twenty-one' },
-  { slug: 'mega-ring-show', tag: 'live', subtitle: LIVE },
+  { slug: 'mega-ring-show', subtitle: LIVE },
   { slug: 'baccarat-lounge' },
-  { slug: 'speed-twenty-one', tag: 'new', subtitle: LIVE },
+  { slug: 'speed-twenty-one', subtitle: LIVE },
   { slug: 'sic-bo-triad' },
   { slug: 'dragon-and-phoenix' },
 ];
+
+/** What the live sources say right now (home snapshot = the open pool round; the Orbit Rush feed, API data source only). */
+function useTileLive(): TileLive {
+  const { snapshot } = useHomeView();
+  const orbit = useOrbitRushLive();
+  const round = snapshot.current;
+  return {
+    orbitRushBets: orbit.data?.bets ?? null,
+    orbitRushLive: orbit.data?.live ?? false,
+    poolOpen: Boolean(round),
+    poolParticipants: round?.participants ?? null,
+  };
+}
 
 /** Horizontal tile rail (Row/Carousel Header + track + scroll indicator). */
 function GameRail({
@@ -75,7 +93,8 @@ function GameRail({
   specs: TileSpec[];
   games: GameView[] | undefined;
 }) {
-  const { restricted } = useHomeView();
+  const { restricted, snapshot } = useHomeView();
+  const live = useTileLive();
   const track = React.useRef<HTMLUListElement>(null);
   const [pos, setPos] = React.useState({ start: true, end: false, ratio: 0, visible: 0.6 });
 
@@ -153,24 +172,31 @@ function GameRail({
         className="no-scrollbar relative -mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 tablet:mx-0 tablet:scroll-px-0 tablet:px-0"
       >
         {games
-          ? tiles.map(({ spec, game }) => (
-              <li key={spec.slug} className="snap-start">
-                <GameTile
-                  game={spec.slug}
-                  name={game.name}
-                  subtitle={
-                    spec.subtitle ??
-                    (game.category === 'jackpot' ? 'JACKPOT ROUNDS' : 'GLOBAL POOL ORIGINAL')
-                  }
-                  href={game.category === 'jackpot' ? ROUTES.pool : ROUTES.game(game.slug)}
-                  edgeLabel={game.edgeLabel}
-                  players={game.players}
-                  demo={Boolean(game.isDemo)}
-                  tag={restricted ? undefined : spec.tag}
-                  restricted={restricted}
-                />
-              </li>
-            ))
+          ? tiles.map(({ spec, game }) => {
+              const facts = tileFacts(game.slug, live);
+              return (
+                <li key={spec.slug} className="snap-start">
+                  <GameTile
+                    game={spec.slug}
+                    name={game.name}
+                    subtitle={
+                      facts.comingSoon
+                        ? 'COMING SOON'
+                        : (spec.subtitle ??
+                          (game.category === 'jackpot' ? 'JACKPOT ROUNDS' : 'GLOBAL POOL ORIGINAL'))
+                    }
+                    href={facts.href}
+                    edgeLabel={game.edgeLabel}
+                    players={facts.players}
+                    // the pool's participants come from a DEMO round only in the mock data source
+                    demo={game.slug === 'global-pool' ? snapshot.isDemo : false}
+                    comingSoon={facts.comingSoon}
+                    tag={restricted ? undefined : facts.tag}
+                    restricted={restricted}
+                  />
+                </li>
+              );
+            })
           : Array.from({ length: 8 }, (_, i) => (
               <li key={i}>
                 <Skeleton className="aspect-[3/4] w-40 rounded-lg" />
@@ -256,23 +282,32 @@ function CategoryTile({
   );
 }
 
+/** Category counts: PLAYABLE titles only (web#2) — the catalogue has 33 titles, only the ones with a play screen count. */
+export function categoryCounts(games: readonly Pick<GameView, 'slug' | 'category'>[] | undefined) {
+  const list = games ?? [];
+  const playable = (g: Pick<GameView, 'slug'>) => playStateOf(g.slug) === 'playable';
+  const INSTANT = [
+    'orbit-rush',
+    'orbit-rush-duel',
+    'skyline',
+    'pinfall',
+    'fortune-ring',
+    'pool-dice',
+    'double-side',
+    'vault-sweeper',
+  ];
+  return {
+    originals: list.filter((g) => g.category === 'originals' && playable(g)).length,
+    table: list.filter((g) => (g.category === 'table' || g.category === 'live') && playable(g)).length,
+    instant: list.filter((g) => INSTANT.includes(g.slug) && playable(g)).length,
+    total: list.length,
+    playable: playableSlugs(list.map((g) => g.slug)).filter((s) => s !== 'global-pool').length,
+  };
+}
+
 function Categories({ games }: { games: GameView[] | undefined }) {
   const { snapshot } = useHomeView();
-  const count = (pred: (g: GameView) => boolean) => (games ?? []).filter(pred).length;
-  const originals = count((g) => g.category === 'originals');
-  const table = count((g) => g.category === 'table' || g.category === 'live');
-  const instant = count((g) =>
-    [
-      'orbit-rush',
-      'orbit-rush-duel',
-      'skyline',
-      'pinfall',
-      'fortune-ring',
-      'pool-dice',
-      'double-side',
-      'vault-sweeper',
-    ].includes(g.slug),
-  );
+  const { originals, table, instant } = categoryCounts(games);
   const round = snapshot.current;
   return (
     <div className="flex flex-col gap-3">
@@ -282,7 +317,7 @@ function Categories({ games }: { games: GameView[] | undefined }) {
           tone="gold"
           icon={CircleDollarSign}
           title="Global Pool"
-          description="One global jackpot round, drawn by Chainlink VRF"
+          description="One global jackpot round with a verifiable draw"
           chip={
             round
               ? `Round ${formatRoundNumber(round.number)} open`
@@ -295,8 +330,8 @@ function Categories({ games }: { games: GameView[] | undefined }) {
           tone="mint"
           icon={Gamepad2}
           title="Originals"
-          description={`${originals} in-house games, house edge from 1.00%`}
-          chip={`${originals} games`}
+          description="In-house games with the house edge shown on every tile"
+          chip={`${originals} playable`}
           href={ROUTES.originals}
           art={<DicePairArt className="absolute top-1/2 right-[2%] w-[150px] -translate-y-1/2" />}
         />
@@ -304,8 +339,8 @@ function Categories({ games }: { games: GameView[] | undefined }) {
           tone="red"
           icon={Spade}
           title="Table games"
-          description="Roulette, blackjack, baccarat, sic bo and live tables"
-          chip={`${table} games`}
+          description="Pool Roulette and Twenty-One today; more tables are coming soon"
+          chip={`${table} playable`}
           href={ROUTES.category('table')}
           art={<CardsChipsArt className="absolute right-[-2%] bottom-2 w-[160px]" />}
         />
@@ -314,7 +349,7 @@ function Categories({ games }: { games: GameView[] | undefined }) {
           icon={Zap}
           title="Instant games"
           description="Orbit Rush, Skyline, Pinfall — results in seconds"
-          chip={`${instant} games`}
+          chip={`${instant} playable`}
           href={ROUTES.originals}
           art={<CurveArt className="absolute inset-0 h-full w-full" />}
         />
@@ -372,7 +407,7 @@ export function GamesSection() {
         <ShieldCheck aria-hidden className="size-4 shrink-0 text-icon-muted" />
         <span className="flex-1">
           House edge or RTP is shown on every tile before you play · Outcomes are provably fair
-          (seed commit/reveal) or drawn with Chainlink VRF · Games require an applicable licence and
+          (seed commit/reveal) or drawn from verifiable randomness · Games require an applicable licence and
           are available only in permitted jurisdictions · 18+
         </span>
         <AgeBadge />

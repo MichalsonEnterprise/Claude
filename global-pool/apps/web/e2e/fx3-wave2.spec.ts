@@ -11,14 +11,8 @@
  * targets on 390 and the USDT unit on the shell chip. The default build WITHOUT the API is covered by
  * e2e/default-build-smoke.spec.ts.
  */
-import {
-  expect,
-  test,
-  type APIRequestContext,
-  type Browser,
-  type BrowserContext,
-  type Page,
-} from '@playwright/test';
+import { expect, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:4000';
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3000';
@@ -355,6 +349,9 @@ test.describe('public programme pages stay readable before onboarding (verify2 r
 });
 
 test.describe('geo and 18+ gates cover the wave-2 programme pages (verify2 privacy#2 / truth#5)', () => {
+  // These tests ARE about the first visit: the 18+ question / the cookie banner. Every other spec starts as a returning visitor
+  // (helpers/test.ts, fx22 runner#1); this block opts out explicitly.
+  test.use({ firstVisit: true });
   const PAGES = ['/vip', '/affiliates', '/winners', '/leaderboard', '/r/NOVAK27', '/account/vip'];
 
   test('a visitor from a restricted country gets the interstitial: no Play / sign-up / invite CTA, no click recorded', async ({

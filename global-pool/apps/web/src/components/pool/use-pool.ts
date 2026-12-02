@@ -25,6 +25,7 @@ import {
 } from '@/lib/api/pool';
 import { usePlayerDataReady } from '@/lib/api/player-ready';
 import { useAuth } from '@/lib/auth';
+import { serverNowMs, syncServerClock } from '@/lib/data/server-clock';
 import { DATA_SOURCE } from '@/lib/data/source';
 import { publicEnv } from '@/lib/env';
 
@@ -42,13 +43,25 @@ export const poolKeys = {
   region: () => ['pool', 'region'] as const,
 };
 
-/** Real clock in epoch ms, re-rendered every `tickMs`. null during SSR / the first render (no hydration drift). */
+/**
+ * The SERVER's clock in epoch ms (this device's clock plus the offset measured against the API — src/lib/data/server-clock.ts),
+ * re-rendered every `tickMs`. null during SSR / the first render (no hydration drift). A device whose clock is minutes or hours
+ * off still counts down to the same round close as everyone else (web#4, wave-4 verification). Mock data source: offset 0.
+ */
 export function useNow(tickMs = 1000): number | null {
   const [now, setNow] = React.useState<number | null>(null);
   React.useEffect(() => {
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), tickMs);
-    return () => window.clearInterval(id);
+    const read = () => serverNowMs();
+    setNow(read());
+    let live = true;
+    void syncServerClock().then(() => {
+      if (live) setNow(read());
+    });
+    const id = window.setInterval(() => setNow(read()), tickMs);
+    return () => {
+      live = false;
+      window.clearInterval(id);
+    };
   }, [tickMs]);
   return now;
 }

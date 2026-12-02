@@ -9,7 +9,8 @@
  *
  *   E2E_BASE_URL=http://localhost:3126 E2E_API_URL=http://localhost:4226 pnpm --filter @gp/web test:e2e -- e2e/vip.spec.ts
  */
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:4000';
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3000';

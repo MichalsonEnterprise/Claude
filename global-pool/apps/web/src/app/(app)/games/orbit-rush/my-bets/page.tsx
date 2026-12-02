@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { CrashSubpage, MyCrashBetsPage } from '@/components/games/crash/crash-pages';
 
 export const metadata: Metadata = {
-  title: 'My bets · Orbit Rush — GLOBAL POOL',
+  title: 'My bets · Orbit Rush',
   description: 'Your Orbit Rush bets, cash-outs and results in DEMO credits (no cash value), each with a link to verify the round.',
 };
 

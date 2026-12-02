@@ -4,7 +4,7 @@ import { Suspense } from 'react';
 import { BjFairnessPage } from '@/components/games/blackjack/bj-fairness';
 
 export const metadata: Metadata = {
-  title: 'Fairness — Twenty-One · GLOBAL POOL',
+  title: 'Fairness — Twenty-One',
   description: 'Re-create any Twenty-One shoe card by card from the revealed seed. DEMO credits only — no cash value.',
 };
 

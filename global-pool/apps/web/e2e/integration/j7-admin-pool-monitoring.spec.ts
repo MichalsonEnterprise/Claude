@@ -11,8 +11,11 @@
  *   4. Compliance requests the resume, Finance approves → entries open again, banner gone.
  *   5. The audit log lists the requests and decisions of both admins and the hash chain verifies.
  *
- * The breaker is a platform-wide switch, so this journey must run against the caller's OWN database (see _journey.ts:
- * E2E_DATABASE_URL + E2E_ADMINS_FILE) — and it always puts the switch back (resume request + approval) in `finally`.
+ * The breaker is a platform-wide switch, so this journey runs against the caller's OWN scratch database only (fx22, ds#11): it
+ * REFUSES to start without an explicit E2E_DATABASE_URL = globalpool_<key> (never the shared `globalpool` / `globalpool_test`,
+ * see helpers/db-guard.ts requireScratchDatabase) and E2E_ADMINS_FILE of that database (see _journey.ts). It always puts the
+ * switch back (resume request + approval) in `finally`, and a restore that FAILS fails the journey — loudly, because a run that
+ * leaves the platform paused is worse than a red test (the journey's own error, if any, is reported next to it).
  * No endpoint used here can choose a result, a winner or odds, edit a ledger row or move a balance.
  */
 import type { APIRequestContext, Page } from '@playwright/test';
@@ -29,6 +32,7 @@ import {
   currentRound,
   expect,
   json,
+  ownScratchDatabase,
   presetAgeGate,
   psql,
   shot,
@@ -38,6 +42,7 @@ import {
   watch,
   type DemoAdmin,
 } from './_journey';
+import { ensureOpenRound, releaseEnsuredRounds } from '../helpers/open-round';
 
 const J = 'j7';
 
@@ -128,7 +133,19 @@ async function normaliseBreaker(request: APIRequestContext, marin: DemoAdmin, os
 
 test.describe('J7 — admin pool monitoring: circuit breaker pause + resume through four-eyes, player + public effect, audit chain', () => {
   test.use({ viewport: VIEWPORT });
+
   test.setTimeout(900_000);
+
+  // Platform-wide state: never against the shared dev database, never without the caller naming its own (ds#11).
+  test.beforeAll(async () => {
+    ownScratchDatabase(); // FIRST: nothing below touches a database that is not the caller's own scratch copy
+    // the journey needs a round that accepts entries NOW (a seeded round closes at a fixed hour); the helper opens / extends one and
+    // removes what it opened (fx22)
+    await ensureOpenRound();
+  });
+  test.afterAll(() => {
+    releaseEnsuredRounds();
+  });
 
   test('read-only monitoring, then pause → approve → entries refused + banner → resume → open again → audit', async ({
     page,
@@ -157,6 +174,8 @@ test.describe('J7 — admin pool monitoring: circuit breaker pause + resume thro
       applied: breakerAuditRows('pool.circuit_breaker.applied'),
     };
 
+    let bodyFailed = false;
+    let bodyError: unknown;
     try {
       const a = await browser.newContext({ viewport: VIEWPORT });
       const ap = await a.newPage();
@@ -262,11 +281,24 @@ test.describe('J7 — admin pool monitoring: circuit breaker pause + resume thro
         await a.close();
         await b.close();
       });
-    } finally {
-      await normaliseBreaker(request, marin, osei).catch((e) =>
-        testInfo.annotations.push({ type: 'cleanup', description: `breaker restore failed: ${String(e).slice(0, 160)}` }),
-      );
-      signals.flush(testInfo);
+    } catch (e) {
+      bodyFailed = true;
+      bodyError = e;
     }
+    // The restore is part of the journey: the platform is put back whatever happened above, and a restore that fails FAILS the test.
+    let restoreError: unknown;
+    try {
+      await normaliseBreaker(request, marin, osei);
+    } catch (e) {
+      restoreError = e;
+    }
+    const say = (e: unknown) => (e instanceof Error ? e.message : JSON.stringify(e)).slice(0, 300);
+    signals.flush(testInfo);
+    if (restoreError) {
+      const message = `J7 could NOT put the pool circuit breaker back (the platform may still be paused): ${say(restoreError)}`;
+      testInfo.annotations.push({ type: 'cleanup', description: message });
+      throw new Error(bodyFailed ? `${message} — the journey itself had also failed: ${say(bodyError)}` : message);
+    }
+    if (bodyFailed) throw bodyError;
   });
 });

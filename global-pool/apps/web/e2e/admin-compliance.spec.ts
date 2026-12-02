@@ -16,10 +16,11 @@
  */
 import path from 'node:path';
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 import { chooseCategory } from './helpers/admin-dialog';
 
-import { admin, adminCode, adminSignIn, API, psql, type DemoAdmin } from './integration/_journey';
+import { admin, adminCode, adminSignIn, API, psqlWrite, type DemoAdmin } from './integration/_journey';
 
 /** Shape of the public geo probe the spec reads (the server decision for a declared country). */
 type GeoProbe = { declared: { permitted: boolean } };
@@ -58,16 +59,16 @@ test.describe('ADMIN › Compliance and System', () => {
   // behind for the specs that run after it. Scratch / dev database only: the same fixture resets the tests already run first
   // (the replica role skips the audit constraint trigger on purpose; the app itself can never write without an audit row).
   test.afterAll(() => {
-    psql(`delete from geo_rules where country_code = 'IS'`);
-    psql(`update admin_approvals set status = 'cancelled' where status = 'pending' and (action like 'system.%' or action like 'compliance.geo%')`);
-    psql(`set session_replication_role = replica; delete from system_settings where key = 'status.maintenance'`);
+    psqlWrite(`set session_replication_role = replica; delete from geo_rules where country_code = 'IS'`);
+    psqlWrite(`update admin_approvals set status = 'cancelled' where status = 'pending' and (action like 'system.%' or action like 'compliance.geo%')`);
+    psqlWrite(`set session_replication_role = replica; delete from system_settings where key = 'status.maintenance'`);
   });
 
   test('compliance walks the eight screens, screens a name, notes and escalates a case', async ({ page, browser }) => {
     test.setTimeout(300_000);
     const osei = admin('k.osei');
     // repeatable runs: the walk escalates one open case, so every run starts from its own fresh DEMO alert (scratch DB)
-    psql(
+    psqlWrite(
       `insert into aml_alerts (id, user_id, risk_level, rule, status, details, is_demo, created_at, updated_at) ` +
         `select gen_random_uuid(), id, 'high', 'velocity,account_age', 'open', '{"fixture":"e2e admin-compliance"}'::jsonb, true, now(), now() ` +
         `from users order by created_at limit 1`,
@@ -216,7 +217,7 @@ test.describe('ADMIN › Compliance and System', () => {
     test.setTimeout(300_000);
     const osei = admin('k.osei');
     const iyer = admin('s.iyer');
-    psql(`delete from geo_rules where country_code = 'IS'`);
+    psqlWrite(`set session_replication_role = replica; delete from geo_rules where country_code = 'IS'`);
     await adminSignIn(page, osei);
     await page.goto('/admin/compliance/restricted-countries');
     await expect(page.getByRole('heading', { name: 'Restricted countries', level: 1 })).toBeVisible();
@@ -296,10 +297,10 @@ test.describe('ADMIN › Compliance and System', () => {
     test.setTimeout(300_000);
     const osei = admin('k.osei');
     const iyer = admin('s.iyer');
-    psql(`update admin_approvals set status = 'cancelled' where status = 'pending' and action like 'system.%'`);
+    psqlWrite(`update admin_approvals set status = 'cancelled' where status = 'pending' and action like 'system.%'`);
     // repeatable runs: drop a maintenance setting left behind by an earlier run. Scratch DB only — the replica role skips
     // the audit constraint trigger on purpose for this one fixture reset; the app itself can never write without an audit row.
-    psql(`set session_replication_role = replica; delete from system_settings where key = 'status.maintenance'`);
+    psqlWrite(`set session_replication_role = replica; delete from system_settings where key = 'status.maintenance'`);
     await adminSignIn(page, osei);
     await page.goto('/admin/system/config');
     await expect(page.getByRole('heading', { name: 'System configuration', level: 1 })).toBeVisible();

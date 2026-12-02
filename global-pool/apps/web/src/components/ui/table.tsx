@@ -14,6 +14,7 @@ export function TableContainer({
   className,
   children,
   pinFirstColumn = true,
+  scrollLabel,
   ...props
 }: React.ComponentProps<'div'> & {
   /**
@@ -21,6 +22,12 @@ export function TableContainer({
    * a "more columns" chevron and a keyboard-reachable scroller. Turn off for a table whose first column is not the key.
    */
   pinFirstColumn?: boolean;
+  /**
+   * Accessible name of the scroller once it overflows (`"<scrollLabel> (scrolls sideways)"`). Falls back to the table's
+   * <caption>, then to "Table": two tables on one page MUST NOT both end up as "Table (scrolls sideways)" — pass a label
+   * (or a caption) that tells them apart.
+   */
+  scrollLabel?: string;
 }) {
   return (
     <div
@@ -33,7 +40,7 @@ export function TableContainer({
       )}
       {...props}
     >
-      <TableScrollAffordance />
+      <TableScrollAffordance label={scrollLabel} />
       {children}
     </div>
   );

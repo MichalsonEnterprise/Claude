@@ -8,6 +8,7 @@ import {
   announcementAudienceTier,
   approvedPhase,
   contentSchedule,
+  internalPathSchema,
   marketingRef,
   marketingTitle,
   publicTextProblem,
@@ -36,7 +37,8 @@ export const KIND_PERMISSION = {
 
 /** The copy fields a PLAYER or a visitor actually reads, per kind (what the public routes and the dispatcher serve). */
 const SERVED_TEXT_KEYS: Record<MarketingKind, readonly string[]> = {
-  banner: ['eyebrow', 'headline', 'body', 'ctaLabel'],
+  // a banner also serves its snapshot of the linked promotion's key terms line (verify5 security#3)
+  banner: ['eyebrow', 'headline', 'body', 'ctaLabel', 'keyTermsLine'],
   promotion: ['headline', 'body', 'ctaLabel'],
   announcement: ['title', 'message'],
   notification: ['title', 'body', 'ctaLabel'],
@@ -59,7 +61,11 @@ export function servedTextProblem(kind: MarketingKind, content: unknown): string
           const tr = (c.translations as Record<string, { title?: unknown; body?: unknown } | null | undefined> | undefined)?.[lang];
           return [tr?.title, tr?.body];
         })
-      : SERVED_TEXT_KEYS[kind].map((k) => c[k]);
+      : [
+          ...SERVED_TEXT_KEYS[kind].map((k) => c[k]),
+          // every key-terms value of a promotion is served too (to a banner, to a CMS page that links it): checked like the copy
+          ...(kind === 'promotion' ? Object.values((c.keyTerms ?? {}) as Record<string, unknown>) : []),
+        ];
   for (const v of texts) {
     if (typeof v !== 'string') continue;
     const problem = publicTextProblem(v, MARKETING_TEXT_SUBJECT);
@@ -67,6 +73,17 @@ export function servedTextProblem(kind: MarketingKind, content: unknown): string
     if (kind === 'cms_page' && unknownCmsTokens(v).length > 0) return 'A page may use only the tokens {key_terms_block} and {rg_link}';
   }
   return null;
+}
+
+/**
+ * A link read back from storage: the same-site path or `null` (verify5 security#3). `internalPathSchema` runs when a version is
+ * written; a banner, a page or a notification stored before the rule (or by hand) is re-validated on every read and an invalid link is
+ * dropped, never rendered (`javascript:alert(1)`, `//evil.example/t`).
+ */
+export function servedHref(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const parsed = internalPathSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }
 
 export const itemRef = (item: Pick<MarketingItem, 'kind' | 'number'>) =>

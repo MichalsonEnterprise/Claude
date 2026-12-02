@@ -60,7 +60,7 @@ explains a locked state (`cooling_off`, `self_excluded`, `region`, `suspended`, 
 | GET · PUT | `/preferences` | player | mirror / alias of the one public-boards setting (**off by default**, §8) |
 | GET | `/welcome` | player | PROMO-05: terms, status, bonus balance, wagering progress, activity, timeline — **side-effect free** |
 | POST | `/welcome/opt-in` | claim | `{ accepted: true, termsVersion, idempotencyKey }` |
-| POST | `/welcome/forfeit` | player | `{ confirmed: true }` — removes only the bonus |
+| POST | `/welcome/forfeit` | player | `{ confirmed: true, idempotencyKey }` — removes only the bonus. The key is REQUIRED (`400 VALIDATION_FAILED`, `idempotencyKey: expected string`, without it); a replay of the same key answers the first result with `"replayed": true`. Answer `{ status: 'forfeited', forfeited: '50.00', … }` (verify5 web#12) |
 
 **There is no endpoint — admin or otherwise — that edits a ranking, a tournament result, a prize, a balance or a claim.**
 (e2e asserts such paths are 401/404; the DB rejects UPDATE on `promo_claims`, any change of rank / points / prize / window

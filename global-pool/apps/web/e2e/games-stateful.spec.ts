@@ -13,7 +13,8 @@
  *
  *   E2E_BASE_URL=http://localhost:3121 E2E_API_URL=http://localhost:4221 pnpm --filter @gp/web exec playwright test e2e/games-stateful.spec.ts
  */
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test } from './helpers/test';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:4000';
 const uniq = () => Math.random().toString(36).slice(2, 10);

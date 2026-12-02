@@ -5,6 +5,8 @@ import * as React from 'react';
 
 import {
   ChipSpecimen,
+  DEMO_SEED,
+  DEMO_WIN_NONCE,
   Die,
   HistoryStrip,
   MultiplierReadout,
@@ -13,6 +15,8 @@ import {
   RouletteCell,
   SeedDisplaySpec,
   VerifierSpec,
+  demoDiceHistory,
+  demoDiceRound,
   type CellState,
   type ChipState,
 } from '@/components/design-system/game-parts';
@@ -35,6 +39,7 @@ import { NoCashValueLabel } from '@/components/games/kit';
 
 import { regionAttrs } from '@/components/design-system/scroll-box';
 import { DsSection, Specimen } from './ds';
+import { DEFERRED_SECTIONS } from './section-meta';
 
 /**
  * CMP-15 Game components (Figma 23:11968): the per-game sets — roulette, crash, dice, coin, cards — as the product
@@ -89,7 +94,7 @@ function Slips() {
   );
 }
 
-export function GameComponentsSection() {
+export function GameComponentsBody() {
   const cells: { n: number; label: string }[] = [
     { n: 32, label: 'Red' },
     { n: 15, label: 'Black' },
@@ -97,11 +102,7 @@ export function GameComponentsSection() {
   ];
   const cellStates: CellState[] = ['default', 'hover', 'bet', 'winning'];
   return (
-    <DsSection
-      id="game-components"
-      title="Game components (CMP-15)"
-      description="Per-game component sets for roulette, crash, dice, coinflip and cards. Real game parts where they exist, spec-level components where a part lives inside a page. Games run on DEMO credits — no cash value, fees 0.00 — and every outcome comes from the shared provably-fair maths."
-    >
+    <>
       <div className="flex flex-wrap items-center gap-3">
         <DemoBadge size="m" />
         <NoCashValueLabel />
@@ -145,9 +146,12 @@ export function GameComponentsSection() {
         <OddsDisplay state="out-of-range" target="1.50" />
       </Specimen>
 
-      <Specimen label="Game/Result Banner — Win · Lose · Push · Blackjack · Bust (equal weight, icon + words, net in DEMO credits)" bodyClassName="grid gap-4 laptop:grid-cols-2 items-start">
-        <ResultBannerSpec kind="win" detail="Pool Dice · roll over 50.50 · roll 73.21" net="10.00" round="Round D-88213 · nonce 417" />
-        <ResultBannerSpec kind="lose" detail="Pool Dice · roll over 50.50 · roll 31.07" net="-10.00" round="Round D-88214 · nonce 418" />
+      <Specimen label="Game/Result Banner — Win · Lose · Push · Blackjack · Bust (equal weight, icon + words, net in DEMO credits; the dice rolls are computed with the shared fair maths)" bodyClassName="grid gap-4 laptop:grid-cols-2 items-start">
+        {/* the two dice banners are COMPUTED from the DEMO seed pair (nonce 422 wins, nonce 417 — the verifier below — loses): never a typed roll */}
+        {[DEMO_WIN_NONCE, DEMO_SEED.nonce].map((nonce) => {
+          const d = demoDiceRound(nonce);
+          return <ResultBannerSpec key={nonce} kind={d.win ? 'win' : 'lose'} detail={d.detail} net={d.net} round={d.round} />;
+        })}
         <ResultBannerSpec kind="push" detail="Twenty-One · dealer 19, you 19" net="0.00" round="Hand BJ-40516 · nonce 90" />
         <ResultBannerSpec kind="blackjack" detail="Twenty-One · natural 21 · pays 3:2" net="15.00" round="Hand BJ-40517 · nonce 91" />
         <ResultBannerSpec kind="bust" detail="Twenty-One · you 24 · dealer stands" net="-10.00" round="Hand BJ-40518 · nonce 92" />
@@ -156,7 +160,7 @@ export function GameComponentsSection() {
       <Specimen label="Game/History Strip — Roulette · Crash · Dice · Coinflip (newest first, outlined; independence footnote)" bodyClassName="grid gap-4 laptop:grid-cols-2 items-start">
         <HistoryStrip game="roulette" items={['19', '5', '32', '0', '14', '27', '8', '36', '11', '23', '3', '30']} />
         <HistoryStrip game="crash" items={['2.47', '1.00', '5.18', '1.34', '12.40', '1.92', '3.10']} />
-        <HistoryStrip game="dice" items={['73.21', '31.07', '55.60', '12.80', '88.04', '49.99']} />
+        <HistoryStrip game="dice" items={demoDiceHistory()} />
         <HistoryStrip game="coinflip" items={['H', 'T', 'T', 'H', 'H', 'T', 'H', 'T', 'T', 'H', 'T', 'H']} />
       </Specimen>
 
@@ -252,6 +256,15 @@ export function GameComponentsSection() {
           />
         </div>
       </Specimen>
+    </>
+  );
+}
+
+/** The section as the catalogue shows it: the heading (server-rendered anchor) + the body. */
+export function GameComponentsSection() {
+  return (
+    <DsSection {...DEFERRED_SECTIONS['game-components']}>
+      <GameComponentsBody />
     </DsSection>
   );
 }

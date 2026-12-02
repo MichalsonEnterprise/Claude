@@ -57,7 +57,7 @@ export class ExclusionsService {
 
   /**
    * `canSeeHandle`: the @handle names a person and is shown only to a holder of `users.pii.read` (verify4 security#6). Everybody else
-   * who may read the register (Compliance, the Read-only auditor, Support …) sees the pseudonymous GP- id only; the handle is `null`.
+   * who may read the register (Compliance, the Read-only auditor, Support …) sees the platform GP- id only (an internal identifier that is linkable to the person through the user record, NOT anonymised data); the handle is `null`.
    */
   private row(
     r: RgSelfExclusion & { user: { publicId: string; handle: string | null } },
@@ -82,7 +82,7 @@ export class ExclusionsService {
   }
 
   /**
-   * Search the register. By the pseudonymous GP- id for everybody; by @handle (substring) ONLY with `users.pii.read`: otherwise a reader
+   * Search the register. By the GP- id (an internal, linkable identifier, not anonymised) for everybody; by @handle (substring) ONLY with `users.pii.read`: otherwise a reader
    * could learn whether a NAMED person is self-excluded by typing the name (verify4 security#6). Without the right a handle search
    * simply finds nothing — the same answer as for a name that is not in the register.
    */
@@ -158,7 +158,7 @@ export class ExclusionsService {
   }
 
   /**
-   * Regulator export (CSV): who (pseudonymous GP- id; the @handle only with `users.pii.read` and an explicit flag),
+   * Regulator export (CSV): who (internal GP- id, linkable to the person; the @handle only with `users.pii.read` and an explicit flag),
    * what, when, status. Never names, emails or birth dates. Reason required, watermarked, SHA-256, audited.
    */
   async export(admin: AuthAdmin, input: RgExportInput, meta: RequestMeta, now = new Date()): Promise<RgExportResult> {

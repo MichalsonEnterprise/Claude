@@ -17,13 +17,16 @@ import { fileURLToPath } from 'node:url';
 
 import {
   expect,
-  test as base,
   type APIRequestContext,
   type APIResponse,
   type BrowserContext,
   type Page,
   type TestInfo,
 } from '@playwright/test';
+
+import { AGE_COOKIE, ageConfirmationCookieValue } from '../helpers/browser-state';
+import { assertDemoDatabase, requireExplicitDatabase, requireScratchDatabase } from '../helpers/db-guard';
+import { test } from '../helpers/test';
 
 export const API = process.env.E2E_API_URL ?? 'http://localhost:4302';
 export const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3302';
@@ -34,33 +37,25 @@ export const SHOTS = path.join(HERE, '../../test-results/e2e-journeys-shots');
 
 export const uniq = () => Math.random().toString(36).slice(2, 10);
 
-// ── PUB-22 age gate ───────────────────────────────────────────────────────────────────────────
+// ── browser state (cookie banner PUB-23 + age gate PUB-22) ───────────────────────────────────────
 
 /**
- * The state a visitor has after confirming 18+ on the PUB-22 gate (cookie `gp_age_ok=<epoch s>.<country>`,
- * src/components/compliance/storage.ts). Guest pages on gambling surfaces (/, /pool/**, /games/**) otherwise open
- * behind the age-gate modal. The gate itself is covered by e2e/gates.spec.ts.
+ * Every journey page / context starts as a RETURNING visitor — the cookie banner answered, the 18+ gate confirmed — through the
+ * shared `test` (helpers/test.ts, fx22 runner#1): at 390 the banner covers half of a game screen. A journey that tests the banner
+ * or the gate itself says `test.use({ firstVisit: true })`; the gate is covered by e2e/gates.spec.ts.
+ */
+export { test };
+export { expect };
+
+/**
+ * The 18+ confirmation on a context a spec opens itself. `browser.newContext()` already gets it from the shared `test`; this stays
+ * for contexts created with an explicit `storageState` and for specs written before the shared fixture.
  */
 export async function presetAgeGate(context: BrowserContext, baseURL = BASE, country = 'PT') {
   await context.addCookies([
-    { name: 'gp_age_ok', value: `${Math.floor(Date.now() / 1000)}.${country}`, url: baseURL },
+    { name: AGE_COOKIE, value: ageConfirmationCookieValue(new Date(), country), url: baseURL },
   ]);
 }
-
-/**
- * Journey `test`: every page context starts with the age gate confirmed (G05). Contexts a spec opens itself
- * (`browser.newContext()`) call `presetAgeGate()` when they visit a guest gambling page.
- */
-export const test = base.extend<{ ageGateConfirmed: void }>({
-  ageGateConfirmed: [
-    async ({ context, baseURL }, use) => {
-      await presetAgeGate(context, baseURL ?? BASE);
-      await use();
-    },
-    { auto: true },
-  ],
-});
-export { expect };
 
 /** E2E_VIEWPORT=390 runs the journeys on the mobile layout (390 × 844); default desktop 1440 × 1024. */
 export const MOBILE = process.env.E2E_VIEWPORT === '390';
@@ -142,8 +137,32 @@ export function totpAt(secretBase32: string, step: number): string {
 }
 export const timeStep = () => Math.floor(Date.now() / 30_000);
 
+/**
+ * Reads (and only reads — see `psqlWrite`) through the database of the run. The database is checked EVERY time: a local DEMO /
+ * test database, never a production-looking name, never with real money on (helpers/db-guard.ts, fx22 ds#11).
+ */
 export function psql(sql: string): string {
+  assertDemoDatabase(DB);
   return execFileSync('psql', [DB, '-At', '-c', sql], { encoding: 'utf8' }).trim();
+}
+
+/**
+ * A statement that CHANGES the database (an UPDATE / DELETE / INSERT of a fixture, a cancelled request). It never falls back to
+ * the shared default database: `E2E_DATABASE_URL` must be set to the database of the API under test, and it must be a local
+ * DEMO one. Use this — not `psql` — for every write.
+ */
+export function psqlWrite(sql: string): string {
+  const url = process.env.E2E_DATABASE_URL;
+  requireExplicitDatabase(url);
+  return execFileSync('psql', [url!, '-At', '-c', sql], { encoding: 'utf8' }).trim();
+}
+
+/**
+ * For a journey that flips PLATFORM-WIDE state (J7: the pool circuit breaker): the caller's OWN scratch database, explicitly named,
+ * and never the shared dev database. Call it before the first request.
+ */
+export function ownScratchDatabase(): string {
+  return requireScratchDatabase(process.env.E2E_DATABASE_URL).database;
 }
 
 /**

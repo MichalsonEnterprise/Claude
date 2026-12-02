@@ -6,6 +6,7 @@ import {
   createAdmin,
   createTestApp,
   demoDeposit,
+  ensureChainChecked,
   enrol2fa,
   newPlayer,
   totp,
@@ -167,6 +168,7 @@ describe('admin RBAC, MFA re-auth and the hash-chained audit log', () => {
       .expect(403);
     expect(round.body.error.details.restriction).toBe('gaming_blocked');
 
+    await ensureChainChecked(t);
     const verify = await t.http().get('/admin/audit-logs/verify').set(bearer(token)).expect(200);
     expect(verify.body).toMatchObject({ ok: true, firstBrokenSeq: null });
     const list = await t

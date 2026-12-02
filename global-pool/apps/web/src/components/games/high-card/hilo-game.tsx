@@ -29,6 +29,7 @@ import {
   StatefulGameLayout,
   VerifyDrawer,
   insufficientCopy,
+  moveRefusalCopy,
   parseStake,
   roundBlockingKind,
   stakeProblem,
@@ -213,6 +214,8 @@ export function HighCardGame() {
   const offlineWithRun = r.open && !gate.online;
   const canAct = r.open && !r.landing && !r.busy && !r.reconnecting && gate.online && !auto.running;
   const canCashOut = canAct && !!round?.cashOutValue;
+  // games#0: after `maxCards` cards the run can no longer SKIP — it can still call (a win or a loss ends it) or cash out
+  const skipClosed = Boolean(r.open && round && round.skipAllowed === false);
 
   // ── intents ──────────────────────────────────────────────────────────────────────────────────
   const start = React.useCallback(() => {
@@ -224,8 +227,9 @@ export function HighCardGame() {
   const act = React.useCallback(
     (action: HiloAction) => {
       if (!canAct || !bet || bet.status !== 'active') return;
-      // a call that cannot lose is not offered (the server refuses it as well)
+      // a call that cannot lose is not offered (the server refuses it as well); skipping is closed at the card limit
       if (action !== 'skip' && !round?.offer?.[action]) return;
+      if (action === 'skip' && round?.skipAllowed === false) return;
       const id = bet.id;
       void r.run('action', (key) => highCardApi.act(id, action, key), null);
     },
@@ -335,10 +339,9 @@ export function HighCardGame() {
       >
         The server may have received it. Reload the run to see exactly where it stands — a move is never applied twice.
       </PanelNotice>
-    ) : e.kind === 'conflict' ? (
-      <PanelNotice title="That run is already over">
-        The server no longer has this run open — it may have been finished in another tab or on another device, so that
-        move was not made and nothing was charged. The table shows how the run ended.
+    ) : moveRefusalCopy(e, 'run') ? (
+      <PanelNotice title={moveRefusalCopy(e, 'run')!.title} tone={e.kind === 'action_not_allowed' ? 'warning' : 'info'}>
+        {moveRefusalCopy(e, 'run')!.body}
       </PanelNotice>
     ) : (
       <RefusalNotice
@@ -489,13 +492,13 @@ export function HighCardGame() {
       size="l"
       block
       className={cn('min-h-12 justify-center', extra)}
-      disabled={!canAct}
+      disabled={!canAct || skipClosed}
       onClick={() => act('skip')}
       leadingIcon={<SkipForward aria-hidden />}
       aria-keyshortcuts="S"
       data-testid="hilo-skip"
     >
-      Skip this card (free)
+      {skipClosed ? 'Skipping closed — card limit' : 'Skip this card (free)'}
     </Button>
   );
 
@@ -694,6 +697,15 @@ export function HighCardGame() {
         onCall={act}
       />
       {!desktop && r.open && skipButton()}
+      {skipClosed && round && (
+        <div className="mx-auto w-full max-w-[620px]" data-testid="hilo-card-limit">
+          <PanelNotice tone="warning" title="Card limit reached — skipping is closed">
+            This run has drawn {round.cardsDrawn ?? round.maxCards ?? 200} cards, the most a run may skip through. You can still
+            call higher or lower — a right call keeps the run going, a wrong call ends it — and cash out whenever you have a right
+            call. Nothing was settled for you and your stake is still held.
+          </PanelNotice>
+        </div>
+      )}
       <RunStrip round={round} open={r.open && !r.landing} />
       {status && (
         <p

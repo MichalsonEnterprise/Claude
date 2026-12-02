@@ -22,11 +22,22 @@ import {
   VIEWPORT,
   watch,
 } from './_journey';
+import { ensureOpenRound, releaseEnsuredRounds } from '../helpers/open-round';
 
 const J = 'j5';
 
 test.describe('J5 — self-exclusion 6 months: blocks play + deposits, never withdrawals, cannot be shortened', () => {
   test.use({ viewport: VIEWPORT });
+
+  // The journey needs a round that accepts entries NOW. A seeded database's round closes at a fixed hour, so without this the journey
+  // passes in the morning and fails after the close (wave-4 verify: "round #1249 must accept entries now (status scheduled …)"). The helper
+  // writes only the rounds window through E2E_DATABASE_URL (scratch/DEMO databases only) and removes what it opened (fx22).
+  test.beforeAll(async () => {
+    await ensureOpenRound();
+  });
+  test.afterAll(() => {
+    releaseEnsuredRounds();
+  });
   test.setTimeout(300_000);
 
   test('fresh player self-excludes and every module honours it', async ({ page, request }, testInfo) => {
