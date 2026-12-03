@@ -495,7 +495,7 @@ function HeroCarousel() {
         {active.content}
       </div>
       {slides.length > 1 && (
-        <div className="absolute top-4 right-4 z-20 flex h-10 items-center gap-1 rounded-full bg-ink-950/60 pr-1 pl-3 backdrop-blur-sm max-tablet:top-auto max-tablet:right-3 max-tablet:bottom-3 max-tablet:h-12">
+        <div className="absolute top-4 right-4 z-20 flex h-10 items-center gap-1 rounded-full bg-ink-950/60 pr-1 pl-3 backdrop-blur-sm max-lg:h-12 max-tablet:top-auto max-tablet:right-3 max-tablet:bottom-3">
           {slides.map((s, i) => (
             <button
               key={s.id}
@@ -503,7 +503,7 @@ function HeroCarousel() {
               onClick={() => setIndex(i)}
               aria-label={`Show slide ${i + 1}: ${s.label}`}
               aria-current={s.id === active.id ? 'true' : undefined}
-              className="flex h-8 items-center px-1 max-tablet:h-11 max-tablet:min-w-11 max-tablet:justify-center"
+              className="flex h-8 items-center px-1 max-lg:h-11 max-lg:min-w-11 max-lg:justify-center"
             >
               <span
                 className={cn(
@@ -517,7 +517,7 @@ function HeroCarousel() {
             type="button"
             onClick={() => setPlaying((p) => !p)}
             aria-label={playing ? 'Pause slideshow' : 'Play slideshow'}
-            className="ml-1 flex size-8 items-center justify-center rounded-full text-icon-default hover:bg-surface-hover max-tablet:size-11"
+            className="ml-1 flex size-8 items-center justify-center rounded-full text-icon-default hover:bg-surface-hover max-lg:size-11"
           >
             {playing ? (
               <Pause aria-hidden className="size-4 fill-current" />

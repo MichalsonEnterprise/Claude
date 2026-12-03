@@ -136,6 +136,12 @@ Repository: `/home/user/Claude` (branch `claude/keen-wozniak-q8eb3p`). The platf
 - **New migrations take a timestamp AFTER `20261204090000`** (one prefix per agent, so parallel fix rounds never collide); an applied migration is never edited — a wrong comment in an old header is corrected in the docs, not in the file.
 - **Hiding a field is a contract change for the web.** `GET /admin/users` and `/admin/users/{id}` now return `null` (not `0` / `[]`) for AML data a reader may not see (fx19): a client must treat `null` as "not yours to see".
 
+## API e2e test infrastructure (fx24, re-verification runner#2, #3, #4)
+- **File order is fixed.** `apps/api/vitest.e2e.config.mts` uses `E2ePathSequencer` (`test/e2e-sequencer.mts`): files run sorted by path, NOT by the Vitest results cache under `node_modules/.vite` (which put failed and never-seen files first and so hid order-dependent flakes). The unit config is untouched. A new e2e file must pass in its place in that order, alone on a fresh `_test` database, and a second time on the same database.
+- **`test/setup-env.ts` pins `CRASH_LOOP_ENABLED='false'`** (and the other job flags): a value exported in the caller's shell no longer leaks into the run. A crash spec drives `CrashEngineService.tick(at)` with a pinned `GameClock` and computes every time window from THAT clock, never from `Date.now()`; a window that mixes the two fails as soon as another file has left rounds hours ahead of the wall clock.
+- **`totp(secret, offset)` (test/helpers.ts):** the server accepts the current 30 s step plus or minus one, each step once per admin. A code made with a NEGATIVE offset is valid only until the end of the current step, so the helper waits for the next step when fewer than 5 s remain; prefer offset `0` and `+1`; never use `-2` or lower.
+- **Public and player response headers have one policy** (`src/common/cache-control.ts`): player routes are exactly `private, no-store`; public routes are listed with a reason in `PUBLIC_CACHE_POLICIES` (docs/API.md, "Cache-Control table (public routes)"), anything unlisted is `no-store`, and an error envelope is always `no-store`. A new route that needs different caching is added to that table, and `test/fx24-cache-control.e2e-spec.ts` checks the table against the code and the docs row by row.
+
 ## Stack & layout
 ```
 global-pool/

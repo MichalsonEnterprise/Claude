@@ -459,14 +459,14 @@ describe('truth#13 · the weekly reward title names what it is a share of', () =
 });
 
 describe('hero carousel controls are 44 px targets on a phone (fx6 hand-off, truth#7 remainder)', () => {
-  it('the slide dots and the pause button carry the mobile 44 px classes', async () => {
+  it('the slide dots and the pause button carry the 44 px classes below 1024 px', async () => {
     const html = await renderHome(<HeroSection />);
     const dots = [...html.matchAll(/<button[^>]*aria-label="Show slide[^"]*"[^>]*class="([^"]*)"/g)];
     const pause = html.match(/<button[^>]*aria-label="(?:Pause|Play) slideshow"[^>]*class="([^"]*)"/);
     expect(dots.length).toBeGreaterThan(1);
-    for (const d of dots) expect(d[1]).toMatch(/max-tablet:h-11/);
-    for (const d of dots) expect(d[1]).toMatch(/max-tablet:min-w-11/);
-    expect(pause?.[1]).toMatch(/max-tablet:size-11/);
+    for (const d of dots) expect(d[1]).toMatch(/max-lg:h-11/);
+    for (const d of dots) expect(d[1]).toMatch(/max-lg:min-w-11/);
+    expect(pause?.[1]).toMatch(/max-lg:size-11/);
   });
 });
 

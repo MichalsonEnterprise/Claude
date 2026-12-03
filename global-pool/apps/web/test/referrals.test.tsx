@@ -176,7 +176,7 @@ const stats = (over: Partial<StatsView> = {}): StatsView => ({
     {
       date: '2026-11-25',
       kind: 'cancelled',
-      text: 'Round #1245 was cancelled — fees refunded, so no commission',
+      text: 'Round #1245 was cancelled — stakes refunded, platform fee kept, so no commission',
     },
     { date: '2026-12-01', kind: 'pending', text: '0.62 pending until round #1248 settles' },
   ],
@@ -297,7 +297,7 @@ const earnings = (over: Partial<EarningsView> = {}): EarningsView => ({
         fees: '1.50',
         commission: '0.00',
         settledAt: null,
-        note: 'No commission — the round was cancelled and its 1.50 fees were refunded',
+        note: 'No commission — the round was cancelled: stakes were refunded and its platform fees (1.50) were kept',
         isDemo: false,
       },
     ],
@@ -844,7 +844,7 @@ describe('USR-R4 earnings', () => {
       'Round #1,248',
       'Pending — settles after the draw',
       'Round #1,245',
-      'cancelled and its 1.50 fees were refunded',
+      'stakes were refunded and its platform fees (1.50) were kept',
       '1–3 of 3 rounds',
     ]) {
       expect(html, t).toContain(t);

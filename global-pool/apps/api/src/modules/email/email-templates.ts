@@ -24,7 +24,7 @@ const escapeHtml = (s: string) =>
 export function renderNotificationEmail(input: NotificationEmailInput): EmailContent {
   const link = `${input.appUrl.replace(/\/$/, '')}${input.path ?? '/account/notifications'}`;
   const phishing = input.antiPhishingCode
-    ? `Your anti-phishing code: ${input.antiPhishingCode}. Genuine GLOBAL POOL emails always show it.`
+    ? `Your anti-phishing code: ${input.antiPhishingCode}. Notification emails from GLOBAL POOL include it.`
     : 'Tip: set an anti-phishing code in Account → Security so you can recognise genuine GLOBAL POOL emails.';
   const subject = `[DEMO] ${input.title} — GLOBAL POOL`;
   const text = [

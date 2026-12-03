@@ -433,7 +433,7 @@ export function GamesLobby({ previewRestricted = false }: { previewRestricted?: 
   );
   const sortSelect = (
     <Select value={f.sort} onValueChange={(v) => set({ sort: v })}>
-      <SelectTrigger size="m" aria-label="Sort games" className="min-h-11 w-full tablet:min-h-10 tablet:w-[220px]">
+      <SelectTrigger size="m" aria-label="Sort games" className="min-h-11 w-full tablet:w-[220px] lg:min-h-10">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
