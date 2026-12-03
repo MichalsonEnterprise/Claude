@@ -1,0 +1,354 @@
+{
+ "note": "Re-verification of the wave-4 fix round, part C: end-to-end runner on a0472ba plus the independent web / design-system / accessibility / truthfulness skeptic. The API skeptic is docs/reports-p1-interfaces-verify-all-reverify-api.json. Triage and fixes: see the fx24 fix round.",
+ "runner": {
+  "summary": "HEAD tested: a0472ba (source identical to 592ff7c). The repo moved while I ran, to e6544e1 and then fa04073 (d8771b9, e6544e1 and fa04073 are NOT covered by my builds; I read the Playwright specs and test files from the moving tree). Everything below ran against a0472ba builds on my own DBs/ports (cleaned up: step 10).\n\nSTEP 1 Static: PASS. Earlier runner, logs/step1-*.log, not rerun by me. shared 24 files/2101 tests, tokens 95, API unit 52 files/415, web unit 69 files/2347, forge 4 suites/68, typecheck+lint rc0 for shared/api/web.\nSTEP 2 API e2e: PARTIAL. Earlier runner. run1 fresh 825/826 (games-crash-history.e2e-spec.ts:115), run2 fresh 825/826 (closeout-pass2-api-b R18b, :250), run3 dirty 826/826, 63 files, 356 s. Alone: admin-games 20/20, rbac-catchup 5/5, fx16-games-status 5/5 twice, closeout-pass2-api-b 11/11 twice. Both red runs are test defects, not product (causes below). I reproduced the first one (step 11 below).\nSTEP 3 Dev stack, seed chain x2, migrate diff, upgrade path: PASS. Earlier runner; I only re-read log tails. 8 seed scripts, pass 1 and pass 2, ledger reconciliation ok, `prisma migrate diff` prints 'No difference detected' for both globalpool_w4r and the upgrade DB globalpool_w4rup.\nSTEP 4 Builds: PASS with one minor. Builds by earlier runner: default and API-data both 'Compiled successfully' (101 s / 105 s), 209 static pages, 0 'warn' lines in build-api.log and build-default.log. My own first-load comparison (logs/firstload-compare-w4r.log): 220 routes, shared 106 kB unchanged, design-system 569 to 434 kB (fx21 claim true). BUT the fix round added JS: 209 of 220 routes grew vs the verify build, median +5 kB, max +21 on /games/[slug]; fx21's unexplained +4-8 kB is not closed.\nSTEP 5 Playwright, 64 specs one file at a time: PASS with one spec defect. pass 1 (recreated DB) 453 pass/0 fail/35 skip; pass 2 (same dirty DB) 448 pass/1 fail/33 skip (logs/pw-p1.tsv, pw-p2.tsv, pw-p2b.tsv, pw-p2c.tsv; pass 1 and the first half of pass 2 by earlier runner, the 35-spec remainder and fx17 re-run by me). The one failure, fx17-admin-ui security#6 on the OLD spec, is a spec defect: it asserted a row on page 1 of a register that grows every run ('Showing 1-20 of 38'); e6544e1 fills '@player_0301' first and the re-run passes 9/9 (logs/pw-p2fx17b-fx17-admin-ui.log), so the Compliance handle search works. Skips are by design or time dependent: default-build-smoke 32 (API-data stack), j6 1 (no dev close/draw/settle helper), fx20-public-wave4 web#4 2 in pass 1 only (skips when no OPEN round).\nSTEP 6 Crawler + own measures: PASS for the crawler, minors from my measures. Mine. 2220 visits (guest 142, nova 137, new-player 137, four admin roles 81 each, x 1440/768/390): 0 counted problems, 0 page errors, 0 console errors that are not an expected 403, 0 dead links, 0 px overflow on every visit, 0 tablet-nav violations on 21 shell pages, 5 tablet advisories (unpinned tables). The 64 listed API 403s are all expected-for-role. Own measures at 390: exactly one h1 on all 18 existing public routes; cookie banner 110 px = 13.0 % of the 844 px viewport, no overlap with the bottom nav or the pool/dice sticky bars and no covered primary button; many controls under 44 px (finding below).\nSTEP 7 Screenshots + LOOK at 25: PASS, 25/25 viewed (/tmp/gp-w4r/shots/INDEX.md).\nSTEP 8 curl probes: PASS with nits. a) PASS (catalogue-only slugs 200 playable false, bets 404). b) PASS with 3 nits (Cache-Control gaps, swagger off gives 404 on /docs and /docs-json, error envelopes carry request id). c) RBAC matrix 0 admin 5xx, 0 admin responses without private,no-store; user-detail redaction and e-mail search behave per the permission matrix (contract mismatch below). d) PASS hard limits: 46 guessed admin write paths all 404 for super_admin/finance/compliance, 13 ledger-class table fingerprints identical before/after. e) PASS bet gate on a 4-connection pool: 12 simultaneous stakes x 11 routes = 132/132 201 (plain), 132/132 201 after a real cold start (inside an Orbit Rush betting window), and 0 5xx right after real four-eyes pause and resume of pool-dice; the only 5xx are 503 GAME_PAUSED on pool-dice while paused, which is the designed reply. f) 29 of 30 stray SQL statements as the app role refused; the one allowed (UPDATE of the stake of an open game_result) is documented in GAMES.md:372.\nSTEP 9 Docs truth: PARTIAL. dev-ledger.json parses, 305 rows, 305 unique ids (earlier). The step-9 ids are rows of design/figma-build/ledger.json (306 rows), all marked VERIFIED there. What I can honestly confirm as implemented: DS-07, CMP-15, CMP-16, CMP-17, MOB-12, PRO-07, PRO-08, PRO-10. Partial: DS-08 and CMP-11 (chart label defect, DS-08 validator card not read), PRO-06 (server-side insufficient-balance and some branches not driven in a browser), PRO-09 (F2 'broadcasting' end step not driven). Details in verified/findings.\nSTEP 10 Cleanup: DONE. Killed my web (pid 869) and API, dropped globalpool_w4r, globalpool_w4r_test, globalpool_w4rup, removed apps/web/.next-w4r* and apps/api/.dev/dist-w4r, flushed redis db 8, git checkout of tsconfig.json and next-env.d.ts changed 0 paths (already clean). Kept shots, crawl, logs, NOTES.md under /tmp/gp-w4r.\n\nSTEP 11 (extra duty) cause of the two intermittent API e2e failures, without rerunning the suite.\nHypothesis 1 (crash-round clock/ordering dependence on rounds left by earlier files): CONFIRMED as the mechanism, NOT proven as to which earlier file left the rounds in the orchestrator's runs. Proof: on a fresh DB I planted two crashed rounds (numbers 101 and 102, a crashed round cannot be UPDATEd, trigger gp_crash_round_guard, so INSERT) 3 h ahead; the OLD spec then fails with 'AssertionError: expected 2 to be +0' at :115:29, identical to api-e2e-run1.log:40-48, and the HEAD spec (latest-crashedAt aggregate) passes on the same state (logs/chh-planted-w4r.log). The spec starts at T = max(now, highest-NUMBER round's nextRoundAt+1) and `rounds()` counts every crashed round with crashedAt >= from (crash.service.ts:615), so any lower-numbered round written at a later clock breaks `future`. Two further facts: (a) vitest orders files by a cache shared by every run in this checkout, never-seen files first, then FAILED first, then longest first (vitest/dist/chunks/coverage.DM_a_rWm.js:48-75), so order is not alphabetical, changes whenever anyone runs vitest, and a failed file jumps to the front of the next run where it passes (self-masking); (b) setup-env.ts pins JOBS_ENABLED=false but not CRASH_LOOP_ENABLED, so a shell with CRASH_LOOP_ENABLED=true (my env.sh in run1) makes every test app run the live loop; with the GameClock pinned by promotions/vip/games files the loop writes rounds at virtual times (replay: 1 round >1 h ahead after promotions.e2e, 9 after public-identity, up to +5.9 days; logs/chh-exp-on-w4r.log). In that mode BOTH the old spec (:123) and the HEAD spec (:126) fail on 'expected 12 to be less than or equal to 1', because stats() windows on clock.now() (crash.service.ts:661) while the spec's `since` uses real Date.now(). With the loop unset, replaying the 13 crash-touching files that precede it in cached order, one file at a time, on a fresh DB produced no round more than 8 minutes ahead and both specs passed (logs/chh-exp-off-w4r.log).\nSmallest fix: (1) add CRASH_LOOP_ENABLED:'false' to test/setup-env.ts; (2) in games-crash-history compute `since` from the pinned clock (new Date(clock.now().getTime()-24h)) or drop the |diff|<=1 assertion; (3) keep the :115 latest-aggregate already in e6544e1.\nHypothesis 2 (TOTP step-boundary race in the test helper): CONFIRMED. An offset -1 code is valid only to the end of the current 30 s step (logs/totp-window-w4r.log: valid at 29.9 s, invalid at 30.1 s); admin login costs 32 ms idle to 116 ms under load (argon2id, logs/argon-latency-w4r.log); 13 call sites use -1, one inside Promise.all at closeout-pass2-api-b.e2e-spec.ts:250. The e6544e1 guard in helpers.ts waits only when more than 29 s into the step, leaving 1 s margin, so it reduces the odds but does not remove them. Fix: use offset 0 at :250 (offset 0 stays valid 30 s past the step end) or require at least 5 s left in the step for negative offsets.\nRefunds question: compliance and support getting 403 on GET /admin/finance/refunds is BY DESIGN: it is declared ledger.read (admin-ops.controller.ts:138), which neither role holds; the rounds.read declaration the matrix script matched belongs to the other controller's GET /admin/pool/refunds (:239), where both get 200. The two 'holding permission but 403' rows in rbac-matrix.log are a script false positive.\n\nWorth remembering for the main session: the repo moved twice during this verification (tested sha a0472ba, HEAD now fa04073); the orchestrator's stated Read-only/Support redaction contract differs from the permission matrix (see finding); a paused game answers 503 GAME_PAUSED by design, so any 'zero 5xx' check must exclude it; a stale pending four-eyes request AR-D4BBEC created 00:28 by an earlier runner blocked new pool-dice status requests with 409 OPEN_REQUEST until I approved it; vitest file order depends on a cache shared across all agents.",
+  "findings": [
+   {
+    "severity": "major",
+    "area": "web truthfulness",
+    "where": "apps/web/src/components/home/pool-chart.tsx:256 and :309; apps/web/src/lib/data/queries.ts:123",
+    "problem": "On the API-data build the home pool chart is mock data ('no daily pool-history endpoint, mock only'), yet it prints 'Live · 186,400.00' and 'LIVE +7.8% vs round #1,247' directly under the real hero 'POOL BALANCE 260.00 USDT'. Two contradictory 'live' pool numbers on one screen, with only a DEMO chip. The cancelled marker still reads '#1,245 cancelled · refunded' although a cancelled round keeps its fee. The fx21 handoff to fx20 (a `live` prop, 'cancelled · stakes refunded') was not applied. The /design-system chart specimen also prints 'Live ·' while its own caption says there is no Live badge on a static series.",
+    "evidence": "shots/banner/first-visit-home-390.png, view/v23-home-390.png (y~1580-1900), shots/design-system/charts-390.png and charts-1440.png; line 256 is `{last.status === 'open' ? 'Live · ' : ''}`; files unchanged between a0472ba and fa04073; docs/WEB_COMPONENTS.md:463 admits the mock series.",
+    "fix": "Show the 'Live' label and the LIVE delta only when the series comes from the API (pass a live prop, false for the mock), else label it 'Example data'; change the cancelled marker to 'cancelled · stakes refunded, fee kept'."
+   },
+   {
+    "severity": "major",
+    "area": "web copy (money fact)",
+    "where": "apps/web/src/components/referrals/overview.tsx:516, apps/web/src/components/referrals/earnings.tsx:252, apps/api/src/modules/referrals/referral-invited.service.ts:231, docs/REFERRALS.md:22",
+    "problem": "The referral pages tell players 'Cancelled rounds refund their fees, so they earn no commission' and the API message says 'its N fees were refunded'. The product invariant, docs/API.md:715/861/1016 and legal-docs.tsx:298 say a cancelled round KEEPS its platform fee and only stakes are refunded. The player-facing text states the opposite of the ledger as fact. The owner question (b) in NEXT_TASKS.md covers only the ledger, not this copy.",
+    "evidence": "Seen on the referrals page 1440 (view/v19); grep of the cited lines; all four files unchanged at HEAD fa04073.",
+    "fix": "Reword to 'Cancelled rounds earn no commission; stakes are refunded and the platform fee is kept' in all four places, or get the owner decision first and change docs and ledger text together."
+   },
+   {
+    "severity": "minor",
+    "area": "test infrastructure (e2e#1)",
+    "where": "apps/api/test/games-crash-history.e2e-spec.ts:115 (HEAD :126), apps/api/test/setup-env.ts, apps/api/src/modules/games/engine/crash.service.ts:615 and :661",
+    "problem": "Orbit Rush history spec depends on rounds other files left in the shared test DB and on the wall clock: fails with 'expected 2 to be +0' when two or more crashed rounds sit more than 1 h after its virtual crash time. e6544e1 fixes :115 only; the sibling assertion stats.rounds vs prisma count (:123 old, :126 HEAD) still fails whenever the pinned clock is far from real time, which happens when CRASH_LOOP_ENABLED leaks into vitest (setup-env.ts does not pin it) and the live loop writes rounds at virtual times.",
+    "evidence": "logs/chh-planted-w4r.log (exact signature reproduced, HEAD cures it), logs/chh-exp-on-w4r.log (expected 12 to be less than or equal to 1 at chh-old :123 and HEAD :126), logs/chh-exp-off-w4r.log (loop unset: all pass), api-e2e-run1.log:23-26 (4 'crash tick failed' lines in the leaked-loop run, one PG 40P01 deadlock waiting on an AccessExclusiveLock, consistent with test DDL against a live loop, not shown to be a product bug). Not proven: which earlier file/run left the rounds in the orchestrator's own failures.",
+    "fix": "Pin CRASH_LOOP_ENABLED:'false' in test/setup-env.ts; compute `since` in the spec from the pinned clock; keep the latest-aggregate at :115."
+   },
+   {
+    "severity": "minor",
+    "area": "test infrastructure (e2e#2)",
+    "where": "apps/api/test/closeout-pass2-api-b.e2e-spec.ts:250 and apps/api/test/helpers.ts (totp guard)",
+    "problem": "adminLogin(t, s1, -1) inside Promise.all uses the previous step's TOTP code, valid only to the end of the current 30 s step. The e6544e1 guard sleeps only when more than 29 s into the step, so a 1 s margin remains against argon2 verify (32-116 ms) plus DB latency; 13 call sites use -1, so roughly 4-12 % of full runs can still fail. Not a product defect.",
+    "evidence": "logs/totp-window-w4r.log, logs/argon-latency-w4r.log, api-e2e-run2-fresh.log (R18b failure), alone runs 11/11 twice; closeout-pass2-api-b unchanged since a0472ba.",
+    "fix": "Use offset 0 at :250 (fresh admins; offset 0 stays valid 30 s past the step end), or make the guard wait when under 5 s remain for any negative offset."
+   },
+   {
+    "severity": "minor",
+    "area": "test infrastructure (ordering)",
+    "where": "vitest 4.1.12 BaseSequencer, node_modules/.vite/vitest/<hash>/results.json",
+    "problem": "E2E file order comes from a results cache shared by every run in this checkout (never-seen first, then failed first, then longest first). Order differs between runs and agents, and a file that just failed moves to the front and passes, so order-dependent flakes hide themselves.",
+    "evidence": "vitest/dist/chunks/coverage.DM_a_rWm.js:48-75; cached order I computed from results.json put games-crash-history at position 44, preceded by games.e2e (11), community (24), public-identity (34).",
+    "fix": "Give vitest.e2e.config.mts a fixed sequencer (sequence.sequencer with a name sort) or make order-sensitive specs self-contained."
+   },
+   {
+    "severity": "minor",
+    "area": "web performance budget",
+    "where": "apps/web production build, first-load JS",
+    "problem": "The fix round itself added first-load JS: 209 of 220 routes grew more than 0.5 kB versus the verify build (median +5 kB, mean +4.1, max +21 on /games/[slug]; /sign-in 433 to 447, / 432 to 446), and versus round 3 median +10 kB. fx21's 'unexplained +4-8 kB' is not closed. Heaviest: /games/[slug] 495 kB, /games/orbit-rush 493, /games 489.",
+    "evidence": "logs/firstload-compare-w4r.log, build-api.log; compare with /tmp/gp-w4v/logs/s4-build-api.log and /tmp/gp-fx15/build3.log.",
+    "fix": "Bisect by commit (cookie banner, games kit, fx22 helpers are the candidates) and record the budget in the fix report."
+   },
+   {
+    "severity": "minor",
+    "area": "mobile accessibility (touch targets)",
+    "where": "public routes at 390 px, e.g. / (home), site footer on every page",
+    "problem": "Many controls are smaller than 44 px. Excluding inline text links: / 46 of 165 interactive, /games 9, pool-dice 14, high-card 14, /pool 10, /promotions 8, /vip 8, /affiliates 8, /winners 8, /leaderboard 8, /status 11, /networks 9, /security 15, /faq 10, /contact 8, /how-it-works 10, /about 12, /legal/terms 23. Under 24 px (not counting the sr-only skip link): 20 on the home page (text links 16-22 px high plus a 136x16 input), 1 on most pages (footer 'Contact form' 87x20), up to 8 on /security. The four external helpline links and the language button are 40 px high.",
+    "evidence": "logs/measures-390-w4r.log and measures-390.json, logs/under24-390-w4r.log, logs/small44-contact-w4r.log. I did not check whether WCAG 2.5.8 spacing exceptions apply to each link.",
+    "fix": "Give stand-alone text links and the footer links a 44 px hit area (padding or min-h), make the 16 px home input a 44 px control."
+   },
+   {
+    "severity": "minor",
+    "area": "accessibility (headings)",
+    "where": "sign-in gate on /account/kyc/verify and /wallet/withdraw/[ref] for a guest; 'Your role can't open this page' state for finance on /admin/games/{config,rounds,stats,status} and /admin/compliance/kyc/[id]",
+    "problem": "These states render a card but no h1 (6 guest visits and 15 finance visits at the three widths). Every existing public route has exactly one h1.",
+    "evidence": "crawl/report.json (h1 empty, alerts text present), logs/small44-contact-w4r.log (guest pages: h1 0, body text 'Sign in to see your wallet').",
+    "fix": "Render the gate and restricted cards with an h1 (or promote the card title to h1)."
+   },
+   {
+    "severity": "minor",
+    "area": "mobile layout",
+    "where": "apps/web/src/components/promotions/tournament.tsx:424; apps/web/src/components/games/high-card/hilo-table.tsx:112-125; admin audit table",
+    "problem": "At 390 px: the tournament leaderboard table is 370 px inside a 356 px scroll card, so the Prize column is cut by 14 px and reachable only by sideways scroll with no pinned key column (document width stays 390, no page overflow). The High Card 'This run' strip auto-scrolls to the end, so with a short run the first item is cut mid-word ('e of diamonds'). The admin audit table truncates action and actor to about 8 characters until a row is expanded.",
+    "evidence": "logs/tournament-390-w4r.log (wrapClient 356, wrapScroll 370, Prize header 301-387 vs card edge 373); shots/games/in-high-card-card-limit-390.png, view2/w10-highcard-limit-390.png; view/v13 audit 390.",
+    "fix": "Pin the first column and show a scroll cue on the tournament table; start the hilo strip at scrollLeft 0 until it overflows; widen the audit action column or wrap it at 390."
+   },
+   {
+    "severity": "minor",
+    "area": "RBAC contract vs matrix (owner decision)",
+    "where": "apps/api/src/modules/admin/user-visibility.ts (canReadRestrictionText, canReadAmlData), docs/API.md:1223 and :1570",
+    "problem": "The orchestrator's stated contract was that Read-only and Support must not see AML/risk data or restriction reasons. The shipped matrix gives Read-only auditor aml.read, rg.read, users.read, ledger.read, rounds.read, and Support rg.read, users.read, rounds.read. Result on a user with 3 AML alerts: super_admin and compliance see the alerts array and risk 'high'; finance and support see null; READ-ONLY ALSO sees the array and risk 'high'; restriction reason text is visible to SUPPORT and READ-ONLY, null for finance. This matches the matrix and API.md:1570 (listed there as an OPEN OWNER DECISION), so not a code defect, but it contradicts the stated contract.",
+    "evidence": "logs/probe-aml-email-w4r.log, logs/rbac-users-w4r.log, shots/admin/support-users-detail-1440.png and read_only-users-detail-1440.png. Post-test commits d8771b9/e6544e1 added canReadPersonRequestText (four-eyes text) and canReadKycRecords (user-detail KYC history); canReadRestrictionText is unchanged, but those two new gates were not tested by me.",
+    "fix": "Owner decides; if the contract wins, remove aml.read from Read-only and restriction text from Support and Read-only (matrix, user-visibility.ts, API.md:1223/1570 and the tests together)."
+   },
+   {
+    "severity": "minor",
+    "area": "web e2e coverage",
+    "where": "apps/web/e2e/integration/j6-round-lifecycle.spec.ts, fx22-pro-branches, fx20-public-wave4 web#4",
+    "problem": "The close, draw and settle middle step of the round lifecycle is not driven in any browser spec (j6 1 skip both passes); PRO-09 'F2 broadcasting' and PRO-06 server-side insufficient balance are not driven; fx20 web#4 device-clock tests skip when no round is OPEN, so pass 1 skipped 2 and pass 2 ran them (time-of-day dependent).",
+    "evidence": "logs/pw-p1.tsv, pw-p2*.tsv; fx20 spec:362 test.skip(current.status!=='open'); fx22 report.",
+    "fix": "Add a dev-only lifecycle helper and a deterministic open-round fixture."
+   },
+   {
+    "severity": "nit",
+    "area": "crawler coverage",
+    "where": "apps/web/scripts/qa-crawler.mjs",
+    "problem": "Five dynamic routes could not be resolved and were not crawled: /games/[slug] (the 11 slugs were visited as concrete pages), /games/[slug]/details, /legal/[doc], /r/[code], /admin/marketing/items/[id]. I covered /legal/terms only through my own measures.",
+    "evidence": "crawl/report.json unresolved list; crawl/summary.txt coverage grid.",
+    "fix": "Teach the resolver legal docs, a referral code, a marketing item id and the details path."
+   },
+   {
+    "severity": "nit",
+    "area": "HTTP caching",
+    "where": "GET /history/transactions/export and public routes",
+    "problem": "73 player GET routes: 72 send 'private, no-store'; GET /history/transactions/export sends 'no-store' only. Public routes with no Cache-Control: /compliance/region (varies by country), /marketing/announcements, /marketing/pages, /games/orbit-rush/{rounds,stats}, /config/chains, /health, /pool/rounds/{n}/chain|manifest|payouts. Admin: 0 responses without private,no-store.",
+    "evidence": "logs/cc-sweep-w4r.log, logs/cc-public-w4r.log, logs/rbac-matrix.log.",
+    "fix": "Add 'private, no-store' to the export route; give public read routes an explicit policy (Vary: x-country for /compliance/region)."
+   },
+   {
+    "severity": "nit",
+    "area": "web copy",
+    "where": "/games lobby vs /admin/games status",
+    "problem": "Lobby says '12 PLAYABLE NOW' while the admin catalogue health says '33 titles · 11 playable' (consistent only if Global Pool is counted as a game).",
+    "evidence": "view/v14 games status 1440, view2/w11 lobby 390.",
+    "fix": "Use one definition in both places."
+   },
+   {
+    "severity": "nit",
+    "area": "docs",
+    "where": "PROJECT_STATUS.md:31",
+    "problem": "Test counts are stale: it says shared 1905 (22 files), web 2088 (59), API 402 unit (50) + 777 e2e (58). Measured: shared 2101/24, tokens 95, web 2347/69, API unit 415/52, API e2e 826/63, forge 68.",
+    "evidence": "logs/step1-summary.log, api-e2e-run3-dirty.log.",
+    "fix": "Update the counts."
+   },
+   {
+    "severity": "nit",
+    "area": "database hardening (documented)",
+    "where": "game_results UPDATE of stake while a round is open (docs/GAMES.md:372)",
+    "problem": "Stray SQL as the app role: 29 of 30 statements refused (append-only triggers on crash rounds, bets and chains, audit-row triggers on geo_rules, feature_flags, game_status_events). The one allowed statement changes the stake of an OPEN game_result, which GAMES.md:372 documents as needed by the engine. DEMO credits only; no USDT, wallet, pool or fee ledger table moved (13 fingerprints identical in the hard-limit probe).",
+    "evidence": "logs/stray-sql-dev-w4r.log (row 6 ALLOWED, fingerprint 'gr' changed, others identical), logs/hardlimits-w4r.log. Rows 12 and 21 show only the cascade NOTICE as first output; the unchanged crash_rounds and crash_chains fingerprints show they were refused.",
+    "fix": "Optional: a trigger that freezes stake after the first state change."
+   }
+  ],
+  "verified": [
+   "Crawler `node apps/web/scripts/qa-crawler.mjs` (SHOTS=false, WIDTHS=1440,768,390, QA_CRAWL_OUT=/tmp/gp-w4r/crawl): 2220 visits over 219 routes, 0 counted problems, 0 page errors, 0 dead links, 0 px overflow, 0 tablet-nav violations on 21 shell pages (logs/crawler-w4r.log, crawl/summary.txt, crawl/report.json).",
+   "Own 390 px measures on 18 public routes: exactly one h1 on every existing route; cookie banner 110 px = 13.0 % of the viewport on 6 routes, no overlap with the bottom nav, /pool sticky bar or pool-dice fixed bar, no covered primary button, no horizontal overflow (logs/measures-390-w4r.log).",
+   "Bet gate on a 4-connection Prisma pool (connection_limit=4, pool_timeout=5): 132 simultaneous stakes (12 players x 11 stake routes) 132/132 201, 0 5xx (logs/burst-w4r.log); same after an API cold start inside the first Orbit Rush betting window 132/132 201 (logs/burst-cold-w4r.log); 0 5xx right after a real four-eyes pause and resume of pool-dice, only 503 GAME_PAUSED on pool-dice while paused, designed (logs/burst-invalidate-w4r.log).",
+   "Crash-history failure reproduced on demand: planting two crashed rounds 3 h ahead makes the old spec fail with 'expected 2 to be +0' at :115:29 and the HEAD spec pass on the same state (logs/chh-planted-w4r.log); ordered replay of the 13 crash-touching files then old and HEAD spec with the loop unset: 13 files, old spec and HEAD spec pass (logs/chh-exp-off-w4r.log); with CRASH_LOOP_ENABLED=true both specs fail at the stats-vs-count assertion (logs/chh-exp-on-w4r.log).",
+   "TOTP window probe and argon2id latency (logs/totp-window-w4r.log, logs/argon-latency-w4r.log): offset -1 code valid to the end of the step only; verify 32 ms idle to 116 ms with 8 in parallel.",
+   "Playwright per file: pass 1 64 specs 453 pass/0 fail/35 skip, pass 2 448 pass/1 fail/33 skip, fx17-admin-ui re-run with the new spec 9/9 pass; j1-j7 each pass in both passes (j6 2 pass/1 skip); fx22 admin-roles 7, browser-state 7, pro-branches 7; ds-tablet 15/15; fx21 geometry 10, focus-ring 6, pinned-tables 4; gates 7 (logs/pw-p1.tsv, pw-p2.tsv, pw-p2b.tsv, pw-p2c.tsv).",
+   "Probes by me: GET /games/baccarat-lounge 200 playable false, /games/no-such-game 404, bets on catalogue-only slugs 404 (logs/probe-a-w4r.log); 73 player GET routes 72 private,no-store (logs/cc-sweep-w4r.log); user-detail AML/restriction redaction by role and e-mail search exact-match only for super_admin and compliance, 4 new user.pii.search audit rows with no address stored (logs/probe-aml-email-w4r.log); /admin/finance/refunds ledger.read vs /admin/pool/refunds rounds.read (logs/probe-refunds-w4r.log); stray SQL 29 of 30 refused (logs/stray-sql-dev-w4r.log); 46 guessed hard-limit admin write paths all 404, 13 table fingerprints unchanged (logs/hardlimits-w4r.log); tournament table scrollWidth 370 vs 356 at 390 (logs/tournament-390-w4r.log).",
+   "Earlier-runner results re-read by me from their logs: static checks and unit counts (logs/step1-*.log), API e2e run3 dirty 826/826 in 63 files, alone runs green, migrate diff 'No difference detected' for both DBs, 0 warnings in both builds, swagger off 404 on /docs and /docs-json (logs/api-swagger-off.log).",
+   "Step 9 screens viewed by me: DS-07 motion (reduced-motion preview works), CMP-11 charts (12 chart kinds, 5 pool-balance states, DEMO badges), CMP-15 game components (35:1 gives 180.00, 215.00 max, 66 % gives 1.5000x, over-limit message correct), CMP-16 user components (KYC chip 5 statuses x L1-L3, 2FA on/off/backup-low, device rows with 'Not you? Revoke', session rows, notification items), CMP-17 admin components at 390 (no clipping), MOB-12 tablet sheet at 768 plus ds-tablet 15/15 and 0 tablet-nav violations; PRO-07, PRO-08, PRO-10 via j1, j4, j7 passing in both passes; PRO-06 via games-kit, gates and fx22-pro-branches; PRO-09 via j3 and admin-b passing.",
+   "dev-ledger.json parses with 305 rows and 305 unique ids (earlier check); design/figma-build/ledger.json has 306 rows and marks DS-07, DS-08, CMP-11, CMP-15, CMP-16, CMP-17, MOB-12, PRO-06..PRO-10 VERIFIED, which is a design-file status, not proof of the web implementation.",
+   "Cleanup verified: my processes gone, my three DBs dropped (globalpool, globalpool_co3_test, globalpool_co4_test, globalpool_pool, globalpool_test untouched), .next-w4r* and dist-w4r removed, redis db 8 dbsize 0, tsconfig.json and next-env.d.ts clean."
+  ],
+  "notVerified": [
+   "Anything in commits d8771b9, e6544e1 and fa04073 (four-eyes text redaction, the two-sided recency migration 20261204120000, user-detail KYC gating, Pool Dice published-edge change, shared fair config): my builds and API are a0472ba. Only the test-file edits in e6544e1 were read, and the new fx17 spec was run (9/9).",
+   "Which earlier file or run left the two future crashed rounds in the orchestrator's own games-crash-history failures; I proved the mechanism and the signature, not the provenance. I did not touch the shared globalpool_test DB.",
+   "The closeout-pass2-api-b:250 failure was explained by the TOTP window probe and the code, not reproduced as a failing test run by me.",
+   "API e2e runs 1-3, the seed chain, migrate diff and upgrade path, both production builds and Playwright pass 1 come from earlier runners' logs, not from my own execution.",
+   "Burst variant with an Orbit Rush stake inside a betting window immediately after a pause/resume invalidation: orbit-rush answered 409 ROUND_NOT_OPEN (window closed while players were created); Orbit Rush is covered by the plain and cold-start bursts only.",
+   "DS-08 validator-results card and the dataviz section were not read by me; DS-08 and CMP-11 are only partly confirmed. The roulette wheel and live Pool Dice RTP were not exercised beyond the specs.",
+   "PRO-06 server-side insufficient-balance branch, PRO-09 'F2 broadcasting' end state and the j6 close-draw-settle middle step were not driven in a browser by any spec I could run.",
+   "Touch targets: I did not check each sub-44 px link against the WCAG 2.5.8 spacing or inline exceptions, and '15 public routes' was measured as 18 routes (the extra ones are listed in the measures log); /community is a 404 route.",
+   "Crawler could not resolve /legal/[doc], /r/[code], /games/[slug]/details and /admin/marketing/items/[id], so those pages were not crawled.",
+   "Real-money, on-chain and deployment behaviour: nothing here touches production wallets or contracts; DEMO/testnet only, as required."
+  ]
+ },
+ "webSkeptic": {
+  "summary": "Wave-4 web/design-system/accessibility/truthfulness verification (key w4w, git diff 35210d9..HEAD of apps/web and the two docs, HEAD a0472ba). I found no blocker. The headline fx20/fx21/fx22 claims mostly hold under real-browser reproduction, with one wrong ledger fact and several incomplete fixes. MAJOR: referral pages still say \"Cancelled rounds refund their fees\", but a cancelled round KEEPS its platform fee (stakes are refunded, fees are not). fx20 fixed the labels it was shown, but the same wrong claim is still in overview.tsx, earnings.tsx and docs/REFERRALS.md. MINOR, claims that do not fully hold:\n- fx21's \"an anchor still scrolls to its section\" is false for 3 of 5 lazy DS sections (#game-components lands about 5135px above its heading at 1280).\n- The 44px target fix covers only Button/IconButton, so many header, footer, chip and tab controls are still under 44px below 1024.\n- Two focus-ring spots still use the Tailwind v4 outline-none gotcha and draw nothing: the home FAQ triggers and TabsContent.\n- fx20 left present-tense e-mail/anti-phishing claims in 8 places while the API sends nothing (MAIL_TRANSPORT=log).\n- Present-tense \"reconciled\" and unhedged licence claims remain.\n- The cookie policy claims to list every key but omits Privy's cookies.\n- The cookie banner is 71-78% of the viewport height on 641-767px landscape phones.\n- e2e/helpers/db-guard.ts still lets `?host=` / `?dbname=` through, and libpq honours them.\n- The first-load growth of +4 to +8 kB on about 196 routes is caused by the admin marketing public-text scanner word lists (chunk 33145, 126.7 kB raw) reaching the client via the `@gp/shared/schemas` barrel. fx21's \"not attributed to a file\" contradicts this.\nMutation testing: unit tests caught 8 of 9 injected regressions (the miss is recorded below). I changed no tracked files, and my web server (pid 734) is stopped.",
+  "findings": [
+   {
+    "severity": "major",
+    "area": "truthfulness / ledger",
+    "where": "apps/web/src/components/referrals/overview.tsx:516, apps/web/src/components/referrals/earnings.tsx:252, docs/REFERRALS.md:22",
+    "problem": "The referral pages and docs state 'Cancelled rounds refund their fees'. Under the ledger rule a cancelled round refunds stakes but KEEPS the platform fee. A label saying the fee is refunded is wrong, and it misleads players about fees. fx20 changed the labels it was pointed at but left these three.",
+    "evidence": "grep for 'refund' across apps/web/src and docs/ shows the three sentences above. Unit mutation M9b (reintroducing 'fee refunded' in a label) is caught by the tests, but only for the labels the tests cover, not these three.",
+    "fix": "Reword to 'Cancelled rounds refund stakes; the platform fee is kept, so no referral commission accrues on them', or whatever the ledger actually does for commission. Add these strings to the label test."
+   },
+   {
+    "severity": "minor",
+    "area": "truthfulness / cancelled-round label",
+    "where": "home/pool-chart.tsx:309 and :336, lib/data/activity-feed.ts:90, lib/data/mock-home.ts:246, community/winners.tsx:349, app/design-system dataviz-section.tsx:103",
+    "problem": "Cancelled rounds are labelled 'cancelled · refunded' without 'fee kept'. fx21's hand-off to fx20 for this wording was not carried through. This is ambiguous rather than false, since stakes are refunded, but the required wording is that the fee is KEPT everywhere.",
+    "evidence": "Greps of the listed lines. Rendered in the browser on the home pool chart and the DS dataviz section.",
+    "fix": "Use one shared label constant, e.g. 'cancelled · stakes refunded, fee kept', and use it in all six places."
+   },
+   {
+    "severity": "minor",
+    "area": "design system / anchors",
+    "where": "apps/web/src/app/design-system/_sections/deferred-section.tsx (hash and rail navigation to #game-components, #admin-components, #user-components)",
+    "problem": "fx21 claims an anchor still scrolls to its section, but 3 of 5 lazy sections land in the wrong place. Placeholders are shorter than the content that replaces them, so after mount the target moves. #game-components lands in the Charts section with the heading 5135px below at 1280 (10600px at 390). #admin-components lands 120px off and #user-components 48px off. Clicking the contents rail behaves the same way.",
+    "evidence": "Playwright anchor.cjs: load /design-system#game-components, wait for all sections to be ready, then measure the heading's top against the viewport. #charts and #motion work.",
+    "fix": "Re-scroll to the hash target after the deferred sections above it mount (scrollIntoView in the ready callback), or give the placeholders min-heights that match the measured content."
+   },
+   {
+    "severity": "minor",
+    "area": "accessibility / focus rings",
+    "where": "apps/web/src/components/home/faq.tsx:150 and apps/web/src/components/ui/tabs.tsx:88",
+    "problem": "The same Tailwind v4 class gotcha fx21 set out to remove. The home FAQ accordion triggers (5 of them) use outline-none with only focus-visible:bg-surface-hover (about a 4% wash, contrast 1.05:1). TabsContent has className 'outline-none', so on /provably-fair the focused tabpanel draws nothing.",
+    "evidence": "Real keyboard Tab, computed outline, and a before/after pixel diff of the element clip with pngjs: 0 changed pixels for the FAQ triggers and for the tabpanel. Every other Tab stop on 9 routes drew a 2px #5BE89C outline.",
+    "fix": "Use focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand without outline-none (or add a ring). Add a lint or test that bans 'outline-none' together with 'focus-visible:outline'."
+   },
+   {
+    "severity": "minor",
+    "area": "accessibility / 44px targets",
+    "where": "header logo (34px high), balance chip (38), notifications and account menu (40), footer helpline links (40), 'Contact form' (20), Language button (40), home 'All' chip (42x32), /games tab (40), pool-dice radios (36), win-feed chips (36), 'Show more columns' (36), MAX (32), inline links (16-24)",
+    "problem": "fx20 added max-lg:min-h-11 only to Button sizes s/m and IconButton. On every route below 1024 many other controls remain under 44px, so the claim of 44px targets below 1024 is true only for Button and IconButton.",
+    "evidence": "Playwright sweep of about 20 routes at 390 and 768, measuring getBoundingClientRect of interactive elements. The values are listed in the where column.",
+    "fix": "Apply a shared touch-target utility (min-h-11 min-w-11, or an ::after hit area) to the header, footer, chips, tabs, radios and toggles. Exempt inline text links, per WCAG 2.5.8's inline exception, and document that."
+   },
+   {
+    "severity": "minor",
+    "area": "truthfulness / e-mail claims",
+    "where": "restricted.tsx:286, new-device-dialog.tsx:153, notification-prefs.tsx:83, security-overview.tsx:273 ('Always on'), wallet/two-factor.tsx:54, withdraw-flow.tsx:1701, devices-sessions.tsx:336 and :697, account/two-factor.tsx:467",
+    "problem": "Present-tense claims that e-mail alerts and anti-phishing codes are sent. The API's MAIL_TRANSPORT defaults to log, so nothing is sent. Other pages correctly say 'this DEMO build sends none yet', so the site contradicts itself. This is a 'do not claim that something works if it has not been tested' issue.",
+    "evidence": "grep of the lines above, and the API mail transport config, which logs only.",
+    "fix": "Use the same hedge as the pages that are already truthful, e.g. 'In production we will e-mail you; this DEMO build sends none yet', or centralise it in a single constant."
+   },
+   {
+    "severity": "minor",
+    "area": "truthfulness / reconciliation and licence",
+    "where": "security-center.tsx:161, status-page.tsx:161, balances.tsx:199 ('reconciled'); pool-live.tsx:555 ('Licensed operator, permitted jurisdictions only'); kyc-flow/flow.tsx:742-745 ('Our licence requires...'); kyc-status.tsx:238 ('licensed verification partner')",
+    "problem": "'Reconciled' is stated in the present tense while info-sections.tsx:451 admits there is no scheduled reconciliation job. The licence claims are unhedged although the platform is DEMO and unlicensed, and 'licensed verification partner' contradicts the demo status.",
+    "evidence": "Source lines read, and info-sections.tsx:451 which states the opposite.",
+    "fix": "Reword to 'planned' or 'in production we will...', and drop 'Licensed operator' from a DEMO site (e.g. 'Demo only: no licence held')."
+   },
+   {
+    "severity": "minor",
+    "area": "cookie policy / storage inventory",
+    "where": "apps/web/src/components/legal/storage-inventory.ts and the cookie policy page",
+    "problem": "The cookie policy says it lists every storage key, but it omits Privy's cookies and storage (privy-token, privy-refresh-token, privy-session, privy-id-token, privy:*). The grep found these in the node_modules sources only, not at runtime.",
+    "evidence": "Grep of the Privy SDK in node_modules against the inventory. At runtime, the first visit stores nothing and only essential keys exist before a choice.",
+    "fix": "Add the Privy keys under 'Strictly necessary / sign-in' (when enabled), or reword the 'every key' claim."
+   },
+   {
+    "severity": "minor",
+    "area": "cookie banner / responsive",
+    "where": "apps/web/src/components/legal/cookie-consent.tsx at 641-767px width",
+    "problem": "The banner becomes a stacked 294px bar between 641 and 767px. That is 78% of a 667x375 landscape-phone viewport (it covers the DemoBar and header) and 71% at 736x414. At 768-1023 it is 51% of a 375px-high viewport.",
+    "evidence": "Playwright measurement with the banner shown: 390/360/320 give 13/17/19% (fine); 667x375 gives 78%; 736x414 gives 71%. Screenshots banner-390.png and banner-667.png.",
+    "fix": "Keep the compact single-row layout up to the lg breakpoint or limit the height (max-h-[40vh] with an internal scroll), and keep Reject and Accept equal."
+   },
+   {
+    "severity": "minor",
+    "area": "e2e hygiene / DB safety",
+    "where": "apps/web/e2e/helpers/db-guard.ts (all three guards) and scratch-fixtures.ts",
+    "problem": "The guard checks only the URL hostname and pathname. A URL with ?host=, ?hostaddr=, ?dbname= or ?service= passes, but libpq honours those parameters over the authority. A crafted DATABASE_URL could therefore point psql at a shared DB. This also reaches scratch-fixtures.ts (ALTER TABLE game_results DISABLE TRIGGER game_results_guard).",
+    "evidence": "I proved the libpq precedence locally with a unix-socket path (a test against a remote address was denied by the classifier, and I did not retry). Unit mutation M4 (host check) is caught, but the query-string bypass is not tested.",
+    "fix": "Reject any URL with a query string, or build -h/-d/-p from the parsed parts and pass them as flags. Add a unit test for ?host=."
+   },
+   {
+    "severity": "minor",
+    "area": "performance / first-load growth",
+    "where": "packages/shared/src/schemas/public-text.ts (+243 lines in wave 4), marketing-copy.ts, imports of @gp/shared/schemas from lib/api/account.ts:18, rg-history.ts:28 and others",
+    "problem": "The cause of the +4 to +8 kB first load on about 150 routes. Chunk 33145-*.js (126.7 kB raw, 37 kB gz) contains the multilingual admin marketing public-text scanner word lists. 196 of 238 route entries load it, including public /, /sign-in and /games. The @gp/shared/schemas barrel is imported at runtime, so the scanner enters the shared client graph. fx21's doc says the growth was 'not attributed to a file', which is wrong.",
+    "evidence": "app-build-manifest.json chunk lists plus marker strings from the word lists in the chunk. The gzip of the +243 lines is about 6.5 kB, matching +4..8 kB (an estimate: no baseline rebuild was done).",
+    "fix": "Import schemas through subpaths (@gp/shared/schemas/<name>), or move the scanner to an admin-only/server entry, and re-measure. Correct the fx21 doc."
+   },
+   {
+    "severity": "minor",
+    "area": "test quality",
+    "where": "apps/web/test/fx21-pinned-tables.test.tsx:125",
+    "problem": "The pinned-table unit test asserts only expect(out).toContain('position: sticky'), which matches any sticky in the compiled CSS. Removing sticky from the body cells would not fail it. Only the e2e spec would catch that.",
+    "evidence": "Mutation of the body-cell classes in the /tmp mirror: unit tests pass; the 8 other mutations were caught.",
+    "fix": "Assert on the specific selector/class for body cells and header cells at tablet:max-laptop."
+   },
+   {
+    "severity": "minor",
+    "area": "docs",
+    "where": "docs/DEV_CONVENTIONS.md",
+    "problem": "It lacks the fx22 paragraph (e2e hygiene and guard rules) and still carries the old open-round text.",
+    "evidence": "git diff 35210d9..HEAD shows no change to this file, while the fx22 report cites its new rules.",
+    "fix": "Add the fx22 rules (no SQL in specs, db-guard names, scratch fixtures) and update the open-round text."
+   },
+   {
+    "severity": "minor",
+    "area": "responsive (pre-existing)",
+    "where": "apps/web/src/components/home/hero.tsx:943",
+    "problem": "A whitespace-nowrap flex row makes the home page overflow horizontally below about 378px (scrollWidth 378 at a 360 viewport).",
+    "evidence": "Playwright at 360 and 320: document.documentElement.scrollWidth > innerWidth on /. There is no overflow at 390 or 768.",
+    "fix": "Allow wrapping (flex-wrap or truncate) or drop nowrap below sm."
+   },
+   {
+    "severity": "nit",
+    "area": "e2e / fx22 claim",
+    "where": "restoreMaxBets in the fx22 e2e helpers",
+    "problem": "fx22 says 'never SQL', but restoreMaxBets runs update admin_approvals set status='cancelled'.",
+    "evidence": "Read of the helper.",
+    "fix": "Soften the claim in the doc, or restore through the admin API."
+   },
+   {
+    "severity": "nit",
+    "area": "design system / DonutChart",
+    "where": "components/design-system/charts/ring-charts.tsx",
+    "problem": "Independent half-up rounding of shares gives 13% + 88% = 101% in the labels. The decimal sum itself is exact.",
+    "evidence": "donut.tsx run with tsx, 13% and 88% from 2 slices.",
+    "fix": "Use largest-remainder rounding, or label the percentages 'rounded'."
+   },
+   {
+    "severity": "nit",
+    "area": "truthfulness / games lobby",
+    "where": "apps/web/src/components/games/lobby/games-lobby.tsx:630",
+    "problem": "The stale text 'Player counts are illustrative (DEMO)' is shown on /games although no counts are displayed after fx20.",
+    "evidence": "demo.cjs output on /games.",
+    "fix": "Remove it or show it only when counts are rendered."
+   },
+   {
+    "severity": "nit",
+    "area": "truthfulness / mock-data build",
+    "where": "home hero 'Global Pool LIVE' badge and the 'Latest entries' live badge",
+    "problem": "In the mock-data build, LIVE badges appear next to the DEMO badge on mock rows. With the DEMO DATA bar this is low risk.",
+    "evidence": "live.cjs on the mock-data build, 3413. The runner's real-API stack (3411) was read only.",
+    "fix": "Hide the LIVE badges when the data source is mock."
+   },
+   {
+    "severity": "nit",
+    "area": "e2e",
+    "where": "fx20 spec",
+    "problem": "One conditional test.skip (no open round). It can silently skip the cancelled-round assertion.",
+    "evidence": "Spec source.",
+    "fix": "Seed a round, or fail instead of skipping."
+   },
+   {
+    "severity": "nit",
+    "area": "design system / contrast",
+    "where": "chart-baseline token and series 1/4/5 greens",
+    "problem": "Chart-baseline contrast is 1.2-1.5:1 (decorative axis). The series 1/4/5 greens are close (1.2-1.5:1 pairwise). Both are documented, role-restricted, and have a patterns toggle.",
+    "evidence": "Contrast computed for about 10 token pairs: series at least 4.9:1 on the surface and all data marks at least 3:1.",
+    "fix": "None required; keep the documented restriction."
+   }
+  ],
+  "verified": [
+   "Exactly one h1 on all 44 swept route/width runs: 29 guest routes at 390 and 768, 15 signed-in (mock Nova) routes at 390 and 768; no horizontal overflow at 390 or 768 on any swept route.",
+   "Game tiles: coming-soon tiles show no player count and no LIVE tag. Home and lobby agree on the real-API stack (runner's 3411/4411, read-only; build identity vs HEAD not verified). /games/orbit-rush shows 'LIVE 0 players' truthfully.",
+   "Truthful content: /security#contract lands on the 'Unaudited, testnet-only' card and its text is truthful. #custody exists. The grep found no audited/segregated/cold-storage/SOC/ISO/pentest claims; '24/7' is third-party helplines; 'insured' is blackjack insurance; 'tamper-evident log' is backed by the API audit-chain check.",
+   "Cookie banner: first Tab stop; nothing pre-ticked; Reject and Accept have equal variant and size; 13% of viewport at 390 with no tab-bar overlap (17% at 360, 19% at 320); no analytics code; only localhost is contacted after Accept all; a first visit stores nothing; only essential keys exist before a choice; gp.sidebar is gated by the functional category in code.",
+   "Focus rings: all other Tab stops on 9 routes draw a 2px #5BE89C outline, checked by computed style and a before/after pixel diff using real keyboard Tab. The roulette candidates were retracted (tabIndex -1).",
+   "Gauge geometry is correct at 0/25/50/75/100 (math via tsx and browser bboxes inside the track). DonutChart centre value 0.80 and decimal sum exact. SVG text is 11-12px at 390/768/1440. Chart aria-labels and keyboard arrows work. Reduced motion gives 0 running animations. Chart-token contrast: series at least 4.9:1, all data marks at least 3:1.",
+   "Lazy DS sections: all five go from pending to ready on scroll; #charts and #motion anchors work.",
+   "Pinned tables: sticky first column at 768-1279 with matching fills, static at 1280, stacked cards below 768, distinct scroller names.",
+   "Admin web: 'Needs aml.read' note is shown for Support and Finance; alerts canAcknowledge logic; exclusions and chain-console wording changes confirmed in source. No admin route chooses or changes outcomes, seeds or crash points in the diff.",
+   "Unit tests: baseline 170 tests pass; 8 of 9 injected mutations (M1 gauge flag, M2 float sum, M3 outline-none, M4 db-guard host, M6 cookie Accept primary, M7 coming-soon count, M8 alert ack, M9b 'fee refunded') were caught. The mutation mirror needs real copies of vitest.config.ts/src/e2e because a symlink makes the alias point to the repo src.",
+   "e2e helpers read in full: no swallowed errors.",
+   "Cleanup: my web server (pid 734) is stopped; apps/web/tsconfig.json and next-env.d.ts are unchanged (git status clean for both; I ran no build); no databases or redis were used; the runner's .next-w4r build was left untouched."
+  ],
+  "notVerified": [
+   "Forced-colours (Windows high contrast) rendering was not tested.",
+   "I did not test a real-API (non-mock) browser build of my own, only read the runner's 3411/4411 stack, and its build identity vs HEAD is unverified.",
+   "Privy cookies at runtime: only a grep of node_modules, no run with Privy enabled.",
+   "The cancelled-round fee label in API mode with real cancelled rounds.",
+   "Admin screens beyond the runner's screenshots and code reading; no admin login was done (no TOTP on the runner's stack).",
+   "First-load growth attribution is an estimate (gzip of the added lines): no baseline rebuild was done.",
+   "The gp.sidebar toggle was verified only in code, not in the browser.",
+   "Whether .next-w4r matches HEAD a0472ba.",
+   "The roulette wheel's SVG text size.",
+   "The fx20/fx21/fx22 Playwright specs were not re-run (only unit tests and my own browser checks).",
+   "Keyboard operation of every DS control beyond the charts section.",
+   "Lobby banner/chip counts: my last script (chips.cjs) found no 'N playable' text on either stack, so the 32 play-link tiles vs 21 coming-soon tiles figure was not matched against a banner."
+  ]
+ }
+}

@@ -1,0 +1,584 @@
+{
+ "runner": {
+  "summary": "Wave 2 at HEAD 540bdb3 (code under test equals 4d26a43; the commit made during my run only added scripts/workflows/dev-p1-verify.js). Static checks, the API e2e suite (twice), the seed chain (idempotent), both production builds, the wave-2 and regression Playwright specs (apart from the two spec failures below) and both crawler runs are clean. Behavioural probes show no money, RG or admin-path invariant broken: promotions, VIP and referral claims are idempotent and credit once, the USDT wallet is byte-identical, a break or self-exclusion blocks every claim, and no admin route can edit points, rewards, ranking or commissions. I found one privacy blocker (raw handles of non-opted-in winners on the Global Pool proof endpoints, a documented known gap I proved live), two majors (stale 100%-up-to-500-USDT welcome offer still shown on /sign-up, /dashboard and /promotions/terms; and the default mock-data build renders API outage panels on the new public pages), and several minors. Spec failures: public-b AUTH-19 fails on a full run when the API runs with default throttles (environment/spec; 27/27 with CONTACT_THROTTLE_LIMIT=1000); community.spec Privacy test fails on a seeded DB (test defect, see findings 4 and 5). Environment note: I locked the seeded super-admin for 15 min by accidentally running a second crawler (a DRY run) alongside the first; their TOTP replays counted as failed logins. That is my own mistake, not a product defect (I waited until the lock expired at 04:13 UTC, then re-ran the crawl). Cleanup done: own processes killed by PID, globalpool_w2v and globalpool_w2v_test dropped, .next-w2v and apps/api/.dev/dist-w2v deleted, redis db 8 flushed, tsconfig.json and next-env.d.ts restored, git status clean; shots and logs kept in /tmp/gp-w2v. Worth remembering for later runs (from this session's runs, not memory): Playwright lives at /opt/node22/lib/node_modules/playwright; the full public-b run needs CONTACT_THROTTLE_LIMIT raised; never run two qa-crawler processes in parallel (admin TOTP replay lockout); the community e2e assumes a daily board with fewer than 15 listed players.",
+  "findings": [
+   {
+    "severity": "blocker",
+    "area": "privacy / public endpoints",
+    "where": "apps/api/src/modules/pool/rounds.service.ts lines 182-208 and 340-346 (recentWinners, winnerViews): GET /pool/winners, GET /pool/rounds/:n, GET /pool/rounds/:n/verify (anonymous)",
+    "problem": "These public endpoints return `w.user?.handle` (the raw handle) for real winners regardless of the community opt-in. The Winners Hall shows such a player as 'Hidden player' and links to /pool/rounds/<n>/verify, which then names them. This breaks the invariant that public endpoints never return handles of non-opted-in players (brief step 8e/8f; COMMUNITY.md 'Known gap'). Severity follows the brief's rubric (privacy invariant); it is a documented known gap with a small fix.",
+    "evidence": "On my scratch DB I pointed one winners row (round 1246) at a fresh, non-opted-in player (handle priv_aiqev8), then restored it. Anonymous curl of /pool/rounds/1246 and /pool/rounds/1246/verify both returned \"handle\":\"priv_aiqev8\", while /community/winners?scope=pool&period=all&pageSize=50 returned 0 matches for that handle. /pool/winners also returns winner row UUIDs.",
+    "fix": "Route RoundsService.recentWinners and winnerViews through PreferencesService.playersOf() (exported by CommunityModule) so non-opted-in players read 'Hidden player'. Update the pool tests that currently expect raw handles."
+   },
+   {
+    "severity": "major",
+    "area": "promotions honesty / USDT where DEMO credits belong",
+    "where": "apps/web/src/components/legal/support-promotions.tsx:144-160 (/promotions/terms); components/auth/auth-ui.tsx:663 (/sign-up and /sign-in left panel); components/auth/auth-dialog.tsx:223 (compact offer card); components/account/dashboard/sections.tsx:298-313 (/dashboard WelcomeOfferCard, shown to a fresh player)",
+    "problem": "Four user-facing surfaces still advertise the legacy welcome offer '100% match up to 500 USDT on your first deposit, min. deposit 20 USDT, max bet 5.00 USDT'. The real offer (PROMO-05, /promotions/welcome, home hero) is 50.00 DEMO bonus credits, 30x wagering, 14 days, opt-in, no deposit. /promotions/terms, the page every promo card links to as 'Terms apply', also says 'promotions are shown for review only - no bonus funds are credited' and that daily rewards, tournament, rakeback and cashback 'are DEMO previews and are not active in this build', which is false since wave 2. A USDT bonus is advertised that does not exist, and the terms page contradicts the live offer terms.",
+    "evidence": "Playwright text dump: /sign-up (guest) shows '100% match up to 500 USDT on your first deposit / Min. deposit 20 USDT'; /promotions/terms shows 'Welcome offer . 100% up to 500 USDT' and the 'not active in this build' paragraph; /dashboard for a fresh onboarded player shows 'WELCOME OFFER 100% up to 500 USDT on your first deposit - opt-in only'. Screenshots: /tmp/gp-w2v/shots/stale-*.png.",
+    "fix": "Replace the copy in those four components with the published DEMO terms from @gp/shared/promotions (50.00 DEMO, 30x = 1,500.00, 14 days, max bet 5.00, contribution 100/10/0, version 2026-12-01.1) or link to /promotions/welcome; rewrite PromotionsPage so /promotions/terms states the real terms of every active promotion."
+   },
+   {
+    "severity": "major",
+    "area": "default build (mock data source / Vercel preview)",
+    "where": "apps/web wave-2 lib/api/{public-status,promotions,vip,referrals,community}.ts call the API directly (default http://localhost:4000) regardless of NEXT_PUBLIC_DATA_SOURCE; pages /status, /security (status panel), /networks, /maintenance, /legal/restricted-countries, /winners, /leaderboard, /promotions/tournament, /r/[code], /account/vip*, /account/referrals*, /promotions*",
+    "problem": "Brief step 4 requires the default build to render the new routes without the API. With no API the shells return HTTP 200 but every one of those pages shows an error panel, and each logs console errors and failed requests. For a guest, /status, /winners and /leaderboard show only 'You seem to be offline - We couldn't reach GLOBAL POOL. Check your internet connection', which is misleading for an API outage. /r/<code> renders only that panel.",
+    "evidence": "smoke.js against `NEXT_DIST_DIR=.next-w2v pnpm --filter @gp/web build` served on 3162 with no API: failed requests http://localhost:4000/public/status, /public/restricted-countries, /promotions/tournament, /referrals/code/NOVAK27, /community/winners*, /community/leaderboard*; ERR_CONNECTION_REFUSED on 9 guest routes and on every member route with a mock session. Results in /tmp/gp-w2v/smoke-default-guest.json and smoke-default-member.json.",
+    "fix": "Either give the wave-2 modules a mock data source like the earlier modules (typed fixtures flagged DEMO), or have the default build render an explicit 'needs the API' state with accurate copy instead of the offline message; decide which and document it."
+   },
+   {
+    "severity": "minor",
+    "area": "test defect (state dependence on the seed)",
+    "where": "apps/web/e2e/community.spec.ts:294 (test 'a fresh player is hidden and unranked -> opts in ...')",
+    "problem": "Fails deterministically on a database seeded with the Docker seed chain: the daily board already lists 20 opted-in DEMO personas, so the freshly opted-in player is '#20 of 20 listed' and the spec expects the row on page 1 (pageSize 15). 6 of 7 community tests pass. Test defect, not a product defect (the 'Your standing' card is correct).",
+    "evidence": "Playwright failure on both runs: Locator getByTestId('board-row').filter({hasText:'e****z (you)'}) not found; screenshot shows 'Your standing #20 of 20 listed'; GET /community/leaderboard?period=day&metric=wagered returned pageSize 15 and 21 listed.",
+    "fix": "Have the spec read the player's page from the API rank (go to the page that holds it) or assert via the standing card; do not assume fewer than 15 listed players."
+   },
+   {
+    "severity": "minor",
+    "area": "test/environment (undocumented requirement)",
+    "where": "apps/web/e2e/public-b.spec.ts (AUTH-19, last contact submission); API default CONTACT_THROTTLE_LIMIT=5 per minute",
+    "problem": "A full public-b run against an API with the specified env fails on the final contact submission because the spec sends more than 5 contact POSTs inside a minute. The UI correctly shows 'You have sent several messages recently'. The spec header does not say CONTACT_THROTTLE_LIMIT must be raised (public-status.e2e-spec sets it to 100000).",
+    "evidence": "2 identical full runs: 26 passed, 1 failed (screenshot shows the rate-limit alert). Restarting the API with CONTACT_THROTTLE_LIMIT=1000: 27/27 pass; the single test passes alone.",
+    "fix": "Document the variable in the spec header (or stub the contact calls for the later tests)."
+   },
+   {
+    "severity": "minor",
+    "area": "untruthful history label",
+    "where": "apps/web/src/components/vip/rewards.tsx:317 (`r.source === 'demo_seed' && ' - demo history, nothing credited'`)",
+    "problem": "The seed leaves two of Nova's rewards claimable (level-up 5.00, weekly 5.30). After a real claim, the reward history lists them 'Claimed, Paid to Play balance' but still says 'demo history, nothing credited', although the play balance rose by 10.30. The label depends on the reward source, not on whether a grant was booked. This is the first thing a tester of the hosted demo account will click.",
+    "evidence": "POST /vip/rewards/<id>/claim credited 1000.00 -> 1005.00 and claim-all 1005.00 -> 1010.30. /account/vip/rewards for Nova then shows both rows (1 Dec 2026, 03:38 UTC) with 'demo history, nothing credited'; API history items still have source 'demo_seed' with claimedAt set.",
+    "fix": "Show 'nothing credited' only when the claim has no grant (grant_key null); expose a creditedAt/granted flag in the reward view."
+   },
+   {
+    "severity": "minor",
+    "area": "gating consistency",
+    "where": "apps/web/src/lib/auth/routes.ts onboardingExempt()",
+    "problem": "A signed-in player who has not finished onboarding is redirected to /onboarding from public information pages that guests can read: /vip, /winners, /leaderboard, /affiliates, /promotions and every /promotions/* (including /promotions/terms). The file's own comment says information is never behind onboarding.",
+    "evidence": "qa-crawler new-player role: /vip, /winners, /leaderboard, /affiliates, /promotions, /promotions/{daily,rakeback,tournament,welcome,terms} end on /onboarding?next=...; /about, /faq, /status, /security etc. do not. Anonymous API endpoints for the same data return 200.",
+    "fix": "Add vip|winners|leaderboard|affiliates|promotions/terms (and r/) to the exempt list, or document the intent."
+   },
+   {
+    "severity": "minor",
+    "area": "referrals consent / owner decision 5",
+    "where": "/r/[code] (components/referrals/invite-landing.tsx, capture.ts)",
+    "problem": "Opening an invite link writes the 30-day cookie gp_ref and fires POST /referrals/clicks immediately, before any cookie consent (banner visible, gp.cookieConsent null). It does the same for a signed-in member, where the page says 'Saved on this device' and also 'a referral code can only be added when an account is created, so it is not applied'. Documented as an owner/legal decision, but not yet settled.",
+    "evidence": "Playwright (refcheck.js): after load with no interaction cookies = gp_ref={\"c\":\"NOVAK27\",\"s\":\"telegram\",...} Max-Age 30d; POST /referrals/clicks {\"code\":\"NOVAK27\",\"channel\":\"telegram\"} fired.",
+    "fix": "Owner/legal call: move gp_ref behind consent or write it on an explicit click; at minimum skip the cookie and click for signed-in members."
+   },
+   {
+    "severity": "minor",
+    "area": "cross-module consistency (seed)",
+    "where": "apps/api/prisma/seed.ts ~line 952 (RW-VIP-2026-11-16 owed 115.20 USDT)",
+    "problem": "Nova's USDT wallet breakdown still carries an Owed line 'VIP Gold weekly reward (16-22 Nov) 115.20 USDT', while the VIP module says rewards are DEMO credits only, there is no Owed balance and that week's reward is 4.72 DEMO.",
+    "evidence": "GET /wallet/balances (Nova): breakdown.owed contains reference RW-VIP-2026-11-16, 'VIP Gold weekly reward (16-22 Nov)'; /vip/rewards history shows 4.72 DEMO for the same week.",
+    "fix": "Remove or relabel that owed line in the main seed (e.g. a refund only)."
+   },
+   {
+    "severity": "minor",
+    "area": "guardrail: no JS float for money",
+    "where": "apps/web/src/components/promotions/tournament.tsx:588",
+    "problem": "`fmt((Number(x.prize) * (x.to - x.from + 1)).toFixed(2))` multiplies a money string as a JS float (displayed tier total). Exact for today's tiers (75 x 7, 22.5 x 10) but violates the owner rule.",
+    "evidence": "grep of wave-2 web/API/shared code for Number()/parseFloat on money; this is the only arithmetic hit (the others are sign comparisons or percentages).",
+    "fix": "Use money()/decimal.js from @gp/shared/money."
+   },
+   {
+    "severity": "minor",
+    "area": "labelling (USDT vs DEMO credits)",
+    "where": "top bar balance chip on /promotions*, /account/vip*, /account/referrals*",
+    "problem": "The shell chip shows the USDT wallet figure with a 'DEMO' tag (Nova '9,215.30 DEMO', a fresh player '0.00 DEMO') beside page headers that show 'Play balance 1,010.30 DEMO' (credits). Two different balances carry the same unit tag on pages whose point is that rewards are credits.",
+    "evidence": "Screenshots /tmp/gp-w2v/shots/nova-1440 and fresh-1440 for /promotions, /account/vip.",
+    "fix": "Show 'USDT' on the shell chip, or make the credits balance visible there on DEMO-credit pages."
+   },
+   {
+    "severity": "nit",
+    "area": "API contract",
+    "where": "POST /promotions/*/claim, /vip/rewards/*/claim, /referrals/payouts",
+    "problem": "Brief step 8a expects a non-DEMO currency to be refused. These routes have no currency field, so `currency: USDT|BTC|EUR` is silently ignored (daily/claim with currency USDT returned 200 and paid 0.50 DEMO). No USDT path exists, so this is structural safety, not a bypass.",
+    "evidence": "24 probes (8 endpoints x 3 currencies) were each refused for another reason (409/403/404) or paid DEMO; the wallet was byte-identical afterwards. Ledger rows created in the window were only entry_purchase and deposit_* / withdrawal_* from the pool and wallet specs; none of kind reward/promo/vip/commission.",
+    "fix": "Optional: make the schemas strict so an unexpected currency answers 400."
+   },
+   {
+    "severity": "nit",
+    "area": "visual",
+    "where": "/promotions (hub 'Orbit Rush Sprint: Not ranked' tile, 1440); /promotions/rakeback (cashback history, last column); /vip hero (example tier card); /r/<code> card",
+    "problem": "The 'Not ranked' state is set at display size and wraps to two lines, making that tile taller than its neighbours. The cashback history status 'Pays Mon 7 Dec, 10:00 UTC' is clipped at the card edge at 1440. The '100' chip overlaps the info row of the example tier card. A lone '.' sits on its own line after the privacy note on the invite card.",
+    "evidence": "nova-1440 and fresh-1440 screenshots of /promotions, /promotions/rakeback; guest-1440 /vip and /r/NOVAK27 (also nova).",
+    "fix": "Use a smaller text style for non-numeric states; let the table cell wrap; position the chip clear of the text; remove the stray period."
+   },
+   {
+    "severity": "nit",
+    "area": "copy / config",
+    "where": "/account/vip/points KPI 'To Platinum 7,160 pts - 40% of 20,000'; /account/referrals link; /affiliates calculator",
+    "problem": "'40% of 20,000' reads as 40% of 20,000 but is 40% of the way from 8,000 to 20,000. The invite link is built from NEXT_PUBLIC_APP_URL (shows http://localhost:3000/r/NOVAK27 on this stack), so a preview without that variable shares a localhost link. The calculator presets (250 players) print large monthly and 12-month commission figures; they are labelled an illustration, but an income-claim wording check is advisable.",
+    "evidence": "Screenshots nova-1440 account_vip_points, account_referrals; guest-390 affiliates; apps/web/src/lib/env.ts:16.",
+    "fix": "Reword the KPI; fall back to window.location.origin; have legal review the calculator presets."
+   }
+  ],
+  "verified": [
+   "git: HEAD at start 4d26a43, now 540bdb3 (diff 4d26a43..540bdb3 = only scripts/workflows/dev-p1-verify.js); final git status clean after restoring tsconfig.json/next-env.d.ts",
+   "STEP 1 (all rc=0): pnpm --filter @gp/shared build + typecheck + lint + test = 14 files / 240 tests; @gp/api typecheck + lint + test:unit = 29 files / 184 tests; @gp/web typecheck + lint + test = 44 files / 1280 tests",
+   "STEP 2: API e2e on fresh globalpool_w2v_test (DATABASE_URL_TEST, REDIS db 8): pnpm --filter @gp/api test:e2e = 33 files / 330 tests passed (127 s); second run on the same dirty DB = 33 files / 330 passed (132 s), so no order or state dependence between files. Anvil specs (chain, deposit-watcher) ran (anvil found in ~/.foundry/bin), 0 skipped",
+   "STEP 3: migrate:deploy applied all migrations incl. 20261201090000..20261201130000; seed chain via tsx run twice (db:seed, seed-history-demo, seed-admin-ops, seed-promotions, seed-vip, seed-referrals, seed-community): 7/7 rc=0 each pass; count+md5 of all 76 public tables identical between pass 1 and pass 2; demo-admins/demo-player JSON identical; the Dockerfile.api form (node dist seed*.js) run a third time rc=0 and identical. API built with tsc -p tsconfig.build.json and started on 4262 with the specified env: /health ok, redis and db up",
+   "STEP 4: default build (NEXT_DIST_DIR=.next-w2v, flock) compiled, 171/171 static pages; API-data build (NEXT_PUBLIC_DATA_SOURCE=api, API 4262) compiled, 171/171 pages",
+   "STEP 5 Playwright vs API-data stack (E2E_DATABASE_URL=globalpool_w2v): promotions 4/4, vip 6/6, referrals 8/8, public-b 27/27 (first full run 26/27 with default contact throttle; 27/27 with CONTACT_THROTTLE_LIMIT=1000), community 6/7 (1 test defect, see findings). Regression: auth 3/3, account 1/1, gates 7/7, states 8/8, games-kit 1/1, games-stateful 6/6, games-instant-a 12/12, games-instant-b 12/12, games-stale-tab 2/2, games-crash 2/2, web-closeout-pass2 9/9 (homepage VIP/rakeback copy), web-closeout-pass6 11/11, pool 1/1, wallet 1/1; 0 skipped",
+   "STEP 6 crawler: whole site guest,nova,new-player at 1440+390: 832 visits, 0 page problems, 0 console errors, 0 page errors, 0 dead links, 0 unexpected API failures. New routes at 1440/768/390: 279 visits, 0 overflow/errors/failed requests/dead links. /legal/* and /r/* (not crawlable by the crawler) checked by hand at 1440/768/390: no overflow or console errors",
+   "STEP 7: full-page screenshots of 41 routes (all wave-2 routes plus /account/notifications) as guest, Nova and a fresh onboarded player at 1440 and 390, saved in /tmp/gp-w2v/shots (<ident>-<width>/ plus slices/montage/pairs). About 35 screenshots viewed individually. DOM scan of all of them: no 'undefined'/'NaN'/[object Object], no raw uuid/ISO/enum strings (only persona names such as ember_ray), no horizontal overflow, no console errors. No Nova-specific figure shown to the fresh player. Rows from non-opted-in players show 'Hidden player'",
+   "STEP 8a: 8 claim/payout/opt-in endpoints x USDT/BTC/EUR: none pays non-DEMO; wallet/balances byte-identical",
+   "STEP 8b: daily, mission (credit +1.50), rakeback, welcome opt-in (bonus 50.00 locked, play balance unchanged), welcome forfeit, VIP claim and claim-all (+5.00, +5.30), referral payout request (2FA required; replay with and without a code returns the stored request; reserved once; cancel idempotent; no DEMO credit): replay returns replayed:true and credits once; a new key after a claim gives 409 ALREADY_CLAIMED/NOTHING_TO_CLAIM; same key on a different request gives 409 IDEMPOTENCY_CONFLICT; 12 parallel claims with different keys gave exactly one 200; with the same key a single credit; 8 parallel welcome opt-ins gave one grant. Welcome max bet: stake 5.01 -> 400 BONUS_MAX_BET, 5.00 allowed. USDT wallet byte-identical throughout; ledger posting kinds created in the window only entry_purchase/deposit_*/withdrawal_* from the pool/wallet specs",
+   "STEP 8c: break (24h) and self-exclusion (6m): all 8 claim endpoints 403 SELF_EXCLUDED, credits and wallet unchanged, /vip/me accruing=false, eligibility.canClaim=false with reason cooling_off, new bet 403, pages still readable, hiding yourself on boards still works; region US -> 451 GEO_RESTRICTED; not onboarded -> 403 ONBOARDING_REQUIRED; guest -> 401",
+   "STEP 8d: OpenAPI lists 19 mutating /admin routes, none touching promotions/VIP/referrals/community/credits/ledger/payout/balance; 183 guessed mutating admin/vip/referral/community/promotion routes x admin/player/guest never gave a 2xx (admin attempts all 404); only admin route in scope is GET /admin/referrals/fraud-flags (player token 401)",
+   "STEP 8e/8f: /public/status, /public/restricted-countries, /vip/programme, /promotions/tournament, /community/winners|summary|leaderboard, /referrals/code/:code are anonymous; community routes have no uuid/did/email, pageSize bounded (50 ok, 1000/51 -> 400), sort=amount on mixed units -> 400, ETag + Cache-Control public,no-cache, POST/PUT/PATCH/DELETE -> 404, rate limit 60/min then 429; fresh player: showOnPublicBoards=false and leaderboardPublic=false by default, absent from all 12 leaderboard views and from winners by handle, PUT without the field -> 400, opt-in shows only the masked name, switching off removes the player immediately. 46 malformed requests (bad weeks, huge pages, injection strings, bad uuids, bad amounts) produced no 5xx. VIP accrual: 4 settled 10.00 Pool Dice bets = 40 status points",
+   "Isolation: shared database globalpool had no rows created during the run and its credential files are unchanged (mtime Nov 30); redis db 8 only; cleanup completed as listed in the summary"
+  ],
+  "notVerified": [
+   "Background jobs were off (JOBS_ENABLED=false as specified): tournament settleDue, scheduled VIP weekly/monthly materialisation and the referral accrual job were not run live (only the lazy accrual on page reads); covered only by the passing API e2e suites",
+   "Not exercised live (covered by API e2e only): bets that settle during a break earning 0 VIP points; referral accrual and fraud flags with real fee rows (the fraud-flag list was empty, so its payload could not be inspected for PII); held tournament prizes; welcome wagering release and expiry; cashback claim success path (only 409/400 paths and the page; Nova's 0.52 cashback was left unclaimed)",
+   "Screenshots were not each viewed individually: about 35 of roughly 250 were read with the image viewer; the rest were checked through DOM assertions (overflow, raw strings, console errors, USDT mentions) and are saved in /tmp/gp-w2v/shots. No 768 screenshots were taken (768 covered by the crawler's DOM checks only, and by my own overflow check for /legal/* and /r/*)",
+   "Real Privy login, a live Chainlink VRF and a deployed contract (DEV mock auth and randomness only); the default build was only smoked without the API, not with a mock backend",
+   "Shared redis db 0 and the shared databases could not be compared to a baseline (no baseline was taken); 'untouched' is inferred from no recent rows, unchanged credential-file mtimes and the fact that every command set DATABASE_URL and REDIS_URL explicitly",
+   "apps/web/test-results (git-ignored Playwright output from my runs) was left in place; it is not one of the cleanup items"
+  ]
+ },
+ "skeptics": [
+  {
+   "summary": "I found no way to double-pay or mint DEMO credits, to reach the USDT, wallet, pool or fee ledgers, or to edit points, prizes, rankings or payouts through any route. Every grant I attacked stayed exactly-once under concurrency, double-click and replay. The Playwright e2e specs and the web UI were not run or reviewed.\n\nThe defects are lock-order and liveness bugs plus honesty/robustness gaps. The two to fix first:\n- **Deadlock (major):** `TournamentService.settle()` takes the global audit-chain lock before the per-player locks and the credits-account row locks that every claim takes first. I reproduced a Postgres deadlock (40P01) between a rank-2 winner's daily claim and the settlement.\n- **Hidden cashback expiry (major):** weekly cashback older than the 4 listed weeks cannot be reached from the hub or UI, although the published terms say it never expires.\n\nOther findings:\n- Prizes and welcome-bonus releases are paid to players under a gaming hold, a suspension or a restricted region.\n- Append-only protection covers UPDATE only.\n- Money windows break under a non-UTC database timezone.\n- Two job-coverage gaps and some nits.\n\nWhat I did:\n- Read the module docs and all five API modules, the shared packages, the migrations and the seeds.\n- Ran the existing wave-2 suites on my scratch DB: 127 e2e, 72 api unit and 96 shared tests pass.\n- Wrote 8 probe specs under `/tmp/gp-w2v/skm/` that reuse the repo helpers (`probe1` to `probe8`, `routes`, `routes2`, `tcheck.sh`, `triggers.sql`).\n- Enumerated all 302 HTTP routes.\n- Dropped `globalpool_skm` and `globalpool_skm_test`.\n\nI edited no tracked file. `git status` shows `apps/web/next-env.d.ts` and `apps/web/tsconfig.json` as modified. They appeared during the session and are not from me, since I ran no web build.\n\nNo stored memory facts were used; the memory index only lists Figma project notes. Two things worth saving from this session:\n- A vitest harness outside the repo works by symlinking `apps/api/node_modules` into a scratch dir, importing `/home/user/Claude/global-pool/apps/api/test/helpers` by absolute path, and setting `DATABASE_URL_TEST` to a `*_test` database. Learned by building `/tmp/gp-w2v/skm/vitest.config.mts`.\n- `prisma migrate diff --shadow-database-url <db>` leaves the full schema in that database, so never point it at a DB you want empty. Learned when `globalpool_skm` turned out non-empty.",
+   "findings": [
+    {
+     "severity": "major",
+     "area": "concurrency / lock order (tournament settlement vs claims)",
+     "where": "apps/api/src/modules/promotions/tournament.service.ts:348-364 (settle loop) with modules/audit/audit.service.ts:59 and modules/games/engine/credits.service.ts:187 (grantCredits audit write)",
+     "problem": "settle() runs one transaction over all winners. After paying rank 1 it holds the global audit-chain advisory lock (7262001) until commit, and then takes the per-player advisory lock and the demo_credit_accounts row lock of ranks 2..20. Every claim (daily, mission, rakeback, cashback, welcome release, VIP claim, credits reset) takes the opposite order: promotions or vip advisory lock, then the account row, then the audit-chain lock at the end of grantCredits. A top-20 winner who claims anything while the settlement runs deadlocks with it. The daily reset (00:00 UTC) is one minute before the settlement tick, so that moment is a realistic collision point.",
+     "evidence": "Probe /tmp/gp-w2v/skm/probe3.e2e-spec.ts (uses the real HTTP claim route and the real TournamentService.settle). I held the rank-2 player's account row, let their POST /promotions/daily/claim take its advisory lock, started settle(), then released the row. Postgres aborted the settlement: 'Raw query failed. Code: 40P01 ... deadlock detected ... waits for ExclusiveLock on advisory lock [...,7262001,...]'. The claim returned 200. The roles can flip, in which case the player's claim gets a 500 (the settlement tick retries the next minute). No money is lost or duplicated, because the aborted transaction rolls back, but the tick fails and a player can see a 500.",
+     "fix": "Do not hold the audit-chain lock while taking per-player locks. Either freeze the ranking and the compare-and-set in one transaction and pay each prize in its own short per-player transaction, which is idempotent by claim_key and is already used for held prizes; or take all winners' advisory and account locks first in sorted user-id order before the first audit.record."
+    },
+    {
+     "severity": "major",
+     "area": "honest terms / hidden expiry (cashback)",
+     "where": "apps/api/src/modules/promotions/rakeback.service.ts:32 and :134 (WEEKS_SHOWN = 4; view() builds only 4 weeks and claimableTotal from them); hub.service.ts uses claimableTotal",
+     "problem": "The published terms say weekly cashback is 'claimable ... never expires'. The API view, the hub 'Ready to claim' total and the PROMO-03 UI only list the last 4 weeks. A net-loss week older than that is neither shown nor counted, so the player has no way to claim it from the UI, which is a de-facto expiry. POST /promotions/cashback/claim still pays for any past Monday, so the server and the published terms agree and only the UI/read model hides the money.",
+     "evidence": "Probe /tmp/gp-w2v/skm/probe6.e2e-spec.ts: a 200.00 losing bet in the week of 2026-10-12, with the clock at 2026-12-02. GET /promotions/rakeback lists weeks 2026-11-30, 11-23, 11-16 and 11-09 (all no_loss/accruing) with claimableTotal 0.00. A hand-written POST /promotions/cashback/claim {week:'2026-10-12'} returns 200 and credits 20.00.",
+     "fix": "Compute claimableTotal and list every unclaimed week that has a net loss and is past its claimableAt (or add a 'older weeks' list), keeping the 4-week table only for history. Alternatively publish a real expiry, which is an owner decision."
+    },
+    {
+     "severity": "minor",
+     "area": "invariant 5 - hold / suspension / region on system-paid paths",
+     "where": "tournament.service.ts:361-364 (settle checks only rg.exclusion); welcome.service.ts:91-125 (sweep release checks only rg.exclusion) and :216 (view() triggers sweep on a GET with plain PlayerAuth, no GAMING_POLICY); vip-points.service.ts:153 (the 'excluded' windows only come from rg_self_exclusions)",
+     "problem": "Claim routes run under GAMING_POLICY (region, gaming_blocked, account_suspended, break), but two payouts happen without any claim. The weekly tournament settlement and the welcome-bonus release (job, or any GET of /promotions/welcome and /summary) credit DEMO credits to players with a gaming_blocked hold, an account_suspended restriction or a restricted country of residence. Only a break or self-exclusion holds the prize or bonus (as the docs state). VIP bets that settle while a suspension or hold is active are later recorded with full points, because only self-exclusion windows are zeroed, although docs/VIP.md says nothing accrues in those states.",
+     "evidence": "Probe /tmp/gp-w2v/skm/probe2.e2e-spec.ts: the tournament settlement created a tournament_prize claim for a gaming_blocked player and for an account_suspended player (count 1 each). GET /promotions/welcome returned status=completed with welcome_release=1 for both. Probe probe7: a player with country 'US' got status=completed from GET /promotions/welcome while eligibility said blocked=region, and received a tournament prize (claim count 1). No cash value is involved, but this is the invariant as stated.",
+     "fix": "Reuse PromoEligibilityService (suspension, gaming hold, region) in settle() and sweep() and hold the prize or release exactly as for a break (the claimHeld path already exists). Or document that earned, system-paid credits ignore holds. For VIP, also zero-point bets settled inside active restriction windows."
+    },
+    {
+     "severity": "minor",
+     "area": "append-only enforcement (DB) and payout execution guard",
+     "where": "migrations 20261201100000_promotions/migration.sql:114 (promo_claims UPDATE trigger only), 20261201110000_vip/migration.sql:87-95 (four UPDATE-only triggers), 20261201120000_referrals/migration.sql (referral_codes, payout guard)",
+     "problem": "The comments and docs describe these tables as append-only, but the triggers only block UPDATE. DELETE and TRUNCATE are allowed on promo_claims, vip_point_entries, vip_level_ups, vip_rewards, vip_reward_claims and the pre-existing demo_credit_entries. TRUNCATE is also allowed on promo_tournament_results and referral_payout_requests. Further gaps: promo_bonus_grants has no guard at all (terms, wagering_required, max_bet, status completed->active are editable); promo_tournaments.settled_at is editable; referral_codes can be updated or deleted, although docs say 'never changed, never re-issued'. referral_payout_requests allows requested->approved->paid (documented) and nothing at DB or service level ties 'paid' to REAL_MONEY_ENABLED. The only guard is env.ts:54-56, which makes REAL_MONEY_ENABLED=true unbootable, plus the absence of any approve/execute route. The grant_key unique index on demo_credit_entries is what prevents a double credit after a claim row is deleted. It is not reachable over HTTP, so this is hardening.",
+     "evidence": "Probe /tmp/gp-w2v/skm/tcheck.sh (each statement in its own rolled-back transaction) shows ALLOWED for: DELETE and TRUNCATE promo_claims; DELETE and TRUNCATE demo_credit_entries; DELETE vip_point_entries, vip_level_ups, vip_rewards, vip_reward_claims; TRUNCATE vip_point_entries and promo_tournament_results; UPDATE promo_bonus_grants (terms and status); UPDATE promo_tournaments.settled_at; UPDATE and DELETE referral_codes; payout requested->approved->paid; TRUNCATE referral_payout_requests. BLOCKED: UPDATE on the append-only tables; any change of rank/points/prize/user on promo_tournament_results; DELETE of results; settled->scheduled; every operation on referral_commissions including TRUNCATE; payout amount edits and DELETE.",
+     "fix": "Use BEFORE UPDATE OR DELETE plus a BEFORE TRUNCATE trigger (gp_reject_mutation / gp_reject_truncate, as already done for referral_commissions). Add an immutability trigger for promo_bonus_grants terms, with one-way status transitions. Optionally make payout 'paid' require a gp.real_money session setting so that SQL cannot flip it silently."
+    },
+    {
+     "severity": "minor",
+     "area": "clock / decimals - DB timezone dependence of every windowed amount",
+     "where": "apps/api/src/modules/promotions/bets-query.service.ts (Date params compared with timestamp(3) columns), vip/vip-points.service.ts:unsyncedBets, referrals/referral-accrual.service.ts and referral-ledger.service.ts (f.created_at vs interval), raw INSERT ... now() in promotions/payout.service.ts; no TimeZone pinning in infra/prisma/prisma.service.ts",
+     "problem": "Rakeback, cashback, missions, welcome wagering, tournament ranking, VIP sync and referral commission use raw SQL that compares JS Dates to timestamp-without-time-zone columns. Correct windows therefore depend on the database session TimeZone being UTC. Nothing pins it (DATABASE_URL has no options, there is no boot check) and the docs do not require it. With a non-UTC database the amounts are silently wrong.",
+     "evidence": "On my scratch DB, ALTER DATABASE ... SET timezone TO 'Asia/Tokyo' made 7 wave-2 e2e tests fail: rakeback claimable '0.00' instead of '0.05'; welcome wagering stays at 0 and the bonus is never released; the tournament ranking is empty; referral commission/pending 0.00 instead of 0.03; the community leaderboard day/week windows are wrong. After RESET timezone, all 127 e2e tests pass. Default Postgres images and managed services are UTC, so this is a deployment hazard rather than a current bug.",
+     "fix": "Pin the session timezone (connection option -c timezone=UTC, or ALTER ROLE/DATABASE ... SET timezone='UTC') and assert SHOW timezone = UTC at boot. Or cast explicitly, for example ${date}::timestamp with AT TIME ZONE 'UTC'. Document it in DEPLOY.md."
+    },
+    {
+     "severity": "minor",
+     "area": "job coverage / scalability (settlement and welcome sweep)",
+     "where": "tournament.service.ts:338-376 (one transaction, results created one by one, default 20 s tx timeout from infra/prisma/prisma.service.ts); welcome.service.ts:172-176 (sweepAll take: 500, no orderBy); tournament.service.ts:318-336 (settleDue only ensures the CURRENT window)",
+     "problem": "(a) The whole settlement runs in one transaction that inserts one result row per ranked player and holds the audit-chain lock from the first prize until commit, so every other audited request in the platform waits. Measured cost is about 0.85 ms per participant, so a roughly 23,000-participant week would exceed the 20 s timeout. It would then roll back and retry every minute, hold the audit lock each time, and never pay. (b) sweepAll reads 500 active grants without ordering or a cursor, so beyond 500 active bonuses the rest are only completed or expired when their owner opens the page. (c) settleDue creates only the current week's window row. If the worker was down for a whole week and nobody opened the tournament page, that week has no row, so it is never settled and no prizes are paid.",
+     "evidence": "probe4 (/tmp/gp-w2v/skm/probe4.e2e-spec.ts): settle of 4,000 players 3.7 s, 9,000 players 7.6 s. probe8: with 9,000 participants a bystander's PUT /promotions/preferences (one audit row) sent 2 s into the settlement returned 200 only after 5.5 s, when the settlement committed at 7.5 s. The 23,000-participant timeout point is an extrapolation of the 0.85 ms/participant slope; (b) and (c) are from code reading, not run.",
+     "fix": "Insert the unpaid tail with a single createMany or INSERT..SELECT. Pay the top-N prizes in per-player transactions (see the deadlock finding). Order and page sweepAll by id/expiry. Make settleDue ensure every missed week since the last window."
+    },
+    {
+     "severity": "minor",
+     "area": "honest promotion / competitor integrity (seed personas in the prize race)",
+     "where": "apps/api/prisma/seed-promotions.ts (19 DEMO personas with 505-9,210 points of fabricated Orbit Rush bets) feeding tournament.service.ts liveStandings and settle()",
+     "problem": "In a seeded DEMO deployment the weekly tournament ranking mixes real players with 19 fictional personas that hold generated bets. A real player needs more than 505 points to reach the top 20 and is placed below up to 19 fictional players. The settlement credits DEMO prizes to those personas through the normal claim path. The personas are labelled DEMO and the docs disclose them, but this is fabricated competitors occupying paid ranks.",
+     "evidence": "seed-promotions.ts:30-50 (PERSONAS) and the createMany of crashBet rows; rankStandings in packages/shared/src/promotions/calc.ts has no is_demo filter. Seeding globalpool_skm created 19 personas and 190 bets; they are included by crashByUser (bets-query.service.ts) with no isDemo filter. Not run end to end through a settlement.",
+     "fix": "Exclude users.is_demo from the prize ranking (or from paying out), or show a clear 'DEMO player' marker next to those rows and keep them out of prize tiers. Owner decision."
+    },
+    {
+     "severity": "nit",
+     "area": "published terms vs enforcement (welcome max bet)",
+     "where": "apps/api/src/modules/games/engine/stateful.service.ts:160-166 (extraStake debit has no assertCanPlay); packages/shared/src/promotions/terms.ts welcomeConsent() text",
+     "problem": "The stored consent text says 'maximum bet 5.00 while it is active'. A Twenty-One double or split adds stake inside the round without the max-bet check (and without the loss-limit and time checks). docs/PROMOTIONS.md section 7 item 7 discloses this, but the consent text the player ticks does not.",
+     "evidence": "Code reading only: assertCanPlay is called at bets.service.ts:68, crash.service.ts:359 and stateful.service.ts:99, and never for step.extraStake. I did not run a doubled hand under an active bonus.",
+     "fix": "Either enforce the cap on extra stake or say 'maximum opening bet' in the consent text. For loss limits and time rules the stateful extra stake is a pre-existing gap to consider."
+    },
+    {
+     "severity": "nit",
+     "area": "tournament ranking tie-break",
+     "where": "packages/shared/src/promotions/calc.ts rankStandings (final comparator on userId)",
+     "problem": "Equal points and an identical last-round time fall through to lexicographic user-id order, which is not a published rule. At ranks 2 and 3 that decides a 500.00 vs 250.00 prize. It is deterministic (so settlement is repeatable) but arbitrary and not disclosed.",
+     "evidence": "probe1 P-C: two players with 300.00 staked at the same timestamp got ranks 2/3 and prizes 500 and 250 by uuid order. Exact timestamp equality is rare in production.",
+     "fix": "Publish the final tie-break (for example earliest first bet, then earliest registration) or share the prize of tied ranks."
+    }
+   ],
+   "verified": [
+    "No code in promotions, vip, referrals, community or public-status writes the USDT ledger, wallet, pool or fee tables. Raw SQL on fee_ledger is SELECT-only (referral-accrual.service.ts:62-70, referral-ledger.service.ts:55-63). A DEMO seed run on a scratch DB left ledger_entries, fee_ledger and pool_ledger at 0. In probe1 the USDT footprint of a player (ledger accounts/entries, transactions, fee, posting and pool rows) was unchanged after a 12-way claim storm.",
+    "Every credit grant is atomic and exactly-once: the claim row (or result/claim/reward-claim row) is inserted BEFORE the credit in the same transaction (payout.service.ts:47-72, vip-rewards.service.ts:41-65), under a per-player advisory lock, with unique claim_key, grant_key and (user, idempotency_key) indexes. Probe1 and probe5: 12 distinct-key parallel claims for daily, mission, rakeback and welcome opt-in gave exactly one fresh success each; 10 same-key parallel requests gave 1 fresh plus 9 replays; no 5xx; balance equals the opening plus the sum of entries; Σ grant entries equals Σ promo and vip claim amounts.",
+    "VIP: 6 claim-all + 15 single claims + 4 GET /vip/me on the same 5 rewards ran in parallel with zero 5xx. Exactly 5 rewards were paid (4.75 credited, equal to the sum of the reward amounts). Unique (user, level), (user, kind, period_key) and (source_kind, source_id) hold; the sync runs under an advisory lock.",
+    "Tournament settlement runs once: 6 concurrent settleDue() calls gave one settlement ([1,0,0,0,0,0]); results rows equal ranked players; ranks and prizes are 1000/500/250/75; a replay is a no-op (CAS at tournament.service.ts:340-344). A settled tournament and its results are immutable at DB level for rank, points, user, prize, window and reopen; DELETE of results is blocked (probe tcheck.sh).",
+    "Welcome offer: concurrent opt-ins give one grant (200 once, 409 WELCOME_ALREADY_USED for the rest). 6 views + 6 sweepAll + 6 forfeits in parallel ended with status completed and exactly 1 release, never a release together with a forfeit. Expiry maths matches the terms (opt-in 2021-06-01T10:00Z gives expiresAt 2021-06-15T23:59:59Z). The bonus is a locked row apart from the play balance. Release is a single DEMO grant of 50.00. The max bet is enforced before placement at policy.service.ts:50-72. Boundary: wagering 1499.99 of 1500.00 is incomplete, 1500.00 is complete.",
+    "Rounding is Decimal and rounds down as published (probe2): cashback net loss 33.33 gives 3.33; rakeback mix 333.33/17.17/999.99 gives 0.68 (floored once at the end); VIP weekly Silver 2999 pts gives 5.99; monthly Platinum 4999 pts gives 9.99; points per bet floor(0.99)=0; commission 0.07 gives 0.014 and 0.000001 gives 0 (6 dp floor); welcome table-game contribution 10%; tournament points floor(29.99)=29. No JS float money maths exists in these modules (grep for Number/parseFloat found only date/percent/integer uses).",
+    "Admin power: I enumerated all 302 routes. The only /admin routes touching these modules are GET /admin/affiliates and GET /admin/referrals/fraud-flags. The full list of admin POSTs (alerts ack, aml resolve, approvals, kyc decision, pool circuit-breaker, role change-requests, PII reveal, restrictions, withdrawals) has nothing that edits points, levels, rewards, balances, rankings, prizes, commissions or payout state. system-settings put() has no HTTP exposure.",
+    "Referral payout request cannot be approved or executed: no approve/execute/pay route exists (referrals.controller.ts, plus the route dump); the DB trigger allows only requested->approved|rejected|cancelled and approved->paid|rejected, refuses amount/user/reference edits and DELETE; one open request per user via the partial unique index; creation is serialised by an advisory lock; a 2FA step-up bound to purpose, user and session is required (step-up.service.ts:55-110), KYC L2 and min 20.00 are checked in and out of the transaction, and policy is region/self-exclusion/suspension/withdrawals_frozen. REAL_MONEY_ENABLED is authoritative via config/env.ts:54-56 (the process refuses to boot with true). The existing e2e parallel-request test passes.",
+    "Claims blocked server-side for break, self-exclusion, restricted region and gaming hold: GAMING_POLICY on every claim route plus assertNotSelfExcluded inside each transaction. The existing e2e tests for break/region/hold pass, and rakeback, cashback and mission claims behave the same.",
+    "Migrations 20261201090000..130000 are additive (no DROP/DELETE/UPDATE/RENAME/SET NOT NULL; only ADD VALUE, ADD COLUMN, CREATE TABLE/INDEX/TRIGGER/SEQUENCE). `prisma migrate diff` from migrations to schema.prisma is empty. They apply cleanly on a fresh DB. The wave-2 seeds are DEMO_MODE-gated and idempotent (2nd run no-ops, verified on scratch DB with a stub @nova.k), and write nothing to ledgers or credit tables.",
+    "Existing suites pass on my scratch DB: promotions, vip, referrals, community, public-status e2e (127 tests), api unit specs of the five modules (72 tests) and packages/shared promotions/vip/referrals/community tests (96 tests)."
+   ],
+   "notVerified": [
+    "The web UI was not checked: copy honesty, dark patterns, pre-ticked boxes and the Playwright e2e (apps/web/e2e/*.spec.ts) were not run. I only read how the web builds idempotency keys: lib/api/promotions.ts useClaimMutation renews the key on success and on definite 4xx.",
+    "Multi-replica and real-time behaviour: all probes ran in one process with GameClock-set times. I did not test two API replicas, BullMQ scheduler uniqueness, Redis lease behaviour, or clock skew between replicas (rakeback window disjointness is reasoned from code, not run).",
+    "Timezone: I only varied the database timezone (ALTER DATABASE). I did not vary the app server's TZ.",
+    "The 23,000-participant timeout point for settlement is an extrapolation from 4,000 and 9,000 measured runs, not a run.",
+    "The audit hash-chain verify() was not run after the new audit actions (user.promotions.credits_granted etc.).",
+    "docs/API.md was not cross-checked route by route against the implementation.",
+    "Pre-existing /dev/* routes (for example /dev/kyc/approve and /dev/pool/rounds/:n/settle) can let a DEMO player raise their own KYC level and generate settled rounds, which feeds referral qualification and payout eligibility. They are gated by DemoOnlyGuard (DEMO_MODE and not production) and were not reviewed.",
+    "Referral fraud rules depend on req.ip and TRUST_PROXY. With TRUST_PROXY=false behind a reverse proxy every sign-up shares one hash, which would trip shared_ip/ip_cluster for legitimate invitees. Deployment config, not tested.",
+    "Community boards and public-status privacy, PII and cache behaviour were only read for write-paths (no writes besides opt-in preference and contact message), not attacked.",
+    "The admin-wave features (four-eyes payout approval, fraud-flag decisions, clawback) do not exist yet, so their power could not be tested."
+   ]
+  },
+  {
+   "summary": "Wave 2's own boards are privacy-sound. Opt-in defaults to OFF, caches are keyed on the opt-in state, writes are gated on the server, and there is no tracking or XSS. The opt-in promise is broken by many older public surfaces that still print raw handles. Those surfaces are GET /pool/winners, /pool/rounds/:n, /pool/rounds/:n/verify, /pool/rounds (history), the entry feed GET /pool/rounds/:n/feed, the Orbit Rush live board, and the pool websocket. The new tournament board uses a second, separate opt-in flag. On the web, the wave-2 pages /vip, /affiliates, /r/:code, /winners, /leaderboard and /account/(vip|referrals) skip the geo and 18+ gates. Referral codes are derived from the handle, and the invite page claims \"without personal data\" while storing a stable hash of IP and user agent. I ran everything against my own scratch API (port 4264) and database. Both are now removed, and no tracked file was changed.",
+   "findings": [
+    {
+     "severity": "major",
+     "area": "Privacy / public data exposure (known gap 2, confirmed and widened)",
+     "where": "apps/api/src/modules/pool/rounds.service.ts:182-190 (feed), :203-209 (recentWinners), :346 (winnerViews, used by view/history/verification); apps/api/src/modules/games/engine/crash.service.ts:460; apps/api/src/modules/pool/pool-events.service.ts:14 + entries.service.ts:199; web pool-hub.tsx:1206-1221, verify-page.tsx:502, round-page.tsx:847, history-page.tsx:123",
+     "problem": "The known gap is real and contradicts the product's own promise. It is also much wider than /pool/winners and /verify. Every public pool surface prints the raw handle with no opt-in check. 1) GET /pool/rounds/:n/feed lists every entry buyer (handle, entries, amount, time), not just winners. 2) The Orbit Rush board GET /games/orbit-rush/state and /rounds lists every bettor as '@handle' with stake and payout, falling back to the internal publicId (GP-xxxxx) when the handle is empty. 3) The websocket pool lastPurchase.handle and the crash gateway push the same data live. 4) GET /pool/rounds, /pool/rounds/:n and /verify list winners by handle. The Winners Hall rows link straight to these proofs ('Verify draw', /games/orbit-rush/rounds) and print the bet reference (CRB-20171), so 'Hidden player' and masked 'n****k' are undone with one click. Copy that is now false: /winners 'Everyone else is Hidden player', Account → Public boards 'Off — you are hidden everywhere. Nothing is public until you switch this on', and the toast 'You are hidden from public boards'.",
+     "evidence": "Scratch DB: I switched @orbit_77 off (community_preferences.show_on_public_boards=false). GET /community/winners?scope=pool gave 'Hidden player' for 86475.00 Round #1,247. GET /pool/winners, /pool/rounds/1247, /pool/rounds/1247/verify and /pool/rounds?status=settled still returned handle 'orbit_77'. GET /games/orbit-rush/state gave '@orbit_77' CRB-20171 payout 1825.80, and the same row appears in the Hall as 'Hidden player' for the Orbit Rush win. GET /pool/rounds/1248/feed?limit=50 returned handles player_3381..3406, all of whom have no opt-in. The onboarding copy ('Public handle … shown on leaderboards and winner lists') and personal-info.tsx:180 ('Shown on winner lists and live feeds next to your handle') predate the opt-in and now contradict /winners.",
+     "fix": "Smallest fix: export CommunityModule's PreferencesService.playersOf() into PoolModule and GamesModule. Use it in rounds.service.ts (winnerViews, recentWinners, feed), in the pool-events lastPurchase, and in crash.service.ts bet views and the gateway. Return handle:null or 'Hidden player' unless the player has opted in, and never fall back to publicId. Proof stays verifiable because it uses entry codes and seqs, not handles. Web: render 'Hidden player' for null in verify-page.tsx:502, update the CSV first_prize_handle, and update the pool-module tests that expect raw handles. Update the onboarding and personal-info copy to refer to the opt-in. If the owner decides proof and live feeds are public by design, reword the three claims above instead. That is not recommended, because it contradicts a default-OFF consent."
+    },
+    {
+     "severity": "major",
+     "area": "Consent / duplicate opt-in",
+     "where": "apps/api/src/modules/promotions/tournament.service.ts:132-142 (names()), :172-176; web components/promotions/hub.tsx:727, tournament.tsx:566; prisma promo_preferences.leaderboard_public",
+     "problem": "The tournament board has its own 'Show my handle on public leaderboards' flag (promo_preferences). It is independent of 'Show me on public boards' (community_preferences). GET /promotions/tournament is public and prints the RAW handle (never masked) for anyone with the promo flag. It does not check community_preferences or users.status, and the copy says 'Private player' where the community copy says 'Hidden player'. A player who switches 'Show me on public boards' OFF therefore stays named on the tournament board, so the community 'hidden everywhere' promise fails twice. Anyone who set either flag earlier is exposed without ever having seen the other setting.",
+     "evidence": "With orbit_77 community-OFF, GET /promotions/tournament returned leaderboard[0] = {rank:1, handle:'orbit_77', points:9210}. The same user is 'Hidden player' in /community/winners.",
+     "fix": "Make PreferencesService.playersOf() the single source of truth. In tournament.service.ts names(), resolve names through it so the name is masked by default and the active-status check applies, or make PUT /promotions/preferences write through to community_preferences. Keep one setting and one label."
+    },
+    {
+     "severity": "major",
+     "area": "Geo and age gates on the web (wave-2 routes)",
+     "where": "apps/web/src/components/compliance/routes.ts:42-43 (GEO_GATED regex) and isAgeGated :84-88",
+     "problem": "The geo interstitial (PUB-21) and the 18+ gate (PUB-22) are driven by a route allow-list that covers /promotions, /games, /pool and a few others. It does not cover any wave-2 gambling-promotion surface: /vip, /account/vip/*, /affiliates, /account/referrals/*, /r/<code>, /winners, /leaderboard. A visitor in a restricted country, or one who has not passed the 18+ confirmation, sees the full programme pages with 'Create account', invite and claim CTAs. The invite page even records a click and writes the gp_ref cookie. The server still blocks claims (451/403) and onboarding, so no money or credit path opens. But the product rule 'a restricted country sees the right blocked state and no promotion CTA that works' fails on the web for these pages. /promotions is correctly gated.",
+     "evidence": "I ran the real module with tsx: isGeoGated and isAgeGated return false/false for /vip, /account/vip/rewards, /affiliates, /account/referrals/payouts, /r/NOVAK27, /winners and /leaderboard, and true/true for /promotions/daily, /pool and /games/orbit-rush. Server side: with the declared country set to US, POST /promotions/daily/claim, /promotions/rakeback/claim, /vip/rewards/claim-all, /promotions/welcome/opt-in and /referrals/payouts all returned 451 GEO_RESTRICTED.",
+     "fix": "Add vip|affiliates|winners|leaderboard|r|account/vip|account/referrals to GEO_GATED, or at least to the age gate. Keep /legal, /status, /about and RG pages in ALWAYS_OPEN. Add the routes to test/gates.test.tsx."
+    },
+    {
+     "severity": "minor",
+     "area": "Referral code design / enumeration",
+     "where": "packages/shared/src/referrals/calc.ts:114-121 (codeBaseFromHandle); apps/api/src/modules/referrals/referral-codes.service.ts:36-60; GET /referrals/code/:code",
+     "problem": "The code is not a random token. It is the first six letters/digits of the handle plus 2-4 random digits, so every shared invite link publishes the handle prefix. That is true even for a player who stays hidden on all boards. The public check adds maskHandle() (first 2 + last 2 characters), so 8 of 11 handle characters leak for a long handle. The onboarding handle field is pre-filled from the email local part, so the code often exposes part of the email address. The namespace is guessable (about 100 codes per handle), so the public check, rate-limited to 60/min/IP, works as an account-existence oracle for a known handle.",
+     "evidence": "Handle skp89a354d1 got code SKP89A12, and GET /referrals/code/SKP89A12 returned inviterMasked '@sk•••d1'. NOVAK27 is derived from nova.k. The invite page shows both '@no•••.k' and 'NOVAK27' side by side, so the masking is pointless.",
+     "fix": "Generate the code from randomBytes (for example 8 characters of Crockford base32) and drop initials from the public check. Strengthen maskHandle so it never reveals more than 1 character for handles shorter than 8. Stop pre-filling the handle from the email."
+    },
+    {
+     "severity": "minor",
+     "area": "Privacy copy vs behaviour (invite landing)",
+     "where": "apps/web/src/components/referrals/invite-landing.tsx:228-230; apps/api/src/modules/referrals/referral-clicks.service.ts:34-47; referrals-common.ts:Hasher; legal-docs.tsx privacy 'What we collect' :391-400",
+     "problem": "The page says 'We count this visit once per device per day, without personal data.' The server stores a stable HMAC of IP + user agent (device_hash) for every visitor. It is the same value across days and across codes, so it is linkable, and it is pseudonymous personal data. At sign-up it also stores signup_ip_hash and device_hash for the invitee. The rows are append-only and can never be deleted or truncated, and there is no retention rule. The privacy policy ('What we collect', 'Who sees it') does not mention referral clicks, the fraud hashes, the invitee data given to referrers, or the opt-in public boards. The click and the gp_ref cookie are written on page load, before any action by the visitor.",
+     "evidence": "INSERT INTO referral_clicks (device_hash=HMAC(ip|ua)) on every POST /referrals/clicks. Migration 20261201120000 lines 144-147 (append-only trigger plus no-truncate trigger).",
+     "fix": "Replace the sentence with an honest one ('a keyed hash of your network address and browser, kept for fraud checks'). Add a day salt to the click hash so it cannot be linked across days, and add a retention rule. Update the privacy policy. Consider recording the click only after the cookie or consent choice."
+    },
+    {
+     "severity": "minor",
+     "area": "Cookie classification (gp_ref) — owner/legal call",
+     "where": "apps/web/src/components/referrals/invite-landing.tsx:41-52, capture.ts; legal-docs.tsx:600; player-storage.ts:65-67",
+     "problem": "The gp_ref cookie is written as soon as the invite page loads and is classed 'Essential storage — always on'. It exists for affiliate attribution and is not needed to deliver the service the visitor asked for. Under ePrivacy it is arguably not strictly necessary and would need consent. The key is registered in player-storage.ts and disclosed in the cookie policy, and the visitor can remove it. This only matters if the operator's jurisdiction treats it as consent-based.",
+     "evidence": "writeCapture() runs in a useEffect with no consent read. isAllowed(readConsent(),'functional') is never consulted.",
+     "fix": "Cheapest compliant option: carry the code in the URL (/onboarding?ref=CODE) or in sessionStorage, which needs no cookie. Otherwise write the cookie only when the consent choice has functional=true, and list it under Preferences."
+    },
+    {
+     "severity": "minor",
+     "area": "Invitee data shown to the referrer",
+     "where": "apps/api/src/modules/referrals/referral-invited.service.ts:62-115; shared maskHandle()",
+     "problem": "Each invited player's row shows the exact join timestamp, KYC level, number of entries, fees paid, commission and active/inactive state. The invitee is told only that the friend earns a percentage and gets no notice of this. The referrer usually knows who they invited, so a masked '@ju•••88' (4 of 6 characters visible) does not protect the invitee. Combined with the raw handles on the pool pages, the invitee's identity and prizes are fully recoverable.",
+     "evidence": "GET /referrals/invited returned {handleMasked:'@ju•••88', kyc:'level_2', entries:1140, fees:'57.00', joinedAt:'2026-03-04T10:12:00.000Z'}.",
+     "fix": "Show only aggregates, or only status and join month, per invitee. Drop kyc and per-person entries and fees. Disclose on the invite landing and the programme terms what the referrer can see."
+    },
+    {
+     "severity": "minor",
+     "area": "Linkability of 'Hidden player' rows",
+     "where": "apps/api/src/modules/community/winners.service.ts:140-146 (proofOf → shortHash(seed_hash)), SQL :88-97",
+     "problem": "Seed-pair game rows publish the player's session server-seed commitment as proof.commitment. All wins by one hidden player share it, so hidden wins can be grouped into one profile. Anyone who has seen that player's own seed hash can name the whole history. The commitment is labelled not verifiable, so it adds nothing as proof.",
+     "evidence": "/community/winners?game=pool-dice: 4 rows 'Hidden player' share commitment 5754c1cd…123227, and 8 rows share f92ac6d8…b7e108.",
+     "fix": "Omit proof.commitment for rows whose player is not opted in, or drop it from the public rows entirely."
+    },
+    {
+     "severity": "minor",
+     "area": "System-settings write path guarantee",
+     "where": "apps/api/src/modules/public-status/system-settings.service.ts:77-115; migration 20261201090000 (no trigger on system_settings)",
+     "problem": "No HTTP route writes system_settings, platform_incidents or the status banner text, so the status and maintenance banners and the restricted-countries page cannot be spoofed over the API today. put() only checks that 'audit' is a function. A caller can pass a no-op hook, and any non-empty string is accepted for updatedBy and reason. The table has no DB-level guard (no hash-chain or audit-row requirement, no UPDATE guard). The 'audited, hash-chained' guarantee therefore rests on future callers.",
+     "evidence": "Grep: SystemSettingsService.put has no caller outside its spec and e2e tests. The migration creates the table with no trigger.",
+     "fix": "Inject AuditService into SystemSettingsService and write the audit row inside put() itself (ignoring a caller-supplied hook). Validate updatedBy against an admin id. Add a deferred constraint trigger requiring a matching 'system.setting.updated' audit row in the same transaction, like the other append-only tables."
+    },
+    {
+     "severity": "nit",
+     "area": "Labels, hardening, retention",
+     "where": "web: tournament.tsx:418 / hub.tsx:729 ('Private player') vs community ('Hidden player'); apps/web/next.config.ts headers; referrals-common.ts:Hasher, contact.service.ts:clientHash",
+     "problem": "1) The same concept has two labels. 2) The site sends no Content-Security-Policy, so there is no defence in depth beyond React escaping. The only dangerouslySetInnerHTML calls are QR SVGs. 3) The pseudonymisation HMAC keys derive from JWT_ACCESS_SECRET and ADMIN_JWT_ACCESS_SECRET, so rotating an auth secret silently resets the click de-dup and fraud history. 4) POST /referrals/clicks can be inflated by varying the User-Agent, limited to 60/min/IP. 5) Stored contact messages are raw HTML, which the future admin inbox must escape.",
+     "evidence": "Source reading.",
+     "fix": "Use one label. Add a CSP. Use dedicated keys for the HMACs. Escape contact messages when rendering them in the admin inbox."
+    }
+   ],
+   "verified": [
+    "Opt-in default is OFF at every layer. DB default false plus CHECK constraint (migrations/20261201130000_community/migration.sql:5-21). GET /community/preferences for a fresh player returned showOnPublicBoards:false. PUT requires the boolean explicitly (omission, 'true' string and a bad nameStyle all returned 400). Never pre-ticked: onboarding.tsx:176 marketingOptIn:false, welcome.tsx:353 useState(false), payouts.tsx:509 useState(false).",
+    "Community opt-in and opt-out are audited and revocable (preferences.service.ts:93-120). Audit rows user.community.boards_display_changed with previous/next were present in my scratch DB for both changes. Opt-out is accepted during a break (200) and while declared country is US (200).",
+    "Winners and leaderboard caches are keyed by the opt-in fingerprint (preferences.service.ts:29-34, winners.service.ts:196, leaderboard.service.ts:131). Live test: opt-in → '@orbit_77', opt-out → 'Hidden player' on the very next request, with no 20 s stale window. Responses carry Cache-Control: public, no-cache plus an ETag. /community/leaderboard/me and /preferences are private, no-store. Public responses contain no ids, emails or country.",
+    "DEMO history rows resolve only to is_demo users, so a real player cannot be matched by a copied handle (community-common.ts:resolvePlayers). A suspended or closed player is 'Hidden player' (playerNameOf requires status='active').",
+    "Public community and referral endpoints rate-limit at 60/min/client (referrals/code, referrals/clicks, community/winners and /leaderboard all returned 429 from request 61). Query validation rejects bad page, pageSize, period, metric and sort (400). POST /public/contact is capped at 5/min plus per-email and per-client hourly limits. Contact stores only an HMAC of the IP (ip_hash is 64 hex chars). No outbound mail, so no SSRF or header injection.",
+    "Server-side gates enforced on every new write. Not onboarded → 403 ONBOARDING_REQUIRED (claims and preferences). Declared country US → 451 GEO_RESTRICTED for daily claim, rakeback claim, vip claim-all, welcome opt-in and payout request. On a 24 h break → 403 SELF_EXCLUDED for daily, rakeback, cashback, tournament claim, vip claim-all, welcome opt-in and payout (promotions.controller.ts, vip.controller.ts, referrals.controller.ts PAYOUT_POLICY). Payout also needs KYC L2, 2FA step-up, terms version, one open request, and the cancel route is scoped to the owner (referral-payouts.service.ts:323). Onboarding checks country permission and region before referral attribution (auth.service.ts:35-47).",
+    "Welcome opt-in stores consent text and terms version with an audit row (welcome.service.ts:360-386). Wave-2 modules write no ledger, wallet, pool or fee tables (grep clean) and send no promotional notifications or mail.",
+    "Referral fraud flags: GET /admin/referrals/fraud-flags needs affiliates.read. The referred player's attribution view (mine()) and the invited list expose no flag details. Wallet addresses are not stored in flags. Hashes are HMAC with a domain-separated key, truncated to 128 bits.",
+    "Cookie consent (cookie-storage.ts, cookie-consent.tsx): every optional category defaults OFF, equal-prominence buttons, nothing optional is loaded. No analytics, tracking or third-party script anywhere in apps/web/src, package.json or next.config.ts. gp.cookieConsent and gp_ref are registered in lib/auth/player-storage.ts:56-67 and disclosed in the cookie policy (legal-docs.tsx:600-601). No other new storage key appears in wave-2 code (grep of localStorage, sessionStorage and document.cookie).",
+    "No dangerouslySetInnerHTML in wave-2 components (only wallet QR/wallet-dialog SVGs, outside scope). Status and notice text and FAQ highlight render as React text. The invite landing has no redirect and the 'next' it passes is the constant '/onboarding'. gp_ref content is validated alphanumerics, so no cookie injection. Live checks on a running web server: /r/%25, /r/%2541 and /r/%E0%A4%A returned 200, 200 and 400 (no 500).",
+    "Official channels list is empty by design (channels.ts), and a malformed entry is filtered. /public/status is read-only, cached 5 s, and exposes no secrets or internal hosts. There is no HTTP write path for system_settings or platform_incidents.",
+    "Log lines in the wave-2 modules print no PII. Raw IP appears only in audit rows and sessions (existing pattern)."
+   ],
+   "notVerified": [
+    "I did not run a browser against a web build of wave 2. The geo and age gate finding comes from running the real routing predicate (routes.ts) and reading ComplianceGate. I did not see a restricted visitor on /vip or /r/<code> render. I only probed the web server of another agent (port 3162) with read-only GETs to /r/*.",
+    "Redis-backed throttler behaviour across replicas, and TRUST_PROXY=true behind a real CDN (the X-Forwarded-For hop-count trust model), were not tested. I tested rate limits against a single process with the default proxy settings.",
+    "I did not exercise the websocket gateways (pool and crash) directly. The live raw-handle push is inferred from the same service code (pool-events.service.ts:14, entries.service.ts:199, crash.service.ts:460).",
+    "The raw-handle feed was observed with seeded players, none of whom has an opt-in. I did not create a fresh real player, deposit and buy entries to produce one end to end. The code path (rounds.service.ts:182-190) is unconditional.",
+    "The admin-side PII path (affiliates.read role scope, Support role masking) and KYC/AML mock providers were out of scope. The step-up 2FA and four-eyes approval for payout execution cannot be tested because execution is disabled in this build.",
+    "The Playwright and vitest suites were not re-run. I did not verify whether the existing e2e tests assert the raw-handle behaviour on pool endpoints, which any fix will need to update."
+   ]
+  },
+  {
+   "summary": "Read-only code review of copy, dark patterns, states and a11y across wave 2. I ran no servers, builds or tests. One blocker, 6 majors, the rest minor/nit. The blocker is that every \"Terms apply\" / \"Full promotion terms\" / \"Rules\" link goes to /promotions/terms, which still holds the pre-wave-2 text: a \"100% up to 500 USDT\" deposit match and \"promotions are not active\". The most serious copy problems after that:\n- The homepage affiliate block still promises \"Paid in USDT\".\n- The break/self-exclusion notices say \"Nothing is lost\" although the welcome bonus expiry keeps running and a missed day restarts the daily streak.\n- The new public pages (/vip, /affiliates, /winners, /leaderboard, /r/*) sit outside the geo and 18+ gates.\n- The tournament page and hub show live \"Play Orbit Rush\" buttons to blocked players, because `disabled` is silently dropped on `<Button asChild>`.\n- The payout UI describes a two-admin review with a 24 h target that does not exist in this build.\n- The public-boards privacy copy says \"hidden everywhere\" while the Global Pool round pages show raw handles.\nMost of the rest is sound: published numbers come from @gp/shared, no consent box is pre-ticked, countdowns follow real server times, and the cookie banner treats Accept and Reject equally.",
+   "findings": [
+    {
+     "severity": "blocker",
+     "area": "copy truthfulness / terms",
+     "where": "apps/web/src/components/legal/support-promotions.tsx:140-170 (rendered at /promotions/terms via app/(app)/promotions/terms/page.tsx)",
+     "problem": "Every 'Terms apply', 'Full promotion terms', 'Compare all terms', 'Full bonus terms & conditions', the hero tournament 'Rules' button and the 'Payout/Affiliate terms' hops resolve to PROMO_ROUTES.terms = /promotions/terms. That page was not updated in wave 2 (git diff shows only the Contact section of this file changed). It states terms that are false for this build, and it contains none of the real terms (50.00 DEMO bonus, 30x = 1,500.00, 14 days, max bet 5.00, daily streak, 5% rakeback, 10% cashback, tournament rules, version 2026-12-01.1).",
+     "evidence": "Line 144: 'DEMO build: promotions are shown for review only — no bonus funds are credited, the deposit flow has no opt-in yet, and nothing is ever added to your account automatically.' Line 151: 'Welcome offer · 100% up to 500 USDT'. Line 153: '100% match on your first deposit, up to 500.00 USDT in bonus funds' and 'Minimum deposit 20.00 USDT'. Line 166: 'Daily rewards, the weekly tournament, rakeback and cashback shown in the lobby are DEMO previews and are not active in this build.' e2e/promotions.spec.ts:315 only asserts the H1 'Promotions', so nothing catches it. WEB_COMPONENTS.md:36 says 'the full terms stay at /promotions/terms'.",
+     "fix": "Rewrite PromotionsPage as the real, version-stamped terms, built from @gp/shared/promotions (DAILY_REWARD, MISSIONS, RAKEBACK, CASHBACK, TOURNAMENT, WELCOME_OFFER, welcomeConsent(), PROMO_TERMS_VERSION, PROMO_PLACEHOLDER_NOTE). Lead with 'DEMO credits · no cash value · never bought, withdrawn or converted'. Remove every USDT / deposit-match / 'not active' sentence. Add an e2e/unit assertion that the page contains '50.00' and '30×' and contains no 'USDT'."
+    },
+    {
+     "severity": "major",
+     "area": "copy truthfulness / cash-value claim",
+     "where": "apps/web/src/components/home/programs.tsx:310, 323, 255, 271, 295",
+     "problem": "The homepage Affiliate section (H10) was not aligned in wave 2. It promises a USDT payout and shows the calculator result in USDT, while the programme pays DEMO credits only and execution is disabled (REFERRALS.md header, terms.ts). The 'Affiliate terms' button links to /affiliates#terms, but the target section is id='partner-terms' (affiliate-program.tsx:623), so it lands at the top of the page.",
+     "evidence": "Line 310: 'You receive 20% of the 0.05 USDT fee on entries made by players you refer. Paid in USDT.' Line 323: ['Payout', 'In USDT', 'min 20.00 · KYC L2 + 2FA']. Lines 255/271: formatUSDT(est.fees) / formatUSDT(est.commission) (e.g. '9.60 USDT'). The real /affiliates calculator says 'DEMO credits'. Line 295: href `${ROUTES.affiliates}#terms`.",
+     "fix": "Body: 'You earn 20% of the 0.05 USDT platform fee on entries made by players you refer, credited as DEMO credits (no cash value; payout execution is disabled in this DEMO build).' Payout tile: ['Payout request','DEMO credits','min 20.00 · KYC L2 + 2FA · execution disabled']. Replace formatUSDT with formatAmount + ' DEMO credits'. Link to REFERRAL_ROUTES.terms ('/affiliates#partner-terms'). Import REFERRAL_PROGRAM instead of the duplicated AFFILIATE_RATE_PERCENT/'12 months'/'20.00'."
+    },
+    {
+     "severity": "minor",
+     "area": "numbers disagree with typed terms",
+     "where": "apps/web/src/components/home/games.tsx:335",
+     "problem": "The homepage category tile says the VIP weekly reward is 'up to 0.5% of entries'. The published terms pay up to 8.00 DEMO credits per 1,000 points (0.80% of DEMO credits wagered), and Global Pool 'entries' earn no VIP points at all. VIP.md deviation 10 flagged this string as still to be aligned; programs.tsx was fixed, this tile was not.",
+     "evidence": "description=\"5 tiers · weekly reward up to 0.5% of entries\"",
+     "fix": "Use '5 tiers · weekly DEMO-credit reward from Silver' or derive '0.80%' from VIP_TIERS as programs.tsx MAX_WEEKLY_PERCENT does: 'up to 0.80% of DEMO credits wagered'."
+    },
+    {
+     "severity": "major",
+     "area": "hidden term / false reassurance in a break (RG)",
+     "where": "apps/web/src/components/promotions/format.ts:90 (cooling_off copy), promotions/welcome.tsx:253-262 + 571-590 (no break caveat); API apps/api/src/modules/promotions/welcome.service.ts:146-161",
+     "problem": "The break notice says 'Nothing is lost: your streak rules, history and balances stay as they are'. In the code the welcome bonus expiry keeps running through a break or self-exclusion: sweep() expires the grant with no exclusion check, while only the release is held. A player on a break cannot place bets, so cannot finish wagering, and loses the 50.00 bonus. The welcome page's key terms and countdown never say the clock continues (PROMOTIONS.md deviation 6 admits it is an owner decision). The daily streak also restarts after a missed day (dailyState has no break handling), so 'nothing is lost' is not true for the streak either.",
+     "evidence": "format.ts:90 'Claiming and earning rewards is paused… Nothing is lost: your streak rules, history and balances stay as they are'. welcome.service.ts:146 'else if (now >= grant.expiresAt) → status expired' runs regardless of rg.exclusion. welcome.tsx ActiveBody shows 'Bonus expires in 05 d …' with BlockedNotice 'Nothing is lost' directly above.",
+     "fix": "Remove 'Nothing is lost'. For cooling_off/self_excluded add: 'Your streak restarts at day 1 if you miss a UTC day. A welcome bonus that is not finished by its expiry time still expires during a break.' Add the same sentence to the welcome key terms ('Time limit' card) and TermsDialog. Better: pause the expiry clock during a break (owner decision) and then the copy can say so."
+    },
+    {
+     "severity": "minor",
+     "area": "copy vs behaviour (VIP, break)",
+     "where": "apps/web/src/components/vip/format.ts:209; packages/shared/src/vip/terms.ts:242 (VIP_FAQ #5)",
+     "problem": "The break notice and FAQ say 'your tier, level and unclaimed rewards are kept'. Tier and level are derived live from a rolling 365-day point window (VipPointsService.statusPoints), so points keep rolling off during a break or a long self-exclusion and the tier can fall. The same FAQ answer #3 and the roll-off card say the opposite. Only unclaimed rewards are kept.",
+     "evidence": "format.ts:209 'Nothing is lost: your tier, level and unclaimed rewards are kept…'; terms.ts:242 'Your tier and unclaimed rewards are kept.'; points.tsx RollOffCard 'With no further play you keep Gold until …'.",
+     "fix": "'Unclaimed rewards are kept. Status points are a rolling 365-day total, so older points still roll off during a break and your tier can drop once they do.' Apply to blockedCopy cooling_off/self_excluded and VIP_FAQ #5; update VIP.md section 1."
+    },
+    {
+     "severity": "major",
+     "area": "restricted region / age gate coverage",
+     "where": "apps/web/src/components/compliance/routes.ts:42-62 (GEO_GATED, isAgeGated); community/leaderboard.tsx:270-275,702; vip/programme.tsx:119-127; referrals/affiliate-program.tsx:133-152",
+     "problem": "The compliance gates cover games|pool|promotions|favourites|recently-played|casino|originals and '/'. The wave-2 public pages /vip, /affiliates, /winners, /leaderboard, /r/<code> are in neither the geo list nor the 18+ list. A visitor from a restricted country, or one who answered 'I am under 18' (gate view 'exit'), still sees 'Create free account', 'Get your referral link' and, on /leaderboard, a 'Play Orbit Rush' button. The affiliate terms on the same page say 'Never promote in restricted countries'. COMMUNITY.md says play CTAs are hidden 'in a restricted region', but BoardHero only checks the account-status gate, which is undefined for guests, and for a member whose status is still loading or failed.",
+     "evidence": "routes.ts GEO_GATED regex has no vip|affiliates|winners|leaderboard|r; leaderboard.tsx playBlocked(account.data) → `if (!s) return { blocked: false }` → Play CTA rendered for every guest. No component under vip/community/referrals imports useGeoDecision.",
+     "fix": "Add vip, affiliates, winners, leaderboard and r to GEO_GATED/isAgeGated (or at least to the age gate and a restricted-region variant). In BoardHero hide the Play button unless account status has answered 'ok' for members, and use the geo decision for guests. Correct COMMUNITY.md or the behaviour."
+    },
+    {
+     "severity": "major",
+     "area": "RG / dark pattern: play CTAs for blocked players; dead disabled prop",
+     "where": "apps/web/src/components/promotions/tournament.tsx:238, 336, 556-562 (+ no BlockedNotice anywhere in the file); promotions/hub.tsx:675; promotions/daily.tsx 'Continue' mission buttons; promotions/welcome.tsx 'Play Originals'; ui/button.tsx:96-110",
+     "problem": "For a member on a break, self-excluded, suspended, on a gaming hold or in a restricted region, the tournament hero, the tournament empty state, the YouCard and the hub tournament band still show 'Play Orbit Rush' (and missions 'Continue'). The only attempt to disable one is `<Button asChild disabled={!me.eligibility.canClaim}>` (tournament.tsx:559), but Button's asChild branch destructures `disabled` and never passes it to the Slot, so the link stays active with no aria-disabled. TournamentPage never renders BlockedNotice, so such a player gets no explanation. The community boards hide these CTAs; the promotions pages do not.",
+     "evidence": "button.tsx: `disabled` is pulled out of props and only applied in the non-asChild <button>. tournament.tsx has no BlockedNotice import (grep).",
+     "fix": "Render <BlockedNotice eligibility={me.data?.eligibility}> on the tournament page. Hide, rather than disable, 'Play Orbit Rush', 'Continue' and 'Play Originals' when eligibility.canClaim is false or the status has not answered. Fix Button asChild to set aria-disabled and tabindex=-1 when disabled, or stop passing disabled to asChild buttons (also PromoBanner `disabled`)."
+    },
+    {
+     "severity": "major",
+     "area": "copy truthfulness: review process that does not exist",
+     "where": "apps/web/src/components/referrals/payouts.tsx:92, 218-219, 349-351, 534; referrals/affiliate-program.tsx:504-513, 565; packages/shared/src/referrals/terms.ts:28,53; referrals/invited.tsx:252",
+     "problem": "The UI describes present-tense human review that cannot happen: 'Requests are reviewed by two admins', 'Usually reviewed within 24 hours once review is enabled', row detail 'In review', 'The amount stays out… while two admins review the request', 'Approved or rejected — by two admins, with a reason', 'Players under review earn nothing until the review ends'. In this build there is no route that approves, rejects, executes or clears anything (referral-payouts.service.ts:69 'built in the admin wave'; REFERRALS.md). A filed request stays 'Requested / In review' until the player cancels it, and under_review referrals never clear. This is a response-time promise and a fabricated process (WEB_COMPONENTS says public-b has no response-time promises).",
+     "evidence": "payouts.tsx:218 'it reserves the amount while two admins review it… Usually reviewed within 24 hours once review is enabled'; Detail() requested → 'In review.'; PAYOUT_EXECUTION_DISABLED_DETAIL 'it is reviewed by our team (two admins must approve it)'.",
+     "fix": "Say what is true: 'In this DEMO build a request is only recorded: the amount is reserved, no review queue is running and nothing is paid. Cancel it any time to release the amount.' Status text for requested: 'Requested — recorded only (no review queue in this build)'. Drop the 24-hour figure, the 'two admins reviewed' headings and 'until the review ends' until the admin wave ships."
+    },
+    {
+     "severity": "major",
+     "area": "privacy copy vs behaviour",
+     "where": "apps/web/src/components/community/privacy-setting.tsx:99,156; community/winners.tsx:1067-1070; docs/COMMUNITY.md 'Known gap'",
+     "problem": "The opt-in card says 'Off — you are hidden everywhere. Nothing is public until you switch this on' and 'You are hidden from every public board'. The Winners Hall rows link to /pool/rounds/<n> ('See all N winners') and /pool/rounds/<n>/verify, and the pool hub, history and round pages render `@${w.handle}` for every winner regardless of the opt-in (RoundsService.winnerViews, round-page.tsx:847, verify-page.tsx:502, history-page.tsx:502). A 'Hidden player' row is therefore de-anonymised one click away. The doc admits the gap; the UI copy does not.",
+     "evidence": "rounds.service.ts:208/346 `handle: w.user?.handle ?? w.handleSnapshot` with no preference lookup; round-page.tsx:847 `w.handle ? `@${w.handle}` : 'Hidden'`.",
+     "fix": "Either route RoundsService.recentWinners/winnerViews through PreferencesService.playersOf() (preferred), or change the copy now to 'Hidden on the Winners Hall and leaderboards. Global Pool round and verification pages still list winner handles.'"
+    },
+    {
+     "severity": "minor",
+     "area": "dark pattern / consent clarity",
+     "where": "apps/web/src/components/promotions/hub.tsx:727; promotions/tournament.tsx:566; api tournament.service.ts:138-141",
+     "problem": "Two independent opt-ins with near-identical wording. The promotions switch 'Show my handle on public leaderboards' affects only the tournament board (promo_preferences). The community switch 'Show me on public boards' (Account → Notifications) controls the Winners Hall and /leaderboard. A player who turns one on or off will assume it covers both; the tournament also prints the raw handle with no masked option.",
+     "evidence": "tournament.service.ts uses promoPreference.leaderboardPublic only; community uses community_preferences.",
+     "fix": "Relabel to 'Show my handle on the weekly tournament leaderboard' with a link 'Winners Hall and leaderboards are controlled in Account → Notifications → Public boards', or unify the two settings."
+    },
+    {
+     "severity": "minor",
+     "area": "copy truthfulness (bonus balance)",
+     "where": "apps/web/src/components/promotions/welcome.tsx:554",
+     "problem": "'Play balance: Used first for every bet. Never mixed with the bonus.' implies the bonus is a second spendable balance used after the play balance. The bonus is locked, is never bet, and wagering is counted from bets placed with the play balance (PROMOTIONS.md section 2).",
+     "evidence": "welcome.tsx:554 'Used first for every bet. Never mixed with the bonus.'",
+     "fix": "'Every bet is placed from this balance. The locked bonus is never spent; it is released here when wagering is complete.'"
+    },
+    {
+     "severity": "minor",
+     "area": "copy truthfulness (rakeback / cashback mechanics)",
+     "where": "apps/web/src/components/promotions/hub.tsx:260; promotions/rakeback.tsx:107",
+     "problem": "'Credited per settled bet' / 'credited as bets settle' suggests automatic crediting. Rakeback accrues as bets settle but is credited only when the player claims (everything since the last claim). The same page says 'Claim any time'.",
+     "evidence": "hub.tsx:260 terms=\"Credited per settled bet · claim any time · no wagering · shown before you claim\"",
+     "fix": "'Accrues on every settled bet · credited to your play balance when you claim · no wagering'."
+    },
+    {
+     "severity": "minor",
+     "area": "copy vs typed terms",
+     "where": "apps/web/src/components/vip/programme.tsx:411, 609; promotions/hub.tsx:309",
+     "problem": "'A reward at every one of 29 levels', '29 levels, one reward each' and 'unlock a reward at every level' contradict VIP_LEVELS: level 1 (Bronze I) has reward null, and the table right below shows '—' for it. Only 28 levels pay.",
+     "evidence": "terms.ts LEVEL_REWARDS.bronze[0] = null; tiers.tsx LevelsGrid renders '—'.",
+     "fix": "'A reward at every new level — from Level 2' / '29 levels, a reward for each level you reach after the first'. Derive the count from VIP_LEVELS.filter(l => l.reward)."
+    },
+    {
+     "severity": "minor",
+     "area": "idempotency / state",
+     "where": "apps/web/src/lib/api/promotions.ts:210-246 (useIntentKey/useClaimMutation); promotions/daily.tsx:324 (3 missions share one hook); promotions/rakeback.tsx CashbackHistory (all weeks share one hook)",
+     "problem": "One idempotency key is kept per hook instance, not per target. If the answer to mission A is lost (5xx/timeout, key kept) and the player then claims mission B (or another cashback week), the same key is sent with a different body, which the server rejects as an idempotency conflict, or worse replays A's result. lib/api/vip.ts already solves this with a per-target Map.",
+     "evidence": "useIntentKey() is a single ref; MissionsSection builds one useClaimMutation for all missions.",
+     "fix": "Copy vip.ts useIntentKeys (key per missionKey / week) into the promotions hook."
+    },
+    {
+     "severity": "minor",
+     "area": "state coverage: impossible/dead states",
+     "where": "apps/web/src/components/status/status-page.tsx:52,66; referrals/invite-landing.tsx:108,180-196; promotions|vip|referrals BlockedNotice reason 'onboarding'",
+     "problem": "(a) StatusPage renders ErrorState when `q.isError || !q.data`, so a failed background refetch replaces the last good status with an error, and `stale={q.isError}` / 'showing the last answer' can never be true. Every other wave-2 page uses failedQueries (error only without data). (b) onboardingExempt() does not list /r, /vip, /affiliates, /winners, /leaderboard or /promotions, so a signed-in member who still has to onboard is redirected before InviteLandingPage can show its 'still setting up — the code is in the sign-up form' branch, and the 'onboarding' blocked notices in promotions/VIP/referrals are likewise unreachable in the real flow; only unit tests exercise them.",
+     "evidence": "session-layer.tsx:247-251 router.replace('/onboarding?next=…') for non-exempt paths; routes.ts exempt regex.",
+     "fix": "(a) Use `q.isError && !q.data` for the error branch and keep `stale`. (b) Add r|vip|affiliates|winners|leaderboard to the exempt list (they are public information pages) or delete the unreachable branches and say so in the docs."
+    },
+    {
+     "severity": "minor",
+     "area": "copy: 'Terms apply' without the terms next to the CTA",
+     "where": "apps/web/src/components/vip/programme.tsx:129; home/programs.tsx:177,195,278; home/hero.tsx:328,356,641,666; referrals/affiliate-program.tsx:149",
+     "problem": "On the homepage, the VIP hero and the affiliate hero, 'Terms apply' is plain text, not a link, next to the CTA. The tournament slide's 'Rules' and the daily slide link to the stale /promotions/terms (blocker above) or have no terms link at all.",
+     "evidence": "<span className=\"text-caption text-text-tertiary\">Terms apply</span>",
+     "fix": "Render a link: promotions → /promotions/terms (after the rewrite), VIP → /vip#terms, affiliates → /affiliates#partner-terms."
+    },
+    {
+     "severity": "minor",
+     "area": "financial maths (guardrail: no JS floats)",
+     "where": "apps/web/src/components/promotions/tournament.tsx:588; referrals/stats.tsx:217; referrals/parts.tsx:369,381; referrals/earnings.tsx:210",
+     "problem": "Prize-tier totals use `Number(x.prize) * (to - from + 1)`. The referral charts convert amounts to Number, add them, and label axes and the sr-only table with `n.toFixed(2)`, which rounds, whereas every other amount on the site is truncated ('2 decimals, truncated, never rounded up'). Values are exact today, but the owner's rule forbids float arithmetic for financial figures, and a 6-dp commission such as 0.019999 shows as '0.02' in the chart twin but '0.01' in the KPI.",
+     "evidence": "tournament.tsx:588 `fmt((Number(x.prize) * (x.to - x.from + 1)).toFixed(2))`.",
+     "fix": "Use money(x.prize).times(n).toFixed(2); for charts keep Number for geometry but format labels from the original decimal strings with formatAmount."
+    },
+    {
+     "severity": "minor",
+     "area": "labelling of seeded personas",
+     "where": "apps/web/src/components/community/leaderboard.tsx:313-321,420-440; promotions/tournament.tsx:411-450; shared community/types.ts:95-102 (BoardRowView has no isDemo)",
+     "problem": "The Winners table shows a per-row DEMO badge for seeded persona rows (winners.tsx:716), but the leaderboard podium and standings and the tournament leaderboard list the 19 seeded fictional personas as ordinary players. Only the page-level 'Demo data' badge says so. A reader of the hosted DEMO cannot tell invented from real ranks.",
+     "evidence": "BoardRowView carries no isDemo; PlayerName demo prop is not passed in leaderboard.tsx.",
+     "fix": "Add isDemo to BoardRowView and the tournament rows and pass demo={row.isDemo} (seed rows get the DEMO tag, real players do not)."
+    },
+    {
+     "severity": "minor",
+     "area": "copy truthfulness (recovery)",
+     "where": "apps/web/src/components/info/recovery.tsx:62,150-165 (BuildNote at 167-171)",
+     "problem": "Present-tense claims for a process that does not exist: 'A person compares you with the identity you already verified', 'A person reviews every request', 'Send the recovery request below to start an identity check'. The only disclaimer ('Nobody reads the DEMO inbox… never completed') is in the lower aside, after the steps a locked-out player acts on.",
+     "evidence": "recovery.tsx:62 'send the recovery request below to start an identity check'.",
+     "fix": "Put the DEMO notice directly above the form and word the steps conditionally: 'In a live service a person would review… In this DEMO build nothing reviews or completes a request.'"
+    },
+    {
+     "severity": "minor",
+     "area": "accessibility: keyboard / dialogs",
+     "where": "apps/web/src/components/promotions/welcome.tsx:322-335 (TermsDialog body max-h-[60dvh] overflow-y-auto); ui/dialog.tsx:84-91",
+     "problem": "The welcome TermsDialog body is a scroll container containing only text (eight terms). On short or mobile viewports the container overflows, but it is not focusable (no tabIndex), so keyboard and switch users can reach the footer links but cannot scroll the last terms into view; the terms are the point of the dialog.",
+     "evidence": "DialogBody has no tabIndex/role; welcome.tsx TermsDialog DialogBody className='max-h-[60dvh] overflow-y-auto' with no focusable child.",
+     "fix": "Give scrollable DialogBody/SheetBody tabIndex={0} + role='region' + aria-label (or make the dialog body un-clipped); add a test."
+    },
+    {
+     "severity": "minor",
+     "area": "accessibility: 44 px mobile targets",
+     "where": "promotions/parts.tsx:119 and vip/parts.tsx:134 (TermsLink min-h-6 = 24 px); promotions/rakeback.tsx cashback 'Claim' (Button size s = 32 px); promotions/daily.tsx mission Claim/Continue (size m = 40 px); referrals/payouts.tsx:609 MAX (min-h-8) and 'Cancel request' size s; vip/parts.tsx footer 'Responsible gaming'/'Terms apply' ghost size s",
+     "problem": "Several primary mobile controls are 24-40 px high. Community and referrals share buttons already use min-h-11, so the brief's 44 px mobile target is met there but not in promotions/VIP claim flows.",
+     "evidence": "Button sizes s/m are 32/40 px; no coarse-pointer override exists in globals.css.",
+     "fix": "Add `max-tablet:min-h-11` to claim, continue and terms links, or a coarse-pointer rule that lifts size s/m to 44 px."
+    },
+    {
+     "severity": "nit",
+     "area": "accessibility / motion",
+     "where": "vip/tiers.tsx:359 (TierCarousel scrollBy behavior:'smooth'); vip/rewards.tsx:361 (<span className=\"sr-only\">{limit}</span>); promotions/parts.tsx:245 and vip/parts.tsx aria-label on a role-less span for count badges; vip/tiers.tsx:352 scrollable ul without keyboard access",
+     "problem": "Explicit behavior:'smooth' overrides the global reduced-motion CSS (which only resets CSS scroll-behavior), so the arrows animate for reduced-motion users. A stray sr-only '20' is read out in the rewards history card. aria-label on a plain span is not reliably exposed. The tier carousel is a scrollable list with no focusable content on phones.",
+     "evidence": "As cited.",
+     "fix": "Use matchMedia('(prefers-reduced-motion: reduce)') to choose 'auto'; delete the sr-only limit span; use visually-hidden text instead of aria-label on the span; give the ul tabIndex={0} and a label."
+    },
+    {
+     "severity": "nit",
+     "area": "hard-coded copy duplicates of typed terms (will drift)",
+     "where": "vip/level.tsx 'Level {p.level} of 29' (+ mobileSub), vip/programme.tsx:129,136,309,387 'never expires', promotions/welcome.tsx:460-461,932,938 ('10.00 bet counts…','Claim up to 5.00','5%'), promotions/format.ts ('20.00' in payoutErrorText via referrals/format.ts), referrals/format.ts invitedCsv header 'Your 20%', info/recovery.tsx '24 hours', promotions/daily.tsx:253 ('Missions reset Sun 29 Nov, 23:59 UTC (Mon 00:00 UTC)')",
+     "problem": "Numbers and claims typed by hand where terms constants exist (VIP_LEVEL_COUNT, VIP_REWARDS.claimWindowDays, RAKEBACK.sharePercent, DAILY_REWARD, REFERRAL_PROGRAM.minimumPayout/ratePercent, NEW_ADDRESS_COOLDOWN_HOURS). 'Never expires' is printed unconditionally in five places while the Terms/ExpiryLine/TermsStrip branch on claimWindowDays, so setting a window would leave the hero, FAQ and weekly copy false. The missions line prints a reset at '23:59' and '(Mon 00:00)' together.",
+     "evidence": "As cited.",
+     "fix": "Derive each from the shared constants; print the mission reset as 'Mon 00:00 UTC' once."
+    },
+    {
+     "severity": "minor",
+     "area": "docs vs behaviour",
+     "where": "docs/COMMUNITY.md 'Responsible gaming and honest promotion'; docs/VIP.md section 1 (Break row); docs/WEB_COMPONENTS.md:36; docs/dev-ledger.json (generated 2026-11-30T23:10Z)",
+     "problem": "COMMUNITY.md says play CTAs are hidden 'in a restricted region' (not true for guests, see the major finding). VIP.md says 'the tier is kept' during a break (tier is derived from the rolling window). WEB_COMPONENTS.md says the full promotion terms live at /promotions/terms (the page is stale). dev-ledger.json has no rows for any wave-2 screen (PUB-05/06/08-20/23-26, PROMO-01..05, USR-V1..V4, USR-R1..R5, AUTH-06/19, ERR-04/06), so nothing there is claimed or verifiable.",
+     "evidence": "Row ids listed from docs/dev-ledger.json: none of the wave-2 ids exist.",
+     "fix": "Correct the three statements after the fixes above and add the wave-2 ledger rows with honest status (PARTIAL where noted)."
+    },
+    {
+     "severity": "nit",
+     "area": "dead ends / 'Contact support' with no support",
+     "where": "promotions/parts.tsx BlockedNotice, vip/parts.tsx BlockedNotice, referrals/parts.tsx BlockedBanner, community/status error actions (Contact support → /support or /contact)",
+     "problem": "Suspended, hold and region notices tell players to 'Contact support with the case reference', but /support and /contact state that nobody reads the inbox and no reply is sent. The advice is a dead end in this build.",
+     "evidence": "support-promotions.tsx:96-111 and contact-form.tsx:286 say messages are not answered.",
+     "fix": "Add 'In this DEMO build nobody answers support messages' to those notices, or link only to /responsible-gaming and the case-reference page."
+    }
+   ],
+   "verified": [
+    "Published numbers match shared config: streak 0.50-5.00 totals 13.75 (promotions/terms.ts DAILY_REWARD); tournament tiers sum to 2,500.00; welcome 50.00 x 30 = 1,500.00 via welcomeConsent(); VIP weekly example 1,326 pts x 4.00/1000 = 5.30 (vip/programme.tsx:213-221); tier table, level rewards and rates rendered from VIP_TIERS/VIP_LEVELS/tierRewardRange (vip/tiers.tsx, vip/format.ts:280-300); referral 0.05 x 20% = 0.01 and the calculator from CALCULATOR/estimateCommission (referrals/affiliate-program.tsx:326-340).",
+    "No pre-ticked consent anywhere in scope: welcome opt-in starts unticked and the button stays disabled until ticked (promotions/welcome.tsx:371-401), payout confirmation unticked and 'Tick the confirmation to continue' (referrals/payouts.tsx:644-650), cookie categories all OFF (legal/cookie-storage.ts:55-62), community switch bound to server default false (community/privacy-setting.tsx:90-104), the referral code field is optional, editable and clearable (referrals/onboarding-field.tsx).",
+    "Cookie banner: Accept all / Reject non-essential / Preferences are the same variant and size, no close icon (legal/cookie-consent.tsx:122-133); the preferences panel is a Radix Dialog/Sheet with Esc and focus trap; blocked storage means 'ask again' (cookie-storage.ts:104-141).",
+    "Countdowns come from real server times, with no looping or resetting timers: promotions/parts.tsx:30-42 useServerNow (clock offset from serverTime), daily reset from daily.resetsAt, tournament end, cashback week end, leaderboard Countdown only for day/week/month windows and none for all-time (community/leaderboard.tsx:171-219, hero 258-266), status-model timeLeft/startsIn derive from end/start times only (status/status-model.ts:75-97), maintenance page states 'no countdowns without an end time'.",
+    "No countdown or animation relies on motion: only text ticks; the global prefers-reduced-motion rule zeroes transitions/animations (app/globals.css:157-165).",
+    "No deposit or loss-chasing nudges in promotions/vip/referrals/community (grep 'deposit|top up|add funds' only finds 'no deposit needed' / 'never from deposits'); cashback page carries a 'Don't chase losses' alert with limit/break links (promotions/rakeback.tsx:~370); VIP states 'never a reason to play more'.",
+    "Honest empty states instead of padding: Official channels list is empty on purpose with an explicit 'none published' (info/official-channels.tsx:26-41, info/channels.ts), leaderboard/winners empty states say 'We never add placeholder players' (community/leaderboard.tsx:662-684), Security Center states 'Unaudited · testnet only' and no bug bounty (info/security-center.tsx:56-62,236-242).",
+    "State coverage present for loading/empty/error-with-retry/guest/claim-refused: failedQueries only reports an error when there is no data, so stale data stays on a failed refetch (lib/api/errors.ts:264); skeletons, ErrorState with retry, sign-in prompts and claimErrorText maps (ALREADY_CLAIMED, NOT_CLAIMABLE_YET, TERMS_CHANGED, SELF_EXCLUDED, GEO_RESTRICTED) in promotions/format.ts and vip/format.ts; 'Already claimed today' / 'Claims are paused' button labels; contact form has validation/sending/stored/failed/rate-limited states.",
+    "VIP claim idempotency is per target (lib/api/vip.ts:100-137 useIntentKeys) and claim errors say a lost answer 'may have been applied — repeating is safe' (vip/parts.tsx:171-181).",
+    "Charts have a table twin: referrals BarChart renders an sr-only <table> with caption (referrals/parts.tsx:472-492); VIP weekly bars are role=img with aria-labels and visible values (vip/points.tsx:~310).",
+    "Referral privacy copy is consistent with the API: invited players masked, 'never share their details', search matches masked part only (referrals/invited.tsx:233-236); invite page shows the code, saves it visibly in gp_ref and offers 'Remove this code' (referrals/invite-landing.tsx:132-196).",
+    "Dead-end check: ComingSoonPage is only a definition (components/legal/info-page.tsx:166), never used by any route; nav-config has none; script /tmp/gp-w2v/links.py resolved every internal literal href in components/{info,status,legal,promotions,vip,referrals,community,home,shell,account/dashboard} to an existing page.tsx (only the /affiliates#terms anchor is dead, filed above); sidebar has Winners, Leaderboards, VIP Club (also active on /account/vip/*), Affiliates, Promotions; footer Promo and About columns list Promotions, VIP Club, Affiliates, Leaderboards, About, Contact, Security Center, Official channels, Status page (shell/footer-mega.tsx:40-75).",
+    "Pagination, filter chips and share buttons already meet 44 px (community/parts.tsx size-11 pagination, referrals/overview.tsx shareBtn 'min-h-11 tablet:min-h-0', vip/points.tsx filter chips min-h-11).",
+    "Docs/code agreement spot checks that hold: VIP.md level reward ranges and thresholds, PROMOTIONS.md streak/prize totals, REFERRALS.md fee-ledger-read-only commission rate and 12-month window text, 25 FAQ answers in 7 categories (WEB_COMPONENTS public-b)."
+   ],
+   "notVerified": [
+    "Nothing was run (no servers, builds, unit tests, Playwright or axe), so no rendered DOM, accessible names, focus order, colour contrast or measured target sizes were checked. 44 px and reduced-motion findings come from class names and CSS only.",
+    "I did not read every line of components/community/winners.tsx (about lines 400-1000), components/info/{how-it-works,networks,faq,faq-data,rg-public,contact-form}.tsx, components/status/{status-ui,maintenance-page}.tsx or the legal-docs prose beyond keyword searches (bonus/promotion/refund/guarantee/within N hours), so unbacked claims in those texts could remain.",
+    "The API was read only where a UI claim depended on it (welcome expiry sweep, daily streak, VIP rolling points, referral payout service, tournament preference, rounds handle exposure). I did not execute it, so the streak-restarts-after-a-break and tier-decays-during-a-break behaviours are inferred from dailyState()/statusPoints(), not run.",
+    "The seed files (prisma/seed-{promotions,vip,referrals,community}.ts) and the migrations were not read; whether seeded personas are opted in and how they are labelled in the DB was taken from the docs.",
+    "docs/API.md was not compared with the controllers, and docs/DEV_CONVENTIONS guardrails that concern the backend (ledgers, admin RBAC, hash chain) were out of this role.",
+    "Live state-matrix tests (apps/web/test/{promotions,vip,referrals,community,public-b}.test.tsx and the e2e specs) were not read in full; unreachable-state conclusions come from tracing the real flow (session-layer redirects, compliance routes), not from the test names.",
+    "Whether the owner wants the welcome-bonus expiry to pause during a break, and whether gp_ref needs opt-in consent, are owner/legal decisions the code and docs leave open; I only flag that the on-screen copy must match whatever is chosen."
+   ]
+  }
+ ]
+}

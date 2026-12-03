@@ -1,0 +1,735 @@
+{
+ "api": [
+  {
+   "key": "fx1",
+   "report": "fx1 is finished. All 7 assigned findings are fixed or partly fixed on the API side. The remaining web and fx2 pieces are listed under handoffs. Final results:\n- `pnpm --filter @gp/api typecheck` and `lint` exit 0.\n- API unit tests: 196 passed.\n- Whole API e2e on my own `_test` database: 38 files, 385 tests passed.\n- `@gp/shared` build, typecheck, lint and test: 245 passed.\n- No web build was needed, so there are no screenshots. I did not touch any web file.\n\n1. runner#0 / privacy#0 / truth#8 (the same defect). `PreferencesService.playersOf()` is now the single source of a public name on every anonymous or broadcast surface:\n- Pool: `GET /pool/winners`, `/pool/rounds`, `/pool/rounds/:n`, `/verify`, `/feed`, the `pool:update.lastPurchase` socket event, and the dev-round response.\n- Orbit Rush: `GET /games/orbit-rush/state`, `crash:snapshot`, `crash:bet` and `crash:cashout`.\n- PoolModule and GamesModule import CommunityModule, which imports no module, so there is no cycle.\n- One contract on all surfaces, documented in docs/API.md under \"Public identity\":\n  - `hidden: boolean` is the stable flag.\n  - The name field is null on Global Pool surfaces and the label \"Hidden player\" on Orbit Rush, where `player` stays a non-null string.\n  - When opted in, the name follows the chosen style, as the Winners Hall prints it.\n  - The internal `GP-xxxxx` id is never a fallback.\n  - `mine: true` marks the viewer's own rows. It comes from a new soft-auth guard (`community/viewer.ts`), so a bad or missing token just means anonymous. Those responses are `Cache-Control: private, no-cache` and `Vary: Authorization, Cookie`, and CORS's `Vary: Origin` is kept.\n  - Broadcast events carry no `mine`; `crash:snapshot` is sent to one socket, so it can.\n- Opting out, or suspension, applies on the very next request or event. A name-lookup failure hides the player and never leaks the handle.\n- `/pool/winners` rows no longer expose the winners-table UUID. `id` is now `pool-<round>-<place>`, like the community boards.\n- Staff views (`RoundsService.view` and `feed` without a viewer) still show account handles for the admin consoles.\n- The \"Known gap\" section is gone from docs/COMMUNITY.md.\n- The new `public-identity.e2e-spec.ts` (7 tests) covers every surface listed above. Against the old code from a scratch worktree of HEAD, all 7 fail, for example the masked player's raw handle and hidden buyers' handles were broadcast. All 7 pass now.\n- On my seeded DEMO database, switching `@orbit_77` off removed him from `/pool/winners`, `/pool/rounds/1247`, `/verify` and `/pool/rounds` immediately.\n- I updated two existing tests that encoded the old behaviour: the verify assertion in `closeout-pass4-api-a`, and the commitment/isDemo assertions in `community.e2e`.\n\n2. privacy#7. `proof.commitment` is null for a hidden player's game rows and still shown for opted-in players. A community e2e assertion covers it.\n\n3. truth#17 (API half). `isDemo` is now in `BoardRowView` and is truthful on winner rows too. It comes from `users.is_demo`, or from a DEMO snapshot row with no account, never from the handle. A real player's DEMO-credit win used to be tagged DEMO (game rows were a hard-coded `true`) and is now `false`.\n- I typed `BoardRowView.isDemo` as optional, because a required field broke `apps/web/test/community.test.tsx` typecheck. It can be tightened to required once the web fixtures carry it.\n\n4. money#3. Migration `20261202090000_append_only_guards`:\n- DELETE and TRUNCATE are now rejected on `promo_claims`, `vip_point_entries`, `vip_level_ups`, `vip_rewards`, `vip_reward_claims` and `demo_credit_entries`.\n- TRUNCATE is also rejected on `promo_tournaments`, `promo_tournament_results`, `referrals`, `referral_fraud_flags` and `referral_payout_requests`.\n- `promo_bonus_grants` gets a guard:\n  - Accepted terms and dates are immutable.\n  - Status moves one way: active to completed, forfeited or expired.\n  - A completed grant releases exactly the bonus, and forfeited or expired grants release nothing.\n  - A closed grant is final, and DELETE is rejected.\n- `promo_tournaments.settled_at` can only be set once, together with the settle.\n- `referral_codes` are never changed, deleted or re-issued; a code can be disabled once.\n- The only bypass is the existing `gp.allow_truncate` session setting, TRUNCATE only. I found no test or seed that deletes from these tables.\n- `db-guards.e2e-spec.ts` (10 tests) proves UPDATE, DELETE and TRUNCATE each fail, and that the legitimate transitions still work.\n- On a database migrated to the previous migration (my new ones not applied), `DELETE`, `TRUNCATE` and a promo grant terms edit all succeeded.\n- The seed chain ran twice, exit 0 each time, on a fresh database with the guards, and again at the end on the current tree.\n- A hard `DELETE FROM users` now fails for any player with these rows; erasure has to anonymise the row (documented in docs/DEPLOY.md and docs/API.md).\n\n5. money#4. A JS Date comparison against `timestamp` columns shifts by the session offset. I reproduced the finding first: with `Asia/Tokyo` and the pin not yet in place, 9 e2e tests failed across promotions, referrals and community. The pin has three layers:\n- Migration `20261202091000_pin_db_timezone` runs `ALTER DATABASE ... SET timezone TO 'UTC'`; it only warns if the deploy user lacks the privilege.\n- Every API connection starts in UTC through a `-c TimeZone=UTC` option on the connection URL (`infra/prisma/connection-url.ts`). This outranks a mis-set database default, and Prisma honours it (probed).\n- At boot the API checks a summer and a winter instant against the session and throws, in any `NODE_ENV`, with a message naming the fix (`timezone-guard.ts`).\n- My own raw SQL now spells the conversion out with `utcTs(date)` and `utcNow` (`infra/prisma/utc.ts`): the community leaderboard and winners windows, crash stats, and the seeds/credits `now()` inserts.\n- `db-timezone.e2e-spec.ts` (5 tests) shows:\n  - A scratch database whose default is Los Angeles gives the API a UTC session, while a plain client gets LA and the boot check refuses it.\n  - The community windows return the same rows under an LA session as under UTC. With the explicit casts removed, that test fails.\n- Final proof: with `globalpool_fx1_test` temporarily set to `Asia/Tokyo`, promotions, vip, referrals, community and public-identity all pass (134 tests). The one failure was my own \"database default is pinned\" assertion, which fails by design in that experiment. The database was set back to UTC.\n- Documented in docs/DEPLOY.md. Behind PgBouncer in transaction mode the startup option needs `ignore_startup_parameters = options`.\n- fx2's windowed money queries are protected by the connection pin now, but not yet by explicit casts (see handoffs).\n\nCleanup is done: my API process stopped, `dist-fx1` removed, all `globalpool_fx1*` databases dropped, redis db 9 flushed, scratch worktree and `/tmp/gp-fx1` removed.\n\nWorth remembering for later sessions (all learned in this session by reproducing it):\n- Prisma binds a JS `Date` as an instant, so raw `timestamp` comparisons and `$1::timestamp` shift under a non-UTC session; `($1::timestamptz AT TIME ZONE 'UTC')` is safe.\n- The e2e `setup-env` hard-sets `BULLMQ_PREFIX=gp-test`, so isolate with `REDIS_URL` db numbers instead.\n- Append-only tables reject DELETE even through a cascading user delete.\n- Row-level triggers do not fire on empty tables, so guard tests need real rows.\n- The community e2e orders by \"biggest win\", so a spec that leaves huge `game_results` amounts in the shared test database breaks it; my timezone spec deletes its rows afterwards.",
+   "findings": [
+    {
+     "id": "runner#0",
+     "status": "fixed",
+     "note": "Raw winner handles and entry buyers are no longer public on /pool/winners, /pool/rounds, /pool/rounds/:n, /verify, /feed or the pool:update socket. Names come from PreferencesService.playersOf with a hidden flag and mine flag, documented in API.md. public-identity.e2e-spec has 7 tests, all failing on the old code and passing now. Live repro on my seeded DB: opting @orbit_77 out removed him from every surface immediately."
+    },
+    {
+     "id": "privacy#0",
+     "status": "partial",
+     "note": "API side fixed and verified: the same contract on the pool surfaces, Orbit Rush /state and the crash socket (snapshot, bet, cashout); GP-xxxxx is never a fallback; the viewer's own rows carry mine; a broadcast carries no per-viewer data; winner row ids are replaced by pool-<round>-<place>. Still open: the web pages must render the new hidden/mine fields, the CSV first_prize_handle and the onboarding / personal-info copy named in the finding. Those are in handoffs."
+    },
+    {
+     "id": "privacy#7",
+     "status": "fixed",
+     "note": "proof.commitment is null for a hidden player's game rows and still shown for opted-in players. Asserted in community.e2e."
+    },
+    {
+     "id": "truth#8",
+     "status": "fixed",
+     "note": "The opt-in copy is now true server-side because proof pages and feeds use the same rule. I removed the Known-gap section from COMMUNITY.md. The web must render the contract (see handoffs) so masked names and hidden rows show correctly."
+    },
+    {
+     "id": "truth#17",
+     "status": "partial",
+     "note": "API half done: isDemo is on BoardRowView (leaderboard) and is now persona-based on winner rows (users.is_demo or a DEMO snapshot without an account, never the handle). Typed optional in the shared type so web fixtures still compile. Documented in API.md and COMMUNITY.md. The web half (demo={row.isDemo} in leaderboard.tsx, and the tournament rows) is the other agent's."
+    },
+    {
+     "id": "money#3",
+     "status": "fixed",
+     "note": "Migration 20261202090000_append_only_guards. promo_claims, vip_point_entries, vip_level_ups, vip_rewards, vip_reward_claims and demo_credit_entries reject UPDATE, DELETE and TRUNCATE. promo_tournaments, promo_tournament_results, referrals, referral_fraud_flags and referral_payout_requests also reject TRUNCATE. promo_bonus_grants has terms immutability, a one-way status and an exact release. promo_tournaments.settled_at is set once, with the settle. referral_codes are never changed or deleted, and can be disabled once. The only bypass is the existing gp.allow_truncate (TRUNCATE only). db-guards.e2e-spec has 10 tests. The optional 'paid requires a real-money session setting' idea is an owner decision, not implemented."
+    },
+    {
+     "id": "money#4",
+     "status": "fixed",
+     "note": "Reproduced first: with Tokyo and no pin, 9 e2e tests fail. Fix: migration 20261202091000_pin_db_timezone, a TimeZone=UTC startup option on every API connection, a boot assertion that refuses to start, and explicit utcTs/utcNow in my own raw SQL. Proved with db-timezone.e2e-spec (5 tests). With the test DB default mis-set to Asia/Tokyo, promotions, vip, referrals, community and public-identity pass. The windowed queries in fx2's modules are protected by the connection pin but not yet made explicit (handoff). docs/DEPLOY.md written."
+    }
+   ],
+   "changedFiles": [
+    "apps/api/prisma/migrations/20261202090000_append_only_guards/migration.sql",
+    "apps/api/prisma/migrations/20261202091000_pin_db_timezone/migration.sql",
+    "apps/api/src/infra/prisma/prisma.service.ts",
+    "apps/api/src/infra/prisma/connection-url.ts",
+    "apps/api/src/infra/prisma/connection-url.spec.ts",
+    "apps/api/src/infra/prisma/timezone-guard.ts",
+    "apps/api/src/infra/prisma/timezone-guard.spec.ts",
+    "apps/api/src/infra/prisma/utc.ts",
+    "apps/api/src/infra/prisma/utc.spec.ts",
+    "apps/api/src/modules/community/community.module.ts",
+    "apps/api/src/modules/community/public-identity.ts",
+    "apps/api/src/modules/community/public-identity.spec.ts",
+    "apps/api/src/modules/community/viewer.ts",
+    "apps/api/src/modules/community/leaderboard.service.ts",
+    "apps/api/src/modules/community/winners.service.ts",
+    "apps/api/src/modules/pool/pool.module.ts",
+    "apps/api/src/modules/pool/pool.controller.ts",
+    "apps/api/src/modules/pool/rounds.service.ts",
+    "apps/api/src/modules/pool/entries.service.ts",
+    "apps/api/src/modules/pool/pool-events.service.ts",
+    "apps/api/src/modules/pool/dev-rounds.controller.ts",
+    "apps/api/src/modules/games/games.module.ts",
+    "apps/api/src/modules/games/play.controller.ts",
+    "apps/api/src/modules/games/engine/crash.service.ts",
+    "apps/api/src/modules/games/engine/crash.gateway.ts",
+    "apps/api/src/modules/games/engine/seeds.service.ts",
+    "apps/api/src/modules/games/engine/credits.service.ts",
+    "apps/api/test/db-guards.e2e-spec.ts",
+    "apps/api/test/db-timezone.e2e-spec.ts",
+    "apps/api/test/public-identity.e2e-spec.ts",
+    "apps/api/test/community.e2e-spec.ts",
+    "apps/api/test/closeout-pass4-api-a.e2e-spec.ts",
+    "packages/shared/src/community/types.ts",
+    "docs/API.md",
+    "docs/COMMUNITY.md",
+    "docs/DEPLOY.md"
+   ],
+   "verified": [
+    "pnpm --filter @gp/shared build && typecheck && lint && test: pass, 14 files / 245 tests (rebuilt after the final isDemo edit).",
+    "pnpm --filter @gp/api typecheck: exit 0 on the final tree. (Mid-session runs showed type errors only in fx2's in-flight promotions files; they were gone by the final run.)",
+    "pnpm --filter @gp/api lint: exit 0.",
+    "pnpm --filter @gp/api test:unit: 33 files / 196 tests pass (adds connection-url, timezone-guard, utc and public-identity specs).",
+    "Whole API e2e (pnpm --filter @gp/api test:e2e on globalpool_fx1_test, REDIS db 9): 38 files / 385 tests pass, run after the last code change.",
+    "New and updated e2e: db-guards (10), public-identity (7), db-timezone (5), community and closeout-pass4-api-a updated and passing.",
+    "public-identity.e2e-spec run against the old code (scratch git worktree of HEAD): all 7 tests fail; they pass on the fixed tree.",
+    "money#3 before-state: on a database migrated to the previous migration (my new ones not applied), DELETE and TRUNCATE on promo_claims and an edit of the promo_bonus_grants terms and status all succeeded.",
+    "Seed chain (db:seed, history-demo, admin-ops, promotions, vip, referrals, community) run twice on a fresh guarded database, all exit 0 and idempotent on the second pass; repeated at the end on the current tree.",
+    "money#4 reproduction: with the DB URL forced to Asia/Tokyo and no pin, 9 e2e tests failed (rakeback 0.00 vs 0.05, welcome wagering, tournament, hub, referral commission 0.03, community windows). With the DB default mis-set to Asia/Tokyo and the new pin, promotions, vip, referrals, community and public-identity pass (134 tests).",
+    "Mutation check: removing utcTs from the community windows makes db-timezone.e2e fail (2 bets, wrong sum under an LA session).",
+    "Live repro on my own API instance (port 4271, seeded DB): opting @orbit_77 out removed him from /pool/winners, /pool/rounds/1247, /verify and /pool/rounds immediately; headers were Cache-Control: private, no-cache and Vary: Authorization, Cookie.",
+    "apps/web typecheck: no community-related errors after the shared type change."
+   ],
+   "failing": [],
+   "decisions": [
+    "Owner question: does a hidden player's purchase stay in the live feed as an anonymous row (amount and time public), which is what I implemented, or should hidden buyers be removed from the feed entirely? (anonymous row / remove)",
+    "Owner question: should the opted-in masked name print as '@n****k' on the pool pages, as the old web prefix would do, or without the '@'? On Orbit Rush it is 'n****k' and '@handle' for the handle style, exactly as the Winners Hall. (with '@' / without)",
+    "Owner question: the new DB guards stop a hard DELETE of any user who has DEMO-credit, promo, VIP or referral rows, because the cascade now fails. Confirm that data erasure means anonymising the users row (clear handle, e-mail, DID link) and keeping the records. (yes / no)",
+    "Owner question: add a DB-level rule that a referral payout request can only move to 'paid' when a session setting that only a real-money build sets is on (the optional part of money#3)? Today the only barrier is REAL_MONEY_ENABLED=true being unbootable, plus there is no approve/execute route. (yes / no / later)",
+    "Owner question: should a non-UTC database session also refuse to boot in development, as I implemented, or only in production? Behind PgBouncer in transaction mode the startup option needs ignore_startup_parameters = options. (all environments / production only)",
+    "Owner question: winner-row isDemo now means 'seeded persona or DEMO snapshot'. Real players' DEMO-credit wins used to carry the DEMO badge (the game-row flag was a hard-coded true) and no longer do. Is that the labelling you want? (yes / keep the badge on every row)",
+    "Decision made (contract): hidden = true is the stable discriminator; the name field is null on pool surfaces and 'Hidden player' on Orbit Rush (a non-null string so the existing web cannot crash on it); pool names are bare ('nova.k' or 'n****k'), Orbit Rush names are '@nova.k' or 'n****k'. Documented in API.md 'Public identity'.",
+    "Decision made: the soft-auth guard that computes mine runs on each viewer-aware GET when a token is sent, about 2-3 queries per poll per signed-in client (touchSession is throttled to 5 min). Acceptable for the demo; revisit if /pool/rounds/current polling becomes heavy.",
+    "Decision made: BoardRowView.isDemo is typed optional because a required field broke apps/web/test/community.test.tsx typecheck in the other agent's files. The API always sends it. Tighten to required after the web fixtures carry it.",
+    "Decision made: the promo_bonus_grants guard allows closing only to completed, forfeited or expired, with an exact release. If fx2 introduces a new terminal status it needs its own additive migration.",
+    "Hand-offs for other agents' files are listed under 'handoffs'."
+   ],
+   "handoffs": [
+    "WEB: apps/web/src/lib/api/pool.ts and components/pool/use-pool.ts:144,191-198 — add hidden: boolean and mine: boolean to the winner, feed-row and round-winner types, and hidden to lastPurchase. The round-view winner rows carry the new fields, which is where the web must render hidden and mine. The /pool/winners row id is now 'pool-<round>-<place>'. Feed ids are unchanged transaction ids.",
+    "WEB: render hidden players as 'Hidden player' using the hidden flag (handle is null) in components/pool/pool-hub.tsx:583,1206-1221,1377-1380; round-page.tsx:824,844-847,1013-1015; verify-page.tsx:502 (currently prints nothing for null); history-page.tsx:123,502 (the CSV first_prize_handle must be empty when hidden); prizes-page.tsx:457; home/pool-live.tsx:132-158,229-231 (the winners row prints '@' + handle unguarded); and logic.ts:402. For a masked name (it contains '*'), do not prefix '@' and do not derive initials by name; use a neutral avatar when hidden. Use mine to highlight 'You' on the feed and winners rows, alongside the existing entryIds check.",
+    "WEB: apps/web/src/lib/api/orbit-rush.ts:54 and components/games/crash/crash-parts.tsx:425-427, crash-math.ts:140 — CrashLiveBet gets hidden: boolean and mine?: boolean; player is now '@handle', 'n****k' or 'Hidden player' (never the GP-xxxxx id). Use a neutral avatar when hidden, and show '(you)' from mine as well as from the bet id.",
+    "WEB copy: the onboarding handle field copy ('shown on leaderboards and winner lists') and account/personal-info.tsx:180 ('shown on winner lists and live feeds next to your handle') predate the opt-in; change them to say names appear only if you switch on 'Show me on public boards'. community/privacy-setting.tsx:99,156 is now accurate.",
+    "WEB: community/leaderboard.tsx:313-321,420-440 — pass demo={row.isDemo} to PlayerName for the podium and standings. winners.tsx:716,790 already uses r.isDemo, which now means seeded persona. Add isDemo: false to the 3 BoardRowView literals in apps/web/test/community.test.tsx:239-260 when tightening the type.",
+    "FX2 (promotions/vip/referrals): make windowed raw SQL explicit with utcTs(date) and utcNow from apps/api/src/infra/prisma/utc.ts instead of relying on the pin. Sites: promotions/bets-query.service.ts (Date params vs timestamp columns), vip/vip-points.service.ts unsyncedBets, referrals/referral-accrual.service.ts and referral-ledger.service.ts, and the raw INSERT ... now() in promotions/payout.service.ts. Today they pass under a mis-set DB default only because every API connection starts in UTC.",
+    "FX2: seeds, tests and code must not DELETE from the newly guarded tables (promo_claims, vip_*, demo_credit_entries, promo_bonus_grants, referral_codes). promo_bonus_grants status now moves only active to completed, forfeited or expired, with released_amount equal to bonus_amount only on completed. promo_tournaments.settled_at is set once, together with status 'settled'. A change to those flows needs a new additive migration.",
+    "ORCHESTRATOR: apply migrations 20261202090000_append_only_guards and 20261202091000_pin_db_timezone on deploy (ALTER DATABASE needs the database owner). Production check: SHOW timezone must be UTC, and the API refuses to boot otherwise.",
+    "ORCHESTRATOR: rerun the Playwright specs that read pool handles (apps/web/e2e pool and community specs) after the web hand-offs, because the winners, feed and orbit-rush JSON shapes gained hidden and mine and the names are now opt-in."
+   ],
+   "next": [
+    "Apply the web hand-offs above (pool, verify and history pages, Orbit Rush live board, onboarding and personal-info copy, leaderboard DEMO tag), then rerun the web unit tests, production build and the Playwright pool, Orbit Rush and community specs on 1440 and 390 and look at the screenshots.",
+    "FX2 to adopt utcTs/utcNow in the windowed money queries and add a test mirroring db-timezone.e2e-spec for their services.",
+    "Decide the owner questions (feed anonymity, '@' on masked names, erasure policy, payout 'paid' guard, boot refusal scope).",
+    "Optional later: write a documented player-erasure procedure (anonymise users, profile, handle, e-mail, DID link) now that hard deletes are blocked by the append-only guards; consider tightening BoardRowView.isDemo to required once fixtures carry it."
+   ]
+  },
+  {
+   "key": "fx2",
+   "report": "fx2 fixed all of my findings in the API and shared contracts, and the full API suite is green (38 files, 385 tests). Four items are only partly closed because the web copy and labels belong to the web agents: truth#9, privacy#4, truth#17 and the money#1 UI. Five owner questions are in 'decisions'. The web typecheck now reports errors in the web agents' own files; those are the expected contract changes and are listed under 'failing'.\n\nmoney#0, the settlement deadlock. TournamentService.settle() used to hold the audit-chain lock (7262001) while it took the per-player locks of ranks 2..20. That is the opposite order of every claim, which takes the player lock, then the account row, then the audit lock last. I confirmed it as Postgres 40P01: the old code fails both new lock-order specs with 'deadlock detected ... advisory lock [...,7262001,...]'.\n- Settlement is now two steps. `freeze` is one short transaction: compare-and-set `scheduled → settled`, `createMany` of the whole ranking, and a single audit row written last, with no per-player lock. `distribute` then pays each prize in its own short per-player transaction, with the same lock order as a claim.\n- It is idempotent by claim key and grant key, and the held-prize path is reused. A new column `promo_tournaments.payouts_completed_at` lets the job finish a distribution that stopped half-way; two workers running at once pay each prize once.\n- The VIP claim and sync, the welcome release and referral accrual never take the audit lock before a player lock. `test/grant-lock-order.e2e-spec.ts` proves it with a probe (the audit lock must be free while the path waits on a player lock or account row), and the probe has a negative control that does flag the old order.\n\nmoney#5, cost and job coverage.\n- The unpaid tail is bulk-inserted, and the audit lock is held only for the last statement.\n- Measured with the same test on 4,000 synthetic participants: old code took 3,363 ms and an audited request was blocked 3,257 ms. New code takes 698 ms, with a slowest bystander request of 32 ms. Public reads of a settled board now read only the top 20 rows plus a count, and I added an index on `(tournament_id, rank)`.\n- `sweepAll` pages by id, so more than 500 active bonuses are all visited (test uses 520); one failing grant no longer stops the rest.\n- `settleDue` creates and settles every missed week that has settled Orbit Rush bets, with a bounded look-back of 104 weeks. It does not catch up before the first window ever created, so weeks that predate the tournament are never settled.\n\nmoney#1, cashback that never expires. The read model now lists and totals every unclaimed week with a net loss. The 4-week table stays; older claimable weeks are in `cashback.older` (12 per page) and the new `GET /promotions/cashback/older?before&limit`. The hub total and `ready.items[].count` use the same total.\n\nmoney#2, holds on system-paid payouts. Tournament prize distribution and the welcome release now go through `PromoEligibilityService.forUserId` (onboarding, suspension, break or self-exclusion, gaming hold, restricted declared country). An ineligible player's prize or release is held and credited later through the claim path. `GET /promotions/welcome` and `/summary` no longer sweep, so they write nothing; wagering that is complete shows as `releasePending` or `releasePaused`, and an unfinished bonus past its expiry is shown as expired until the job persists it. For VIP I documented exactly which states stop or zero points (docs/VIP.md §8) and invented nothing.\n\nmoney#7, welcome max bet. The consent text now says \"maximum opening bet\" and notes that a Twenty-One double or split is not capped. The same rule is in `WELCOME_OFFER.maxBetRule`, in the terms and in docs. `PROMO_TERMS_VERSION` is `2026-12-02.1`. Old opt-ins keep their stored version and text and stay valid (tested), and a stale version answers 409 TERMS_CHANGED. I did not touch the games engine.\n\nmoney#8, tie-break. The published order (`TOURNAMENT.tieBreak`) is: points, then earlier last round, then earlier first round, then older account, then lower id. `rankStandings` implements exactly that, and the order is returned in the tournament view. Tied prizes are not split.\n\nprivacy#1 / truth#9, API half.\n- **Names:** the board resolves names through `PreferencesService.playersOf()`, so a name appears only through the community opt-in (masked by default, active accounts only). `PromotionsModule` imports `CommunityModule`, which has no imports of its own, so there is no cycle.\n- **Row fields:** rows gain `player: { name, hidden }`; `handle` stays as a deprecated field that is the raw handle only for the 'handle' name style, otherwise null.\n- **Preferences:** `GET /promotions/preferences` keeps `leaderboardPublic` but it is now a mirror of `community.showOnPublicBoards`, plus `nameStyle` and `managedAt`. `PUT` is an alias that writes the community setting, so there is no second switch.\n- **Old flag:** the old `promo_preferences` flag is no longer read and is deliberately not copied into the new setting.\n\nprivacy#4, API half. The click hash is now `HMAC(day, code, address, user agent)`, so it cannot be linked across days or codes, and \"once per device per code per day\" still holds. Sign-up hashes are unchanged, because the fraud rules need them stable. Retention is documented as an owner decision.\n\nrunner#5, `VipRewardView.credited`. It is derived from the claim's grant key, never from `source`. A seeded reward that a player really claims is `credited: true`; history rows marked claimed without a credit stay false. Promotions history has no such label and every promotion claim books a grant, so nothing was added there.\n\nrunner#8, the seeded Owed line. The seed's Owed line \"VIP Gold weekly reward 115.20\" is relabelled \"Owed opening balance (DEMO seed, test USDT)\" with the same amount. Owed stays 415.20 and the total stays 12,480.50, so the wallet totals, Figma numbers and the wallet/web tests are unchanged. I chose relabel over removal because removal would cascade into the shared demo balances, web fixtures and README.\n\nrunner#11, strict bodies. Every claim, opt-in, forfeit, mission, cashback, preferences, VIP claim and referral payout request/cancel schema is now strict, so an unexpected `currency` answers 400 VALIDATION_FAILED. The bodies the web sends today are unchanged.\n\ntruth#17, API half. Tournament rows now carry `isDemo` (from `users.is_demo`). The seeded personas now opt in through the community setting, in `seed-promotions.ts`.\n\nNew and changed tests, with the evidence for each:\n- Two settlement specs failed on the old code and pass on the new. One replays the claim lock order by hand, the other races real claim requests against the settlement.\n- The 4,000-participant bulk test failed on the old code on the bystander latency, and passes now.\n- New cases cover held payouts for gaming hold, suspension and region, side-effect-free reads, the tie-break order, older cashback pages, strict bodies, the opening-bet consent, VIP `credited`, and the referral click hash.\n- `test/promotions-weeks.ts` picks tournament weeks that are really free (no window and no Orbit Rush round, plus a one-week margin). Without it, leftover bets from a failed run flaked the ranking in later runs.\n- I changed the existing expectations that encoded old behaviour: the release-on-read welcome tests, the preferences shape, and the tournament names via the community opt-in.\n\nSeed and live run. On my own database I ran `migrate deploy` and the full seed chain: balances reconcile at 12,480.50 and the ledger reconciliation is ok. I booted the built API on port 4272 and checked over HTTP: personas named on the board with `isDemo`, the Owed relabel, VIP `credited` going false then true after a real claim-all, a strict-body 400, and `GET /promotions/welcome` returning the same result twice. I then removed my process, database, dist directory and redis keys.\n\nNot run: web build, Playwright and screenshots, because I changed no web files and no web server was needed. No git commit or stash was made. I edited `packages/shared/src/vip/schemas.ts` (one line, for strict VIP claim bodies), which is outside my ownership list.\n\nMemory-worthy facts for the main session, learned here:\n- Payout lock order is player advisory lock, then promo rows, then account row, then audit-chain lock last.\n- The e2e database is never reset, so tournament weeks must be picked with `pickFreeWeeks`.\n- The tournament board's single source of truth for names is `PreferencesService.playersOf()`.",
+   "findings": [
+    {
+     "id": "money#0",
+     "status": "fixed",
+     "note": "Reproduced as Postgres 40P01 (advisory lock key 7262001 vs a player lock). Settlement is now a short freeze with no per-player lock, then one short transaction per prize in claim lock order, idempotent and crash-safe via payouts_completed_at. Both new lock-order specs fail on the old code and pass now. grant-lock-order.e2e-spec.ts proves the daily claim, VIP claim and sync, welcome release and prize payment never hold the audit lock while waiting on a player lock; referral accrual takes no player lock and writes no audit row."
+    },
+    {
+     "id": "money#1",
+     "status": "fixed",
+     "note": "The read model lists and totals every unclaimed loss week: the 4-week table plus cashback.older (12 per page) and GET /promotions/cashback/older. claimableTotal, claimableCount and the hub's Ready to claim use the same total; documented in docs/API.md. Tested with 15 older weeks and pagination. The older-weeks list in the web UI is a hand-off."
+    },
+    {
+     "id": "money#2",
+     "status": "fixed",
+     "note": "Tournament distribution and the welcome release reuse PromoEligibilityService.forUserId; ineligible players are held and credited via the claim path. Tested for gaming hold, suspension and region. GET /promotions/welcome and /summary are now side-effect free. VIP: only documented which states stop or zero points (docs/VIP.md §8); no behaviour invented."
+    },
+    {
+     "id": "money#5",
+     "status": "fixed",
+     "note": "Bulk createMany freeze; 4,000 participants settle in 698 ms with a 32 ms worst bystander request (old code: 3,363 ms and 3,257 ms blocked). sweepAll uses keyset pagination, tested with 520 bonuses. settleDue creates and settles every missed week with bets (104-week look-back). Public reads of a settled board read only the top rows."
+    },
+    {
+     "id": "money#7",
+     "status": "fixed",
+     "note": "Consent text is now 'maximum opening bet' plus the double/split note; WELCOME_OFFER.maxBetRule, docs and tests updated; PROMO_TERMS_VERSION bumped to 2026-12-02.1; old opt-ins stay valid and a stale version answers 409 TERMS_CHANGED. The games engine was not touched; whether to cap the extra stake is an owner question."
+    },
+    {
+     "id": "money#8",
+     "status": "fixed",
+     "note": "Published tie-break (points, earlier last round, earlier first round, older account, lower id) lives in TOURNAMENT.tieBreak, is returned in the view, and is implemented by rankStandings; unit and e2e tested. Tied prizes are not split."
+    },
+    {
+     "id": "privacy#1",
+     "status": "fixed",
+     "note": "Names resolve through PreferencesService.playersOf(): masked by default, active accounts only. The old promo flag is no longer read. leaderboardPublic is a mirror and PUT is an alias of the community setting; the old flag is deliberately not migrated. Tested, including that a database-set old flag exposes nothing and that a suspended account is hidden."
+    },
+    {
+     "id": "truth#9",
+     "status": "partial",
+     "note": "API half done: there is now one setting, the promotions toggle writes the community opt-in, and the contract carries managedAt. The relabel or link copy in hub.tsx and tournament.tsx is a web hand-off."
+    },
+    {
+     "id": "privacy#4",
+     "status": "partial",
+     "note": "Click hash salted with the UTC day and the code, tested. Sign-up hashes kept minimal and stable for the fraud rules. Retention is documented as an owner decision. The invite-page sentence and privacy-policy copy are a web hand-off."
+    },
+    {
+     "id": "runner#5",
+     "status": "fixed",
+     "note": "VipRewardView.credited is derived from the claim's grant key, never from source. Unit and e2e tested, and live-checked on the seeded Nova: false before a real claim, true after. Promotions history has no such label, so no equivalent field was added."
+    },
+    {
+     "id": "runner#8",
+     "status": "fixed",
+     "note": "The 115.20 Owed line is relabelled 'Owed opening balance (DEMO seed, test USDT)' with the same amount, so Owed 415.20 and the total 12,480.50 still reconcile (seed check and live wallet read). Dependent labels outside my ownership are listed as hand-offs."
+    },
+    {
+     "id": "runner#11",
+     "status": "fixed",
+     "note": "All claim, opt-in, forfeit, mission, cashback, preferences, VIP claim and referral payout request/cancel schemas are strict; an unknown key such as currency answers 400 VALIDATION_FAILED. Shared and e2e tests added; the existing web bodies keep working."
+    },
+    {
+     "id": "truth#17",
+     "status": "partial",
+     "note": "API half done: tournament rows carry isDemo from users.is_demo. Passing it to the DEMO tag in the web tournament and leaderboard UI is a web hand-off."
+    }
+   ],
+   "changedFiles": [
+    "apps/api/prisma/schema.prisma",
+    "apps/api/prisma/migrations/20261202100000_promo_settlement_payout_marker/migration.sql",
+    "apps/api/prisma/seed.ts",
+    "apps/api/prisma/seed-promotions.ts",
+    "apps/api/src/modules/promotions/bets-query.service.ts",
+    "apps/api/src/modules/promotions/eligibility.service.ts",
+    "apps/api/src/modules/promotions/hub.service.ts",
+    "apps/api/src/modules/promotions/promotions.controller.ts",
+    "apps/api/src/modules/promotions/promotions.module.ts",
+    "apps/api/src/modules/promotions/promotions.processor.ts",
+    "apps/api/src/modules/promotions/rakeback.service.ts",
+    "apps/api/src/modules/promotions/tournament.service.ts",
+    "apps/api/src/modules/promotions/welcome.service.ts",
+    "apps/api/src/modules/referrals/referral-clicks.service.ts",
+    "apps/api/src/modules/referrals/referrals-common.ts",
+    "apps/api/src/modules/vip/vip-common.ts",
+    "apps/api/src/modules/vip/vip-common.spec.ts",
+    "apps/api/test/promotions.e2e-spec.ts",
+    "apps/api/test/promotions-settlement.e2e-spec.ts (new)",
+    "apps/api/test/grant-lock-order.e2e-spec.ts (new)",
+    "apps/api/test/promotions-weeks.ts (new)",
+    "apps/api/test/vip.e2e-spec.ts",
+    "apps/api/test/referrals.e2e-spec.ts",
+    "packages/shared/src/promotions/calc.ts",
+    "packages/shared/src/promotions/schemas.ts",
+    "packages/shared/src/promotions/terms.ts",
+    "packages/shared/src/promotions/types.ts",
+    "packages/shared/src/vip/types.ts",
+    "packages/shared/src/vip/schemas.ts (one-line strict claim body, not in my ownership list)",
+    "packages/shared/src/referrals/schemas.ts",
+    "packages/shared/test/promotions.test.ts",
+    "docs/API.md",
+    "docs/PROMOTIONS.md",
+    "docs/VIP.md",
+    "docs/REFERRALS.md"
+   ],
+   "verified": [
+    "pnpm --filter @gp/shared build && typecheck && lint && test: all pass (14 files, 245 tests).",
+    "pnpm --filter @gp/api typecheck && lint: pass. pnpm --filter @gp/api test:unit: pass (33 files, 196 tests).",
+    "pnpm --filter @gp/api test:e2e (whole suite, own DB globalpool_fx2_test): 38 files, 385 tests pass in 147 s. This includes the new promotions-settlement (6), grant-lock-order (6) and extended promotions (40), vip (26) and referrals (25) specs; the three promotions specs also pass repeatedly in one invocation.",
+    "Before/after on the settlement: with the HEAD tournament.service.ts swapped in temporarily, both lock-order tests failed with PG 40P01 deadlock detected (advisory 7262001 vs a player lock) and the bulk test failed (3,363 ms settlement, 3,257 ms bystander block). With the fix: 4,000 participants in 698 ms, slowest bystander 32 ms.",
+    "migrate deploy plus the full seed chain (seed, seed-history-demo, seed-admin-ops, seed-promotions, seed-vip, seed-referrals, seed-community) on a private DB: Owed 415.20, total 12,480.50, ledger reconciliation ok.",
+    "Built API on port 4272 against that seeded DB, checked with curl: tournament board names the personas through the community opt-in with isDemo true and tieBreak length 5; wallet Owed line relabelled; VIP rewards credited false then true after claim-all (balance 1010.30); a daily claim with a currency key returns 400; GET /promotions/welcome identical twice; /promotions/summary and /promotions/cashback/older return 200. All my processes, databases, dist-fx2 and redis db 10 keys were cleaned up."
+   ],
+   "failing": [
+    "pnpm --filter @gp/web typecheck currently fails by design until the web agents adopt the new contract fields (the web build breaks on the first one): src/components/promotions/welcome.tsx:78 (guest terms need maxBetRule); test/promotions.test.tsx lines ~233, 254, 277-293, 300, 337, 412, 429 (cashback claimableCount/older, tieBreak, player/isDemo, maxBetRule, releasePending, hub cashback.weeks, preferences nameStyle/managedAt); test/vip.test.tsx:97 (credited). I did not edit those files.",
+    "Not run, because no web server or web change was in scope: web production build, web Playwright specs and screenshots."
+   ],
+   "decisions": [
+    "Tied prizes: the published rule is no split, each rank paid by its own place in the tie-break order. Do you want tied prizes split or averaged instead? (yes/no)",
+    "Welcome extra stake: should a Twenty-One double or split be capped by the bonus maximum, and should added stakes also go through the loss-limit and time-rule checks? Today they skip all of them (games engine, fx1). (cap it / keep it uncapped and disclosed)",
+    "Held payouts: confirm a tournament prize or welcome release held for a gaming hold, suspension or restricted region is credited only when the player claims it after the restriction ends, as for a break. Should a held item expire after some time? (confirm / expire after N days)",
+    "Old tournament-only privacy flag: confirm it is not migrated into the 'Show me on public boards' opt-in, so everyone who had it on is private until they opt in again. (confirm / copy the old consent)",
+    "Retention of referral click and sign-up hashes: how many days should they be kept? This needs an additive audited retention job and a change of the append-only guard. (N days / keep forever)",
+    "Seeded personas in the prize race (money#6, unchanged): the 19 fictional DEMO personas hold paid ranks in a seeded deployment; I only expose isDemo. Exclude them from prizes, or keep as is? (exclude / keep)",
+    "VIP: only self-exclusion windows are zeroed when bets are recorded; a bet that settles during a suspension or gaming hold is later recorded with full points. Should those windows zero points too? (yes / no, documented as is)",
+    "Seed wallet Owed line: I relabelled the 115.20 line to keep every Figma balance. Should it instead be removed, changing Owed to 300.00 and the total to 12,365.30 in the shared demo data and web fixtures? (relabel / remove)"
+   ],
+   "handoffs": [
+    "Web agents (fx3/fx4), apps/web/src/components/promotions/welcome.tsx: line 78 add `maxBetRule: WELCOME_OFFER.maxBetRule` to the guest terms; show the rule next to the cap and label it 'Max opening bet'; for complete wagering render `wagering.releasePending` ('released within about a minute') versus `releasePaused` (a break, self-exclusion, restriction/hold or restricted region). Terms version 2026-12-02.1 flows from the API.",
+    "Web agents, apps/web/src/components/promotions/tournament.tsx and hub.tsx (~:566 and ~:727): render `row.player.name` and `toPass.player.name` instead of `@${handle}` and 'Private player' (hidden is 'Hidden player'); show the DEMO tag when `row.isDemo`; list `tournament.tieBreak` in the rules; the toggle is now the one 'Show me on public boards' setting, so relabel it or replace it with a link to `preferences.managedAt` (/account/notifications). PUT /promotions/preferences still works as an alias.",
+    "Web agents, PROMO-03 rakeback page plus apps/web/src/lib/api/promotions.ts: add a client for `GET /promotions/cashback/older?before=<nextBefore>&limit=` (response is CashbackOlderView plus serverTime); render `cashback.older.weeks` as an 'Older weeks' list (claim with POST /promotions/cashback/claim {week}) with a load-more driven by `nextBefore`; headline and hub use `claimableTotal` and `claimableCount` (hub item has `count`).",
+    "Web agents, apps/web/src/components/vip/rewards.tsx:317: show 'nothing credited' only when `r.credited === false`, never from `r.source === 'demo_seed'` (a seeded reward the player really claimed is credited: true).",
+    "Web agents, test fixtures: apps/web/test/promotions.test.tsx (lines ~233, 254, 277-293, 300, 337, 412, 429: cashback.claimableCount and older, tournament.tieBreak, row player and isDemo, toPass.player, terms.maxBetRule, wagering.releasePending, hub cashback.weeks, preferences nameStyle and managedAt) and apps/web/test/vip.test.tsx:97 (add credited: false).",
+    "Web agents, apps/web/src/components/referrals/invite-landing.tsx:228-230 and legal-docs.tsx privacy text: the click is stored as a keyed hash salted with the UTC day and the code (unlinkable across days and codes); sign-up stores one address hash and one device hash for fraud checks; retention is an open owner decision, so do not state a period.",
+    "Owners of other files: the wallet's relabelled Owed line leaves three VIP/USDT mentions outside my ownership: packages/shared/src/demo/balances.ts:34 (breakdown 'VIP Gold weekly reward' reference vip:weekly:2026-11-16), apps/web/src/app/design-system/_sections/static-sections.tsx:460, and apps/api/prisma/seed-account.ts:191 (notification 'VIP Gold weekly reward ready, 115.20 USDT ... in Owed'). Reword them to 'Owed opening balance (DEMO seed)' or drop the notification. apps/web/src/components/account/dashboard/sections.tsx:72 matches on /vip/ or RW-VIP, so the VIP card's owed-reward box now simply does not render (graceful).",
+    "fx1 (games and community): apps/api/src/modules/games/engine/stateful.service.ts step(): `extraStake` is debited without `policy.assertCanPlay`, so a Twenty-One double or split skips the welcome max bet, loss limits and time rules; fix or accept per the owner decision above. Please keep `PreferencesService.playersOf()` and `PreferencesService.set()` signatures stable, because PromotionsModule now imports CommunityModule and uses both."
+   ],
+   "next": [
+    "Web agents adopt the contract changes in the hand-off list, then rerun `pnpm --filter @gp/web typecheck && lint && test`, a flock'ed API-data production build, the promotions, VIP and referrals Playwright specs, and screenshots at 1440 and 390.",
+    "Owner answers the eight decisions; the likely follow-ups are a games-engine cap on double/split stakes (fx1), a referral-hash retention job, and splitting tied prizes if wanted.",
+    "Optional hardening: add a cross-spec cleanup for orphaned tournament windows in the e2e database (the guard trigger forbids DELETE, so pickFreeWeeks is the supported way), and consider an admin-side read-only view of held prizes and releases (no edit path).",
+    "Save for future sessions: the payout lock-order rule; the tournament board names players only through PreferencesService.playersOf(); and e2e tournament weeks must come from pickFreeWeeks because the e2e database is never reset."
+   ]
+  }
+ ],
+ "web": [
+  {
+   "key": "fx3",
+   "report": "fx3 is finished for the web side of the wave-2 verify2 findings. Most findings are fixed and tested. A few are partial because the rest sits in files other agents own (listed under handoffs). No git commit or stash was made; no memory notes were used.\n\nWHAT CHANGED\n1. /promotions/terms is now the real terms page. support-promotions.tsx prints every promotion's terms from @gp/shared/promotions. It leads with 'DEMO credits · no cash value · never bought, withdrawn or converted' and the version stamp 2026-12-02.1. Sections have anchors, and every 'Terms apply', 'Rules' or 'Full terms' link opens its own section. The page contains no 'USDT'.\n2. The sign-up panel, the sign-in dialog card and the dashboard WelcomeOfferCard now show the published DEMO welcome terms, via welcomeOfferFacts(). The 'Terms apply' links point at the welcome section.\n3. New <ApiOnly> wrapper and useApiAvailable() hook (components/states/api-only.tsx). In a default (mock) build it renders an honest designed state and never mounts the page, so no request is sent. It uses the hosted DEMO and API-docs URLs from docs/DEPLOY.md, plus real links to pages that work in a no-API preview.\n4. The wrapper is applied in 22 page shells and in the restricted-countries panel of legal/[doc]. Pages with a static guest view (hub, daily, rakeback, welcome, VIP, affiliates) keep it for guests.\n5. onboardingExempt now covers /vip, /winners, /leaderboard, /affiliates, /promotions/*, /r/*. A second function, memberDataOpenBeforeOnboarding(), keeps their member data gated. My promotion hooks use the strict usePlayerOnboarded(), and the pages show a 'Finish setting up your account' prompt instead of a 403 panel.\n6. Gates: GEO_GATED and isAgeGated now include /vip, /account/vip/*, /affiliates, /account/referrals/*, /r/*, /winners, /leaderboard. /r/<code> is also held (not mounted) behind the 18+ question, so no invite click or gp_ref cookie happens before the visitor answers.\n7. <Button asChild disabled> is now really inert: aria-disabled, tabindex -1, pointer-events none, click cancelled. The disabled look comes from aria-disabled variants. Existing uses are listed under verified.\n8. Play Orbit Rush, Continue and Play Originals are hidden, not disabled, unless the server answered eligibility.canClaim === true. The tournament page now renders BlockedNotice. A guest keeps the tournament Play CTA because the geo and 18+ gates cover the page.\n9. Break copy says the truth: claims pause, but the clocks keep running (the daily streak restarts after a missed UTC day; an unfinished welcome bonus still expires). The same note is in the welcome 'Time limit' card, the terms dialog and the terms page. Blocked notices no longer send players to 'Contact support'.\n10. Dialog and sheet bodies that really overflow become a labelled, focusable region (ui/scroll-region.ts). The welcome terms dialog uses it.\n11. Idempotency keys are now per target (useIntentKeys): per mission key and per cashback week.\n12. Copy and labels:\n   - 'Show me on public boards' replaces the old toggle label, with a link to Account → Notifications → Public boards. 'Hidden player' is the only label.\n   - Rakeback accrues per settled bet and is credited when claimed.\n   - Play-balance copy no longer implies a second spendable balance.\n   - Numbers are derived from the shared constants.\n   - Mission reset prints once, as one instant.\n13. Money maths: prize-tier totals use money() (the tournament.tsx float arithmetic is gone), and sign tests use decimal helpers.\n14. Home page: the Affiliate section promises DEMO credits and links /affiliates#partner-terms. The VIP tile no longer says '0.5% of entries'. 'Terms apply' is a real link on the hero and programme blocks. Numbers are derived.\n15. Shell balance chip now prints 'USDT' next to a DEMO badge.\n16. Visuals: the hub 'Not ranked' tile is a smaller style on one line; the cashback status column wraps. Touch targets: promotions claim, continue and terms controls are at least 44 px on mobile.\n17. fx2 hand-offs done in my files: maxBetRule shown next to the cap and labelled 'Max opening bet'; releasePending versus releasePaused alerts; the tournament board shows player.name, a DEMO tag from isDemo and the published tie-break; the older-cashback list pages GET /promotions/cashback/older; the hub counts cashback weeks. Test fixtures updated.\n18. Docs: STATES.md (default-build state and smoke check), WEB_COMPONENTS.md (new Promotions section, ApiOnly, gates, button and dialog notes), PROMOTIONS.md §10, DEPLOY.md.\n\nTests that encoded old behaviour and were changed to the new behaviour:\n- home.test: the 'Terms apply' hero fine print is now a link.\n- promotions.test: the 'Private player', 'Show my handle', 'Max bet' and fixtures assertions.\n- e2e/promotions.spec: the terms page heading.\n\nWHY A DIFFERENT FIX THAN SUGGESTED\n- onboardingExempt alone would have let member queries fire before onboarding and get 403s. I split 'may be looked at' from 'may call the member API'.\n- For the invite click I used a path-based hold in my own ComplianceGate instead of asking fx4, because fx4's capture check would still record a click while the age modal is open.\n\nLEARNED (from this session, not from memory notes)\n- The Playwright outputDir test-results/e2e is shared between agents and collides; use --output <own dir>.\n- rsync and ss are not installed.\n- vitest console.log is silent here; write to a file instead.\n- The auto-mode classifier refused an edit to a file outside my ownership (lib/api/player-ready.ts), so that one is a hand-off.",
+   "findings": [
+    {
+     "id": "truth#0 + runner#1",
+     "status": "fixed",
+     "note": "Terms page rewritten from shared constants with anchors, and the four legacy-offer surfaces replaced. Evidence: test/fx3-wave2.test.tsx (6 terms tests, 3 surfaces tests), e2e/fx3-wave2.spec.ts, and 1440/390 screenshots. Against HEAD copies of the old files, the terms tests (6) and the surface tests (3) fail."
+    },
+    {
+     "id": "runner#2",
+     "status": "partial",
+     "note": "Fixed for every page shell I own, plus /status, /maintenance and the restricted-countries panel. e2e/default-build-smoke.spec.ts: 28 passed on a default build with no API (200, no console error, no failed request, no wave-2 request). NOT fixed: /security and /networks still fire GET /public/status in a default build (measured with a probe), because their live panel is inside fx4's components/info files. Exact change under handoffs. /status and /maintenance are wrapped whole at shell level; fx4 can narrow that to the live panel."
+    },
+    {
+     "id": "runner#6 / truth#14b",
+     "status": "partial",
+     "note": "Exempt list extended with unit tests (gates.test) and e2e (not-onboarded member is not redirected). My promotions hooks use strict readiness and show a finish-setup prompt. player-ready.ts is not mine, so the member hooks of VIP, community and referrals on the newly exempt pages still need the one-line hand-off (they would get 403 before onboarding)."
+    },
+    {
+     "id": "privacy#2 / truth#5",
+     "status": "fixed",
+     "note": "The wave-2 routes are in the geo and age lists. Unit tests plus e2e: restricted (US) visitor gets the interstitial, no click and no gp_ref; under-18 goes to the exit page; the invite landing is held behind the 18+ modal with no click or cookie until the visitor enters. fx4 owns BoardHero (COMMUNITY.md already states CTAs are shown only when play is open); useGeoPermitted() is available if they want it."
+    },
+    {
+     "id": "truth#6",
+     "status": "fixed",
+     "note": "Button asChild disabled is now inert (unit tests fail against HEAD button.tsx). Play, Continue and Play Originals are hidden when canClaim is not true; BlockedNotice is on the tournament page. Unit and e2e checked."
+    },
+    {
+     "id": "truth#1",
+     "status": "fixed",
+     "note": "Affiliate section is DEMO credits, correct anchor, constants from REFERRAL_PROGRAM. 3 home tests fail against HEAD."
+    },
+    {
+     "id": "truth#2",
+     "status": "fixed",
+     "note": "VIP tile now reads '5 tiers · weekly DEMO-credit reward from Silver'. No test pinned the old string."
+    },
+    {
+     "id": "truth#3",
+     "status": "fixed",
+     "note": "False reassurance removed. Truthful sentence added to the break notices, welcome 'Time limit' card, terms dialog and terms page. e2e checks the break notice. Whether the bonus clock should pause is listed as an owner question."
+    },
+    {
+     "id": "truth#9",
+     "status": "fixed",
+     "note": "Switch is now 'Show me on public boards' with a link to Account → Notifications → Public boards; 'Hidden player' everywhere in my files."
+    },
+    {
+     "id": "truth#10",
+     "status": "fixed",
+     "note": "Play-balance copy now says every bet is placed from it and the locked bonus is never spent."
+    },
+    {
+     "id": "truth#11",
+     "status": "fixed",
+     "note": "Rakeback copy says it accrues per settled bet and is credited when claimed."
+    },
+    {
+     "id": "truth#13",
+     "status": "fixed",
+     "note": "useIntentKeys per target. A test shows a lost answer for mission A then mission B sends two different keys, and retrying A reuses its own key. Test fails against the HEAD hook."
+    },
+    {
+     "id": "truth#15",
+     "status": "partial",
+     "note": "Home hero, home programmes and promotion cards are real links to their own sections. vip/programme.tsx:129 and referrals/affiliate-program.tsx:149 are fx4's files (hand-off)."
+    },
+    {
+     "id": "truth#16 / runner#9",
+     "status": "partial",
+     "note": "tournament.tsx now uses money(); promotions Number() sign tests replaced by decimal helpers. referrals/stats.tsx, parts.tsx and earnings.tsx chart maths belong to fx4."
+    },
+    {
+     "id": "truth#19",
+     "status": "fixed",
+     "note": "DialogBody and SheetBody become a labelled focusable region while overflowing. e2e: on a 390x420 viewport the welcome terms dialog body is focusable and PageDown/End scroll it."
+    },
+    {
+     "id": "truth#20",
+     "status": "partial",
+     "note": "Promotions claim, continue, terms and cashback controls are at least 44 px on mobile (e2e measured). VIP and referrals controls (vip/parts.tsx, referrals/payouts.tsx) are fx4's."
+    },
+    {
+     "id": "truth#22",
+     "status": "partial",
+     "note": "Derived from shared constants in welcome, format, hub, rakeback, hero and programs; mission reset printed once. vip/level.tsx 'of 29', VIP 'never expires' and referrals/format.ts are fx4's."
+    },
+    {
+     "id": "truth#24",
+     "status": "partial",
+     "note": "Promotions blocked notices now link to the status page, the restricted-countries list or RG pages and say nobody answers support. vip/parts.tsx, referrals/parts.tsx and community error actions are fx4's."
+    },
+    {
+     "id": "runner#10",
+     "status": "fixed",
+     "note": "Chip prints USDT with a DEMO badge; e2e checks it; fits at 390."
+    },
+    {
+     "id": "runner#12",
+     "status": "partial",
+     "note": "Hub 'Not ranked' tile smaller (e2e: 48 px, one line) and cashback status wraps (screenshot, no clipping). VIP hero chip and the invite card stray period are fx4's."
+    },
+    {
+     "id": "truth#17 (web half)",
+     "status": "fixed",
+     "note": "Tournament rows carry a DEMO tag from isDemo (screenshot: 19 seeded personas tagged; test asserts a real player is not). community/leaderboard.tsx is fx4's."
+    },
+    {
+     "id": "privacy#9 nit 1",
+     "status": "fixed",
+     "note": "'Hidden player' only, in my files."
+    }
+   ],
+   "changedFiles": [
+    "apps/web/src/components/states/api-only.tsx (new)",
+    "apps/web/src/components/ui/scroll-region.ts (new)",
+    "apps/web/src/components/ui/button.tsx",
+    "apps/web/src/components/ui/dialog.tsx",
+    "apps/web/src/components/ui/sheet.tsx",
+    "apps/web/src/components/promotions/terms-anchors.ts (new)",
+    "apps/web/src/components/promotions/break-copy.ts (new)",
+    "apps/web/src/components/promotions/welcome-summary.ts (new)",
+    "apps/web/src/components/promotions/format.ts",
+    "apps/web/src/components/promotions/parts.tsx",
+    "apps/web/src/components/promotions/hub.tsx",
+    "apps/web/src/components/promotions/daily.tsx",
+    "apps/web/src/components/promotions/rakeback.tsx",
+    "apps/web/src/components/promotions/tournament.tsx",
+    "apps/web/src/components/promotions/welcome.tsx",
+    "apps/web/src/lib/api/promotions.ts",
+    "apps/web/src/lib/auth/routes.ts",
+    "apps/web/src/components/legal/support-promotions.tsx",
+    "apps/web/src/components/auth/auth-ui.tsx",
+    "apps/web/src/components/auth/auth-dialog.tsx (CompactOffer exported)",
+    "apps/web/src/components/account/dashboard/sections.tsx",
+    "apps/web/src/components/compliance/routes.ts",
+    "apps/web/src/components/compliance/compliance-gate.tsx",
+    "apps/web/src/components/compliance/use-geo.ts",
+    "apps/web/src/components/home/hero.tsx",
+    "apps/web/src/components/home/programs.tsx",
+    "apps/web/src/components/home/games.tsx",
+    "apps/web/src/components/shell/shell-parts.tsx",
+    "apps/web/src/app/(app)/promotions/{page,daily,rakeback,tournament,welcome}/page.tsx",
+    "apps/web/src/app/(app)/vip/page.tsx",
+    "apps/web/src/app/(app)/account/vip/{,rewards,points,benefits}/page.tsx",
+    "apps/web/src/app/(app)/affiliates/page.tsx",
+    "apps/web/src/app/(app)/account/referrals/{,statistics,invited,earnings,payouts}/page.tsx",
+    "apps/web/src/app/(app)/winners/page.tsx",
+    "apps/web/src/app/(app)/leaderboard/page.tsx",
+    "apps/web/src/app/(app)/status/page.tsx",
+    "apps/web/src/app/(app)/maintenance/page.tsx",
+    "apps/web/src/app/(app)/r/[code]/page.tsx",
+    "apps/web/src/app/(app)/legal/[doc]/page.tsx",
+    "apps/web/test/fx3-wave2.test.tsx (new, 50 tests)",
+    "apps/web/test/promotions.test.tsx",
+    "apps/web/test/gates.test.tsx",
+    "apps/web/test/home.test.tsx",
+    "apps/web/e2e/fx3-wave2.spec.ts (new)",
+    "apps/web/e2e/default-build-smoke.spec.ts (new)",
+    "apps/web/e2e/promotions.spec.ts",
+    "docs/STATES.md",
+    "docs/WEB_COMPONENTS.md",
+    "docs/PROMOTIONS.md",
+    "docs/DEPLOY.md"
+   ],
+   "verified": [
+    "pnpm --filter @gp/shared build (flock'ed): ok before work. Shared package not touched.",
+    "pnpm --filter @gp/web typecheck: exit 0 (final run).",
+    "pnpm --filter @gp/web lint: exit 0 (final run, whole web package).",
+    "pnpm --filter @gp/web test: 1391 passed, 1 failed. The failure is test/closeout.test.tsx 'sign-out removes every player cache', caused by fx4's player-cache.ts change (see failing). My tests: fx3-wave2 50 passed, promotions 28, gates 32, home 22.",
+    "Fail-before evidence from a scratch copy of the tree with selected files reverted to git HEAD, with the new tests kept:",
+    "- terms page: 6 failed.",
+    "- Button asChild: 3 failed.",
+    "- the 3 offer surfaces: 3 failed.",
+    "- compliance and auth routes: 2 failed.",
+    "- the promotions components, format.ts and lib/api/promotions.ts: 23 failed.",
+    "- the home programme sections: 3 failed.",
+    "- ApiOnly and the dialog scroll region are new modules, so they fail before by construction.",
+    "Production builds under flock: NEXT_DIST_DIR=.next-fx3 in API-data mode against API 4273, and .next-fx3m in default mode; both exit 0.",
+    "e2e/fx3-wave2.spec.ts: 13 passed. Ten passed in the first run; the 3 failures were selector and scope mistakes in my spec, fixed, and those tests were re-run and passed.",
+    "e2e/promotions.spec.ts + e2e/gates.spec.ts: 11 passed. One promotions test hit a shared-output-dir clash on the first run and passed on rerun with --output.",
+    "e2e/default-build-smoke.spec.ts: 28 passed against the default build with nothing on :4000.",
+    "e2e/vip.spec.ts 9 passed, e2e/community.spec.ts 7 passed (run on my stack).",
+    "Screenshots at 1440 and 390 for terms, welcome (guest, fresh, nova), hub, daily, rakeback, tournament, dashboard, sign-up and home, plus the mock-build needs-api state and the terms dialog at 390; all looked at with Read. Measured horizontal overflow 0 on all 30 page captures.",
+    "Existing asChild + disabled uses, found by a source scan of every Button/IconButton with both props:",
+    "- Changed: promotions/hub.tsx (it was a live link; now inert) and games/lobby/games-lobby.tsx (gains aria-disabled and tabindex -1, in addition to its own pointer-events class).",
+    "- Unchanged: account/dashboard/pool.tsx, shell/mobile.tsx, shell/shell-parts.tsx and auth/restricted.tsx, which already switch asChild off when disabled.",
+    "- The tournament Play CTA that originally used asChild + disabled is now hidden instead.",
+    "Cleanup done: my API and both web servers stopped, .next-fx3 / .next-fx3m / apps/api/.dev/dist-fx3 removed, database globalpool_fx3 dropped, redis db 11 flushed, tsconfig.json and next-env.d.ts restored with git checkout, /tmp/gp-fx3 removed."
+   ],
+   "failing": [
+    "test/closeout.test.tsx 'sign-out removes every player cache' fails. Cause: fx4 added pool round/rounds/feed/verify prefixes to PLAYER_DATA_PREFIXES in lib/api/player-cache.ts and the test's PUBLIC_KEYS still expects them kept. Not my files or change; it passed in my earlier full run.",
+    "e2e/referrals.spec.ts does not load: ReferenceError __dirname is not defined in ES module scope (fx4's file). I did not run it.",
+    "e2e/web-closeout.spec.ts 'R20 admin login' failed because my stack's demo admin credentials are not in the shared .dev/demo-admins.json (environment, not my change). 'R41 lost purchase response' failed once and passed on rerun (flaky).",
+    "/security and /networks still send GET /public/status in a default build (needs fx4's wrap; see handoffs). In the default build those two pages answer 200 with their static content, but still show a failed live panel.",
+    "Not verified: 768 and 1280 widths were not screenshotted (only 1440 and 390; the e2e overflow check ran at 1440 and 390). The 390 terms-page screenshot is a 7540 px strip that I could only look at as an overview.",
+    "API e2e and API unit tests were not run (no API files touched)."
+   ],
+   "decisions": [
+    "Should the welcome bonus expiry clock pause during a break or self-exclusion? Today it keeps running and the UI now says so (yes, pause / no, keep running and disclosed).",
+    "Should the Vercel preview point at the hosted API (all wave-2 pages live there) instead of showing the 'needs the API' state? (point it at the API / keep a no-API preview)",
+    "May seeded fictional personas keep paid tournament ranks? The web now tags them DEMO (exclude them / keep with the tag).",
+    "Should /promotions/terms stay readable for a visitor in a restricted region? Today it is geo-gated with the rest of /promotions, because I kept the existing rule. (keep gated / always open like /legal)",
+    "Should the tournament Play CTA be shown to a guest? I show it because the geo and 18+ gates already cover the page, and hide it for members unless claims are open. (keep / hide for guests too)",
+    "Promotion percentages, streak amounts, prize pool and the 104-week look-back are still DEMO placeholders; please confirm or replace them.",
+    "Decision made, no answer needed: the hosted links in the 'needs the API' state are HOSTED_DEMO_URL and HOSTED_API_DOCS_URL, copied from docs/DEPLOY.md. The hosted-origin button is hidden when the page is itself served from the hosted origin.",
+    "Decision made, no answer needed: /status and /maintenance are wrapped whole at shell level, because they are live-only pages; fx4 can narrow that to the live panel."
+   ],
+   "handoffs": [
+    "FX4 or ORCHESTRATOR: apps/web/src/lib/api/player-ready.ts, one line. Replace `import { onboardingExempt, useAuth, type AuthContextValue } from '@/lib/auth'` with `import { useAuth, type AuthContextValue } from '@/lib/auth'; import { memberDataOpenBeforeOnboarding } from '@/lib/auth/routes'`, and replace `!onboardingExempt(pathname ?? '/')` with `!memberDataOpenBeforeOnboarding(pathname ?? '/')`. Reason: /vip, /winners, /leaderboard, /affiliates, /r/* are now exempt from the onboarding redirect, and without this their member hooks (usePlayerDataReady) fire 403 ONBOARDING_REQUIRED for a not-onboarded member. Those pages should also show the finish-setup prompt (useOnboardingPending() and <OnboardingPending/> from components/promotions/parts).",
+    "FX4: components/info/security-center.tsx and components/info/networks.tsx. Wrap the live status panel (the part that calls usePublicStatus) in `<ApiOnly variant=\"panel\" what=\"the live platform status\">` (import { ApiOnly } from '@/components/states/api-only'), so the default build keeps the static content and shows the state only for the panel. Optionally do the same inside components/status/status-page.tsx and maintenance-page.tsx and drop the shell-level wrap if you want to keep their intro text. The smoke spec lists /security and /networks as pending and should assert no failed requests for them afterwards.",
+    "FX4: truth#15. vip/programme.tsx:129 plain-text 'Terms apply' should link to VIP_TERMS_HREF; referrals/affiliate-program.tsx:149 to AFFILIATE_TERMS_HREF (both exported from components/promotions/terms-anchors).",
+    "FX4: truth#24 and truth#20 in vip/parts.tsx (BlockedNotice, TermsLink min-h-6, footer ghost buttons), referrals/parts.tsx (BlockedBanner), referrals/payouts.tsx (MAX min-h-8, Cancel request) and the community error actions. Replace 'Contact support' with the status page, RG page or restricted-countries link plus 'nobody answers support in this DEMO build' (pattern: blockedCopy().action in promotions/format.ts). Use `min-h-11 tablet:min-h-6` for terms links and `max-tablet:min-h-11` on buttons.",
+    "FX4: truth#16 in referrals/stats.tsx:217, parts.tsx:369,381 and earnings.tsx:210: money(...) for sums and formatAmount for chart labels instead of Number and toFixed. truth#22 in vip/level.tsx ('of 29' from VIP_LEVEL_COUNT), vip/programme.tsx ('never expires' conditional on VIP_REWARDS.claimWindowDays) and referrals/format.ts ('Your 20%', payout minimum).",
+    "FX4: runner#12 VIP hero example tier card, where the '100' chip overlaps the info row, and the stray '.' after the privacy note on the invite card. truth#17 in community/leaderboard.tsx: pass demo={row.isDemo} to PlayerName for the podium and standings.",
+    "FX4: community/leaderboard.tsx BoardHero. If not already done, show the Play CTA only when the member's account status answered ok, or for a guest when useGeoPermitted() from components/compliance/use-geo is true. useGateView() from components/compliance/compliance-gate is also exported. The invite landing needs no change for the age modal: ComplianceGate now holds /r/* until the visitor answers.",
+    "FX4: test/closeout.test.tsx fails after your player-cache.ts change. Either add the new ['pool', ...] prefixes to the test's expectations or remove them from PUBLIC_KEYS. e2e/referrals.spec.ts has an ESM __dirname error.",
+    "FX4: vip.test.tsx fixtures were handed `credited: false` by fx2. It typechecks now; please confirm it stays.",
+    "ORCHESTRATOR: ensure apps/web/tsconfig.json and next-env.d.ts are restored after all builds. I restored mine with git checkout, but other agents' builds rewrite them. Playwright's shared outputDir test-results/e2e collides between agents; run each with --output <own dir>.",
+    "ORCHESTRATOR: e2e/fx3-wave2.spec.ts needs the API started with TRUST_PROXY=true GEO_COUNTRY_HEADER=x-country (like gates.spec). e2e/default-build-smoke.spec.ts needs a default build and no API, and E2E_DEFAULT_BUILD=1. Commands are in the spec headers and docs/STATES.md.",
+    "ORCHESTRATOR: if hosted URLs ever change, update HOSTED_DEMO_URL and HOSTED_API_DOCS_URL in components/states/api-only.tsx together with docs/DEPLOY.md."
+   ],
+   "next": [
+    "Apply the player-ready.ts one-liner and let fx4 wrap the live panels of /security and /networks, then turn the PANEL_PAGES_PENDING block of the smoke spec into the full 'no failed request' assertion.",
+    "Re-run e2e/fx3-wave2.spec.ts, e2e/default-build-smoke.spec.ts, e2e/gates.spec.ts and e2e/promotions.spec.ts on the merged tree, with the API started behind the CDN header.",
+    "Take 768 and 1280 screenshots of the promotion pages on the merged tree (not done by me).",
+    "Re-run the qa-crawler once, serially, with a not-onboarded role to confirm /vip, /winners, /leaderboard, /affiliates and /promotions/* no longer redirect to /onboarding and show no 403 panel.",
+    "Owner decisions above: bonus clock during a break, preview wiring, seeded personas in paid ranks, terms reachability from restricted regions."
+   ]
+  },
+  {
+   "key": "fx4",
+   "report": "fx4 is finished. All my web findings are fixed except two partly: the gp_ref cookie consent model (owner decision, only the minimal safe change made) and truth#12 (the VIP pages are fixed, the promotions hub line is fx3's file, handed off).\n\nFinal state:\n- `pnpm --filter @gp/web typecheck` and `lint` are clean.\n- Web unit tests: 46 files, 1392 tests pass.\n- `@gp/shared` build, typecheck, lint and test pass (245 tests).\n- Playwright against my own stack (production build in API-data mode, three flock'ed builds):\n  - community 7/7\n  - public-b 27/27, with the API at both CONTACT_THROTTLE_LIMIT=5 and 1000\n  - vip 9/9\n  - referrals 9/9\n  - pool 2/2\n  - games-crash 2/2\n- API e2e for referrals and vip, which consume the shared strings I changed: 51 tests pass.\n- I did not run the full API e2e suite, because I changed no API file. I looked at the screenshots listed below.\n- Cleanup is done: processes stopped, `.next-fx4` and `dist-fx4` removed, `globalpool_fx4` and `globalpool_fx4_test` dropped, redis db 12 flushed. `apps/web/tsconfig.json` and `next-env.d.ts` are restored with git checkout.\n\n**Spec defects**\n- **runner#3, community.spec.** The seeded daily board lists 19 opted-in personas, so a fresh player ranks past page 1. The spec now reads the player's rank from `GET /community/leaderboard/me`, checks the \"Your standing\" card, and pages to the row. It passes on the Docker seed chain.\n- **runner#4, public-b.spec.** I reproduced the failure by running the original spec against the default 5 per minute limit: 26 passed, the recovery submission failed. Each test that posts to the real contact API now sends its own documentation-range `X-Forwarded-For` address (needs TRUST_PROXY=true). The last submission no longer depends on the earlier ones. The new spec passes 27/27 under both throttle settings. The requirement is documented in the spec header and in STATES.md. There is no e2e README, so STATES.md is the only place.\n\n**Copy and logic fixes**\n- **runner#5.** The reward-history label and the \"Paid to\" cell follow `VipRewardView.credited`. A seeded reward that Nova really claimed now reads \"Play balance\"; rows with no credit read \"nothing credited\". The stray sr-only limit span is gone.\n- **runner#7 / privacy#5.** New `captureDecision()` in `capture.ts`. Neither the gp_ref cookie nor the click is written for these visitors:\n  - a signed-in member with a finished account\n  - a restricted-region visitor\n  - an under-18 visitor\n  - any visitor while auth, profile or location is still unknown\n  - a visitor whose location check failed\n  A member who is still onboarding keeps the capture, because the onboarding form reads the cookie. The e2e confirms this with no cookie, no `POST /referrals/clicks`, and no \"Saved on this device\" line for a finished member. The consent question stays open.\n- **runner#12, my pages.**\n  - **VIP hero:** the '100' chip is now in the flow beside the info row (no overlap), and the guest caption sits on a raised panel. Checked at 1440, 768 and 390.\n  - **Invite card:** the lone '.' sits inside its sentence.\n- **runner#13.**\n  - **KPI caption:** reads \"40% of the way from Gold to Platinum (20,000 pts)\".\n  - **Invite link:** new `lib/referrals/invite-link.ts` rebuilds it from `window.location.origin` when the API hands out its loopback default. Screenshot shows `http://localhost:3174/r/NOVAK27`.\n  - **Calculator:** it keeps \"Illustration only\" and adds \"Not a forecast or an income promise, DEMO credits only\".\n- **truth#4.** `blockedCopy` and VIP_FAQ #5 now say unclaimed rewards are kept and older points still roll off, so the tier can drop. VIP.md section 1 and section 8 are corrected.\n- **truth#7 (major).** Every review claim is replaced with: a request is only recorded, the amount is reserved, no review queue runs, nothing is paid, cancel releases it, no response-time figure.\n  - **Files:** payouts.tsx, affiliate-program.tsx, invited.tsx, overview.tsx, and the shared referrals `terms.ts`.\n  - **Removed:** `REFERRAL_PROGRAM.reviewWithinHours`.\n  - **Relabelled:** the reserved amount is now \"In an open request\".\n  - **API shim:** a small `requirementDetail()` shim covers the API's \"being reviewed\" requirement line until the API is fixed.\n  - **Docs:** REFERRALS.md section 8 lists what changes when the review is built.\n- **truth#8.** I re-read the privacy copy against the real behaviour. `privacy-setting.tsx` now names exactly the public surfaces. The stale handle copy in onboarding and personal-info is fixed. The round-page \"Handles are public display names\" sub-line is fixed. The 'Known gap' section was already gone from COMMUNITY.md.\n- **truth#12.** VIP pages say \"a reward for every level you reach after the first\", with counts derived from `VIP_LEVELS` via `REWARDED_LEVELS`.\n- **truth#14a.** The status page shows the error state only without data, and the stale line now works.\n- **truth#16.** Referral chart labels come from decimal strings with the truncating formatter. Number is kept for bar geometry only.\n- **truth#17.** The leaderboard podium, standings and mobile rows show the DEMO tag from `isDemo`.\n- **truth#18.** Recovery steps are conditional, and the DEMO notice sits directly above the form.\n- **truth#21.**\n  - The tier carousel arrows jump under `prefers-reduced-motion`.\n  - The carousel is a labelled `role=\"region\"` with `tabIndex=0`.\n  - The rewards count badge is sr-only text, not an aria-label on a span.\n- **truth#22.** Level count, expiry wording, KYC levels, minimum payout, 20% and the 24 h address cooldown now come from shared constants. `rewardExpiry()` derives every \"never expires\" sentence.\n- **truth#23.** VIP.md, COMMUNITY.md (play-CTA behaviour now matches the code), WEB_COMPONENTS.md (/promotions/terms verified against fx3's rewrite) and STATES.md are updated. dev-ledger.json is untouched.\n- **truth#24.** Suspended and hold notices in VIP, referrals and the status/500 pages no longer say \"Contact support\". They link to `/restricted` and say nobody answers support messages in this DEMO build.\n- **privacy#4 / #6, web half.** The invite landing now says \"a keyed hash of your network address and browser, kept for fraud checks\". It discloses what the inviter sees. The privacy policy ('What we collect', 'Who sees it') and the cookie policy are extended. The affiliate terms disclose what a referrer sees.\n\n**Pool and Orbit Rush**\n- New `components/pool/public-player.ts` is the single renderer for hidden players. A hidden row prints \"Hidden player\", no `@`, no link, a neutral avatar, and an empty CSV cell. A masked name gets no `@` and one initial.\n- It is applied to the pool hub feed and last-round card, round page (top cards and winners table), verify page, history page and CSV, prizes page, home `pool-live` and hero, and the Orbit Rush live bets.\n- \"You\" follows the server `mine` flag.\n- The web now sends the viewer token on the public pool GETs so `mine` arrives. `lib/api/player-cache.ts` also clears those pool reads on sign-out or account switch, so one account's flag never shows to the next.\n- `test/closeout.test.tsx` previously required `['pool','round','current']` and `['pool','rounds']` to survive sign-out. The expected set now splits into viewer-flagged keys that are cleared and `['games']` that is kept.\n\n**New tests that were absent before**\n- Unit: `public-identity.test.tsx`, plus regression blocks in the vip, referrals, community and public-b unit tests.\n- e2e:\n  - pool: hidden to masked to hidden, with \"(you)\"\n  - crash: \"Hidden player\" shown, still \"(you)\"\n  - vip: credited labels, chip overlap at 1440/768/390, reduced-motion carousel\n  - referrals: member versus signed-out invite capture, payout copy, link origin\n  - public-b: recovery notice above the form\n\n**Things you need to know**\n- fx3's gating now puts `/vip`, `/affiliates`, `/r`, `/winners` and `/leaderboard` behind the 18+ age gate. Guest e2e needs the `gp_age_ok` cookie; I added it to referrals.spec.\n- The first referrals e2e run left an open payout request on Nova, because the spec failed after filing it. I cancelled PO-1000 and fixed the spec text.\n- Prisma refused `db:migrate:test` (its AI safety guard); I did not bypass it. The API e2e setup migrated the test DB itself.\n\n**Screenshots I looked at (1440 and 390)**\nVIP guest (1440/768/390), VIP rewards (nova), VIP points, referral overview, referral payouts, invite card (guest and member), leaderboard, recovery, pool hub, round #1247, notifications.",
+   "findings": [
+    {
+     "id": "runner#3",
+     "status": "fixed",
+     "note": "community.spec finds the player's row by the API rank and walks the pagination; passes 7/7 on the Docker seed chain (19 personas listed, player is past page 1)."
+    },
+    {
+     "id": "runner#4",
+     "status": "fixed",
+     "note": "Original public-b.spec reproduced failing at the default 5/min throttle (recovery submission). The new spec uses ownClient() X-Forwarded-For per test (TRUST_PROXY=true) and passes 27/27 at CONTACT_THROTTLE_LIMIT=5 and 1000. Documented in the spec header and STATES.md (there is no e2e README)."
+    },
+    {
+     "id": "runner#5",
+     "status": "fixed",
+     "note": "The reward-history label and 'Paid to' cell follow VipRewardView.credited, not source. The stray sr-only limit span is gone. Seeded rewards that Nova really claimed read 'Play balance' (verified on the live stack); unit and e2e cover it."
+    },
+    {
+     "id": "runner#7",
+     "status": "partial",
+     "note": "Minimal safe change done and e2e-verified: captureDecision() writes no cookie and records no click for a finished signed-in member, a restricted visitor, an under-18 answer, or while anything is unknown or the location check failed. The consent model (essential cookie vs consent vs URL) is listed as an owner decision."
+    },
+    {
+     "id": "privacy#5",
+     "status": "owner-decision",
+     "note": "Same decision as runner#7. Cookie behaviour is unchanged for signed-out visitors and is documented in REFERRALS.md section 5."
+    },
+    {
+     "id": "runner#12",
+     "status": "fixed",
+     "note": "VIP hero chip moved into the flow (no overlap) and the guest caption sits on a raised panel; the stray '.' on the invite card is inside its sentence. Checked at 1440, 768 and 390 and by a bounding-box e2e."
+    },
+    {
+     "id": "runner#13",
+     "status": "fixed",
+     "note": "The KPI reads '% of the way from Gold to Platinum (20,000 pts)'. The invite link falls back to window.location.origin when the API link is its loopback default (screenshot shows localhost:3174). The calculator keeps the 'illustration' label and adds the income disclaimer. Legal review of the presets is an owner decision."
+    },
+    {
+     "id": "truth#4",
+     "status": "fixed",
+     "note": "blockedCopy, VIP_FAQ #5 (shared terms) and VIP.md sections 1 and 8 say only unclaimed rewards are kept and that status points still roll off."
+    },
+    {
+     "id": "truth#7",
+     "status": "fixed",
+     "note": "All web and shared review claims are replaced; reviewWithinHours removed. The API's 'being reviewed' strings are handed off, with a web shim in requirementDetail() meanwhile."
+    },
+    {
+     "id": "truth#8",
+     "status": "fixed",
+     "note": "Privacy copy re-read against fx1's behaviour and made precise (names appear only on opt-in; Hidden player elsewhere). Stale onboarding and personal-info copy fixed. The 'Known gap' section was already removed by fx1; COMMUNITY.md now documents the contract."
+    },
+    {
+     "id": "truth#12",
+     "status": "partial",
+     "note": "VIP programme, hero, level and benefits copy fixed and derived from VIP_LEVELS (28 of 29 levels reward). The promotions hub line (hub.tsx:344, fx3's file) still says 'unlock a reward at every level': handed off."
+    },
+    {
+     "id": "truth#14a",
+     "status": "fixed",
+     "note": "The status page shows the error state only when there is no data; the stale line works (unit test with data plus a failed refetch)."
+    },
+    {
+     "id": "truth#16",
+     "status": "fixed",
+     "note": "Referral chart tooltips and twin tables use truncated decimal strings and a decimal sum (0.019999 prints 0.01); Number is kept for geometry only. tournament.tsx:588 is fx3's."
+    },
+    {
+     "id": "truth#17",
+     "status": "fixed",
+     "note": "Leaderboard podium, standings and mobile rows show the DEMO tag from isDemo (unit test). Tournament rows are fx3's."
+    },
+    {
+     "id": "truth#18",
+     "status": "fixed",
+     "note": "Recovery steps are conditional ('a live service would...'); a DEMO notice sits directly above the form (e2e checks its position)."
+    },
+    {
+     "id": "truth#21",
+     "status": "fixed",
+     "note": "Reduced-motion carousel scroll, focusable labelled region, no aria-label on a span in VIP. promotions/parts.tsx has the same count-badge pattern (fx3)."
+    },
+    {
+     "id": "truth#22",
+     "status": "fixed",
+     "note": "VIP level count, expiry wording, KYC levels, minimum payout, rate and address cooldown derive from shared constants in my files. The promotions items are fx3's."
+    },
+    {
+     "id": "truth#23",
+     "status": "fixed",
+     "note": "WEB_COMPONENTS.md (/promotions/terms verified true after fx3's rewrite), COMMUNITY.md play-CTA behaviour matches the code, VIP.md break rows corrected."
+    },
+    {
+     "id": "truth#24",
+     "status": "fixed",
+     "note": "VIP, referrals and status/500 notices no longer send people to an unread inbox; they link to the account status page and say nobody answers in this DEMO build."
+    },
+    {
+     "id": "privacy#4",
+     "status": "fixed",
+     "note": "Web half: the invite landing says exactly what is stored (keyed hash of network address and browser, per code per day, no retention period set); the privacy policy covers referral clicks, sign-up hashes and the opt-in boards. Retention is an owner decision."
+    },
+    {
+     "id": "privacy#6",
+     "status": "partial",
+     "note": "The disclosure is done on the invite landing, the affiliate terms and the privacy policy. Reducing what a referrer sees (aggregates only) is an owner decision."
+    },
+    {
+     "id": "pool-orbit-hidden-contract",
+     "status": "fixed",
+     "note": "Hidden Global Pool and Orbit Rush players render as 'Hidden player' on pool hub, round, verify, history, prizes, home strips and live bets; the CSV cell is empty; 'You' follows the server mine flag. Covered by unit tests, e2e/pool.spec (hidden to masked to hidden) and e2e/games-crash.spec. I could not prove the old render failing the new tests (WinnersTable and RecentEntries were not exported before); the evidence is the old code printing '@${handle}' and 'Hidden'."
+    }
+   ],
+   "changedFiles": [
+    "packages/shared/src/vip/terms.ts",
+    "packages/shared/src/referrals/terms.ts",
+    "docs/VIP.md",
+    "docs/REFERRALS.md",
+    "docs/COMMUNITY.md",
+    "docs/WEB_COMPONENTS.md",
+    "docs/STATES.md",
+    "apps/web/src/components/vip/format.ts",
+    "apps/web/src/components/vip/parts.tsx",
+    "apps/web/src/components/vip/rewards.tsx",
+    "apps/web/src/components/vip/programme.tsx",
+    "apps/web/src/components/vip/level.tsx",
+    "apps/web/src/components/vip/points.tsx",
+    "apps/web/src/components/vip/benefits.tsx",
+    "apps/web/src/components/vip/tiers.tsx",
+    "apps/web/src/components/referrals/format.ts",
+    "apps/web/src/components/referrals/capture.ts",
+    "apps/web/src/components/referrals/invite-landing.tsx",
+    "apps/web/src/components/referrals/payouts.tsx",
+    "apps/web/src/components/referrals/affiliate-program.tsx",
+    "apps/web/src/components/referrals/invited.tsx",
+    "apps/web/src/components/referrals/overview.tsx",
+    "apps/web/src/components/referrals/parts.tsx",
+    "apps/web/src/components/referrals/stats.tsx",
+    "apps/web/src/components/referrals/earnings.tsx",
+    "apps/web/src/lib/referrals/invite-link.ts (new)",
+    "apps/web/src/components/community/leaderboard.tsx",
+    "apps/web/src/components/community/privacy-setting.tsx",
+    "apps/web/src/components/status/status-page.tsx",
+    "apps/web/src/components/status/error-pages.tsx",
+    "apps/web/src/components/info/recovery.tsx",
+    "apps/web/src/components/info/page-chrome.tsx",
+    "apps/web/src/components/legal/legal-docs.tsx",
+    "apps/web/src/components/pool/public-player.ts (new)",
+    "apps/web/src/components/pool/pool-hub.tsx",
+    "apps/web/src/components/pool/round-page.tsx",
+    "apps/web/src/components/pool/verify-page.tsx",
+    "apps/web/src/components/pool/history-page.tsx",
+    "apps/web/src/components/pool/prizes-page.tsx",
+    "apps/web/src/components/pool/logic.ts",
+    "apps/web/src/components/pool/use-pool.ts",
+    "apps/web/src/components/games/crash/crash-parts.tsx",
+    "apps/web/src/components/games/crash/live-client.ts",
+    "apps/web/src/lib/api/pool.ts",
+    "apps/web/src/lib/api/orbit-rush.ts",
+    "apps/web/src/lib/api/player-cache.ts (additive: pool round/rounds/feed/verify prefixes)",
+    "apps/web/src/components/home/pool-live.tsx (hidden-player rendering only)",
+    "apps/web/src/components/home/hero.tsx (first-prize name only)",
+    "apps/web/src/components/auth/onboarding.tsx (one copy string)",
+    "apps/web/src/components/account/personal-info.tsx (one copy string)",
+    "apps/web/test/vip.test.tsx",
+    "apps/web/test/referrals.test.tsx",
+    "apps/web/test/community.test.tsx",
+    "apps/web/test/public-b.test.tsx",
+    "apps/web/test/closeout.test.tsx",
+    "apps/web/test/public-identity.test.tsx (new)",
+    "apps/web/e2e/community.spec.ts",
+    "apps/web/e2e/public-b.spec.ts",
+    "apps/web/e2e/vip.spec.ts",
+    "apps/web/e2e/referrals.spec.ts",
+    "apps/web/e2e/pool.spec.ts",
+    "apps/web/e2e/games-crash.spec.ts"
+   ],
+   "verified": [
+    "pnpm --filter @gp/shared build && typecheck && lint && test: all pass, 245 tests",
+    "pnpm --filter @gp/web exec tsc --noEmit -p .: clean; pnpm --filter @gp/web lint: clean",
+    "pnpm exec vitest run (apps/web): 46 files, 1392 tests pass",
+    "Three flock'ed production builds with NEXT_PUBLIC_DATA_SOURCE=api against my own API on 4274 and DB globalpool_fx4, seeded with the Docker chain",
+    "Playwright (--output=/tmp/gp-fx4/pw-out): community 7/7, public-b 27/27 (also with CONTACT_THROTTLE_LIMIT=5), vip 9/9, referrals 9/9, pool 2/2, games-crash 2/2",
+    "Original HEAD public-b.spec fails at the default 5/min throttle; the new spec passes, so the defect is reproduced and fixed",
+    "API e2e referrals.e2e-spec and vip.e2e-spec on my _test DB: 51 tests pass (they consume the changed shared strings)",
+    "Screenshots viewed at 1440 and 390: VIP guest (1440/768/390), VIP rewards (nova), VIP points, referral overview, referral payouts, invite card (guest and member), leaderboard, recovery, pool hub, round #1247, notifications; no horizontal overflow on any page I changed",
+    "Cleanup: processes stopped, .next-fx4 and dist-fx4 removed, globalpool_fx4 and globalpool_fx4_test dropped, redis db 12 flushed, apps/web/tsconfig.json and next-env.d.ts restored"
+   ],
+   "failing": [
+    "Nothing failing in my scope at the end.",
+    "Not run: the full API e2e suite (I changed no API file) and the Playwright specs of other areas (gates, promotions, admin).",
+    "pnpm --filter @gp/api db:migrate:test was refused by Prisma's AI safety guard; I did not bypass it. The e2e setup migrated the test DB itself.",
+    "apps/web/test-results/e2e is shared with other agents; a first community run failed with artifact ENOENT collisions and passed once I used a private --output."
+   ],
+   "decisions": [
+    "gp_ref cookie consent model: (a) keep it as an essential cookie, (b) write it only after the visitor chose 'Preferences' in the cookie banner, or (c) carry the code in the URL or sessionStorage instead of a cookie? (a / b / c)",
+    "Referral code design: replace the handle-derived code (NOVAK27 shows the handle prefix) with a random token? (yes / no)",
+    "Invited-player view for the referrer: keep masked per-person rows (join date, KYC level, entries, fees, commission) or show aggregates only? (keep / aggregates only)",
+    "Retention of referral click and sign-up fraud hashes: how many days before they are aggregated or dropped? (N days / keep forever)",
+    "Calculator presets on /affiliates (250 players, 12-month figures): send for legal review or reduce them? (review / reduce / keep as labelled)",
+    "Masked public names: pool pages print 'n****k' without '@' and handles with '@'. Is that the wanted style? (as built / '@' on both)",
+    "If the location check fails, I store nothing on the invite landing (fail closed; the code can still be typed at sign-up). Is that acceptable? (yes / write the cookie anyway)",
+    "Public info pages still link to the contact form, which says nobody reads the inbox. I relabelled the status/500 links; wallet-hold 'Contact support' links in other modules are asserted by other agents' tests and left alone. Relabel those too while no inbox is read? (yes / no)",
+    "Decision made: the leaderboard Play CTA is shown only on a positive signal (member account status answered, or guest location permitted, and not under 18), in addition to fx3's gate.",
+    "Decision made: public pool reads now send the viewer token so the server can flag mine, and are dropped from the cache on sign-out or account switch (closeout test updated; it encoded the old 'public data survives sign-out')."
+   ],
+   "handoffs": [
+    "fx3: apps/web/src/components/promotions/hub.tsx:344 'Level up and unlock a reward at every level' should read 'a reward for every level you reach after the first', counted with REWARDED_LEVELS from components/vip/format.ts. Level 1 pays nothing.",
+    "fx3: promotions count badge in promotions/parts.tsx (aria-label on a role-less span) should use the sr-only pattern I used in vip/parts.tsx (truth#21). Confirm 'Private player' is now 'Hidden player' in tournament.tsx and hub.tsx (truth#17, privacy#9).",
+    "API (fx2 or owner): apps/api/src/modules/referrals/referral-payouts.service.ts lines 215 and 269 and referrals-common.ts:190 still say 'You already have a payout request that is being reviewed'. When fixed, delete requirementDetail() in apps/web/src/components/referrals/format.ts.",
+    "shared types: BoardRowView.isDemo can now be made required, since community.test fixtures carry it. packages/shared/src/types.ts RoundWinner and FeedEntry do not model hidden or mine; the home lobby only reads handle and relies on handle===null for hidden.",
+    "Home lobby activity strips (recentWinsQuery, liveBetsQuery) are mock-only and still print '@handle'; if an API feed is added, route it through components/pool/public-player.ts.",
+    "Guest e2e for /vip, /affiliates, /r/<code>, /winners and /leaderboard now needs the gp_age_ok cookie (fx3's gating); referrals.spec has it, vip and community already did.",
+    "Orchestrator: rebuild @gp/shared (pnpm --filter @gp/shared build) before web vitest, otherwise the web tests read stale shared terms from dist. Playwright runs by parallel agents should pass --output=<private dir> because apps/web/test-results/e2e is shared. docs/dev-ledger.json untouched as instructed."
+   ],
+   "next": [
+    "After fx3 finishes, rerun referrals, vip, community, pool and games-crash specs on the merged tree.",
+    "Delete requirementDetail() and tighten BoardRowView.isDemo once the API strings and fixtures are aligned.",
+    "Fill the retention period into the privacy policy and the invite landing once the owner decides it.",
+    "If the owner picks aggregates-only for the invitee view or a different cookie model, change capture.ts and invite-landing.tsx accordingly; the disclosure texts are in invite-landing.tsx, affiliate-program.tsx and legal-docs.tsx.",
+    "Optional: a gates.spec case for a restricted guest on /vip, /leaderboard and /r/<code>, since fx3's gate now covers them.",
+    "Memory-worthy, learned this session: (1) Playwright specs for parallel agents need --output=<private dir>; (2) guest e2e on wave-2 pages needs the gp_age_ok cookie; (3) @gp/shared dist must be rebuilt for web unit tests to see shared copy changes; (4) the contact e2e stays independent of the 5/min throttle only when the API runs with TRUST_PROXY=true."
+   ]
+  }
+ ]
+}

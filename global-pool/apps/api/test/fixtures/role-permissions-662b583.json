@@ -1,0 +1,321 @@
+{
+  "source": "git show 662b583:global-pool/packages/shared/src/enums.ts (the last commit before wave 3)",
+  "permissions": [
+    "admins.manage",
+    "affiliates.manage",
+    "affiliates.payouts.approve",
+    "affiliates.read",
+    "aml.read",
+    "aml.resolve",
+    "audit.read",
+    "compliance.geo_rules.manage",
+    "dashboard.read",
+    "deposits.read",
+    "games.configure",
+    "games.read",
+    "kyc.read",
+    "kyc.review",
+    "ledger.read",
+    "marketing.cms.manage",
+    "marketing.promotions.manage",
+    "marketing.promotions.read",
+    "marketing.promotions.review",
+    "notifications.send",
+    "reconciliation.read",
+    "reports.export",
+    "rg.read",
+    "rounds.read",
+    "rounds.schedule",
+    "support.tickets.manage",
+    "system.feature_flags.manage",
+    "system.read",
+    "users.pii.read",
+    "users.read",
+    "users.restrict",
+    "withdrawals.approve",
+    "withdrawals.read",
+    "withdrawals.reject"
+  ],
+  "roles": {
+    "super_admin": [
+      "admins.manage",
+      "affiliates.manage",
+      "affiliates.payouts.approve",
+      "affiliates.read",
+      "aml.read",
+      "aml.resolve",
+      "audit.read",
+      "compliance.geo_rules.manage",
+      "dashboard.read",
+      "deposits.read",
+      "games.configure",
+      "games.read",
+      "kyc.read",
+      "kyc.review",
+      "ledger.read",
+      "marketing.cms.manage",
+      "marketing.promotions.manage",
+      "marketing.promotions.read",
+      "marketing.promotions.review",
+      "notifications.send",
+      "reconciliation.read",
+      "reports.export",
+      "rg.read",
+      "rounds.read",
+      "rounds.schedule",
+      "support.tickets.manage",
+      "system.feature_flags.manage",
+      "system.read",
+      "users.pii.read",
+      "users.read",
+      "users.restrict",
+      "withdrawals.approve",
+      "withdrawals.read",
+      "withdrawals.reject"
+    ],
+    "finance": [
+      "affiliates.payouts.approve",
+      "affiliates.read",
+      "audit.read",
+      "dashboard.read",
+      "deposits.read",
+      "ledger.read",
+      "reconciliation.read",
+      "reports.export",
+      "rounds.read",
+      "users.read",
+      "withdrawals.approve",
+      "withdrawals.read",
+      "withdrawals.reject"
+    ],
+    "compliance": [
+      "aml.read",
+      "aml.resolve",
+      "audit.read",
+      "compliance.geo_rules.manage",
+      "dashboard.read",
+      "deposits.read",
+      "kyc.read",
+      "kyc.review",
+      "marketing.promotions.read",
+      "marketing.promotions.review",
+      "rg.read",
+      "rounds.read",
+      "users.pii.read",
+      "users.read",
+      "users.restrict",
+      "withdrawals.approve",
+      "withdrawals.read",
+      "withdrawals.reject"
+    ],
+    "support": [
+      "dashboard.read",
+      "deposits.read",
+      "games.read",
+      "kyc.read",
+      "rg.read",
+      "rounds.read",
+      "support.tickets.manage",
+      "users.read",
+      "withdrawals.read"
+    ],
+    "marketing": [
+      "affiliates.manage",
+      "affiliates.read",
+      "dashboard.read",
+      "marketing.cms.manage",
+      "marketing.promotions.manage",
+      "marketing.promotions.read",
+      "notifications.send"
+    ],
+    "read_only": [
+      "affiliates.read",
+      "aml.read",
+      "audit.read",
+      "dashboard.read",
+      "deposits.read",
+      "games.read",
+      "kyc.read",
+      "ledger.read",
+      "marketing.promotions.read",
+      "reconciliation.read",
+      "rg.read",
+      "rounds.read",
+      "system.read",
+      "users.read",
+      "withdrawals.read"
+    ]
+  },
+  "policy": {
+    "dashboard.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "users.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "users.pii.read": {
+      "requiresReason": true,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "users.restrict": {
+      "requiresReason": true,
+      "requiresMfa": true,
+      "fourEyes": "never"
+    },
+    "kyc.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "kyc.review": {
+      "requiresReason": true,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "aml.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "aml.resolve": {
+      "requiresReason": true,
+      "requiresMfa": true,
+      "fourEyes": "never"
+    },
+    "rg.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "compliance.geo_rules.manage": {
+      "requiresReason": true,
+      "requiresMfa": true,
+      "fourEyes": "always"
+    },
+    "deposits.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "withdrawals.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "withdrawals.approve": {
+      "requiresReason": true,
+      "requiresMfa": true,
+      "fourEyes": "flagged"
+    },
+    "withdrawals.reject": {
+      "requiresReason": true,
+      "requiresMfa": true,
+      "fourEyes": "never"
+    },
+    "ledger.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "reconciliation.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "rounds.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "rounds.schedule": {
+      "requiresReason": true,
+      "requiresMfa": true,
+      "fourEyes": "never"
+    },
+    "games.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "games.configure": {
+      "requiresReason": true,
+      "requiresMfa": true,
+      "fourEyes": "never"
+    },
+    "marketing.promotions.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "marketing.promotions.manage": {
+      "requiresReason": true,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "marketing.promotions.review": {
+      "requiresReason": true,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "marketing.cms.manage": {
+      "requiresReason": true,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "notifications.send": {
+      "requiresReason": true,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "affiliates.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "affiliates.manage": {
+      "requiresReason": true,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "affiliates.payouts.approve": {
+      "requiresReason": true,
+      "requiresMfa": true,
+      "fourEyes": "always"
+    },
+    "support.tickets.manage": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "reports.export": {
+      "requiresReason": true,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "audit.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    },
+    "admins.manage": {
+      "requiresReason": true,
+      "requiresMfa": true,
+      "fourEyes": "always"
+    },
+    "system.feature_flags.manage": {
+      "requiresReason": true,
+      "requiresMfa": true,
+      "fourEyes": "always"
+    },
+    "system.read": {
+      "requiresReason": false,
+      "requiresMfa": false,
+      "fourEyes": "never"
+    }
+  }
+}

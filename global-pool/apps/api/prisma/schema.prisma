@@ -1,0 +1,2493 @@
+// GLOBAL POOL — PostgreSQL schema (Prisma 6). DEMO / testnet only.
+//
+// Conventions
+// - UUID primary keys, snake_case tables/columns (@@map / @map), createdAt/updatedAt everywhere.
+// - Money is NEVER a float: USDT ledger amounts are Decimal(20, 6); raw on-chain amounts are Decimal(38, 18).
+// - Enum values are lowercase snake_case and identical to @gp/shared (packages/shared/src/enums.ts).
+// - The ledger (ledger_postings + ledger_entries), pool_ledger, fee_ledger and audit_logs are APPEND-ONLY:
+//   database triggers (see migrations) reject UPDATE / DELETE, and a deferred constraint trigger rejects any
+//   posting whose entries do not sum to exactly zero.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums (mirror @gp/shared) ──────────────────────────────────────────────────────────────────
+
+enum ChainKey {
+  arbitrum
+  bnb
+  polygon
+  ethereum
+  solana
+}
+
+enum UserStatus {
+  active
+  suspended
+  closed
+}
+
+enum KycLevel {
+  none
+  level_1
+  level_2
+  level_3
+}
+
+enum KycStatus {
+  not_started
+  pending
+  in_review
+  verified
+  rejected
+  resubmission_required
+}
+
+enum AmlRiskLevel {
+  low
+  medium
+  high
+  critical
+}
+
+enum AmlAlertStatus {
+  open
+  under_review
+  resolved
+  dismissed
+  escalated
+}
+
+enum LedgerAccountType {
+  user_available
+  user_locked
+  user_pending
+  user_owed
+  pool
+  fees
+  prize_liability
+  refunds
+  operator_revenue
+  chain_clearing
+}
+
+/// What a ledger posting represents (one business event = one balanced posting).
+enum LedgerPostingKind {
+  deposit_detected
+  deposit_credited
+  withdrawal_lock
+  withdrawal_release
+  withdrawal_settle
+  entry_purchase
+  round_settlement
+  prize_award
+  round_refund
+  owed_claim
+  reward
+  demo_opening_balance
+  /// A detected on-chain deposit was re-orged out / reverted before it was credited: PENDING → CHAIN_CLEARING.
+  deposit_reversed
+}
+
+enum TxType {
+  deposit
+  withdrawal
+  entry_purchase
+  platform_fee
+  prize
+  refund
+  reward
+  rakeback
+  cashback
+  referral_commission
+}
+
+enum TxStatus {
+  pending
+  confirming
+  under_review
+  processing
+  completed
+  failed
+  rejected
+  cancelled
+}
+
+enum DepositStatus {
+  detected
+  confirming
+  credited
+  rejected
+}
+
+enum WithdrawalStatus {
+  requested
+  risk_check
+  under_review
+  queued
+  broadcast
+  confirmed
+  failed
+  rejected
+  cancelled
+}
+
+enum RoundStatus {
+  scheduled
+  open
+  closed
+  drawing
+  settled
+  cancelled
+}
+
+enum EntryStatus {
+  active
+  won
+  not_won
+  refund_owed
+  refunded
+}
+
+enum PrizeTier {
+  first
+  second
+  third
+  runner_up
+}
+
+enum PrizeClaimStatus {
+  owed
+  claimed
+}
+
+enum RandomnessProviderKind {
+  chainlink_vrf_v2_5
+  mock
+}
+
+enum RandomnessStatus {
+  requested
+  fulfilled
+  failed
+  timed_out
+}
+
+enum RgLimitType {
+  deposit
+  participation
+  loss
+  session_time
+}
+
+enum RgPeriod {
+  day
+  week
+  month
+}
+
+enum StepUpPurpose {
+  withdrawal
+  whitelist_change
+  security_settings
+  /// referrals (additive): an affiliate payout REQUEST (never executed in the DEMO build).
+  referral_payout
+}
+
+enum GameCategory {
+  jackpot
+  originals
+  table
+  slots
+  live
+  draws
+  bingo
+}
+
+enum VipTier {
+  bronze
+  silver
+  gold
+  platinum
+  diamond
+}
+
+enum AdminUserStatus {
+  active
+  disabled
+}
+
+enum SessionSubject {
+  user
+  admin
+}
+
+enum AuditActorType {
+  admin
+  user
+  system
+}
+
+enum ApprovalStatus {
+  pending
+  approved
+  rejected
+  cancelled
+  expired
+}
+
+enum RestrictionType {
+  account_suspended
+  gaming_blocked
+  deposits_blocked
+  withdrawals_frozen
+}
+
+enum TotpStatus {
+  pending
+  active
+}
+
+enum WalletSource {
+  privy_linked
+  privy_embedded
+  manual
+}
+
+enum GeoRuleStatus {
+  blocked
+  allowed
+}
+
+enum GameSessionStatus {
+  active
+  finished
+}
+
+/// games engine (P1): a bet row in game_results. `active` = a stateful round in progress (Twenty-One hand,
+/// Vault Sweeper board, High Card run); instant games are inserted `settled`.
+enum GameBetStatus {
+  active
+  settled
+}
+
+/// DEMO credit movements (no cash value — never USDT).
+enum DemoCreditEntryKind {
+  opening
+  reset
+  stake
+  payout
+  /// promotions (additive): a DEMO credit grant (daily reward, mission, rakeback, cashback, tournament prize, welcome bonus release) — never a payout of play.
+  grant
+}
+
+enum CrashRoundStatus {
+  betting
+  running
+  crashed
+}
+
+enum CrashBetStatus {
+  active
+  cashed_out
+  lost
+}
+
+// ─── Players ────────────────────────────────────────────────────────────────────────────────────
+
+model User {
+  id            String     @id @default(uuid()) @db.Uuid
+  /// Privy DID (did:privy:…) — unique; players have no passwords.
+  privyUserId   String?    @unique @map("privy_user_id")
+  /// Public id shown in the UI, e.g. GP-48213.
+  publicId      String     @unique @map("public_id")
+  /// Public handle without '@' (set during onboarding).
+  handle        String?    @unique
+  email         String?
+  emailVerified Boolean    @default(false) @map("email_verified")
+  status        UserStatus @default(active)
+  onboardedAt   DateTime?  @map("onboarded_at")
+  lastLoginAt   DateTime?  @map("last_login_at")
+  isDemo        Boolean    @default(false) @map("is_demo")
+  createdAt     DateTime   @default(now()) @map("created_at")
+  updatedAt     DateTime   @updatedAt @map("updated_at")
+
+  profile            UserProfile?
+  wallets            UserWallet[]
+  depositAddresses   DepositAddress[]
+  sessions           Session[]
+  totpSecret         TotpSecret?
+  kycRecords         KycRecord[]
+  amlAlerts          AmlAlert[]
+  deposits           Deposit[]
+  withdrawals        Withdrawal[]
+  transactions       Transaction[]
+  ledgerAccounts     LedgerAccount[]
+  entries            Entry[]
+  winners            Winner[]
+  prizeClaims        PrizeClaim[]
+  gameSessions       GameSession[]
+  notifications      Notification[]
+  rgLimits           RgLimit[]
+  selfExclusions     RgSelfExclusion[]
+  rgSettings         RgSettings?
+  favouriteGames     UserFavouriteGame[]
+  demoCredits        DemoCreditAccount?
+  crashBets          CrashBet[]
+  promoClaims        PromoClaim[]
+  promoBonusGrants   PromoBonusGrant[]
+  promoPreference    PromoPreference?
+  communityPreference CommunityPreference?
+  vipPointEntries    VipPointEntry[]
+  vipLevelUps        VipLevelUp[]
+  vipRewards         VipReward[]
+  vipRewardClaims    VipRewardClaim[]
+  restrictions       UserRestriction[]
+  referralsMade      Referral[]          @relation("referrer")
+  referredBy         Referral?           @relation("referred")
+  referralCode       ReferralCode?
+  referralPayouts    ReferralPayoutRequest[]
+  emailVerifications EmailVerification[]
+
+  @@index([status])
+  @@index([createdAt])
+  @@map("users")
+}
+
+model UserProfile {
+  id                      String    @id @default(uuid()) @db.Uuid
+  userId                  String    @unique @map("user_id") @db.Uuid
+  displayName             String?   @map("display_name")
+  /// ISO 3166-1 alpha-2 declared during onboarding.
+  country                 String?   @db.Char(2)
+  dateOfBirth             DateTime? @map("date_of_birth") @db.Date
+  ageConfirmedAt          DateTime? @map("age_confirmed_at")
+  jurisdictionConfirmedAt DateTime? @map("jurisdiction_confirmed_at")
+  termsAcceptedAt         DateTime? @map("terms_accepted_at")
+  termsVersion            String?   @map("terms_version")
+  privacyAcceptedAt       DateTime? @map("privacy_accepted_at")
+  privacyVersion          String?   @map("privacy_version")
+  marketingOptIn          Boolean   @default(false) @map("marketing_opt_in")
+  marketingOptInAt        DateTime? @map("marketing_opt_in_at")
+  antiPhishingCode        String?   @map("anti_phishing_code")
+  /// Account preferences: language, time zone, notification channels, session settings (account module).
+  preferences             Json      @default("{}")
+  kycLevel                KycLevel  @default(none) @map("kyc_level")
+  vipTier                 VipTier   @default(bronze) @map("vip_tier")
+  vipLevel                Int       @default(1) @map("vip_level")
+  vipPoints               Int       @default(0) @map("vip_points")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([country])
+  @@map("user_profiles")
+}
+
+/// Wallets linked through Privy (login / embedded) and withdrawal destinations the player whitelisted.
+model UserWallet {
+  id                   String       @id @default(uuid()) @db.Uuid
+  userId               String       @map("user_id") @db.Uuid
+  network              ChainKey
+  address              String
+  source               WalletSource
+  walletClient         String?      @map("wallet_client")
+  label                String?
+  isPrimary            Boolean      @default(false) @map("is_primary")
+  verifiedAt           DateTime?    @map("verified_at")
+  whitelistedAt        DateTime?    @map("whitelisted_at")
+  /// End of the new-address cool-down (NEW_ADDRESS_COOLDOWN_HOURS) — not usable for withdrawals before this.
+  whitelistAvailableAt DateTime?    @map("whitelist_available_at")
+  removedAt            DateTime?    @map("removed_at")
+  isDemo               Boolean      @default(false) @map("is_demo")
+  createdAt            DateTime     @default(now()) @map("created_at")
+  updatedAt            DateTime     @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, network, address])
+  @@index([address])
+  @@map("user_wallets")
+}
+
+/// Per-user deposit address derived from the testnet DEPOSIT_XPUB (BIP-32, non-hardened m/0/<index>).
+model DepositAddress {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  network         ChainKey
+  /// Lower-case 0x address for EVM (comparison key); see addressChecksum for display.
+  address         String   @unique
+  addressChecksum String   @map("address_checksum")
+  derivationIndex Int      @map("derivation_index")
+  derivationPath  String   @map("derivation_path")
+  xpubFingerprint String   @map("xpub_fingerprint")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, network])
+  @@unique([network, xpubFingerprint, derivationIndex])
+  @@map("deposit_addresses")
+}
+
+/// Sessions: player Privy sessions (device tracking + revocation) and admin refresh-token families (rotation +
+/// reuse detection: presenting an already-rotated token revokes the whole family).
+model Session {
+  id               String         @id @default(uuid()) @db.Uuid
+  subject          SessionSubject
+  userId           String?        @map("user_id") @db.Uuid
+  adminUserId      String?        @map("admin_user_id") @db.Uuid
+  /// Privy session id (`sid` claim) for players.
+  privySessionId   String?        @map("privy_session_id")
+  /// Refresh-token family (admins). All rotated tokens of one login share it.
+  familyId         String?        @map("family_id") @db.Uuid
+  refreshTokenHash String?        @unique @map("refresh_token_hash")
+  parentId         String?        @map("parent_id") @db.Uuid
+  rotatedAt        DateTime?      @map("rotated_at")
+  expiresAt        DateTime?      @map("expires_at")
+  deviceLabel      String?        @map("device_label")
+  userAgent        String?        @map("user_agent")
+  ip               String?
+  location         String?
+  flagged          Boolean        @default(false)
+  flaggedReason    String?        @map("flagged_reason")
+  lastSeenAt       DateTime       @default(now()) @map("last_seen_at")
+  revokedAt        DateTime?      @map("revoked_at")
+  revokedReason    String?        @map("revoked_reason")
+  isDemo           Boolean        @default(false) @map("is_demo")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  user      User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  adminUser AdminUser? @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, privySessionId])
+  @@index([familyId])
+  @@index([adminUserId])
+  @@map("sessions")
+}
+
+/// One-time email codes (admin invites / contact-email changes). Player email OTP itself is handled by Privy.
+model EmailVerification {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String?   @map("user_id") @db.Uuid
+  adminUserId String?   @map("admin_user_id") @db.Uuid
+  email       String
+  purpose     String
+  codeHash    String    @map("code_hash")
+  attempts    Int       @default(0)
+  expiresAt   DateTime  @map("expires_at")
+  consumedAt  DateTime? @map("consumed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  user      User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  adminUser AdminUser? @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([email, purpose])
+  @@map("email_verifications")
+}
+
+/// TOTP secrets for player step-up 2FA and mandatory admin MFA. `secretEnc` is AES-256-GCM encrypted
+/// (TOTP_ENCRYPTION_KEY); `lastUsedStep` blocks code replay.
+model TotpSecret {
+  id             String     @id @default(uuid()) @db.Uuid
+  userId         String?    @unique @map("user_id") @db.Uuid
+  adminUserId    String?    @unique @map("admin_user_id") @db.Uuid
+  secretEnc      String     @map("secret_enc")
+  status         TotpStatus @default(pending)
+  confirmedAt    DateTime?  @map("confirmed_at")
+  lastUsedStep   Int?       @map("last_used_step")
+  failedAttempts Int        @default(0) @map("failed_attempts")
+  lockedUntil    DateTime?  @map("locked_until")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  user        User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  adminUser   AdminUser?   @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+  backupCodes BackupCode[]
+
+  @@map("totp_secrets")
+}
+
+model BackupCode {
+  id           String    @id @default(uuid()) @db.Uuid
+  totpSecretId String    @map("totp_secret_id") @db.Uuid
+  codeHash     String    @map("code_hash")
+  usedAt       DateTime? @map("used_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  totpSecret TotpSecret @relation(fields: [totpSecretId], references: [id], onDelete: Cascade)
+
+  @@unique([totpSecretId, codeHash])
+  @@map("totp_backup_codes")
+}
+
+model UserRestriction {
+  id               String          @id @default(uuid()) @db.Uuid
+  userId           String          @map("user_id") @db.Uuid
+  type             RestrictionType
+  reason           String
+  appliedByAdminId String          @map("applied_by_admin_id") @db.Uuid
+  appliedAt        DateTime        @default(now()) @map("applied_at")
+  liftedAt         DateTime?       @map("lifted_at")
+  liftedByAdminId  String?         @map("lifted_by_admin_id") @db.Uuid
+  liftReason       String?         @map("lift_reason")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appliedBy AdminUser  @relation("restrictionAppliedBy", fields: [appliedByAdminId], references: [id])
+  liftedBy  AdminUser? @relation("restrictionLiftedBy", fields: [liftedByAdminId], references: [id])
+
+  @@index([userId, liftedAt])
+  @@map("user_restrictions")
+}
+
+// ─── Compliance ─────────────────────────────────────────────────────────────────────────────────
+
+model KycRecord {
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  level           KycLevel
+  status          KycStatus
+  provider        String
+  providerRef     String?   @map("provider_ref")
+  submittedAt     DateTime? @map("submitted_at")
+  reviewedAt      DateTime? @map("reviewed_at")
+  reviewerAdminId String?   @map("reviewer_admin_id") @db.Uuid
+  rejectionReason String?   @map("rejection_reason")
+  /// Flow data from the KYC provider interface (personal details, document metadata, liveness, check results).
+  /// Never document images — those stay with the provider.
+  details         Json      @default("{}")
+  isDemo          Boolean   @default(false) @map("is_demo")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([status])
+  @@map("kyc_records")
+}
+
+model AmlAlert {
+  id                String         @id @default(uuid()) @db.Uuid
+  userId            String?        @map("user_id") @db.Uuid
+  withdrawalId      String?        @map("withdrawal_id") @db.Uuid
+  depositId         String?        @map("deposit_id") @db.Uuid
+  riskLevel         AmlRiskLevel   @map("risk_level")
+  rule              String
+  status            AmlAlertStatus @default(open)
+  details           Json           @default("{}")
+  resolvedAt        DateTime?      @map("resolved_at")
+  resolvedByAdminId String?        @map("resolved_by_admin_id") @db.Uuid
+  resolution        String?
+  isDemo            Boolean        @default(false) @map("is_demo")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
+
+  user       User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  withdrawal Withdrawal? @relation(fields: [withdrawalId], references: [id], onDelete: SetNull)
+  deposit    Deposit?    @relation(fields: [depositId], references: [id], onDelete: SetNull)
+
+  @@index([status, riskLevel])
+  @@index([userId])
+  @@map("aml_alerts")
+}
+
+model GeoRule {
+  id          String        @id @default(uuid()) @db.Uuid
+  countryCode String        @unique @map("country_code") @db.Char(2)
+  status      GeoRuleStatus
+  reason      String?
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  @@map("geo_rules")
+}
+
+/// Responsible-gaming limits. Decreases apply immediately; increases are stored as pending and take effect at
+/// `pendingEffectiveAt` (24 h cool-down).
+model RgLimit {
+  id                 String      @id @default(uuid()) @db.Uuid
+  userId             String      @map("user_id") @db.Uuid
+  type               RgLimitType
+  period             RgPeriod
+  amount             Decimal?    @db.Decimal(20, 6)
+  minutes            Int?
+  pendingAmount      Decimal?    @map("pending_amount") @db.Decimal(20, 6)
+  pendingMinutes     Int?        @map("pending_minutes")
+  pendingEffectiveAt DateTime?   @map("pending_effective_at")
+  /// The pending change removes the limit (removal waits for the 24 h cool-down like an increase).
+  pendingRemoval     Boolean     @default(false) @map("pending_removal")
+  isDemo             Boolean     @default(false) @map("is_demo")
+  createdAt          DateTime    @default(now()) @map("created_at")
+  updatedAt          DateTime    @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type, period])
+  @@map("responsible_gaming_limits")
+}
+
+/// Self-exclusion — honoured immediately and never obstructed. `endsAt` null = permanent.
+/// A long self-exclusion (6m / 1y / 5y) does NOT reopen at `endsAt`: the player must ask (`reopenRequestedAt`), wait
+/// the 24 h cool-down, set deposit + loss limits and confirm (`reopenedAt`). Breaks (24h / 7d / 30d) simply end.
+model RgSelfExclusion {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  /// 24h | 7d | 30d | 6m | 1y | permanent (SelfExclusionDuration in @gp/shared)
+  duration          String
+  startsAt          DateTime  @map("starts_at")
+  endsAt            DateTime? @map("ends_at")
+  reopenRequestedAt DateTime? @map("reopen_requested_at")
+  reopenedAt        DateTime? @map("reopened_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, endsAt])
+  @@map("responsible_gaming_self_exclusions")
+}
+
+/// Reality-check reminders and session tracking.
+model RgSettings {
+  id                         String    @id @default(uuid()) @db.Uuid
+  userId                     String    @unique @map("user_id") @db.Uuid
+  realityCheckMinutes        Int       @default(60) @map("reality_check_minutes")
+  lastRealityCheckAt         DateTime? @map("last_reality_check_at")
+  sessionStartedAt           DateTime? @map("session_started_at")
+  /// Pause the game until the player answers the reality check (default on — protective).
+  realityCheckPause          Boolean   @default(true) @map("reality_check_pause")
+  /// Push notification for reality checks (never default ON).
+  realityCheckPush           Boolean   @default(false) @map("reality_check_push")
+  /// Activity heartbeat: a session ends after RG_SESSION_IDLE_MINUTES without activity.
+  lastActivityAt             DateTime? @map("last_activity_at")
+  /// UTC day the played-time counters belong to.
+  playedDay                  DateTime? @map("played_day") @db.Date
+  playedTodaySeconds         Int       @default(0) @map("played_today_seconds")
+  sessionsToday              Int       @default(0) @map("sessions_today")
+  /// Per-session length limit (minutes); increases/removal wait 24 h.
+  sessionLimitMinutes        Int?      @map("session_limit_minutes")
+  pendingSessionLimitMinutes Int?      @map("pending_session_limit_minutes")
+  pendingSessionLimitRemoval Boolean   @default(false) @map("pending_session_limit_removal")
+  pendingSessionLimitAt      DateTime? @map("pending_session_limit_at")
+  /// Quiet hours (UTC minutes of day). Turning them on applies at once; turning them off waits 24 h.
+  quietHoursEnabled          Boolean   @default(false) @map("quiet_hours_enabled")
+  quietStartMinute           Int       @default(60) @map("quiet_start_minute")
+  quietEndMinute             Int       @default(420) @map("quiet_end_minute")
+  pendingQuietOffAt          DateTime? @map("pending_quiet_off_at")
+  createdAt                  DateTime  @default(now()) @map("created_at")
+  updatedAt                  DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("responsible_gaming_settings")
+}
+
+// ─── Money movements ────────────────────────────────────────────────────────────────────────────
+
+model Deposit {
+  id                    String        @id @default(uuid()) @db.Uuid
+  /// Public reference DP-<number>.
+  number                Int           @unique @default(autoincrement())
+  userId                String        @map("user_id") @db.Uuid
+  network               ChainKey
+  tokenAddress          String?       @map("token_address")
+  txHash                String        @map("tx_hash")
+  logIndex              Int           @default(0) @map("log_index")
+  blockNumber           BigInt?       @map("block_number")
+  fromAddress           String?       @map("from_address")
+  toAddress             String        @map("to_address")
+  amount                Decimal       @db.Decimal(20, 6)
+  /// Raw token amount in token units (exact on-chain value).
+  amountOnchain         Decimal       @map("amount_onchain") @db.Decimal(38, 18)
+  confirmations         Int           @default(0)
+  requiredConfirmations Int           @map("required_confirmations")
+  status                DepositStatus
+  /// Hash of the block the transfer log was seen in (re-org detection; null for DEMO simulations).
+  blockHash             String?       @map("block_hash")
+  /// Head block at which the watcher first saw the transfer missing from the canonical chain (re-org).
+  reorgSeenAtBlock      BigInt?       @map("reorg_seen_at_block")
+  detectedAt            DateTime      @default(now()) @map("detected_at")
+  creditedAt            DateTime?     @map("credited_at")
+  isDemo                Boolean       @default(false) @map("is_demo")
+  createdAt             DateTime      @default(now()) @map("created_at")
+  updatedAt             DateTime      @updatedAt @map("updated_at")
+
+  user         User          @relation(fields: [userId], references: [id])
+  amlAlerts    AmlAlert[]
+  transactions Transaction[]
+
+  @@unique([network, txHash, logIndex])
+  @@index([userId, createdAt])
+  @@index([status])
+  @@map("deposits")
+}
+
+/// Withdrawal state machine: requested → risk_check → under_review | queued → broadcast → confirmed | failed;
+/// rejected / cancelled (see WITHDRAWAL_TRANSITIONS in @gp/shared). Funds move AVAILABLE → LOCKED on request.
+model Withdrawal {
+  id               String           @id @default(uuid()) @db.Uuid
+  /// Public reference WD-<number>.
+  number           Int              @unique @default(autoincrement())
+  userId           String           @map("user_id") @db.Uuid
+  network          ChainKey
+  toAddress        String           @map("to_address")
+  amount           Decimal          @db.Decimal(20, 6)
+  networkFee       Decimal          @map("network_fee") @db.Decimal(20, 6)
+  platformFee      Decimal          @map("platform_fee") @db.Decimal(20, 6)
+  netAmount        Decimal          @map("net_amount") @db.Decimal(20, 6)
+  status           WithdrawalStatus
+  riskLevel        AmlRiskLevel?    @map("risk_level")
+  riskFlags        Json             @default("[]") @map("risk_flags")
+  flagged          Boolean          @default(false)
+  requiresFourEyes Boolean          @default(false) @map("requires_four_eyes")
+  idempotencyKey   String           @map("idempotency_key")
+  txHash           String?          @map("tx_hash")
+  broadcastAt      DateTime?        @map("broadcast_at")
+  confirmedAt      DateTime?        @map("confirmed_at")
+  failedAt         DateTime?        @map("failed_at")
+  failureReason    String?          @map("failure_reason")
+  rejectedAt       DateTime?        @map("rejected_at")
+  rejectionReason  String?          @map("rejection_reason")
+  cancelledAt      DateTime?        @map("cancelled_at")
+  isDemo           Boolean          @default(false) @map("is_demo")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  user         User              @relation(fields: [userId], references: [id])
+  events       WithdrawalEvent[]
+  amlAlerts    AmlAlert[]
+  transactions Transaction[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@map("withdrawals")
+}
+
+/// Append-only status history of a withdrawal (timeline in the UI, evidence for reviews).
+model WithdrawalEvent {
+  id           String            @id @default(uuid()) @db.Uuid
+  withdrawalId String            @map("withdrawal_id") @db.Uuid
+  fromStatus   WithdrawalStatus? @map("from_status")
+  toStatus     WithdrawalStatus  @map("to_status")
+  actorType    AuditActorType    @map("actor_type")
+  actorId      String?           @map("actor_id")
+  note         String?
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+
+  withdrawal Withdrawal @relation(fields: [withdrawalId], references: [id], onDelete: Cascade)
+
+  @@index([withdrawalId, createdAt])
+  @@map("withdrawal_events")
+}
+
+/// User-facing activity history (deposits, withdrawals, entry purchases, refunds, prizes, rewards).
+/// Balances are NEVER derived from this table — only from the ledger.
+model Transaction {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  type         TxType
+  status       TxStatus
+  /// Public reference: DP-…, WD-…, E-1248-00981-01015, RF-…, PZ-…
+  reference    String    @unique
+  amount       Decimal   @db.Decimal(20, 6)
+  networkFee   Decimal?  @map("network_fee") @db.Decimal(20, 6)
+  platformFee  Decimal   @default(0) @map("platform_fee") @db.Decimal(20, 6)
+  netAmount    Decimal   @map("net_amount") @db.Decimal(20, 6)
+  direction    String
+  network      ChainKey?
+  txHash       String?   @map("tx_hash")
+  description  String
+  depositId    String?   @map("deposit_id") @db.Uuid
+  withdrawalId String?   @map("withdrawal_id") @db.Uuid
+  roundId      String?   @map("round_id") @db.Uuid
+  metadata     Json      @default("{}")
+  isDemo       Boolean   @default(false) @map("is_demo")
+  completedAt  DateTime? @map("completed_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  user       User            @relation(fields: [userId], references: [id])
+  deposit    Deposit?        @relation(fields: [depositId], references: [id])
+  withdrawal Withdrawal?     @relation(fields: [withdrawalId], references: [id])
+  round      Round?          @relation(fields: [roundId], references: [id])
+  postings   LedgerPosting[]
+  entries    Entry[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, type, status])
+  @@map("transactions")
+}
+
+// ─── Double-entry ledger (append-only) ──────────────────────────────────────────────────────────
+
+/// Accounts. Per-user buckets (user_available/locked/pending/owed) and system accounts (pool per round, fees,
+/// prize_liability, refunds, operator_revenue, chain_clearing per network). Balance = Σ ledger_entries.amount.
+model LedgerAccount {
+  id        String            @id @default(uuid()) @db.Uuid
+  /// Stable code, e.g. user:<uuid>:available, pool:<round uuid>, fees, chain_clearing:arbitrum
+  code      String            @unique
+  type      LedgerAccountType
+  userId    String?           @map("user_id") @db.Uuid
+  roundId   String?           @map("round_id") @db.Uuid
+  network   ChainKey?
+  currency  String            @default("USDT")
+  createdAt DateTime          @default(now()) @map("created_at")
+  updatedAt DateTime          @updatedAt @map("updated_at")
+
+  user    User?         @relation(fields: [userId], references: [id])
+  round   Round?        @relation(fields: [roundId], references: [id])
+  entries LedgerEntry[]
+
+  @@unique([type, userId])
+  @@unique([type, roundId])
+  @@index([type])
+  @@map("ledger_accounts")
+}
+
+/// One balanced journal posting (Σ entries.amount = 0, enforced by a deferred constraint trigger).
+model LedgerPosting {
+  id            String            @id @default(uuid()) @db.Uuid
+  kind          LedgerPostingKind
+  description   String
+  /// Business reference (WD-20931, DP-77412, round:1248 …).
+  reference     String?
+  /// Unique per business event so the same event can never be posted twice.
+  eventKey      String?           @unique @map("event_key")
+  transactionId String?           @map("transaction_id") @db.Uuid
+  roundId       String?           @map("round_id") @db.Uuid
+  metadata      Json              @default("{}")
+  isDemo        Boolean           @default(false) @map("is_demo")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @default(now()) @map("updated_at")
+
+  transaction Transaction?  @relation(fields: [transactionId], references: [id])
+  round       Round?        @relation(fields: [roundId], references: [id])
+  entries     LedgerEntry[]
+  poolLedger  PoolLedger[]
+  feeLedger   FeeLedger[]
+
+  @@index([kind, createdAt])
+  @@index([reference])
+  @@map("ledger_postings")
+}
+
+/// One line of a posting. Signed amount: positive = value into the account, negative = value out.
+model LedgerEntry {
+  id        String   @id @default(uuid()) @db.Uuid
+  postingId String   @map("posting_id") @db.Uuid
+  accountId String   @map("account_id") @db.Uuid
+  amount    Decimal  @db.Decimal(20, 6)
+  /// Beneficial owner of the line (set on user lines and on pool lines, so a player's stake in an
+  /// unsettled round is attributable from the ledger).
+  userId    String?  @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @map("updated_at")
+
+  posting LedgerPosting @relation(fields: [postingId], references: [id])
+  account LedgerAccount @relation(fields: [accountId], references: [id])
+
+  @@index([accountId, createdAt])
+  @@index([postingId])
+  @@index([userId])
+  @@map("ledger_entries")
+}
+
+/// Pool sub-ledger (append-only): every movement into / out of a round pool, with entry counts.
+model PoolLedger {
+  id         String   @id @default(uuid()) @db.Uuid
+  roundId    String   @map("round_id") @db.Uuid
+  postingId  String   @map("posting_id") @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  /// entry | settlement | refund
+  kind       String
+  entryCount Int      @default(0) @map("entry_count")
+  amount     Decimal  @db.Decimal(20, 6)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @default(now()) @map("updated_at")
+
+  round   Round         @relation(fields: [roundId], references: [id])
+  posting LedgerPosting @relation(fields: [postingId], references: [id])
+
+  @@index([roundId, createdAt])
+  @@map("pool_ledger")
+}
+
+/// Platform-fee sub-ledger (append-only): 0.05 USDT per qualifying entry — never part of any pool.
+model FeeLedger {
+  id         String   @id @default(uuid()) @db.Uuid
+  postingId  String   @map("posting_id") @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  roundId    String?  @map("round_id") @db.Uuid
+  /// platform_entry_fee
+  kind       String
+  entryCount Int      @default(0) @map("entry_count")
+  amount     Decimal  @db.Decimal(20, 6)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @default(now()) @map("updated_at")
+
+  posting LedgerPosting @relation(fields: [postingId], references: [id])
+
+  @@index([roundId])
+  @@index([createdAt])
+  /// referrals (additive): the commission accrual reads an invited player's fee rows per round.
+  @@index([userId, roundId])
+  @@map("fee_ledger")
+}
+
+// ─── Global Pool ────────────────────────────────────────────────────────────────────────────────
+
+/// A Global Pool round. Rules (price, fee, thresholds, prize split) are copied at open and immutable.
+/// Live counters are projections updated in the same DB transaction as each entry purchase; the ledger pool
+/// account stays the authority (reconciliation compares both).
+model Round {
+  id                  String      @id @default(uuid()) @db.Uuid
+  number              Int         @unique
+  status              RoundStatus
+  opensAt             DateTime    @map("opens_at")
+  closesAt            DateTime    @map("closes_at")
+  openedAt            DateTime?   @map("opened_at")
+  closedAt            DateTime?   @map("closed_at")
+  entryPrice          Decimal     @map("entry_price") @db.Decimal(20, 6)
+  platformFeePerEntry Decimal     @map("platform_fee_per_entry") @db.Decimal(20, 6)
+  minParticipants     Int         @map("min_participants")
+  minPool             Decimal     @map("min_pool") @db.Decimal(20, 6)
+  /// Prize split in basis points ordered by rank (1st, 2nd, 3rd, 10 × runner-up).
+  prizeSplitBps       Int[]       @map("prize_split_bps")
+  entriesCount        Int         @default(0) @map("entries_count")
+  participantsCount   Int         @default(0) @map("participants_count")
+  poolAmount          Decimal     @default(0) @map("pool_amount") @db.Decimal(20, 6)
+  platformFees        Decimal     @default(0) @map("platform_fees") @db.Decimal(20, 6)
+  thresholdsMet       Boolean?    @map("thresholds_met")
+  entriesMerkleRoot   String?     @map("entries_merkle_root")
+  cancelledAt         DateTime?   @map("cancelled_at")
+  cancelReason        String?     @map("cancel_reason")
+  settledAt           DateTime?   @map("settled_at")
+  /// Round id used by the GlobalPoolRounds contract (= round number).
+  onchainRoundId      BigInt?     @map("onchain_round_id")
+  /// Mirrored on-chain (GlobalPoolRounds): set when the round is opened while POOL_ONCHAIN_MIRROR=true.
+  chainMirror         Boolean     @default(false) @map("chain_mirror")
+  chainId             Int?        @map("chain_id")
+  contractAddress     String?     @map("contract_address")
+  /// keccak256 of the canonical rules document published with openRound.
+  rulesHash           String?     @map("rules_hash")
+  payoutsMerkleRoot   String?     @map("payouts_merkle_root")
+  /// Last observed GlobalPoolRounds.RoundStatus name (None, Open, Committed, DrawRequested, Fulfilled, Settled, Cancelled).
+  onchainStatus       String?     @map("onchain_status")
+  isDemo              Boolean     @default(false) @map("is_demo")
+  createdAt           DateTime    @default(now()) @map("created_at")
+  updatedAt           DateTime    @updatedAt @map("updated_at")
+
+  entries            Entry[]
+  winners            Winner[]
+  randomnessRequests RandomnessRequest[]
+  ledgerAccounts     LedgerAccount[]
+  postings           LedgerPosting[]
+  poolLedger         PoolLedger[]
+  transactions       Transaction[]
+  chainOps           RoundChainOp[]
+  entryCommitments   EntryCommitment[]
+  payouts            RoundPayout[]
+
+  @@index([status, closesAt])
+  @@map("rounds")
+}
+
+/// One entry ticket. `seq` is its 1-based position in the round's canonical entry list (winner index + 1).
+model Entry {
+  id            String      @id @default(uuid()) @db.Uuid
+  roundId       String      @map("round_id") @db.Uuid
+  userId        String      @map("user_id") @db.Uuid
+  seq           Int
+  /// Public id, e.g. E-1248-00981
+  code          String      @unique
+  status        EntryStatus @default(active)
+  transactionId String?     @map("transaction_id") @db.Uuid
+  isDemo        Boolean     @default(false) @map("is_demo")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+
+  round       Round            @relation(fields: [roundId], references: [id])
+  user        User             @relation(fields: [userId], references: [id])
+  transaction Transaction?     @relation(fields: [transactionId], references: [id])
+  winner      Winner?
+  commitment  EntryCommitment?
+
+  @@unique([roundId, seq])
+  @@index([roundId, userId])
+  @@index([userId, createdAt])
+  @@map("entries")
+}
+
+/// Winners derived ONLY from the round's fulfilled randomness (no API can create or edit them).
+model Winner {
+  id             String    @id @default(uuid()) @db.Uuid
+  roundId        String    @map("round_id") @db.Uuid
+  /// 1 = 1st prize … 13 = 10th runner-up
+  rank           Int
+  tier           PrizeTier
+  entryId        String?   @unique @map("entry_id") @db.Uuid
+  entrySeq       Int?      @map("entry_seq")
+  userId         String?   @map("user_id") @db.Uuid
+  /// Handle at settlement time (also used by DEMO history rows without materialised entries).
+  handleSnapshot String?   @map("handle_snapshot")
+  amount         Decimal   @db.Decimal(20, 6)
+  isDemo         Boolean   @default(false) @map("is_demo")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  round      Round       @relation(fields: [roundId], references: [id])
+  entry      Entry?      @relation(fields: [entryId], references: [id])
+  user       User?       @relation(fields: [userId], references: [id])
+  prizeClaim PrizeClaim?
+
+  @@unique([roundId, rank])
+  @@map("winners")
+}
+
+/// Prize owed to a winner (credited to Owed at settlement; claim moves it to Available).
+model PrizeClaim {
+  id        String           @id @default(uuid()) @db.Uuid
+  winnerId  String           @unique @map("winner_id") @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  amount    Decimal          @db.Decimal(20, 6)
+  status    PrizeClaimStatus @default(owed)
+  claimedAt DateTime?        @map("claimed_at")
+  isDemo    Boolean          @default(false) @map("is_demo")
+  createdAt DateTime         @default(now()) @map("created_at")
+  updatedAt DateTime         @updatedAt @map("updated_at")
+
+  winner Winner @relation(fields: [winnerId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@index([userId, status])
+  @@map("prize_claims")
+}
+
+/// Verifiable randomness requests (Chainlink VRF v2.5 on Arbitrum Sepolia; mock provider in dev).
+model RandomnessRequest {
+  id            String                 @id @default(uuid()) @db.Uuid
+  roundId       String                 @map("round_id") @db.Uuid
+  provider      RandomnessProviderKind
+  status        RandomnessStatus
+  /// VRF request id (uint256 as decimal string) or mock request id.
+  requestId     String                 @map("request_id")
+  attempt       Int                    @default(1)
+  network       ChainKey?
+  requestTxHash String?                @map("request_tx_hash")
+  fulfillTxHash String?                @map("fulfill_tx_hash")
+  blockNumber   BigInt?                @map("block_number")
+  confirmations Int?
+  /// uint256 random word as 0x-prefixed 32-byte hex.
+  randomWord    String?                @map("random_word")
+  requestedAt   DateTime               @map("requested_at")
+  fulfilledAt   DateTime?              @map("fulfilled_at")
+  failureReason String?                @map("failure_reason")
+  metadata      Json                   @default("{}")
+  isDemo        Boolean                @default(false) @map("is_demo")
+  createdAt     DateTime               @default(now()) @map("created_at")
+  updatedAt     DateTime               @updatedAt @map("updated_at")
+
+  round Round @relation(fields: [roundId], references: [id])
+
+  @@unique([roundId, provider, requestId])
+  @@index([roundId, status])
+  @@map("randomness_requests")
+}
+
+// ─── Games (non-monetary simulations until separately approved) ─────────────────────────────────
+
+model Game {
+  id               String       @id @default(uuid()) @db.Uuid
+  slug             String       @unique
+  name             String
+  category         GameCategory
+  mechanic         String
+  houseEdgePercent Decimal?     @map("house_edge_percent") @db.Decimal(6, 3)
+  edgeLabel        String       @map("edge_label")
+  icon             String
+  playersDemo      Int?         @map("players_demo")
+  details          String[]
+  /// simulation | real_money (real money is disabled by REAL_MONEY_ENABLED=false)
+  mode             String       @default("simulation")
+  enabled          Boolean      @default(true)
+  sortOrder        Int          @default(0) @map("sort_order")
+  isDemo           Boolean      @default(false) @map("is_demo")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  sessions   GameSession[]
+  favourites UserFavouriteGame[]
+
+  @@index([category, sortOrder])
+  @@map("games")
+}
+
+/// Games a player pinned as favourites (USR-G7). Reminders are never auto-enabled.
+model UserFavouriteGame {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  gameId    String   @map("game_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, gameId])
+  @@index([userId, createdAt])
+  @@map("user_favourite_games")
+}
+
+/// Commit–reveal game session: serverSeedHash is shown before play, serverSeed revealed at the end.
+model GameSession {
+  id             String            @id @default(uuid()) @db.Uuid
+  userId         String            @map("user_id") @db.Uuid
+  gameId         String            @map("game_id") @db.Uuid
+  status         GameSessionStatus @default(active)
+  serverSeedHash String            @map("server_seed_hash")
+  serverSeed     String?           @map("server_seed")
+  clientSeed     String            @map("client_seed")
+  nonce          Int               @default(0)
+  isSimulation   Boolean           @default(true) @map("is_simulation")
+  /// games engine: the server seed of an ACTIVE seed pair, AES-256-GCM encrypted at rest. `serverSeed` stays null
+  /// until the pair is rotated (revealed); then it holds the plain seed and this column is cleared.
+  serverSeedEnc  String?           @map("server_seed_enc")
+  startedAt      DateTime          @default(now()) @map("started_at")
+  endedAt        DateTime?         @map("ended_at")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  user    User         @relation(fields: [userId], references: [id])
+  game    Game         @relation(fields: [gameId], references: [id])
+  results GameResult[]
+
+  @@index([userId, startedAt])
+  @@map("game_sessions")
+}
+
+/// One bet (games engine: DEMO credits only, never USDT). Settled from the seed pair of `session` at `nonce`.
+model GameResult {
+  id             String        @id @default(uuid()) @db.Uuid
+  sessionId      String        @map("session_id") @db.Uuid
+  nonce          Int
+  outcome        Json
+  /// Simulation stake / payout in DEMO credits (no cash value).
+  stake          Decimal       @default(0) @db.Decimal(20, 6)
+  payout         Decimal       @default(0) @db.Decimal(20, 6)
+  /// games engine (additive): denormalised owner + game for queries (backfilled from the session).
+  userId         String?       @map("user_id") @db.Uuid
+  gameId         String?       @map("game_id") @db.Uuid
+  /// Public reference number (e.g. D-10482 / BJ-10483); prefix per game.
+  refNumber      Int           @default(autoincrement()) @map("ref_number")
+  status         GameBetStatus @default(settled)
+  /// Effective multiplier payout ÷ stake (DEMO), set at settlement.
+  multiplier     Decimal?      @db.Decimal(20, 6)
+  /// Always DEMO (REAL_MONEY_ENABLED=false makes any other currency impossible).
+  currency       String        @default("DEMO")
+  /// Bet parameters as submitted (target, picks, bets…), needed by the verifier.
+  params         Json?
+  /// Server-held state of a stateful round (public parts only; hidden cards / mines are re-derived from the seed).
+  state          Json?
+  rulesVersion   String?       @map("rules_version")
+  idempotencyKey String?       @map("idempotency_key")
+  settledAt      DateTime?     @map("settled_at")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  session GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, nonce])
+  @@unique([userId, idempotencyKey])
+  @@index([userId, gameId, createdAt])
+  @@index([gameId, createdAt])
+  @@index([status])
+  @@map("game_results")
+}
+
+/// DEMO credits: a per-user PLAY balance with NO cash value. Never bought, never withdrawn, never converted to or
+/// from USDT and never linked to the USDT ledger, wallet balances, pool or fee ledgers. Starts at 1,000.00; a
+/// reset to 1,000.00 is allowed once per hour (audited).
+model DemoCreditAccount {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @unique @map("user_id") @db.Uuid
+  balance     Decimal   @default(1000) @db.Decimal(20, 6)
+  lastResetAt DateTime? @map("last_reset_at")
+  resets      Int       @default(0)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  user    User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entries DemoCreditEntry[]
+
+  @@map("demo_credit_accounts")
+}
+
+/// Movements of DEMO credits (opening, stake, payout, reset) with the running balance. Append-only in code.
+model DemoCreditEntry {
+  id           String              @id @default(uuid()) @db.Uuid
+  accountId    String              @map("account_id") @db.Uuid
+  userId       String              @map("user_id") @db.Uuid
+  kind         DemoCreditEntryKind
+  /// Signed: + into the play balance, − out of it.
+  amount       Decimal             @db.Decimal(20, 6)
+  balanceAfter Decimal             @map("balance_after") @db.Decimal(20, 6)
+  gameSlug     String?             @map("game_slug")
+  /// game_results.id or crash_bets.id
+  betId        String?             @map("bet_id") @db.Uuid
+  /// promotions (additive): idempotency key of a `grant` entry — a grant can never be booked twice.
+  grantKey     String?             @unique @map("grant_key")
+  createdAt    DateTime            @default(now()) @map("created_at")
+
+  account DemoCreditAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([betId])
+  @@map("demo_credit_entries")
+}
+
+/// Orbit Rush hash chain: seeds[i-1] = sha256(seeds[i]); `commitment` = seeds[0] is public from creation.
+model CrashChain {
+  id              String   @id @default(uuid()) @db.Uuid
+  length          Int
+  /// Terminal seed seeds[length], AES-256-GCM encrypted at rest (round seeds are re-derived by hashing).
+  terminalSeedEnc String   @map("terminal_seed_enc")
+  commitment      String   @unique
+  /// Public salt mixed into every crash point (published with the chain).
+  salt            String
+  nextIndex       Int      @default(1) @map("next_index")
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  rounds CrashRound[]
+
+  @@map("crash_chains")
+}
+
+/// One Orbit Rush round: committed before betting opens, crash point stored and the seed revealed after the crash.
+model CrashRound {
+  id             String           @id @default(uuid()) @db.Uuid
+  number         Int              @unique @default(autoincrement())
+  chainId        String           @map("chain_id") @db.Uuid
+  chainIndex     Int              @map("chain_index")
+  status         CrashRoundStatus @default(betting)
+  /// sha256(seed) — shown before betting opens.
+  commitment     String
+  /// Revealed after the crash.
+  seed           String?
+  crashPoint     Decimal?         @map("crash_point") @db.Decimal(10, 2)
+  bettingOpensAt DateTime         @map("betting_opens_at")
+  startedAt      DateTime         @map("started_at")
+  crashedAt      DateTime?        @map("crashed_at")
+  nextRoundAt    DateTime?        @map("next_round_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  chain CrashChain @relation(fields: [chainId], references: [id])
+  bets  CrashBet[]
+
+  @@unique([chainId, chainIndex])
+  @@index([status])
+  @@map("crash_rounds")
+}
+
+/// A DEMO-credit bet on an Orbit Rush round (one per player per round). Auto cash-out runs on the server.
+model CrashBet {
+  id                String         @id @default(uuid()) @db.Uuid
+  roundId           String         @map("round_id") @db.Uuid
+  userId            String         @map("user_id") @db.Uuid
+  refNumber         Int            @default(autoincrement()) @map("ref_number")
+  stake             Decimal        @db.Decimal(20, 6)
+  autoCashOut       Decimal?       @map("auto_cash_out") @db.Decimal(10, 2)
+  status            CrashBetStatus @default(active)
+  cashOutMultiplier Decimal?       @map("cash_out_multiplier") @db.Decimal(10, 2)
+  payout            Decimal        @default(0) @db.Decimal(20, 6)
+  /// manual | auto | cap
+  cashOutKind       String?        @map("cash_out_kind")
+  cashedOutAt       DateTime?      @map("cashed_out_at")
+  currency          String         @default("DEMO")
+  idempotencyKey    String         @map("idempotency_key")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
+
+  round CrashRound @relation(fields: [roundId], references: [id])
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roundId, userId])
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@map("crash_bets")
+}
+
+// ─── Growth ─────────────────────────────────────────────────────────────────────────────────────
+
+model Referral {
+  id             String    @id @default(uuid()) @db.Uuid
+  referrerUserId String    @map("referrer_user_id") @db.Uuid
+  referredUserId String    @unique @map("referred_user_id") @db.Uuid
+  code           String
+  qualifiedAt    DateTime? @map("qualified_at")
+  /// referrals (additive): active (earns) | under_review (a fraud rule held it for admin review) | void (never earns).
+  status         String    @default("active")
+  /// link (captured from an invite link) | code (typed at onboarding)
+  source         String    @default("link")
+  /// Share channel of the invite link (link | telegram | x | email | qr).
+  channel        String    @default("link")
+  /// Pseudonymous HMAC hashes of the sign-up network address / device — never the raw values.
+  signupIpHash   String?   @map("signup_ip_hash")
+  deviceHash     String?   @map("device_hash")
+  isDemo         Boolean   @default(false) @map("is_demo")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  referrer User @relation("referrer", fields: [referrerUserId], references: [id])
+  referred User @relation("referred", fields: [referredUserId], references: [id])
+
+  @@index([referrerUserId])
+  @@index([referrerUserId, signupIpHash])
+  @@map("referrals")
+}
+
+model Affiliate {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String
+  /// revenue_share | cpa | hybrid
+  plan      String
+  status    String   @default("active")
+  isDemo    Boolean  @default(false) @map("is_demo")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("affiliates")
+}
+
+model VipLevel {
+  id            String   @id @default(uuid()) @db.Uuid
+  level         Int      @unique
+  tier          VipTier
+  label         String
+  minPoints     Int      @map("min_points")
+  levelUpReward Decimal? @map("level_up_reward") @db.Decimal(20, 6)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@map("vip_levels")
+}
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  type      String
+  title     String
+  body      String
+  data      Json      @default("{}")
+  readAt    DateTime? @map("read_at")
+  isDemo    Boolean   @default(false) @map("is_demo")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@map("notifications")
+}
+
+// ─── Admin ──────────────────────────────────────────────────────────────────────────────────────
+
+model AdminUser {
+  id                  String          @id @default(uuid()) @db.Uuid
+  email               String          @unique
+  name                String
+  title               String?
+  /// argon2id
+  passwordHash        String          @map("password_hash")
+  status              AdminUserStatus @default(active)
+  failedLoginAttempts Int             @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime?       @map("locked_until")
+  lastLoginAt         DateTime?       @map("last_login_at")
+  isDemo              Boolean         @default(false) @map("is_demo")
+  createdAt           DateTime        @default(now()) @map("created_at")
+  updatedAt           DateTime        @updatedAt @map("updated_at")
+
+  roles               AdminUserRole[]
+  totpSecret          TotpSecret?
+  sessions            Session[]
+  emailVerifications  EmailVerification[]
+  approvalsRequested  AdminApproval[]     @relation("approvalRequestedBy")
+  approvalsDecided    AdminApproval[]     @relation("approvalDecidedBy")
+  restrictionsApplied UserRestriction[]   @relation("restrictionAppliedBy")
+  restrictionsLifted  UserRestriction[]   @relation("restrictionLiftedBy")
+
+  @@map("admin_users")
+}
+
+model AdminRole {
+  id          String   @id @default(uuid()) @db.Uuid
+  /// super_admin | finance | compliance | support | marketing | read_only
+  key         String   @unique
+  name        String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  permissions AdminRolePermission[]
+  users       AdminUserRole[]
+
+  @@map("admin_roles")
+}
+
+model AdminPermission {
+  id             String   @id @default(uuid()) @db.Uuid
+  /// e.g. withdrawals.approve (Permission in @gp/shared)
+  key            String   @unique
+  description    String?
+  requiresReason Boolean  @default(false) @map("requires_reason")
+  requiresMfa    Boolean  @default(false) @map("requires_mfa")
+  /// always | flagged | never
+  fourEyes       String   @default("never") @map("four_eyes")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  roles AdminRolePermission[]
+
+  @@map("admin_permissions")
+}
+
+model AdminRolePermission {
+  roleId       String   @map("role_id") @db.Uuid
+  permissionId String   @map("permission_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  role       AdminRole       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission AdminPermission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("admin_role_permissions")
+}
+
+model AdminUserRole {
+  adminUserId String   @map("admin_user_id") @db.Uuid
+  roleId      String   @map("role_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  adminUser AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+  role      AdminRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([adminUserId, roleId])
+  @@map("admin_user_roles")
+}
+
+/// Four-eyes approvals: a second, different admin must approve before the action executes.
+model AdminApproval {
+  id                 String         @id @default(uuid()) @db.Uuid
+  /// e.g. withdrawal.approve
+  action             String
+  targetType         String         @map("target_type")
+  targetId           String         @map("target_id")
+  status             ApprovalStatus @default(pending)
+  requestedByAdminId String         @map("requested_by_admin_id") @db.Uuid
+  requestReason      String         @map("request_reason")
+  decidedByAdminId   String?        @map("decided_by_admin_id") @db.Uuid
+  decisionReason     String?        @map("decision_reason")
+  decidedAt          DateTime?      @map("decided_at")
+  payload            Json           @default("{}")
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+
+  requestedBy AdminUser  @relation("approvalRequestedBy", fields: [requestedByAdminId], references: [id])
+  decidedBy   AdminUser? @relation("approvalDecidedBy", fields: [decidedByAdminId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+  @@map("admin_approvals")
+}
+
+/// Hash-chained, append-only audit log: hash = sha256(prevHash + canonical JSON of the row).
+model AuditLog {
+  id         String         @id @default(uuid()) @db.Uuid
+  seq        BigInt         @unique @default(autoincrement())
+  actorType  AuditActorType @map("actor_type")
+  actorId    String?        @map("actor_id")
+  actorLabel String?        @map("actor_label")
+  action     String
+  targetType String?        @map("target_type")
+  targetId   String?        @map("target_id")
+  reason     String?
+  outcome    String         @default("success")
+  ip         String?
+  userAgent  String?        @map("user_agent")
+  requestId  String?        @map("request_id")
+  metadata   Json           @default("{}")
+  prevHash   String         @map("prev_hash")
+  hash       String         @unique
+  createdAt  DateTime       @default(now()) @map("created_at")
+  updatedAt  DateTime       @default(now()) @map("updated_at")
+
+  @@index([action, createdAt])
+  @@index([actorType, actorId])
+  @@index([targetType, targetId])
+  @@map("audit_logs")
+}
+
+// ─── Platform ───────────────────────────────────────────────────────────────────────────────────
+
+/// Idempotency keys for financial writes: the first request's response is stored and replayed.
+model IdempotencyKey {
+  id          String    @id @default(uuid()) @db.Uuid
+  scope       String
+  /// user id / admin id / 'system'
+  ownerId     String    @map("owner_id")
+  key         String
+  requestHash String    @map("request_hash")
+  statusCode  Int?      @map("status_code")
+  response    Json?
+  completedAt DateTime? @map("completed_at")
+  expiresAt   DateTime? @map("expires_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@unique([scope, ownerId, key])
+  @@map("idempotency_keys")
+}
+
+model FeatureFlag {
+  id          String   @id @default(uuid()) @db.Uuid
+  key         String   @unique
+  enabled     Boolean  @default(false)
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("feature_flags")
+}
+
+/// Block cursors for chain watchers (deposit watcher per network/token).
+model ChainCursor {
+  id        String   @id @default(uuid()) @db.Uuid
+  key       String   @unique
+  lastBlock BigInt   @map("last_block")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("chain_cursors")
+}
+
+// ─── On-chain mirroring & outbound transactions (TESTNET ONLY: Arbitrum Sepolia / local Anvil) ───────────
+
+enum ChainTxStatus {
+  /// Signed and stored, not yet accepted by the RPC node.
+  signed
+  /// Accepted by the node (in the mempool or mined, not yet confirmed).
+  broadcast
+  /// Mined successfully with the required confirmations.
+  mined
+  /// Mined but reverted (no state change except the nonce/gas).
+  reverted
+  /// Never mined: its nonce was used by another transaction.
+  dropped
+}
+
+enum RoundChainStep {
+  open
+  commit
+  cancel
+  request_draw
+  settle
+}
+
+enum RoundChainOpStatus {
+  pending
+  sent
+  confirmed
+  failed
+}
+
+/// DB-backed nonce manager: next nonce per signer and chain (row locked FOR UPDATE while a transaction is signed).
+model ChainSignerNonce {
+  id        String   @id @default(uuid()) @db.Uuid
+  chainId   Int      @map("chain_id")
+  address   String
+  nextNonce Int      @map("next_nonce")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([chainId, address])
+  @@map("chain_signer_nonces")
+}
+
+/// Outbox of every transaction the API signs (round mirroring, withdrawals). Each one is signed and stored BEFORE it
+/// is broadcast, so a crash can neither lose it nor send a different one: a retry rebroadcasts the same raw tx.
+model ChainTransaction {
+  id                String        @id @default(uuid()) @db.Uuid
+  chainId           Int           @map("chain_id")
+  fromAddress       String        @map("from_address")
+  nonce             Int
+  toAddress         String        @map("to_address")
+  /// round_op | withdrawal
+  purpose           String
+  /// RoundChainOp id / Withdrawal id.
+  refId             String?       @map("ref_id")
+  txHash            String        @unique @map("tx_hash")
+  rawTx             String        @map("raw_tx")
+  status            ChainTxStatus
+  gasLimit          String        @map("gas_limit")
+  maxFeePerGas      String        @map("max_fee_per_gas")
+  blockNumber       BigInt?       @map("block_number")
+  blockHash         String?       @map("block_hash")
+  gasUsed           String?       @map("gas_used")
+  error             String?
+  broadcastAttempts Int           @default(0) @map("broadcast_attempts")
+  lastBroadcastAt   DateTime?     @map("last_broadcast_at")
+  minedAt           DateTime?     @map("mined_at")
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  roundOps RoundChainOp[]
+
+  @@unique([chainId, fromAddress, nonce])
+  @@index([purpose, refId])
+  @@index([status])
+  @@map("chain_transactions")
+}
+
+/// One mirroring step of a round on GlobalPoolRounds (idempotent per round + step + attempt).
+model RoundChainOp {
+  id          String             @id @default(uuid()) @db.Uuid
+  roundId     String             @map("round_id") @db.Uuid
+  step        RoundChainStep
+  attempt     Int                @default(1)
+  status      RoundChainOpStatus
+  chainTxId   String?            @map("chain_tx_id") @db.Uuid
+  txHash      String?            @map("tx_hash")
+  blockNumber BigInt?            @map("block_number")
+  error       String?
+  metadata    Json               @default("{}")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+
+  round   Round             @relation(fields: [roundId], references: [id])
+  chainTx ChainTransaction? @relation(fields: [chainTxId], references: [id])
+
+  @@unique([roundId, step, attempt])
+  @@index([status])
+  @@map("round_chain_ops")
+}
+
+/// Per-entry commitment frozen when the round closes (append-only). Leaf i of the entries Merkle tree is
+/// keccak256(abi.encode(index, entryIdBytes32, userCommitment)); the salt is encrypted at rest and shown only to
+/// the entry owner (receipt), so outsiders cannot link entries to players.
+model EntryCommitment {
+  entryId        String   @id @map("entry_id") @db.Uuid
+  roundId        String   @map("round_id") @db.Uuid
+  /// 0-based index in the canonical entry list (= seq − 1).
+  index          Int      @map("entry_index")
+  entryIdBytes32 String   @map("entry_id_bytes32")
+  userCommitment String   @map("user_commitment")
+  saltEnc        String   @map("salt_enc")
+  leaf           String
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @map("updated_at")
+
+  entry Entry @relation(fields: [entryId], references: [id])
+  round Round @relation(fields: [roundId], references: [id])
+
+  @@unique([roundId, index])
+  @@map("entry_commitments")
+}
+
+/// Payout leaves recorded on-chain with recordSettlement (append-only), with their Merkle proofs.
+model RoundPayout {
+  id             String   @id @default(uuid()) @db.Uuid
+  roundId        String   @map("round_id") @db.Uuid
+  /// 1-based prize rank (on-chain rank = rank − 1).
+  rank           Int
+  entryIndex     Int      @map("entry_index")
+  entryIdBytes32 String   @map("entry_id_bytes32")
+  userCommitment String   @map("user_commitment")
+  amount         Decimal  @db.Decimal(20, 6)
+  /// Amount in USDT base units (6 decimals), exactly as hashed into the leaf.
+  amountUnits    String   @map("amount_units")
+  leaf           String
+  proof          Json
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @map("updated_at")
+
+  round Round @relation(fields: [roundId], references: [id])
+
+  @@unique([roundId, rank])
+  @@map("round_payouts")
+}
+
+// ─── Platform status, operational settings and public contact (public-status module, key public-b) ─────────────
+
+/// Operational incident status (status page). The admin write side (publish / update / resolve) is built later by
+/// the compliance / system admin work; the public status page only READS this table.
+enum IncidentStatus {
+  investigating
+  identified
+  monitoring
+  resolved
+}
+
+enum IncidentImpact {
+  none
+  minor
+  major
+  critical
+}
+
+enum ContactTopic {
+  account_security
+  account_recovery
+  deposits
+  withdrawals
+  global_pool
+  games
+  responsible_gaming
+  other
+}
+
+enum ContactMessageStatus {
+  received
+  in_review
+  answered
+  closed
+}
+
+/// Key → JSON value store for operational settings that are READ publicly (maintenance mode, platform notices,
+/// component overrides). `version` is bumped by every write (compare-and-set), `updatedBy` is the admin id or a
+/// system label, and writes go through `SystemSettingsService.put()`, which REQUIRES an audit hook that runs inside
+/// the same transaction (the admin module passes `AuditService.record(..., tx)` — hash-chained). Not editable from
+/// the public API; no admin endpoint exists in this build.
+model SystemSetting {
+  id        String   @id @default(uuid()) @db.Uuid
+  key       String   @unique
+  value     Json
+  version   Int      @default(1)
+  updatedBy String?  @map("updated_by")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}
+
+/// Incidents shown on the status page. `components` holds status component keys (web, api, chain, vrf, pool, …);
+/// `updates` is the timeline `[{ at, status, message }]` (newest last).
+model PlatformIncident {
+  id         String         @id @default(uuid()) @db.Uuid
+  number     Int            @unique @default(autoincrement())
+  title      String
+  summary    String
+  status     IncidentStatus
+  impact     IncidentImpact
+  components String[]
+  updates    Json           @default("[]")
+  startedAt  DateTime       @map("started_at")
+  resolvedAt DateTime?      @map("resolved_at")
+  createdBy  String?        @map("created_by")
+  isDemo     Boolean        @default(false) @map("is_demo")
+  createdAt  DateTime       @default(now()) @map("created_at")
+  updatedAt  DateTime       @updatedAt @map("updated_at")
+
+  @@index([status, startedAt])
+  @@map("platform_incidents")
+}
+
+/// Messages from the public contact form (PUB-15). DEMO build: stored only, nobody reads them and no reply is sent.
+/// `idempotencyKey` makes a resend return the same reference; `ipHash` (sha256, never the raw IP) is used only to
+/// rate-limit abuse.
+model ContactMessage {
+  id             String               @id @default(uuid()) @db.Uuid
+  number         Int                  @unique @default(autoincrement())
+  topic          ContactTopic
+  name           String?
+  email          String
+  accountRef     String?              @map("account_ref")
+  reference      String?
+  message        String
+  status         ContactMessageStatus @default(received)
+  idempotencyKey String               @unique @map("idempotency_key")
+  ipHash         String?              @map("ip_hash")
+  isDemo         Boolean              @default(true) @map("is_demo")
+  createdAt      DateTime             @default(now()) @map("created_at")
+
+  @@index([email, createdAt])
+  @@index([ipHash, createdAt])
+  @@map("contact_messages")
+}
+
+// ─── Promotions (DEMO credits only — never the USDT ledger) ────────────────────────────────────────────────────
+
+/// One promotion payout in DEMO credits (daily reward, mission, rakeback, cashback, welcome release, tournament prize).
+/// Append-only. `claimKey` is the natural key of the payout (one per period / window), so a double claim is impossible
+/// even outside HTTP; (user, idempotencyKey) replays a retried request.
+model PromoClaim {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  /// daily_reward | mission | rakeback | cashback | welcome_release | tournament_prize
+  kind           String
+  claimKey       String   @unique @map("claim_key")
+  /// DEMO credits (no cash value).
+  amount         Decimal  @db.Decimal(20, 6)
+  currency       String   @default("DEMO")
+  periodKey      String?  @map("period_key")
+  details        Json     @default("{}")
+  idempotencyKey String   @map("idempotency_key")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, kind, createdAt])
+  @@map("promo_claims")
+}
+
+/// A welcome-offer bonus balance (DEMO credits, locked, shown apart from the play balance). One per player. Wagering
+/// progress is NOT stored: it is computed from the player's real settled DEMO bets since `creditedAt`.
+model PromoBonusGrant {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  offerKey         String    @map("offer_key")
+  /// Explicit, unticked-by-default consent: the terms version the player accepted and the text next to the box.
+  termsVersion     String    @map("terms_version")
+  consentText      String    @map("consent_text")
+  consentAt        DateTime  @map("consent_at")
+  bonusAmount      Decimal   @map("bonus_amount") @db.Decimal(20, 6)
+  wageringRequired Decimal   @map("wagering_required") @db.Decimal(20, 6)
+  maxBet           Decimal   @map("max_bet") @db.Decimal(20, 6)
+  /// active | completed | forfeited | expired
+  status           String
+  creditedAt       DateTime  @map("credited_at")
+  expiresAt        DateTime  @map("expires_at")
+  closedAt         DateTime? @map("closed_at")
+  wageredAtClose   Decimal?  @map("wagered_at_close") @db.Decimal(20, 6)
+  releasedAmount   Decimal   @default(0) @map("released_amount") @db.Decimal(20, 6)
+  idempotencyKey   String    @map("idempotency_key")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, offerKey])
+  @@unique([userId, idempotencyKey])
+  @@index([status, expiresAt])
+  @@map("promo_bonus_grants")
+}
+
+/// DEPRECATED (kept for audit, no longer read): the old separate tournament-board flag. The tournament board names a player
+/// only through the community opt-in (`community_preferences.show_on_public_boards`, masked by default). The value of this
+/// flag is NOT copied into the new setting, so a consent given for one scope is never widened.
+model PromoPreference {
+  userId            String   @id @map("user_id") @db.Uuid
+  leaderboardPublic Boolean  @default(false) @map("leaderboard_public")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("promo_preferences")
+}
+
+/// One weekly tournament window (Mon 00:00 – Sun 23:59:59 UTC). The prize table is copied from the published config
+/// when the window is created and never changes. Ranking is computed from settled Orbit Rush bets; no admin path
+/// edits it.
+model PromoTournament {
+  id           String    @id @default(uuid()) @db.Uuid
+  slug         String
+  gameSlug     String    @map("game_slug")
+  title        String
+  startsAt     DateTime  @map("starts_at")
+  endsAt       DateTime  @map("ends_at")
+  prizePool    Decimal   @map("prize_pool") @db.Decimal(20, 6)
+  tiers        Json
+  topPaid      Int       @map("top_paid")
+  termsVersion String    @map("terms_version")
+  /// scheduled (live or upcoming) | settled
+  status       String    @default("scheduled")
+  /// The ranking was frozen (status → settled) at this moment.
+  settledAt    DateTime? @map("settled_at")
+  /// Every prize of the frozen ranking was either credited or deliberately held (the player cannot receive it right now).
+  /// Null while the distribution is still to run / retry (crash-safe: the job picks it up again).
+  payoutsCompletedAt DateTime? @map("payouts_completed_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  results PromoTournamentResult[]
+
+  @@unique([slug, startsAt])
+  @@index([status, endsAt])
+  @@map("promo_tournaments")
+}
+
+/// Final standing of one player in a settled tournament (written once by the settlement job). Rank, points and prize
+/// are immutable (DB trigger); only `paidAt` / `claimId` are set when the prize is credited.
+model PromoTournamentResult {
+  id           String    @id @default(uuid()) @db.Uuid
+  tournamentId String    @map("tournament_id") @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  rank         Int
+  points       Int
+  reachedAt    DateTime  @map("reached_at")
+  /// DEMO credits (0 outside the paid ranks).
+  prize        Decimal   @db.Decimal(20, 6)
+  paidAt       DateTime? @map("paid_at")
+  claimId      String?   @map("claim_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  tournament PromoTournament @relation(fields: [tournamentId], references: [id])
+
+  @@unique([tournamentId, userId])
+  @@index([userId])
+  @@index([tournamentId, rank])
+  @@map("promo_tournament_results")
+}
+
+// ─── VIP Club (DEMO credits only — never the USDT ledger) ──────────────────────────────────────────────────────
+
+/// Status-point ledger: one row per settled DEMO game bet (1 point per 1.00 DEMO credit wagered, rounded down). Append-only
+/// (UPDATE is rejected by a trigger; there is no admin path): a player's level is always DERIVED from these rows (rolling
+/// 365 days), never stored as the truth. A bet settled during a break / self-exclusion is recorded with `points = 0`
+/// and `note = 'excluded'`. `sourceKind` demo_seed = history of the seeded DEMO persona (not real play).
+model VipPointEntry {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  /// game_bet | crash_bet | demo_seed
+  sourceKind String   @map("source_kind")
+  /// game_results.id / crash_bets.id (or a stable seed key) — one entry per bet.
+  sourceId   String   @map("source_id")
+  gameSlug   String   @map("game_slug")
+  /// DEMO credits wagered on the bet (no cash value).
+  wagered    Decimal  @db.Decimal(20, 6)
+  points     Int
+  /// excluded | null
+  note       String?
+  /// Version of the published terms the points were computed with.
+  termsVersion String @map("terms_version")
+  /// When the bet settled — the time the points count from (rolling window, weekly / monthly rewards).
+  earnedAt   DateTime @map("earned_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceKind, sourceId])
+  @@index([userId, earnedAt])
+  @@map("vip_point_entries")
+}
+
+/// The first time a player reached a level (one row per player and level, append-only): the level-up reward is
+/// created with it, and climbing back to a level after points rolled off never rewards it twice.
+model VipLevelUp {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  level         Int
+  tier          VipTier
+  pointsAtReach Int      @map("points_at_reach")
+  reachedAt     DateTime @map("reached_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, level])
+  @@index([userId, reachedAt])
+  @@map("vip_level_ups")
+}
+
+/// A VIP reward in DEMO credits (level-up, weekly, monthly) — insert-only. Its state (locked / available / claimed /
+/// expired) is derived from `availableAt`, `expiresAt` and the claim row. `(userId, kind, periodKey)` is the natural key:
+/// a reward can exist once per period / level. `source` demo_seed = history of the seeded DEMO persona.
+model VipReward {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  /// level_up | weekly | monthly
+  kind        String
+  /// level:14 | 2026-11-16 (week Monday) | 2026-11 (month)
+  periodKey   String    @map("period_key")
+  tier        VipTier
+  level       Int?
+  /// Points the period reward was calculated from.
+  basisPoints Int?      @map("basis_points")
+  /// DEMO credits (no cash value).
+  amount      Decimal   @db.Decimal(20, 6)
+  availableAt DateTime  @map("available_at")
+  /// Real, server-defined expiry — null = the published terms say it never expires.
+  expiresAt   DateTime? @map("expires_at")
+  /// earned | demo_seed
+  source      String    @default("earned")
+  termsVersion String   @map("terms_version")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  user  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  claim VipRewardClaim?
+
+  @@unique([userId, kind, periodKey])
+  @@index([userId, availableAt])
+  @@map("vip_rewards")
+}
+
+/// The claim of one reward — append-only and unique per reward, so a double claim is impossible even outside HTTP.
+/// `grantKey` points at the DEMO credit grant (`demo_credit_entries.grant_key`); null only for seeded persona history.
+model VipRewardClaim {
+  id             String   @id @default(uuid()) @db.Uuid
+  rewardId       String   @unique @map("reward_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  amount         Decimal  @db.Decimal(20, 6)
+  grantKey       String?  @unique @map("grant_key")
+  idempotencyKey String   @map("idempotency_key")
+  claimedAt      DateTime @default(now()) @map("claimed_at")
+
+  reward VipReward @relation(fields: [rewardId], references: [id])
+  user   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, claimedAt])
+  @@map("vip_reward_claims")
+}
+
+// ─── Referrals / affiliate programme (DEMO credits only — never the USDT ledger) ───────────────────────────────────
+
+/// One referral code per player (generated once, never re-assigned). Shown as `/r/<code>`.
+model ReferralCode {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @unique @map("user_id") @db.Uuid
+  code       String    @unique
+  disabledAt DateTime? @map("disabled_at")
+  isDemo     Boolean   @default(false) @map("is_demo")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("referral_codes")
+}
+
+/// One click on an invite link. Pseudonymous: `deviceHash` = HMAC(ip + user agent). Repeat clicks from one device on the
+/// same UTC day count once (unique key), so the click statistics cannot be inflated by reloading.
+model ReferralClick {
+  id             String   @id @default(uuid()) @db.Uuid
+  code           String
+  referrerUserId String   @map("referrer_user_id") @db.Uuid
+  channel        String   @default("link")
+  deviceHash     String   @map("device_hash")
+  dayKey         String   @map("day_key")
+  isDemo         Boolean  @default(false) @map("is_demo")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([code, deviceHash, dayKey])
+  @@index([referrerUserId, createdAt])
+  @@map("referral_clicks")
+}
+
+/// A fraud rule that fired on a referral (self-referral, shared wallet / network address, sign-up cluster, duplicate
+/// device). Rule-based and visible to admin review; `block` rules void the referral, `review` rules hold it.
+model ReferralFraudFlag {
+  id             String    @id @default(uuid()) @db.Uuid
+  referralId     String?   @map("referral_id") @db.Uuid
+  referrerUserId String    @map("referrer_user_id") @db.Uuid
+  referredUserId String    @map("referred_user_id") @db.Uuid
+  rule           String
+  /// block | review
+  severity       String
+  /// open | cleared | confirmed (set by the admin review, built in the admin wave)
+  status         String    @default("open")
+  details        Json      @default("{}")
+  reviewedAt     DateTime? @map("reviewed_at")
+  reviewedBy     String?   @map("reviewed_by") @db.Uuid
+  reviewNote     String?   @map("review_note")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@unique([referredUserId, rule])
+  @@index([status, createdAt])
+  @@index([referrerUserId])
+  @@map("referral_fraud_flags")
+}
+
+/// Commission accrued for one referral in one SETTLED round (append-only; unique per referral + round, so an accrual
+/// can never be booked twice). `feeAmount` is the sum of the invited player's platform-fee rows of that round (read from
+/// `fee_ledger`, never written); `amount` = feeAmount × rate, in DEMO credits. A `skipped` row (amount 0) records why a
+/// round paid nothing (the referrer was on a break / self-excluded when it settled).
+model ReferralCommission {
+  id              String   @id @default(uuid()) @db.Uuid
+  referralId      String   @map("referral_id") @db.Uuid
+  referrerUserId  String   @map("referrer_user_id") @db.Uuid
+  referredUserId  String   @map("referred_user_id") @db.Uuid
+  roundId         String   @map("round_id") @db.Uuid
+  roundNumber     Int      @map("round_number")
+  entryCount      Int      @map("entry_count")
+  feeAmount       Decimal  @map("fee_amount") @db.Decimal(20, 6)
+  rateBps         Int      @map("rate_bps")
+  /// DEMO credits (no cash value).
+  amount          Decimal  @db.Decimal(20, 6)
+  /// accrued | skipped
+  status          String   @default("accrued")
+  skipReason      String?  @map("skip_reason")
+  roundSettledAt  DateTime @map("round_settled_at")
+  isDemo          Boolean  @default(false) @map("is_demo")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@unique([referralId, roundId])
+  @@index([referrerUserId, roundSettledAt])
+  @@index([referredUserId])
+  @@map("referral_commissions")
+}
+
+/// A payout REQUEST (never an execution): the player asks to move settled commission, an admin decision (four-eyes,
+/// built in the admin wave) approves or rejects it, and execution stays disabled while REAL_MONEY_ENABLED=false.
+/// The amount reserves the commission while the request is requested / approved / paid.
+model ReferralPayoutRequest {
+  id                String    @id @default(uuid()) @db.Uuid
+  /// PO-0412 style, from a sequence.
+  reference         String    @unique
+  userId            String    @map("user_id") @db.Uuid
+  /// DEMO credits (no cash value).
+  amount            Decimal   @db.Decimal(20, 6)
+  /// requested | approved | rejected | cancelled | paid
+  status            String    @default("requested")
+  kycLevelAtRequest String    @map("kyc_level_at_request")
+  twoFactorMethod   String    @map("two_factor_method")
+  termsVersion      String    @map("terms_version")
+  idempotencyKey    String    @map("idempotency_key")
+  reason            String?
+  decidedAt         DateTime? @map("decided_at")
+  decidedByAdminId  String?   @map("decided_by_admin_id") @db.Uuid
+  isDemo            Boolean   @default(false) @map("is_demo")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@map("referral_payout_requests")
+}
+
+// ─── Community boards (Winners Hall · Leaderboard) ───────────────────────────────────────────────────────────
+
+/// Opt-in to the PUBLIC community boards. A player appears on the Winners Hall and the Leaderboard only while
+/// `showOnPublicBoards` is true (default FALSE — never pre-checked, never switched on by omission), and then under a
+/// masked name (first letter + stars + last letter) or, when `nameStyle = 'handle'`, their chosen handle. The row is read
+/// at request time, so switching it off hides the player from every board (history included) on the next request.
+/// No other table stores a public name; nothing here changes odds, results or balances.
+model CommunityPreference {
+  userId             String   @id @map("user_id") @db.Uuid
+  showOnPublicBoards Boolean  @default(false) @map("show_on_public_boards")
+  /// masked | handle
+  nameStyle          String   @default("masked") @map("name_style")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([showOnPublicBoards])
+  @@map("community_preferences")
+}
+
+// ─── Admin games (ADM-G1…G7) ────────────────────────────────────────────────────────────────────────────────
+
+/// One game configuration VERSION: stake limits, enabled flag and switched-off regions. Immutable (UPDATE / DELETE /
+/// TRUNCATE are rejected by triggers): a change is a new row created by ONE admin; it applies only once a second,
+/// different admin approves it (the request / decision lives in `admin_approvals`, `approvalId`) and an activation row
+/// is appended. Nothing here can touch odds, house edge, paytables, seeds, outcomes or payouts. Rejected, withdrawn and
+/// expired versions stay (the history is append-only). No relation to the player-facing tables or to any ledger.
+model GameConfigVersion {
+  id                 String   @id @default(uuid()) @db.Uuid
+  gameSlug           String   @map("game_slug")
+  /// 1, 2, 3 … per game (0 = the published defaults, which have no row).
+  version            Int
+  /// Public change-request reference (GC-0418).
+  refNumber          Int      @unique @default(autoincrement()) @map("ref_number")
+  /// The version this one was derived from (0 = published defaults).
+  baseVersion        Int      @map("base_version")
+  /// The complete settings after the change: { minBet, maxBet, tableMax, enabled, blockedRegions }.
+  settings           Json
+  /// [{ field, from, to }] against `baseVersion`.
+  changes            Json
+  reason             String
+  reasonCategory     String?  @map("reason_category")
+  requestedByAdminId String   @map("requested_by_admin_id") @db.Uuid
+  requestedByName    String   @map("requested_by_name")
+  /// admin_approvals.id — the four-eyes request that carries this version's lifecycle.
+  approvalId         String   @unique @map("approval_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  @@unique([gameSlug, version])
+  @@index([gameSlug, createdAt])
+  @@map("game_config_versions")
+}
+
+/// A version coming into force (appended in the approval transaction). The version in force for a game is the highest
+/// activated version whose `effectiveFrom` has passed. Bets already accepted keep the terms they were placed under.
+model GameConfigActivation {
+  id                String   @id @default(uuid()) @db.Uuid
+  versionId         String   @unique @map("version_id") @db.Uuid
+  gameSlug          String   @map("game_slug")
+  version           Int
+  effectiveFrom     DateTime @map("effective_from")
+  approvedByAdminId String   @map("approved_by_admin_id") @db.Uuid
+  approvedByName    String   @map("approved_by_name")
+  decisionReason    String   @map("decision_reason")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([gameSlug, version])
+  @@map("game_config_activations")
+}
+
+/// An approved status change of a game: pause NEW bets, resume, or a maintenance window. Append-only: the status in
+/// force is the latest event whose `startsAt` has passed (a maintenance window ends at `endsAt`). Bets already
+/// accepted are never cancelled, altered or re-run by a status change.
+model GameStatusEvent {
+  id                 String    @id @default(uuid()) @db.Uuid
+  gameSlug           String    @map("game_slug")
+  /// live | paused | maintenance
+  state              String
+  startsAt           DateTime  @map("starts_at")
+  endsAt             DateTime? @map("ends_at")
+  /// Public reference (GS-0093).
+  refNumber          Int       @unique @default(autoincrement()) @map("ref_number")
+  /// Plain text shown to players while paused / in maintenance.
+  publicMessage      String?   @map("public_message")
+  reason             String
+  requestedByAdminId String    @map("requested_by_admin_id") @db.Uuid
+  requestedByName    String    @map("requested_by_name")
+  approvedByAdminId  String    @map("approved_by_admin_id") @db.Uuid
+  approvedByName     String    @map("approved_by_name")
+  approvalId         String    @unique @map("approval_id") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  @@index([gameSlug, startsAt])
+  @@map("game_status_events")
+}
+
+// ─── Admin Compliance & System (key adm-compliance: ADM-C3…C7, ADM-S4…S6) ────────────────────────────────────
+
+/// A case note on an AML alert (ADM-C3). Append-only (Postgres trigger): notes are never edited or deleted, they only
+/// add to the case file. A note changes nothing about the alert, the player or any balance.
+model AmlCaseNote {
+  id        String   @id @default(uuid()) @db.Uuid
+  /// aml_alerts.id (no FK on purpose: the alert row is owned by the AML module).
+  alertId   String   @map("alert_id") @db.Uuid
+  adminId   String   @map("admin_id") @db.Uuid
+  adminName String   @map("admin_name")
+  note      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([alertId, createdAt])
+  @@map("aml_case_notes")
+}
+
+/// One sanctions screening run (ADM-C4). The provider is an interface; no live sanctions provider is connected in this
+/// build, so every row records `provider = demo_list` and `providerLive = false`. "No match" only ever means "not
+/// found in the DEMO list" — never a clean screening by a real provider.
+model SanctionsScreening {
+  id                 String    @id @default(uuid()) @db.Uuid
+  /// Public reference SCR-n.
+  number             Int       @unique @default(autoincrement())
+  /// name | address
+  subjectType        String    @map("subject_type")
+  /// What was screened (a name as typed, or an address) — shown masked outside the detail view.
+  subjectValue       String    @map("subject_value")
+  /// Optional link to a player (users.id); the screening never changes the player by itself.
+  userId             String?   @map("user_id") @db.Uuid
+  userLabel          String?   @map("user_label")
+  provider           String
+  providerLive       Boolean   @default(false) @map("provider_live")
+  listName           String?   @map("list_name")
+  listVersion        String?   @map("list_version")
+  matchedEntry       String?   @map("matched_entry")
+  basis              String?
+  /// 0–100 similarity (null when nothing matched).
+  score              Int?
+  /// no_match_in_list | potential_match
+  outcome            String
+  /// no_match | needs_review | confirmed | dismissed
+  status             String
+  decisionReason     String?   @map("decision_reason")
+  decidedByAdminId   String?   @map("decided_by_admin_id") @db.Uuid
+  decidedAt          DateTime? @map("decided_at")
+  requestedByAdminId String    @map("requested_by_admin_id") @db.Uuid
+  requestedByName    String    @map("requested_by_name")
+  idempotencyKey     String    @unique @map("idempotency_key")
+  isDemo             Boolean   @default(true) @map("is_demo")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@index([userId])
+  @@map("sanctions_screenings")
+}
+
+// ─── Admin growth: Affiliates (ADM-A1…A5) and Marketing (ADM-M1…M6) — additive (migration 20261203120000_admin_growth) ──────
+
+/// Admin state of an affiliate (the owner of a referral code). No row = active. An under-review affiliate's commission waits
+/// (nothing accrues until an admin approves); a suspended affiliate accrues nothing (a `skipped` row records why). Changed
+/// only with a written reason, in the same transaction as its `affiliate_admin_events` row and its hash-chained audit row.
+model AffiliateAdminState {
+  userId           String    @id @map("user_id") @db.Uuid
+  /// active | under_review | suspended
+  status           String    @default("active")
+  reason           String?
+  decidedByAdminId String?   @map("decided_by_admin_id") @db.Uuid
+  decidedByName    String?   @map("decided_by_name")
+  decidedAt        DateTime? @map("decided_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@map("affiliate_admin_states")
+}
+
+/// Append-only history of affiliate status changes.
+model AffiliateAdminEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  fromStatus String   @map("from_status")
+  toStatus   String   @map("to_status")
+  reason     String
+  adminId    String   @map("admin_id") @db.Uuid
+  adminName  String   @map("admin_name")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@map("affiliate_admin_events")
+}
+
+/// A review case per referral fraud flag (opened by a database trigger when the rule fires). The flag is the evidence and is
+/// never edited; the case carries the review: status, decision, notes. Deciding never changes a player balance or game result.
+model AffiliateFraudCase {
+  id               String    @id @default(uuid()) @db.Uuid
+  number           Int       @unique @default(autoincrement())
+  flagId           String    @unique @map("flag_id") @db.Uuid
+  /// open | monitoring | escalated | dismissed | confirmed
+  status           String    @default("open")
+  decidedByAdminId String?   @map("decided_by_admin_id") @db.Uuid
+  decidedByName    String?   @map("decided_by_name")
+  decisionReason   String?   @map("decision_reason")
+  decidedAt        DateTime? @map("decided_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  notes AffiliateFraudNote[]
+
+  @@index([status, createdAt])
+  @@map("affiliate_fraud_cases")
+}
+
+/// Append-only case notes and decisions.
+model AffiliateFraudNote {
+  id        String   @id @default(uuid()) @db.Uuid
+  caseId    String   @map("case_id") @db.Uuid
+  adminId   String?  @map("admin_id") @db.Uuid
+  adminName String   @map("admin_name")
+  /// note | decision | system
+  kind      String   @default("note")
+  body      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  fraudCase AffiliateFraudCase @relation(fields: [caseId], references: [id])
+
+  @@index([caseId, createdAt])
+  @@map("affiliate_fraud_notes")
+}
+
+/// A marketing item (banner, promotion, announcement, notification campaign, referral campaign, CMS page). The item is the
+/// identity (BN-0001, PR-0002 …); the content lives in immutable versions. `liveVersion` is the approved version in force
+/// (its schedule decides scheduled / live / ended); `latestVersion` the newest draft / submitted one.
+model MarketingItem {
+  id               String    @id @default(uuid()) @db.Uuid
+  /// banner | promotion | announcement | notification | referral_campaign | cms_page
+  kind             String
+  /// Per-kind number from `marketing_<kind>_seq`; the reference is prefix + number (BN-0001).
+  number           Int
+  createdByAdminId String    @map("created_by_admin_id") @db.Uuid
+  createdByName    String    @map("created_by_name")
+  latestVersion    Int       @default(1) @map("latest_version")
+  liveVersion      Int?      @map("live_version")
+  retiredAt        DateTime? @map("retired_at")
+  retiredByAdminId String?   @map("retired_by_admin_id") @db.Uuid
+  retiredByName    String?   @map("retired_by_name")
+  retiredReason    String?   @map("retired_reason")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  versions MarketingVersion[]
+
+  @@unique([kind, number])
+  @@index([kind, updatedAt])
+  @@map("marketing_items")
+}
+
+/// One version of an item. `content` is validated per kind by the API; a version that is no longer a draft can never be
+/// edited (database guard), the author can never approve their own version (database guard) and status only moves forward:
+/// draft → in_review → approved | changes_requested, approved → superseded.
+model MarketingVersion {
+  id               String    @id @default(uuid()) @db.Uuid
+  itemId           String    @map("item_id") @db.Uuid
+  version          Int
+  /// draft | in_review | changes_requested | approved | superseded
+  status           String    @default("draft")
+  content          Json
+  changeNote       String    @map("change_note")
+  authorAdminId    String    @map("author_admin_id") @db.Uuid
+  authorName       String    @map("author_name")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  submittedAt      DateTime? @map("submitted_at")
+  submitNote       String?   @map("submit_note")
+  decidedAt        DateTime? @map("decided_at")
+  decidedByAdminId String?   @map("decided_by_admin_id") @db.Uuid
+  decidedByName    String?   @map("decided_by_name")
+  decisionReason   String?   @map("decision_reason")
+  checklist        Json?
+  /// The automated check report stored at submit / decision time.
+  findings         Json?
+  /// Schedule of the content (denormalised for the phase queries).
+  startsAt         DateTime? @map("starts_at")
+  endsAt           DateTime? @map("ends_at")
+
+  item MarketingItem @relation(fields: [itemId], references: [id])
+
+  @@unique([itemId, version])
+  @@index([status, startsAt])
+  @@map("marketing_versions")
+}
+
+/// Append-only reviewer / author comments on a version.
+model MarketingComment {
+  id        String   @id @default(uuid()) @db.Uuid
+  itemId    String   @map("item_id") @db.Uuid
+  version   Int
+  body      String
+  adminId   String   @map("admin_id") @db.Uuid
+  adminName String   @map("admin_name")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([itemId, createdAt])
+  @@map("marketing_comments")
+}
+
+/// One delivery of a notification campaign version to a consenting player (append-only; unique per version + player + channel,
+/// so a campaign can never reach a player twice).
+model MarketingDispatch {
+  id             String   @id @default(uuid()) @db.Uuid
+  itemId         String   @map("item_id") @db.Uuid
+  version        Int
+  userId         String   @map("user_id") @db.Uuid
+  channel        String
+  notificationId String?  @map("notification_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([itemId, version, userId, channel])
+  @@index([itemId, version])
+  @@map("marketing_dispatches")
+}

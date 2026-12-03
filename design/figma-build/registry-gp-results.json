@@ -1,0 +1,52 @@
+{
+ "_note": "GP-05/06/07/12 Draw, results & verification (agent key: gp-results). No reusable components were created: every frame is composed from library instances (Shell/Sidebar, Shell/Topbar Desktop/Mobile, Shell/Footer Mega, Jackpot/VRF Stepper, Jackpot/Entry Ticket, Jackpot/Winner Reveal Card, Jackpot/Prize Distribution, Card/Winner, Wallet/Network Pill, Tx/Hash, Input/Text, Control/Toggle, Alert/Banner, Notice/Licence, Badge/*, Button/*, User/Avatar, Nav/Mobile Tab Bar). Entries below are SECTION/FRAME ids for navigation and ledger updates. Desktop: page '07 — Global Pool', section 'GP-05/06/07/12 Draw, results & verification' at X=16000,Y=0. Mobile: page '10 — Mobile Experience', section 'GP — Mobile B' at X=168000,Y=0. Demo-data choice: round #1,248 1st prize = @orbit_77 with entry E-1248-07734 (same entry the Winner Reveal Card uses); runner-ups @lumen.eth E-1248-11502, @atlas_q, @juno88, @sable, @pixelfox, @tidewalker, @quasar_9, @velvet.io, @ember_ray, @northwind; 2nd @mira.sol E-1248-04417; 3rd @kestrel E-1248-16033. Invented DEMO values reused across frames: random word 0x3e8a…b51f, entry snapshot root 0x8c41…d9e3, VRF request tx 0x2d7f…a90c, fulfilment tx 0x71c3…5e28, settlement tx 0x6b0e…41d2.",
+ "Section/GP-05/06/07/12 Draw, results & verification": {
+  "id": "46:16372"
+ },
+ "[GP-05] Round Drawing / 1440 / Drawing — VRF fulfilled, settling": {
+  "id": "46:16373"
+ },
+ "[GP-05] Round Drawing / 1440 / Delayed — VRF response overdue": {
+  "id": "47:17014"
+ },
+ "[GP-06] Round Result — winner view / 1440 / Win — illustrative outcome": {
+  "id": "49:17697"
+ },
+ "[GP-06] Round Result — winner view / 1440 / Not selected": {
+  "id": "53:18291"
+ },
+ "[GP-07] Round Result — public view / 1440 / Default": {
+  "id": "59:18983"
+ },
+ "[GP-12] Provably Fair verification / 1440 / Verified": {
+  "id": "76:20293"
+ },
+ "[GP-12] Provably Fair verification / 1440 / Failed — value mismatch": {
+  "id": "76:21087"
+ },
+ "Section/GP — Mobile B": {
+  "id": "151:65122"
+ },
+ "[GP-05] Round Drawing / 390 / Drawing — VRF fulfilled, settling": {
+  "id": "151:66521"
+ },
+ "[GP-05] Round Drawing / 390 / Delayed — VRF response overdue": {
+  "id": "151:66817"
+ },
+ "[GP-06] Round Result — winner view / 390 / Win — illustrative outcome": {
+  "id": "152:65592"
+ },
+ "[GP-06] Round Result — winner view / 390 / Not selected": {
+  "id": "152:65942"
+ },
+ "[GP-07] Round Result — public view / 390 / Default": {
+  "id": "153:66253"
+ },
+ "[GP-12] Provably Fair verification / 390 / Verified": {
+  "id": "153:66888"
+ },
+ "[GP-12] Provably Fair verification / 390 / Failed — value mismatch": {
+  "id": "153:67227"
+ },
+ "_mobile_note": "Continuation run 28 Nov 2026: 7 mobile 390 frames built on page '10 — Mobile Experience' section 'GP — Mobile B' (151:65122, X=168000,Y=0). Columns: GP-05 x=120, GP-06 x=630, GP-07 x=1140, GP-12 x=1650 (states stacked below). Pattern: Notice/Demo Data with short message (decision #29), Shell/Topbar Mobile, back + H5 title + status badge, angled-block banner with cropped Jackpot/Entry Ticket, stacked cards, wrapping compliance strip (Notice/Licence Compact + 18+ + RG + Round rules), sticky CTA bar, Nav/Mobile Tab Bar (Active=Pool). GP-07 is a guest view with Shell/Footer Mega Mobile."
+}

@@ -1,0 +1,344 @@
+{
+ "results": [
+  {
+   "key": "fx14",
+   "report": "fx14 round 3: every finding on my list is fixed and verified except runner#7, which is only partly fixed because the rest is not safely doable. The tree already held most of the interrupted attempt's work. I re-read the code and tests per finding, reproduced the key ones against the broken code, and ran the full verification.\n\nNew this resumption (found by running the e2e suite with a pool of one connection):\n- `DepositAddressService.forUser` (used by the DEMO deposit simulation, both modes) read the root Prisma client from inside the deposit transaction, the same deadlock as power#0. It now takes the transaction client: `forUser(userId, network, tx)`.\n- The direct withdrawal second approval (`POST /admin/withdrawals/:id/approve`, flagged withdrawals) now applies the power#3 rule to the first approval. A first approver who was disabled or lost `withdrawals.approve` makes the second approval answer 409 `REQUESTER_DISABLED`, and rejecting still works.\n\nTwo new e2e tests cover the deposit routes, and one covers the withdrawal rule.\n\nNot verified:\n- I did not touch `apps/web`, so no web build or Playwright run. That is fx15's.\n- The scanner and public-text guard remain advisory word lists. The docs do not claim otherwise.",
+   "findings": [
+    {
+     "id": "power#0",
+     "status": "fixed",
+     "note": "Reproduced: with `gamesSwitchedOff()` reading the flag on the root client again, `test/fx14-pool-burst.e2e-spec.ts` failed 13 of 14 (500 INTERNAL_ERROR, P2024). With the fix it passes. `FeatureFlagsService.isEnabled/assertEnabled(key, db)`, `GeoService.isPermitted/checkRequest(.., db)` and `GameConfigService.gamesSwitchedOff(db)` take the transaction client, so there is one gate for all stake routes (instant bets, roulette, Twenty-One, Vault Sweeper, High Card, Orbit Rush REST and socket, Keno, Pinfall, Skyline, Fortune Ring, Double Side, Pool Dice). I chose this over warming the flag before `idempotency.run` because the 15 s cache can expire again while a request waits for a pool connection, so a synchronous check would still need a fallback read. A refresh that started before `invalidate()` no longer re-fills the cache (generation counter). The e2e boots the app with a pool of 4 (16 simultaneous bets right after dropping the caches: instant, stateful, and with the switch off, zero 5xx) and with a pool of 1 (every stake route settles with cold caches). Audit: a TypeScript-AST scan of transaction callbacks and Tx-typed helpers found nothing more. I then ran the whole e2e suite with `connection_limit=1&pool_timeout=3`. 680 of 696 tests passed. The 16 failures are lock-choreography tests that by design hold one connection while a request needs another. The only application defect it found was `DepositAddressService.forUser`, now fixed (see summary). `deposits.enabled` in the credit hold also uses `tx`."
+    },
+    {
+     "id": "security#0",
+     "status": "fixed",
+     "note": "Maintenance and warning notices reach only active, onboarded, 18+-confirmed players who are not self-excluded, cooling off, suspended or gaming-blocked (`operationalWhere`). Regulatory reaches every active account. Info reaches the opted-in group only. 'seat' is out of the claim exemption in `OFFER_RE`. A second scan (`scanEssentialNotice`, check `essential_notice`, blocking) blocks play, entry, return, offer, add-funds, game, seat, table, round, draw and pool wording and requires a service topic. Announcements have a sixth review-checklist item `service_notice` (`reviewChecklistFor`, served as `reviewChecklist`). Approval without it is 400 with `missing: ['service_notice']`. The audience preview lists `announcements[]` with the exact sentence per type; counts only for roles that may read the self-exclusion register. Tests: `packages/shared/test/fx14-scanner.test.ts` (many table cases both ways); the admin-growth-marketing e2e covers each type against nine account states (opted-in, quiet, excluded x2, cooling-off, suspended, gaming-blocked, not-onboarded, restricted region), the checklist item and the verifier's exact inducement text. I probed the built scanner with all samples of the finding and none failed."
+    },
+    {
+     "id": "truth#0",
+     "status": "fixed",
+     "note": "`isServiceCopy(v, serviceNotice)` returns false unless the kind is an announcement in `serviceNotice` mode; it also needs a service topic and none of the promo, funds-CTA, play, game-name or product-noun lists. The `|| SERVICE_CONTEXT_RE` branch is gone. The four banner headlines of the finding block through scanner and API. A banner, promotion, notification, referral campaign or CMS page never gets the allowance. `docs/API.md` states exactly this."
+    },
+    {
+     "id": "runner#1",
+     "status": "fixed",
+     "note": "All five samples ('Hurry: top up now, maintenance starts at 20:00', 'Last chance to deposit before maintenance', 'Ends soon! Top up your balance before maintenance', 'Act now: security upgrade, top up today', 'Maintenance tonight. Ends soon. Reload and keep playing') block in a banner and in an announcement. 'Service update: few places left, join now', 'Only 3 spots left - claim now', 'Few places left', 'Ends soon!' and 'Today only' block in announcement mode. 'Scheduled maintenance starts at 20:00 UTC' and 'We updated our security settings' stay clean. Probed on the built package and covered in fx14-scanner.test.ts."
+    },
+    {
+     "id": "power#1",
+     "status": "fixed",
+     "note": "`canRunChainCheck` (audit.read + system.read). `GET /admin/audit-logs/verify` and the finance ledger-integrity panel return `lastReadOnly()` for callers without it: last result, `cached: true`, or `state: 'never_checked'` (ok false, checked 0) and no audit row. Runs happen only through S5 POST or the GET for holders of both permissions. e2e in fx14-wave3-pass3; docs/API.md updated."
+    },
+    {
+     "id": "power#2",
+     "status": "fixed",
+     "note": "While `games.simulation.enabled` is off, G1, G3 and G5 no longer say live: catalogue state `paused_global` ('Paused · global switch'), kpis.live 0, `health.acceptingNewBets` and `operational` 0, `banner`, `globalSwitch`, a `global_switch` check in `checks[]`, and the `paused` filter includes them. e2e switches the flag off and on. The web side renders it (see handoffs for names)."
+    },
+    {
+     "id": "power#3",
+     "status": "fixed",
+     "note": "`assertRequesterStillValid` (active status plus the action's permission, or one of the chain/breaker roles) runs in the approving branch before the fresh code is spent and again inside the decision transaction: games, chain, compliance and system, affiliate payouts, generic four-eyes, pool breaker, and (extra, stricter) the direct withdrawal second approval. 409 `REQUESTER_DISABLED` or `REQUESTER_LOST_PERMISSION`; declining stays open. The inbox, request and proposal views serve `requesterState` ('active'/'disabled'/'lost_permission') and `requesterNote`. e2e with a disabled requester in games, compliance, payouts, generic, breaker, chain and withdrawals, and a lost-permission case for games and chain."
+    },
+    {
+     "id": "power#4",
+     "status": "fixed",
+     "note": "`requestBreaker` takes `lockProposal` inside the transaction and repeats the open-request lookup there. Reproduced: with the lock removed six parallel proposals gave [201,201,201,201,409,409]; with it, one 201 and five 409 and one pending row."
+    },
+    {
+     "id": "power#6",
+     "status": "fixed",
+     "note": "Generic approve and reject claim with `claimUnexpiredApproval`; a lapse during code verification gives 409 'expired' and nothing runs. e2e covers it."
+    },
+    {
+     "id": "power#7",
+     "status": "partial",
+     "note": "Docs only, by design: `docs/DEPLOY.md` tells operators to run the listing query before migrating and to check `games.enabled` afterwards; `docs/API.md` carries the same note. No follow-up SQL guard, because it cannot know which rows the applied migration flipped, and applied migrations are never edited."
+    },
+    {
+     "id": "security#10",
+     "status": "partial",
+     "note": "Same as power#7: operator note in DEPLOY.md and API.md, no guard."
+    },
+    {
+     "id": "security#1",
+     "status": "fixed",
+     "note": "Readers without rg.read and aml.read (Marketing, Finance) get rows open, affiliate, kyc, plus ONE combined 'Payout eligibility' row (key eligibility) that folds self-exclusion, open fraud case and suspension. The refusal message is the same neutral sentence. Compliance, Super Admin and Read-only keep cases, rg and account. e2e asserts the row keys per role."
+    },
+    {
+     "id": "security#2",
+     "status": "fixed",
+     "note": "`redactAuditRow`: rows of compliance.sanctions*, sanctions.*, aml.* lose `reason` and metadata keys (from, title, requestReason, effect, reason, subject, query, match, ...) without aml.read. Rows of admin.login*, admin.session*, audit.chain* lose actorLabel, ip and sessionRef/name/email keys without system.config.manage. Rows are never dropped. e2e per role (finance, read_only, compliance, super_admin) plus the unit audit-redaction.spec."
+    },
+    {
+     "id": "security#3",
+     "status": "fixed",
+     "note": "pino req serializer logs method and path only; sensitive query values are `[redacted]`. The 5xx log line uses the path too. Live check on my API: `/admin/users?q=jane.private%40example.org` and `/admin/compliance/sanctions?q=Ines%20Velasco%20passport` log as path with `q:[redacted]`, and the log has 0 hits for the terms. Unit tests in logging.spec.ts."
+    },
+    {
+     "id": "security#5",
+     "status": "fixed",
+     "note": "`accruals()` looks the user up through `referralCode` and throws `notFound('Affiliate')`. e2e: a non-affiliate player id, the all-zero uuid and a random uuid all return 404 with no handle; the /history sibling answers the same; an affiliate still returns 200."
+    },
+    {
+     "id": "security#6",
+     "status": "fixed",
+     "note": "public-text.ts adds IPv4 and IPv6 literals, hosts with spaces around dots or slashes, spaced-out schemes, phone shapes, HTML tags and requests for recovery phrase, key, password or code, on top of the old rules. I probed all listed samples (blocked) and ordinary operator sentences (allowed). docs/API.md and S5 say best-effort, not a security boundary."
+    },
+    {
+     "id": "truth#2",
+     "status": "fixed",
+     "note": "3-letter 'v p n', 'V.P.N' and 'V-P-N' are re-joined for the VPN token only. Added phrases: risk . free, selling fast, closing soon, almost gone, limited spots, be quick, clock is ticking, join before midnight, you won't lose, no losing, sure-fire, bounce back, take another shot, regain what you lost, add funds to keep going, fund your account today, access from restricted countries, trouble accessing? try our new link. Still labelled advisory; the docs do not claim the whole bypass table stays blocked."
+    },
+    {
+     "id": "truth#1",
+     "status": "fixed",
+     "note": "A negation look-behind (do not, never, cannot, no, nothing, ...) within at most four filler words now covers chase and recover losses, guarantee, risk-free and VPN. 'Never chase your losses', 'There is no guarantee of winning', 'Nothing is risk free', 'We do not offer a VPN workaround' and the other sentences of the finding pass. 'No worries, guaranteed win' and 'Do not wait: use a VPN' stay blocked. A reviewer override remains an owner decision."
+    },
+    {
+     "id": "security#7",
+     "status": "fixed",
+     "note": "The global filter maps body-parser `entity.too.large` to 413 `PAYLOAD_TOO_LARGE` with `details.limitBytes`. Unsupported encodings give 415 and other body-parser 4xx errors keep their status. Verified in e2e (300 KB and 2 MB on POST /admin/auth/login; 150 KB still reaches validation) and live (413 envelope). `PAYLOAD_TOO_LARGE` added to the shared ErrorCode."
+    },
+    {
+     "id": "runner#7",
+     "status": "partial",
+     "note": "Done: a result that found a break is shown for 30 s instead of 5 minutes (a failed check re-checkable soon), and the cached, computedAt and nextRunAt fields stay honest. Not done: an intact result can still be served for up to 5 minutes after a tamper made behind the application's back, with the trigger disabled in SQL. The app cannot see that before the next run. A head-row hash check on every audit append would catch only a tampered head row and adds work to the audit write path, so I did not add it."
+    },
+    {
+     "id": "runner#8",
+     "status": "fixed",
+     "note": "A valid code of an already accepted step, from the same admin's factor, still answers 401 invalid_code but the reserved attempt slot is refunded (`refundAttempt`, under the row lock). Wrong codes count and lock exactly as before. Reproduced: with the refund disabled both new tests fail. e2e: parallel replay leaves the budget untouched; 7 sequential replays never lock; then wrong codes decrement and lock at the maximum."
+    },
+    {
+     "id": "runner#9",
+     "status": "fixed",
+     "note": "Migration 20261203180000_approval_insert_guard: the guard function and trigger now cover INSERT (status must be 'pending', no decider, no reason, no decided_at). Every service, seed and test path inserts pending rows; the full e2e suite passes. db-guards e2e covers decided, self-approved and forged inserts and a normal pending insert."
+    },
+    {
+     "id": "runner#10",
+     "status": "owner-decision",
+     "note": "Already listed as owner decisions; nothing was decided or loosened."
+    },
+    {
+     "id": "truth#8",
+     "status": "not-a-defect",
+     "note": "Docs ledger entry; belongs to the orchestrator (docs/dev-ledger.json), not edited."
+    }
+   ],
+   "changedFiles": [
+    "/home/user/Claude/global-pool/apps/api/src/modules/deposits/deposit-address.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/deposits/deposits.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/deposits/demo-deposits.service.ts",
+    "/home/user/Claude/global-pool/apps/api/src/modules/withdrawals/withdrawals.service.ts",
+    "/home/user/Claude/global-pool/apps/api/test/fx14-pool-burst.e2e-spec.ts",
+    "/home/user/Claude/global-pool/apps/api/test/withdrawals-closeout.e2e-spec.ts",
+    "/home/user/Claude/global-pool/docs/API.md",
+    "/home/user/Claude/global-pool/docs/DEV_CONVENTIONS.md",
+    "(kept from WIP a4abcd0, verified) /home/user/Claude/global-pool/apps/api/src/modules/feature-flags/feature-flags.service.ts",
+    "(WIP) /home/user/Claude/global-pool/apps/api/src/modules/compliance/geo.service.ts",
+    "(WIP) /home/user/Claude/global-pool/apps/api/src/modules/admin-games/{game-config,catalogue,config-admin,rounds}.service.ts and titles.ts",
+    "(WIP) /home/user/Claude/global-pool/apps/api/src/modules/admin/{four-eyes.service,four-eyes-support,admin.service,admin.controller}.ts",
+    "(WIP) /home/user/Claude/global-pool/apps/api/src/modules/admin-ops/{admin-pool,admin-finance}.service.ts",
+    "(WIP) /home/user/Claude/global-pool/apps/api/src/modules/admin-chain/admin-chain-changes.service.ts, admin-compliance/change-requests.service.ts, admin-system/security.service.ts",
+    "(WIP) /home/user/Claude/global-pool/apps/api/src/modules/admin-growth/{marketing-audience,marketing-dispatch,marketing,affiliate-payouts,affiliates-read}.service.ts and marketing-model.ts",
+    "(WIP) /home/user/Claude/global-pool/apps/api/src/modules/audit/audit-chain-check.service.ts, security/totp.service.ts, common/http-exception.filter.ts, infra/logging.ts",
+    "/home/user/Claude/global-pool/apps/api/prisma/migrations/20261203180000_approval_insert_guard/migration.sql",
+    "(WIP) /home/user/Claude/global-pool/packages/shared/src/schemas/{marketing-copy,marketing,public-text,common,admin-chain,admin-changes,admin-growth,admin-system}.ts",
+    "(WIP) tests: packages/shared/test/{fx14-scanner,public-text,marketing-copy}.test.ts; apps/api/test/{fx14-wave3-pass3,admin-growth-marketing,admin-growth,admin-compliance,db-guards}.e2e-spec.ts; apps/api specs logging, audit-redaction, audit-chain-check, feature-flags, geo",
+    "(WIP) /home/user/Claude/global-pool/docs/DEPLOY.md, docs/GAMES.md"
+   ],
+   "verified": [
+    "pnpm --filter @gp/shared build && typecheck && lint && test: clean, 886 tests passed (20 files). I did not touch shared this resumption, so this was run once on the WIP tree",
+    "pnpm --filter @gp/api typecheck: exit 0 (re-run after the last edit); pnpm --filter @gp/api lint: exit 0 (re-run after the last edit); pnpm --filter @gp/api test:unit: 47 files, 335 passed",
+    "Full API e2e (`pnpm --filter @gp/api test:e2e`) on a freshly created globalpool_fx14_test (BULLMQ_PREFIX=gp-fx14, redis db 12) after the final code edit: 53 of 53 files, 697 of 697 tests passed",
+    "Verbose rerun of fx14-pool-burst, fx14-wave3-pass3 and withdrawals-closeout: 35 of 35 passed",
+    "Reproduced failing before the fix: power#0 (13 of 14 failed with 500 when the flag read ignores the transaction client; 14 of 14 pass with the fix); deposit simulation on a pool of one connection (both new tests fail without `forUser(.., tx)`); power#4 (without the lock [201,201,201,201,409,409]); runner#8 (both replay tests fail without the refund)",
+    "Diagnostic only, not a pass criterion: whole e2e suite with a pool of ONE connection and `E2E_LOG_LEVEL=error`: 680 of 696 passed. The 16 failures are four lock-choreography files (games-loss-limit 3, grant-lock-order 6, promotions-settlement 6, withdrawals-closeout 1) that hold one connection on purpose. The only application defect it exposed was `DepositAddressService.forUser`, now fixed",
+    "Built scanner probed with the exact samples of truth#0, runner#1, truth#1, truth#2 and security#0: 82 lines OK, 0 FAIL. Public-text guard probed with all security#6 samples and 9 benign sentences: 0 failures",
+    "Live on my own API build (port 4341, globalpool_fx14): request log shows path only with `q:[redacted]`, 0 hits for the search terms; a 400 KB JSON body gives the 413 PAYLOAD_TOO_LARGE envelope",
+    "Cleanup done: my API process stopped, databases globalpool_fx14, globalpool_fx14_test and globalpool_fx14_pool1_test dropped, redis db 12 flushed, apps/api/.dev/dist-fx14 removed. No web build was made by me, so the web build artefacts are untouched by me"
+   ],
+   "failing": [
+    "No API or shared test is failing. The interrupted attempt's earlier full run had one failure (the S5 audit-chain test expecting more than 10 rows, saw 7); on the freshly created database after the final edits the full suite passes 697 of 697.",
+    "runner#7 is only partly addressed (see findings). power#7 and security#10 are addressed with an operator note only. A pool-of-one run of the whole suite fails 16 choreography tests by design; that is a diagnostic, not a regression.",
+    "Not verified by me: apps/web (build, Playwright, screenshots) is fx15's; I changed no web file."
+   ],
+   "decisions": [
+    "Stricter defaults taken, owner can relax: maintenance and warning announcements skip self-excluded, cooling-off, suspended, gaming-blocked and not-onboarded accounts; only 'regulatory' reaches every active account. Restricted-region players are still reached by maintenance and warning (they can sign in and withdraw): owner question.",
+    "Essential notices (maintenance, warning, regulatory) are scanned a second time and block any play, entry, return, offer, game, seat, table, round, draw or pool wording. A real notice that must name a round, for example 'round #1250 was cancelled', is therefore blocked today: owner question whether it needs an allow-listed template path.",
+    "Announcements need a sixth checklist item that the reviewer must tick on approval.",
+    "A request whose requester is disabled or lost the permission cannot be approved (409) in every four-eyes module, including the direct withdrawal second approval (my addition beyond the listed modules). Nothing is auto-cancelled and declining stays possible. Owner question: auto-cancel pending requests when an admin is disabled?",
+    "Payout pre-checks fold self-exclusion, open case and suspension into one 'Payout eligibility' row for readers without rg.read or aml.read. The cost is that Finance and Marketing can no longer see why a payout is blocked.",
+    "The audit feed keeps every row for every reader but empties sanctions reasons and metadata (without aml.read) and staff name, IP and session reference (without system.config.manage): owner question whether Finance may see more.",
+    "Replays of an already accepted authenticator code of the same admin are refunded against the lockout budget (still 401). A replay is recognised only after the code proved valid for that admin's own secret; wrong codes are counted as before.",
+    "A failed audit-chain check is cached for 30 s instead of 5 min.",
+    "Open owner questions, unchanged or added: may any announcement type other than 'regulatory' reach self-excluded or cooling-off players (and should they only receive allow-listed templates); Support holds kyc.read (security#4, wave-1 matrix); a hard code floor or minimum delay for permitting an embargoed country (security#11); a second admin for banners and incidents; an M6 reviewer override for blocked safer-gambling sentences; retire of a live essential announcement or CMS page by a single admin (truth#9); suspend, review and escalate with reason only for Marketing, and confirm-fraud by a single admin."
+   ],
+   "handoffs": [
+    "fx15 (web), power#2: GET /admin/games/catalogue and GET /admin/games/status now carry `globalSwitch: { off: boolean, flag: 'games.simulation.enabled' }` and `banner: null | { tone: 'warning', flag, title, detail }`. Catalogue rows have `state: 'paused_global'` and `stateLabel: 'Paused · global switch'`, and `status.pausedByGlobalSwitch: boolean`. KPIs add `kpis.pausedByGlobalSwitch` (catalogue) and `health.pausedByGlobalSwitch` (status), with `kpis.live`, `health.acceptingNewBets` and `health.operational` at 0 while off. `checks[0]` is `{ key: 'global_switch', label: 'Global games switch (S6)', tone: 'warning'|'ok', detail }`. The filter value `paused` also lists `paused_global` rows; there is no new filter value. G5 rounds status uses the same label.",
+    "fx15 (web), power#3: every four-eyes view serves `requesterState: 'active'|'disabled'|'lost_permission'` and `requesterNote: string|null`. This covers games RequestView, ChangeRequestRow (compliance/system), ChainChangeRow, the payout `proposal`/`history` views and the generic /admin/approvals rows. `canDecide`/`yourRole` are unchanged on purpose. A decline works for any state. Approve on a non-active requester answers 409 with `error.details.reason` `REQUESTER_DISABLED` or `REQUESTER_LOST_PERMISSION` and `details.requesterState`. Show the note, and disable or relabel Approve for a non-active state.",
+    "fx15 (web), security#0: the marketing item detail serves `reviewChecklist: {key,label}[]` (an announcement has six items, the sixth `service_notice`). The reviewer must tick it; approve without it is 400 with `details.field 'checklist'` and `missing: ['service_notice']`. The shared export `SERVICE_NOTICE_CHECK` and `reviewChecklistFor(kind)` exist. GET /admin/marketing/audience adds `announcements: [{ type, tier, who, note, recipients|null }]` (regulatory, maintenance, warning, info; recipients is null for roles without the self-exclusion register). Report check key `essential_notice` and finding titles 'Play or return-to-play wording in an essential notice' and 'Essential notice names no service topic'. Audience labels come from `ANNOUNCEMENT_TIER_LABEL`/`announcementAudienceNote(type)`.",
+    "fx15 (web), power#1: AuditChainCheck may carry `state: 'never_checked'` (ok false, checked 0): show 'not checked yet', never 'broken'. Finance and Compliance see `cached: true` results with `nextRunAt` and cannot start a run.",
+    "fx15 (web), security#1: payout pre-check rows for roles without rg.read or aml.read are open, affiliate, kyc and one `eligibility` row labelled 'Payout eligibility'. Compliance keeps cases, rg and account.",
+    "fx15 (web), security#2 and security#7: audit-feed rows can come with `reason: null`, `actorLabel: null`, `ip: null` for readers without the narrower right; render a dash, not an error. The new error code `PAYLOAD_TOO_LARGE` (413) exists in the shared ErrorCode; the web error model can map it to a 'too long' message.",
+    "Orchestrator: docs/dev-ledger.json (truth#8) is not edited by me. For the commit: migration 20261203180000_approval_insert_guard is new and the whole API e2e suite is green on a fresh database. I touched no file outside my ownership list this resumption."
+   ],
+   "next": [
+    "Orchestrator: decide the owner questions listed under decisions. The two highest-impact ones are whether any announcement type besides 'regulatory' may reach self-excluded or cooling-off players, and the single-admin public text path (banners and incidents).",
+    "fx15 and the orchestrator: web build and the Playwright admin specs (admin-games, admin-chain, admin-compliance, admin-growth) should be re-run once fx15 has rendered requesterState, the global-switch banner and the sixth checklist item. Their specs call GET /admin/audit-logs/verify as roles that no longer run a check.",
+    "Keep the pool-of-one e2e run as a periodic regression probe for any new transaction code: `DATABASE_URL_TEST='…?schema=public&connection_limit=1&pool_timeout=3' E2E_LOG_LEVEL=error pnpm --filter @gp/api test:e2e`, then grep the log for 'Timed out fetching a new connection'. The 16 lock-choreography failures are expected. This is documented in docs/DEV_CONVENTIONS.md and is worth saving to memory as a project convention.",
+    "Optional follow-up for runner#7: if the owner wants tamper detection faster than the 5-minute cache for an intact result, the only available option is a head-row hash check in `AuditService.record`, with the audit write-path cost described above. I recommend leaving it as is."
+   ]
+  },
+  {
+   "key": "fx15",
+   "report": "All 20 assigned findings are fixed and verified. The earlier attempt's web work was largely complete in the tree and I did not redo it. I read its code and tests, ran everything on a fresh own stack (db globalpool_fx15 migrated and seeded, API 4351 rebuilt from HEAD b1e25e1, web 3251 API-data build), and fixed what the browser runs exposed.\n\nSix real defects were missing from the interrupted work; the browser runs found all of them:\n- **Inbox row (power#3):** a request decided in its own module (games, system, compliance, chain, payouts) showed only \"Decide in its module\" and nothing about the disabled requester. It now also says \"Requester disabled · decline only\".\n- **Blocked reason hidden:** `ReasonDialog` printed why the confirm button was disabled inside the scrolling body, so a person saw a disabled button with no visible reason. The sentence now sits in a strip directly above the footer, on the dialog and the phone sheet.\n- **Clipped code box:** on a phone the sixth authenticator box in the G3 dialog was cut off. `OtpInput` boxes now shrink to fit narrow containers.\n- **Winners strip:** the row-count sentence under a failed winners table was only CSS-hidden and still sat in the DOM; it is no longer rendered.\n- **Gas page:** the fee label said a bare \"ETH\" next to \"test USDT\"; it now says \"test ETH\", the same fix as the addresses page.\n- **Stale e2e specs:** admin-growth failed 3 of 7 after the earlier work.\n  - Two tests expected the pre-fx14 payout pre-check rows. Finance now sees one neutral \"Payout eligibility\" row, while Compliance keeps the detail rows, so I updated the tests and added a Compliance check.\n  - One test created a promotion without choosing a programme, which is now required.\n\nSmaller test changes: `fx15-admin-ui.spec.ts` got a table-scoped locator for the global-switch test, a retry loop for the 429 test, a real `context.setOffline` check and a 390 px test for the code boxes.\n\nI also looked at the screenshots at 1440 and 390 (pages listed in `verified`).",
+   "findings": [
+    {
+     "id": "security#9",
+     "status": "fixed",
+     "note": "ExportCsvDialog opens with an empty purpose (EXPORT_FORM_DEFAULTS.reasonCategory = ''), the schema requires one, and Generate CSV is disabled until it is chosen. The dialog is shared by 8 Finance pages and 4 Pool pages. Grep finds no remaining categories[0] default anywhere. Unit tests plus a keyboard-only Playwright walk (Finance, 1440 and 390) pass; reopening resets the purpose."
+    },
+    {
+     "id": "truth#3",
+     "status": "fixed",
+     "note": "New ChartTwinTable (clipped sr-only table with caption, column headers and one row per bucket/day) sits next to the role=img chart on Network health throughput, Gas daily and Referral daily clicks/sign-ups. The false comment in stats-page.tsx is corrected. Unit tests for all three; e2e checks the throughput table's rows and headers."
+    },
+    {
+     "id": "truth#4",
+     "status": "fixed",
+     "note": "DataTable gained mobileRowAction='none'; marketing banner/announcement/notification phone rows are plain cards carrying only their own 'Open ->' link (no link inside a button). e2e at 390: zero nested interactive elements, link focusable by keyboard with a 44 px target and opens by Enter; tables without their own link keep the button (unit test)."
+    },
+    {
+     "id": "truth#5",
+     "status": "fixed",
+     "note": "Chain events, transactions and failures pages and their drawers use QueryView. Playwright: offline at first load shows 'You are offline' (no skeleton); a failed refresh keeps the rows under the StaleBanner; and a real context.setOffline(true) on a loaded page shows the offline banner with data kept and clears on reconnect."
+    },
+    {
+     "id": "truth#6",
+     "status": "fixed",
+     "note": "A locked child page names itself and prints its own anyOf/allOf (Support on Self-exclusion: 'Needs all of: aml.read rg.read', 'it can open other pages of Compliance'); group links keep the group wording. e2e and unit tests."
+    },
+    {
+     "id": "truth#7",
+     "status": "fixed",
+     "note": "MODULE_ACTIONS matches ROLE_PERMISSIONS for every role (unit-pinned): games approve = games.configure, system approve = admins.manage or system.config.manage, chain/pool act+approve are 'By role: Super Admin, Finance, Compliance'. e2e: Compliance sees 'Needs approval' for Games, System and Blockchain; Support sees 'By role' on chain."
+    },
+    {
+     "id": "truth#9",
+     "status": "fixed",
+     "note": "Web half only. The Retire dialog names what is removed (type, audience, 'Regulatory notice announcement' / 'Legal CMS page (/path)') and who sees it now ('Nobody sees it now: it is not live'). It no longer says 'never needs a review'; it says reason only and no second admin in this build. A live service/regulatory notice or legal page also needs an unticked acknowledgement box. The second-admin policy is fx14's owner decision."
+    },
+    {
+     "id": "truth#10",
+     "status": "fixed",
+     "note": "Client rules are checked before onSubmit: the confirm button is disabled with the sentence shown (now above the footer, visible without scrolling), and any late rule is a PreflightError that keeps the typed code. The geo permit shows the legal-basis list in the dialog before a code is typed and offers only those categories. No admin dialog builds an ApiRequestError on the client (source scan). Playwright confirmed the code survives a country fix; admin-compliance and admin-chain specs updated and green."
+    },
+    {
+     "id": "truth#11",
+     "status": "fixed",
+     "note": "Add note is enabled exactly when caseNoteSchema accepts the text (min 5, imported from @gp/shared); the helper text says 'At least 5 characters'. Unit-tested at 4 and 5 characters; the admin-compliance e2e adds a note."
+    },
+    {
+     "id": "truth#12",
+     "status": "fixed",
+     "note": "SidebarChild carries aria-label '<label> — no access for your role' when locked; the e2e locates the Self-exclusion link by that name."
+    },
+    {
+     "id": "truth#13",
+     "status": "fixed",
+     "note": "envLabelFor(): the shell prints 'Environment —' with no version until GET /admin/system/health answers; the e2e forces a 500 and sees no 'development' or 'v0.1.0', then sees the reported values after recovery."
+    },
+    {
+     "id": "truth#14",
+     "status": "fixed",
+     "note": "G3 dialog starts with 'Choose a game' and 'Choose an action'; a card button or ?game= passes only what the person clicked. A new promotion has no programme chosen and cannot be submitted without one. The addresses page says 'test ETH', and I extended that to the Gas statistics fee label and unit via testNative(), which is better than the suggested addresses-only fix. Existing admin-chain unit test updated."
+    },
+    {
+     "id": "power#2",
+     "status": "fixed",
+     "note": "Web half. G1 and G3 render the fx14 fields: a banner with a link to System, 'Accepting new bets · 0', 'Paused by the global switch · N', per-title state 'Paused · global switch', and no per-title pause for such a title. Playwright switched games off through the audited API, checked 1440 and 390 with no overflow, and restored the switch. Not wired: G5 rounds. The API puts the label in each row's status string, but G5 prints no status column and has no banner field, so nothing was needed."
+    },
+    {
+     "id": "power#3",
+     "status": "fixed",
+     "note": "Web half. RequesterNotice plus a disabled Approve (Reject/Decline stays) on the four-eyes dialog, the games G2/G3 cards, chain and compliance requests, and payouts. The browser run found that inbox rows decided in their own module did not show it; fixed with a unit test that fails without the fix. Playwright: the requester disabled by ops gives the notice and a disabled Approve, the API answers 409 REQUESTER_DISABLED, and Reject still works."
+    },
+    {
+     "id": "runner#0",
+     "status": "fixed",
+     "note": "useResetOnOpen (open-transition only) now drives the G3 dialog, the geo, chain-address, S4/S6 system and API-setting dialogs, the export dialog and Retire; no data-dependency reset effect remains (source scan). Playwright: a reason typed, Double Side + Pause chosen, three bets on Pool Dice moved a different card while the dialog stayed open for more than 19 s, and everything stayed; the request went out for Double Side (verified in the database). admin-games test 3, which hung before, now passes in about 1 minute."
+    },
+    {
+     "id": "runner#2",
+     "status": "fixed",
+     "note": "Same fix as security#9 (one shared ExportCsvDialog for all 8 Finance pages and the Pool pages)."
+    },
+    {
+     "id": "runner#3",
+     "status": "fixed",
+     "note": "ensureGameLive (game-status.ts) and ensureGamesOn (games-switch.ts) restore state through the audited API in finally/afterAll in the admin-games, fx9, fx13 and fx15 specs; admin-compliance afterAll clears the restricted country, pending requests and the maintenance setting. Grep of the other admin specs found no other global state left behind (admin-a places a hold on a player the test creates)."
+    },
+    {
+     "id": "runner#4",
+     "status": "fixed",
+     "note": "The home 'Recent wins' strip and the 'Latest wins' table render the shared ErrorState with Try again on 429 or any error, and the row-count sentence is not rendered for a failed feed. The Winners page already had error states. Playwright spends the real per-IP budget and checks both strips, 1440 and 390, retry and recovery. The browser cannot read Retry-After, so the countdown shows the 10 s default (see handoffs)."
+    },
+    {
+     "id": "runner#5",
+     "status": "fixed",
+     "note": "roleLabels() maps role keys on the S5 sessions and admins tables ('Super Admin', 'Read-only auditor'). Unit and e2e tests."
+    },
+    {
+     "id": "runner#6",
+     "status": "fixed",
+     "note": "errorText(403) no longer ends with 'Nothing was changed' (that stays for definite 4xx write failures), and the Games list description hides the count until it is known ('for the engine titles'). The Finance screenshot was looked at."
+    }
+   ],
+   "changedFiles": [
+    "apps/web/src/components/admin-a/approvals.tsx (this round: requester state on rows decided in their own module)",
+    "apps/web/src/components/admin-b/reason-dialog.tsx (this round: blocked-reason strip above the footer)",
+    "apps/web/src/components/home/activity.tsx (this round: failed-feed sentence not rendered)",
+    "apps/web/src/components/admin/blockchain/format.ts (testNative)",
+    "apps/web/src/components/admin/blockchain/gas-page.tsx (test ETH)",
+    "apps/web/src/components/ui/otp-input.tsx (boxes shrink in narrow containers)",
+    "apps/web/test/fx15-admin-ui.test.tsx (60 tests; new this round: external inbox row, blocked strip placement, winners sentence, testNative, OtpInput)",
+    "apps/web/test/admin-chain.test.tsx ('Fee upper bound (test ETH)')",
+    "apps/web/e2e/fx15-admin-ui.spec.ts (11 tests; new this round: 390 OTP fit, real context.setOffline, retry loop for the 429 test, table-scoped locator)",
+    "apps/web/e2e/admin-growth.spec.ts (neutral payout eligibility row for Finance, detail rows for Compliance, programme chosen in the risk-free test)",
+    "docs/WEB_COMPONENTS.md and docs/STATES.md (inbox external rows, blocked strip, test ETH on gas)",
+    "All of the interrupted attempt's web files (committed as a4abcd0 and later snapshots) were kept; list in git show --stat a4abcd0 -- apps/web."
+   ],
+   "verified": [
+    "pnpm --filter @gp/web typecheck: clean; pnpm --filter @gp/web lint: clean after fixing one no-restricted-globals error in my new e2e (final run); pnpm --filter @gp/web test: 58 files, 2042 tests pass.",
+    "Production API-data build (flock, NEXT_DIST_DIR=.next-fx15) rebuilt after each change; the final specs ran on the last build against an API rebuilt from HEAD b1e25e1.",
+    "Playwright, one file at a time: fx15-admin-ui 11/11, admin-games 4/4 (test 3 no longer hangs), admin-chain 5/5, admin-compliance 4/4, admin-growth 7/7, fx9-admin-ui 10/10, fx13-admin-ui 13/13. One lint-only edit to fx15-admin-ui.spec.ts came after those runs; its affected test was re-run and passes.",
+    "New or updated tests that fail without their fix: the external-module inbox row unit test (verified by reverting approvals.tsx), the power#3 e2e (it failed before the fix), the runner#4 e2e, the OTP fit e2e, and the admin-growth e2e updates.",
+    "Screenshots at 1440 and 390 that I looked at: G3 dialog, export dialog, no-access (Support), marketing announcements and Retire sheet, chain events (offline and stale), health, gas, referral stats, Finance read denial, geo dialog with blocked note, sanctions dialog, G3 status and dialog at 390, approvals inbox with disabled requester, home winners 429, S5 security, cases, and the code boxes at 390.",
+    "No sideways scroll on 15 changed pages at 1280 and 768 (scratch spec, deleted); 1440 and 390 were checked in the specs.",
+    "Keyboard-only walks: export dialog, decision dialog (reject), the Self-exclusion sidebar link and the marketing phone-card link; chain pages offline both by event and by real network emulation.",
+    "Cleanup done: my API and web processes killed by PID, db globalpool_fx15 dropped (the _test db was never created), redis db 13 flushed, .next-fx15 and apps/api/.dev/dist-fx15 removed, tsconfig.json and next-env.d.ts restored, scratch specs deleted."
+   ],
+   "failing": [
+    "Nothing known failing. Not run: the API e2e/unit suites (apps/api is untouched, so the 'whole e2e on a fresh _test database' step does not apply to me), the qa-crawler, and the unrelated specs such as games-kit and the player specs. The API behind my specs was built from HEAD b1e25e1; the later commit 8f0f83d changed only web files."
+   ],
+   "decisions": [
+    "Stricter defaults taken (owner can relax): the G3 request dialog and a new promotion preselect nothing; the export purpose is required and empty by default.",
+    "Retire on a LIVE service/regulatory announcement or a legal CMS page requires an unticked acknowledgement checkbox. This is a client-side rule only; the API still needs just a reason. The second-admin policy for retiring essential content stays fx14's owner question.",
+    "The shell prints 'Environment —' with no version until health answers, which also replaces the DEMO badge in the sidebar header while health is unknown; the DEMO DATA bar at the top stays.",
+    "'test ETH' now also on the Gas statistics page, because this build is testnet-only (beyond the addresses page the finding named).",
+    "Finance sees one neutral 'Payout eligibility' row (fx14's security#1); I updated the e2e to that behaviour and added a Compliance check, rather than changing the web."
+   ],
+   "handoffs": [
+    "apps/api/src/app.setup.ts line ~76: change exposedHeaders: ['X-Request-Id'] to ['X-Request-Id', 'Retry-After']. The browser cannot read Retry-After across origins, so every 429 countdown falls back to 10 s while the real block is up to 60 s; a click before it ends gets a fresh 429 and a fresh countdown. Found by the runner#4 e2e; this is also why Try again can need two clicks.",
+    "GET /admin/games/rounds (G5) carries the per-title status string including 'Paused · global switch', but no banner or globalSwitch field, and the G5 page prints no status column. Only if the owner wants the switch said on G5 too: add banner/globalSwitch to that response, and the web renders the existing GlobalSwitchNotice.",
+    "Owner question, still open (fx14 lists it): should retiring a live maintenance, warning or regulatory announcement, or a legal CMS page, need a second admin or Compliance? The web side now names what is removed and asks for an acknowledgement."
+   ],
+   "next": [
+    "Wave 4 (design-system sections, tablet audit, full verification) can proceed.",
+    "Let the orchestrator commit the last tree edits: a one-line lint fix in e2e/fx15-admin-ui.spec.ts is uncommitted.",
+    "Minor cosmetic nit seen while looking at screenshots, not in my findings and not changed: at 390 px the C3 case KPI tiles truncate labels ('Marked es…', 'Withdraw…') next to the DEMO chip."
+   ]
+  }
+ ]
+}

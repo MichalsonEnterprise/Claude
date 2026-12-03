@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/.next
+**/out
+**/coverage
+**/test-results
+**/playwright-report
+**/.dev
+**/.next-*
+.env
+.env.*
+!.env.example
+packages/contracts/cache
+packages/contracts/out
+packages/contracts/broadcast
+*.log
+**/.dist-*

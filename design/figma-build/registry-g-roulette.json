@@ -1,0 +1,38 @@
+{
+ "_note": "Agent g-roulette (RL-01..RL-09). 28 Nov 2026 continuation: all 29 frames exist in Figma (built by an earlier interrupted run whose report was lost; frame names differ from pending/g-roulette scripts). This run inventoried, screenshot-verified every frame and applied targeted fixes. Do NOT run pending/g-roulette/out/* scripts: their frame names differ, so they would create duplicates. Section 'RL Roulette' 32:77136 (page '08 — Games', X=0,Y=0); section 'Games — Mobile Roulette' 34:413029 (page '10 — Mobile Experience', X=182000,Y=0). No new library components.",
+ "sections": {
+  "RL Roulette": "32:77136",
+  "Games — Mobile Roulette": "34:413029"
+ },
+ "frames": {
+  "RL-01 Table — Felt, chips & bet slip / 1440 / Bets placed": "32:77137",
+  "RL-01 Table — Felt, chips & bet slip / 1440 / Empty table": "33:125557",
+  "RL-02 Inside bets — Number selection / 1440 / Corner preview": "33:126472",
+  "RL-03 Outside bets — Red/Black, Odd/Even, dozens, columns / 1440 / Dozen preview": "33:127360",
+  "RL-04 Spinning — Wheel in motion / 1440 / No more bets": "33:202885",
+  "RL-05 Result — 19 Red / 1440 / Win": "33:203859",
+  "RL-05 Result — 19 Red / 1440 / Lose": "33:204841",
+  "RL-06 Bet history — My bets / 1440 / Today": "33:236919",
+  "RL-07 Rules & payouts / 1440 / Default": "33:265868",
+  "RL-08 Provably fair — Verify a spin / 1440 / Verified": "33:290308",
+  "RL-09 Error & limit states / 1440 / Connection lost": "34:337937",
+  "RL-09 Error & limit states / 1440 / Insufficient balance (DEMO account · Available 4.20 USDT)": "34:338888",
+  "RL-09 Error & limit states / 1440 / Table limit exceeded": "34:339796",
+  "RL-09 Error & limit states / 1440 / Daily loss limit reached": "34:340764",
+  "RL-09 Error & limit states / 1440 / Region restricted": "34:341753",
+  "RL-01 Table — Felt, chips & bet slip / 768 / Bets placed": "34:382585",
+  "RL-01 Table — Felt, chips & bet slip / 390 / Bets placed": "34:413030",
+  "RL-02 Inside bets — Number selection / 390 / Bets around 19 (sheet)": "34:452338",
+  "RL-03 Outside bets — Quick-bet sheet / 390 / Red, Odd, 2nd dozen": "34:452805",
+  "RL-04 Spinning — Wheel in motion / 390 / No more bets": "34:484576",
+  "RL-05 Result — 19 Red / 390 / Win": "34:485123",
+  "RL-05 Result — 19 Red / 390 / Lose": "34:485646",
+  "RL-06 Bet history — My bets / 390 / Today": "36:529031",
+  "RL-07 Rules & payouts / 390 / Default": "36:541568",
+  "RL-08 Provably fair — Verify a spin / 390 / Verified": "36:541811",
+  "RL-09 Error & limit states / 390 / Connection lost": "36:508774",
+  "RL-09 Error & limit states / 390 / Insufficient balance (DEMO account · Available 4.20 USDT)": "36:509304",
+  "RL-09 Error & limit states / 390 / Daily loss limit reached": "36:509810",
+  "RL-09 Error & limit states / 390 / Region restricted": "36:510320"
+ }
+}

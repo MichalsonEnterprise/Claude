@@ -1,0 +1,107 @@
+{
+ "_note": "Agent wal-withdraw-a — screens only (no new library components). Page '06 — Wallet & Transactions', section 'WAL-10..14 Withdraw steps 1–5' (36:516030) at X=34000, Y=0: desktop columns x = 120 / 1680 / 3240 / 4800 / 6360 (WAL-10..14), states stacked below their default (+160), tablet 768 row at y=6728. Mobile (MOB-07, steps 1–5): page '10 — Mobile Experience', section 'WAL — Mobile C (Withdraw 1–5)' (152:66270) at X=147000, Y=0, columns x = 120 + i*510. All 25 frames built and screenshot-verified 28 Nov 2026. Scripts: design/figma-build/pending/wal-withdraw-a/v2/ (python3 build.py → out/*.js). Inline pieces (no component exists): bottom-sheet shell (Sheet/Bottom 29:17720 carries fixed deposit copy), limit tiles + daily-limit meter card, receive hero, saved-address radio row, cooldown option cards, format-check list.",
+ "Section/WAL-10..14 Withdraw steps 1–5": {
+  "id": "36:516030"
+ },
+ "WAL-10 Withdraw — Step 1 Select Asset / 1440 / Default": {
+  "id": "36:527247"
+ },
+ "WAL-11 Withdraw — Step 2 Select Network / 1440 / Default": {
+  "id": "36:538883"
+ },
+ "WAL-12 Withdraw — Step 3 Enter Address / 1440 / Default": {
+  "id": "48:26939"
+ },
+ "WAL-12 Withdraw — Step 3 Enter Address / 1440 / Invalid": {
+  "id": "124:45306",
+  "type": "FRAME"
+ },
+ "WAL-12 Withdraw — Step 3 Enter Address / 1440 / Whitelisted": {
+  "id": "124:46116",
+  "type": "FRAME"
+ },
+ "WAL-12 Withdraw — Step 3 Enter Address / 1440 / New-address cooldown": {
+  "id": "124:46914",
+  "type": "FRAME"
+ },
+ "WAL-13 Withdraw — Step 4 Enter Amount / 1440 / Default": {
+  "id": "133:47170",
+  "type": "FRAME"
+ },
+ "WAL-13 Withdraw — Step 4 Enter Amount / 1440 / Min/max — below minimum": {
+  "id": "133:48168",
+  "type": "FRAME"
+ },
+ "WAL-13 Withdraw — Step 4 Enter Amount / 1440 / Over balance": {
+  "id": "133:49053",
+  "type": "FRAME"
+ },
+ "WAL-13 Withdraw — Step 4 Enter Amount / 1440 / Limit reached — separate DEMO scenario (25,000.00 already withdrawn today)": {
+  "id": "133:49928",
+  "type": "FRAME"
+ },
+ "WAL-14 Withdraw — Step 5 Fees & Summary / 1440 / Default": {
+  "id": "139:49799",
+  "type": "FRAME"
+ },
+ "WAL-10 Withdraw — Step 1 Select Asset / 768 / Default": {
+  "id": "151:116052",
+  "type": "FRAME"
+ },
+ "WAL-11 Withdraw — Step 2 Select Network / 768 / Default": {
+  "id": "151:116354",
+  "type": "FRAME"
+ },
+ "WAL-12 Withdraw — Step 3 Enter Address / 768 / Default": {
+  "id": "151:116643",
+  "type": "FRAME"
+ },
+ "WAL-13 Withdraw — Step 4 Enter Amount / 768 / Default": {
+  "id": "151:116950",
+  "type": "FRAME"
+ },
+ "WAL-14 Withdraw — Step 5 Fees & Summary / 768 / Default": {
+  "id": "151:117260",
+  "type": "FRAME"
+ },
+ "Section/WAL — Mobile C (Withdraw 1–5)": {
+  "id": "152:66270",
+  "type": "SECTION"
+ },
+ "MOB-07 · WAL-10 Withdraw — Step 1 Select Asset / 390 / Default — asset sheet": {
+  "id": "152:66271",
+  "type": "FRAME"
+ },
+ "MOB-07 · WAL-11 Withdraw — Step 2 Select Network / 390 / Default — network sheet": {
+  "id": "152:66557",
+  "type": "FRAME"
+ },
+ "MOB-07 · WAL-12 Withdraw — Step 3 Enter Address / 390 / Default": {
+  "id": "152:66808",
+  "type": "FRAME"
+ },
+ "MOB-07 · WAL-12 Withdraw — Step 3 Enter Address / 390 / Invalid": {
+  "id": "157:68503",
+  "type": "FRAME"
+ },
+ "MOB-07 · WAL-12 Withdraw — Step 3 Enter Address / 390 / New-address cooldown — sheet": {
+  "id": "157:68755",
+  "type": "FRAME"
+ },
+ "MOB-07 · WAL-13 Withdraw — Step 4 Enter Amount / 390 / Default": {
+  "id": "157:68981",
+  "type": "FRAME"
+ },
+ "MOB-07 · WAL-13 Withdraw — Step 4 Enter Amount / 390 / Over balance": {
+  "id": "160:69089",
+  "type": "FRAME"
+ },
+ "MOB-07 · WAL-13 Withdraw — Step 4 Enter Amount / 390 / Limit reached — separate DEMO scenario (25,000.00 already withdrawn today)": {
+  "id": "160:69318",
+  "type": "FRAME"
+ },
+ "MOB-07 · WAL-14 Withdraw — Step 5 Fees & Summary / 390 / Default — review sheet": {
+  "id": "160:69533",
+  "type": "FRAME"
+ }
+}

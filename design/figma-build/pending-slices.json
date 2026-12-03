@@ -1,0 +1,128 @@
+{
+ "note": "Slices to (re)run as continuation after the Figma MCP limit throttling (27\u201328 Nov 2026). Run with args ['cont:<key>', ...], max 2 agents at once.",
+ "stopped_before_finishing": [
+  "pub-p1a",
+  "pub-p1b",
+  "pub-p1c",
+  "usr-vip-ref",
+  "adm-games",
+  "adm-growth-sys",
+  "pub-p2",
+  "pub-legal",
+  "promos",
+  "catalog-screens",
+  "mob-patterns",
+  "pub-game-details",
+  "g-roulette",
+  "g-crash",
+  "auth-d",
+  "gp-history"
+ ],
+ "blocked_or_partial": [
+  "wal-withdraw-a",
+  "auth-c",
+  "auth-b",
+  "gp-draw",
+  "gp-hub",
+  "adm-pool",
+  "adm-chain-comp",
+  "adm-finance"
+ ],
+ "after_screens": [
+  "proto-a",
+  "proto-b",
+  "err-a",
+  "err-b"
+ ],
+ "continuation_order_P0_first": [
+  "wal-withdraw-a",
+  "auth-b",
+  "auth-c",
+  "gp-draw",
+  "gp-hub",
+  "auth-d",
+  "adm-pool",
+  "adm-chain-comp",
+  "mob-patterns",
+  "adm-finance"
+ ],
+ "lost_in_container_restart_28nov_0050": [
+  "usr-gaming",
+  "usr-account",
+  "usr-finance",
+  "usr-rg",
+  "g-dice",
+  "g-blackjack",
+  "adm-core",
+  "g-coinflip",
+  "wal-withdraw-a",
+  "auth-b",
+  "auth-c",
+  "gp-draw",
+  "gp-hub",
+  "auth-d",
+  "adm-pool",
+  "adm-chain-comp",
+  "mob-patterns",
+  "adm-finance"
+ ],
+ "resume_plan": {
+  "P0": [
+   "wal-withdraw-a",
+   "auth-b",
+   "auth-c",
+   "gp-draw",
+   "gp-hub",
+   "auth-d",
+   "usr-rg",
+   "usr-account",
+   "usr-gaming",
+   "usr-finance",
+   "adm-core",
+   "adm-pool",
+   "adm-chain-comp",
+   "mob-patterns",
+   "adm-finance"
+  ],
+  "P1": [
+   "g-dice",
+   "g-coinflip",
+   "g-blackjack",
+   "g-roulette",
+   "g-crash",
+   "gp-history",
+   "pub-game-details",
+   "pub-p1a",
+   "pub-p1b",
+   "pub-p1c",
+   "promos",
+   "catalog-screens",
+   "adm-games"
+  ],
+  "P2": [
+   "usr-vip-ref",
+   "adm-growth-sys",
+   "pub-p2",
+   "pub-legal"
+  ],
+  "final": [
+   "proto-a",
+   "proto-b",
+   "err-a",
+   "err-b"
+  ]
+ },
+ "after_limit_reset_28nov": [
+  "g-dice",
+  "g-roulette",
+  "g-coinflip",
+  "g-crash",
+  "g-blackjack",
+  "auth-b (verify AUTH-08/09 desktop)",
+  "gp-hub (GP-04 verify)"
+ ],
+ "note2": "Figma MCP daily/per-minute quota is shared by design agents AND coding agents (get_screenshot). Run continuation with args [\"cont:<slice>\"]; scripts ready in pending/<slice>/out (see README/RUN-ORDER).",
+ "qa_fixes": [
+  "USR-F mobile frame(s) built by usr-finance used round #1,245 pool 46,850.00 \u2014 change to canonical 41,200.00 (pending/usr-finance/m-b.js fixed for future runs)"
+ ]
+}
