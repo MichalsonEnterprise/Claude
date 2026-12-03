@@ -55,7 +55,7 @@ pnpm --filter @gp/api start:dev                     # http://localhost:4000 · /
 - **Errors** always use the shared envelope (`errorEnvelopeSchema`):
   `{"error":{"code":"INSUFFICIENT_FUNDS","message":"…","statusCode":422,"requestId":"…","issues":[…],"details":{…}}}`.
   Codes and HTTP statuses come from `ERROR_HTTP_STATUS` in `@gp/shared/schemas`. A JSON body over the 256 KB limit answers `413 PAYLOAD_TOO_LARGE`
-  (`details.limitBytes`) on every route, never a 500 (fx14, verify3 security#7); an unreadable body is `400` / `415`, a malformed JSON body `400 BAD_REQUEST`.
+  (`details.limitBytes`) on every route, never a 500 (fx14, verify3 security#7); an unreadable body is `400` (a corrupt gzip / invalid data), a malformed JSON body `400 BAD_REQUEST`; **`415` is answered only for an unsupported `Content-Encoding`** — a body sent with another `Content-Type` than the route reads is a validation failure (`400 VALIDATION_FAILED`, re-verification api#9a).
 - **Validation** uses the zod schemas from `@gp/shared/schemas` (nestjs-zod DTOs), so the web and the API validate
   with the same rules. Query strings are coerced (`?page=2&pageSize=20`).
 - **Money** is a decimal string with at most 6 decimals (`"351.75"`), never a float. Format it in the UI with

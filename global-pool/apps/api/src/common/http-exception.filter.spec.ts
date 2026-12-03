@@ -29,7 +29,7 @@ function harness() {
   };
   const req = { method: 'POST', path: '/x', originalUrl: '/games/skyline/bets?q=secret', url: '/games/skyline/bets', headers: {} };
   const host = { getType: () => 'http', switchToHttp: () => ({ getRequest: () => req, getResponse: () => res }) } as unknown as ArgumentsHost;
-  return { res, host };
+  return { res, host, req };
 }
 
 const spies = () => ({
@@ -119,5 +119,30 @@ describe('fx16 (verify4 security#4): a body the middleware could not read is a 4
     const b = harness();
     new AllExceptionsFilter().catch(enc, b.host);
     expect(b.res.statusCode).toBe(415);
+  });
+});
+
+describe('fx23 (re-verification api#12): a request that never reached the logger gets an id in the header AND the envelope', () => {
+  it('no X-Request-Id on the way in: a fresh uuid is created, set on the response and written to error.requestId', () => {
+    spies();
+    const { res, host } = harness();
+    new AllExceptionsFilter().catch(Object.assign(new Error('bad'), { status: 400, expose: true }), host);
+    const id = (res.body as { error: { requestId?: string } }).error.requestId;
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(res.headers['X-Request-Id']).toBe(id);
+  });
+
+  it('a valid id sent by the client is echoed; an invalid one is replaced', () => {
+    spies();
+    const ok = harness();
+    (ok.req.headers as Record<string, string>)['x-request-id'] = 'client-req-12345';
+    new AllExceptionsFilter().catch(Object.assign(new Error('bad'), { status: 400, expose: true }), ok.host);
+    expect((ok.res.body as { error: { requestId?: string } }).error.requestId).toBe('client-req-12345');
+    const bad = harness();
+    (bad.req.headers as Record<string, string>)['x-request-id'] = 'x y\nz';
+    new AllExceptionsFilter().catch(Object.assign(new Error('bad'), { status: 400, expose: true }), bad.host);
+    const id = (bad.res.body as { error: { requestId?: string } }).error.requestId;
+    expect(id).not.toBe('x y\nz');
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
   });
 });

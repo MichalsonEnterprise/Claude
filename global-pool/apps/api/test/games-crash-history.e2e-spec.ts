@@ -110,7 +110,10 @@ describe('Orbit Rush rounds / stats / my-bets summary (CR-05)', () => {
     expect(byRef.body.items.map((r: { number: number }) => r.number)).toEqual([round!.number]);
     const byNum = await t.http().get(`/games/orbit-rush/rounds?search=${round!.number}`).expect(200);
     expect(byNum.body.total).toBe(1);
-    const future = new Date(crashAt + 3_600_000).toISOString();
+    // "future" = an hour after the LATEST crash recorded by anything (this file runs on a database other files wrote to with their own
+    // clocks: an hour after this round's virtual crash time is not always after every other round; flaked once under load)
+    const latest = await t.prisma.crashRound.aggregate({ _max: { crashedAt: true } });
+    const future = new Date(Math.max(crashAt, latest._max.crashedAt?.getTime() ?? 0) + 3_600_000).toISOString();
     const none = await t.http().get(`/games/orbit-rush/rounds?from=${encodeURIComponent(future)}`).expect(200);
     expect(none.body.total).toBe(0);
     await t.http().get('/games/orbit-rush/rounds?search=DROP%20TABLE').expect(400);

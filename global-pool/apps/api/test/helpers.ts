@@ -47,7 +47,12 @@ export const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 export const uid = () => randomUUID().replace(/-/g, '').slice(0, 10);
 
 /** TOTP code `offsetSteps` periods from now (0 = current, 1 = next) — lets a test use two codes in one window. */
-export function totp(secret: string, offsetSteps = 0): Promise<string> {
+export async function totp(secret: string, offsetSteps = 0): Promise<string> {
+  // never generate a code in the last second of a step: the request then reaches the server in the NEXT step and a code that was meant to
+  // be "the current one" is the previous one (the window edge, and the replay bookkeeping keyed by step) — the intermittent e2e failures
+  // seen only under load (re-verification, runner). At most ~1 s of waiting, once in thirty calls.
+  const intoStep = Date.now() % 30_000;
+  if (intoStep > 29_000) await new Promise((resolve) => setTimeout(resolve, 30_000 - intoStep + 50));
   return generate({ secret, epoch: Math.floor(Date.now() / 1000) + offsetSteps * 30 });
 }
 

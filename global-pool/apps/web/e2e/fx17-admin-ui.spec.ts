@@ -214,8 +214,10 @@ test.describe.serial('ADMIN › fx17 UI fixes', () => {
     // Compliance holds users.pii.read: handles and a handle search
     const c = as(osei);
     await open(c, '/admin/compliance/self-exclusion');
+    // the register grows with every run on the same database, so the row of player 0301 is not always on the first page: find it by its handle
+    await expect(c.getByPlaceholder('Search @handle or GP- id')).toBeVisible({ timeout: 30_000 });
+    await c.getByPlaceholder('Search @handle or GP- id').fill('@player_0301');
     await expect(c.getByRole('table', { name: 'Self-exclusions and cooling-off breaks' }).getByText('@player_0301').first()).toBeVisible({ timeout: 30_000 });
-    await expect(c.getByPlaceholder('Search @handle or GP- id')).toBeVisible();
     await expect(c.getByText('Handle shown only with the personal-data permission')).toHaveCount(0);
     await c.screenshot({ path: `${SHOTS}/register-compliance-1440.png` });
   });

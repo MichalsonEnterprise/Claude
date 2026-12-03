@@ -107,6 +107,9 @@ describe('games#3: the published edge is the exact range, rounded outward', () =
     expect(pct(lo).minus(e.minRtpPercent).lt('0.01')).toBe(true); // tight: rounded to the cent, not padded
     expect(pct(hi).lte(e.maxRtpPercent)).toBe(true);
     expect([e.minHouseEdgePercent, e.maxHouseEdgePercent]).toEqual(['1.00', '1.72']);
+    // pinned exactly (re-verification api#12: an upper-bound-only check stayed green when the published maximum was widened to 99.50)
+    expect(money(e.maxRtpPercent).toFixed(2)).toBe('99.00');
+    expect(money(e.minRtpPercent).toFixed(2)).toBe('98.28');
     expect(e.display).toBe('1.00–1.72%');
     expect(e.label).toBe('1.00–1.72% house edge');
   });

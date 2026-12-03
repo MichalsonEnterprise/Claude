@@ -335,6 +335,15 @@ describe('power#4: the "decided in this transaction" proof of the game activatio
       await audit(tx, { id: e.id, name: 'Rec E' }, 'games.status.applied', 'game_status', 'pool-dice');
       await event(tx, await approved(tx, new Date(Date.now() - 30_000)));
     });
+    // the window is TWO-sided (20261204120000): a decision stamped in the future is refused, a few seconds ahead (skew) still passes
+    await refusedWith(/without an approved four-eyes request/, async (tx) => {
+      await audit(tx, { id: e.id, name: 'Rec E' }, 'games.status.applied', 'game_status', 'pool-dice');
+      await event(tx, await approved(tx, new Date(Date.now() + 20 * 60_000)));
+    });
+    await accepted(async (tx) => {
+      await audit(tx, { id: e.id, name: 'Rec E' }, 'games.status.applied', 'game_status', 'pool-dice');
+      await event(tx, await approved(tx, new Date(Date.now() + 30_000)));
+    });
   });
 });
 
