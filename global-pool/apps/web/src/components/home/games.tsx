@@ -28,6 +28,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ROUTES } from '@/components/shell/nav-config';
 import { useOrbitRushLive } from '@/lib/api/games';
 import { useGames } from '@/lib/data/hooks';
+import { LIVE_DATA } from '@/lib/data/source';
 import type { GameView } from '@/lib/data/types';
 import { cn } from '@/lib/utils';
 
@@ -76,6 +77,7 @@ function useTileLive(): TileLive {
     orbitRushLive: orbit.data?.live ?? false,
     poolOpen: Boolean(round),
     poolParticipants: round?.participants ?? null,
+    exampleData: !LIVE_DATA,
   };
 }
 

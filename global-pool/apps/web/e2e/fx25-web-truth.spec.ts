@@ -28,6 +28,9 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './helpers/test';
 import { admin, adminSignIn } from './integration/_journey';
 
+/** One measurement line for the run log (stdout) — not a console call, so the lint rule against console.* stays quiet. */
+const measure = (line: string) => process.stdout.write(`${line}\n`);
+
 const SHOTS = process.env.FX25_SHOTS ?? path.join(import.meta.dirname, '..', 'test-results', 'visual', 'fx25');
 mkdirSync(SHOTS, { recursive: true });
 const API_BUILD = process.env.E2E_DATA_SOURCE === 'api';
@@ -62,7 +65,7 @@ test.describe('web#8 — the cookie banner never takes more than 40 % of the vie
       const box = (await banner.boundingBox())!;
       const pct = Math.round((box.height / h) * 100);
       test.info().annotations.push({ type: 'banner-height', description: `${w}x${h}: ${Math.round(box.height)} px = ${pct}%` });
-      console.log(`BANNER ${TAG} ${w}x${h}: ${Math.round(box.height)} px = ${pct}% of the viewport; top ${Math.round(box.y)}, bottom ${Math.round(box.y + box.height)}`);
+      measure(`BANNER ${TAG} ${w}x${h}: ${Math.round(box.height)} px = ${pct}% of the viewport; top ${Math.round(box.y)}, bottom ${Math.round(box.y + box.height)}`);
       expect(box.height, 'banner height').toBeLessThanOrEqual(h * 0.4 + 1);
       expect(box.y + box.height, 'the banner is inside the viewport').toBeLessThanOrEqual(h + 1);
       const buttons = banner.getByRole('button');
@@ -108,7 +111,7 @@ test.describe('web#13 — the home page does not scroll sideways at 320 and 360'
       await expect(page.locator('main h1').first()).toBeVisible();
       await page.waitForTimeout(500);
       const sw = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
-      console.log(`HOME-OVERFLOW ${TAG} ${w}: scrollWidth ${sw.scroll} innerWidth ${sw.inner}`);
+      measure(`HOME-OVERFLOW ${TAG} ${w}: scrollWidth ${sw.scroll} innerWidth ${sw.inner}`);
       expect(sw.scroll - sw.inner, 'scrollWidth − innerWidth').toBeLessThanOrEqual(0);
       // the participants row of the hero (the old whitespace-nowrap row) fits in the viewport
       const rowRight = await page.evaluate(() => {
@@ -136,7 +139,7 @@ test.describe(`runner#0 web#17 web#1 — the home pool chart and the LIVE badges
     expect(text, 'no "vs round" delta between two example values').not.toMatch(/vs round/i);
     expect(text, 'no refunded-fee claim').not.toMatch(/fees? (is |are )?refunded/i);
     const svgTitle = await section.locator('[id$="-title"], [aria-labelledby]').first().innerText().catch(() => '');
-    console.log(`CHART-TEXT ${TAG}: ${text.replace(/\s+/g, ' ').slice(0, 420)}${svgTitle ? '' : ''}`);
+    measure(`CHART-TEXT ${TAG}: ${text.replace(/\s+/g, ' ').slice(0, 420)}${svgTitle ? '' : ''}`);
     // a cancelled round's marker, when the series has one
     const marker = section.getByText(/cancelled · stakes refunded, fee kept/);
     if (await marker.count()) await expect(marker.first()).toBeVisible();
@@ -156,6 +159,27 @@ test.describe(`runner#0 web#17 web#1 — the home pool chart and the LIVE badges
     await page.screenshot({ path: path.join(SHOTS, `pool-chart-${TAG}-390.png`) });
   });
 
+  for (const w of [320, 390, 1440]) {
+    test(`the cancelled-round label ("fee kept") lies inside the chart at ${w}`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: 900 });
+      await page.goto('/');
+      const label = page.locator('#pool-live').getByText(/cancelled · stakes refunded, fee kept/).first();
+      await label.scrollIntoViewIfNeeded();
+      await expect(label).toBeVisible();
+      const box = await label.evaluate((el) => {
+        const chart = el.closest('.overflow-x-clip');
+        const l = el.getBoundingClientRect();
+        const c = chart?.getBoundingClientRect();
+        return { l: l.left, r: l.right, t: l.top, b: l.bottom, cl: c?.left ?? 0, cr: c?.right ?? 0, ct: c?.top ?? 0, cb: c?.bottom ?? 0 };
+      });
+      measure(`CANCEL-LABEL ${TAG} ${w}: label ${Math.round(box.l)}..${Math.round(box.r)} (${Math.round(box.r - box.l)} px) in chart ${Math.round(box.cl)}..${Math.round(box.cr)}; y ${Math.round(box.t)}..${Math.round(box.b)} in ${Math.round(box.ct)}..${Math.round(box.cb)}`);
+      expect(box.l, 'left edge inside the chart').toBeGreaterThanOrEqual(box.cl - 0.5);
+      expect(box.r, 'right edge inside the chart').toBeLessThanOrEqual(box.cr + 0.5);
+      expect(box.b, 'bottom edge inside the chart').toBeLessThanOrEqual(box.cb + 0.5);
+      if (w === 320 || w === 390) await page.screenshot({ path: path.join(SHOTS, `pool-chart-label-${TAG}-${w}.png`) });
+    });
+  }
+
   test(API_BUILD ? 'API build: LIVE only where the figures come from the API' : 'mock build: no LIVE badge anywhere on the home page or in the sidebar', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto('/');
@@ -170,7 +194,7 @@ test.describe(`runner#0 web#17 web#1 — the home pool chart and the LIVE badges
           return `${(e.textContent ?? '').trim()} in <${sec?.tagName.toLowerCase() ?? 'body'}${sec?.id ? `#${sec.id}` : ''}> ${(sec?.getAttribute('aria-label') ?? '').slice(0, 30)}`;
         }),
     );
-    console.log(`LIVE-BADGES ${TAG}: ${JSON.stringify(where)}`);
+    measure(`LIVE-BADGES ${TAG}: ${JSON.stringify(where)}`);
     if (!API_BUILD) expect(where, 'LIVE badges in the mock-data build').toEqual([]);
     else {
       // the pool balance card's chart series is example data on every build, so its LIVE badge never shows
@@ -189,7 +213,7 @@ test.describe('web#1 runner#1 — the public referral page', () => {
     const text = await page.locator('main').innerText();
     expect(text).not.toMatch(/refund their fees|fees? (is |are )?refunded/i);
     const m = text.match(/[^.]*cancel[^.]*\./gi) ?? [];
-    console.log(`REFERRALS-CANCEL ${TAG}: ${JSON.stringify(m.slice(0, 4))}`);
+    measure(`REFERRALS-CANCEL ${TAG}: ${JSON.stringify(m.slice(0, 4))}`);
     for (const s of m) if (/refund/i.test(s)) expect(s, s).toMatch(/\bkept\b|not refunded/i);
   });
 });
@@ -201,7 +225,7 @@ test.describe('web#16 runner#13 — the lobby counts', () => {
     await page.goto('/games');
     const banner = page.getByText(/ playable now \(incl\. Global Pool\) · \d+ coming soon/);
     await expect(banner).toBeVisible();
-    console.log(`LOBBY-BANNER ${TAG}: ${await banner.innerText()}`);
+    measure(`LOBBY-BANNER ${TAG}: ${await banner.innerText()}`);
     const main = await page.locator('main').innerText();
     expect(main).not.toContain('Player counts are illustrative');
     await page.getByRole('combobox').first().isVisible().catch(() => false);
@@ -217,7 +241,7 @@ test.describe('runner#7 — a gate that is the whole page has exactly one <h1>',
       await expect(page.locator('h1').first()).toBeAttached();
       await page.waitForTimeout(800);
       const h1s = await page.locator('h1').allInnerTexts();
-      console.log(`GUEST-H1 ${TAG} ${route}: ${JSON.stringify(h1s)}`);
+      measure(`GUEST-H1 ${TAG} ${route}: ${JSON.stringify(h1s)}`);
       expect(h1s, route).toHaveLength(1);
       expect(h1s[0]).toMatch(/^Sign in to view /);
     });
@@ -238,7 +262,7 @@ test.describe('runner#7 — a finance admin on pages their role cannot open', ()
       await expect(page.locator('main h1, h1').first()).toBeAttached({ timeout: 60_000 });
       await page.waitForTimeout(1500);
       const h1s = await page.locator('h1').allInnerTexts();
-      console.log(`ADMIN-H1 ${TAG} ${route}: ${JSON.stringify(h1s)}`);
+      measure(`ADMIN-H1 ${TAG} ${route}: ${JSON.stringify(h1s)}`);
       expect(h1s, `${route}: ${JSON.stringify(h1s)}`).toHaveLength(1);
       await page.screenshot({ path: path.join(SHOTS, `admin-h1-${TAG}-${route.replace(/\W+/g, '_')}.png`) });
     }

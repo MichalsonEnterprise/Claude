@@ -6,7 +6,8 @@
  *  - a player count is printed only when a live feed backs it: the Global Pool round's participants (while a round is open)
  *    and the bets in Orbit Rush's current round. The catalogue's own `players` figure is a typed DEMO fixture and is never
  *    printed on a tile;
- *  - the LIVE tag appears only while that live source says so (an open pool round / a running Orbit Rush round).
+ *  - the LIVE tag appears only while that live source says so (an open pool round / a running Orbit Rush round) and never when the
+ *    figures are the mock data source's fixtures (`exampleData`).
  *
  * Pure (no React, no data fetching) so a unit test pins it.
  */
@@ -22,6 +23,11 @@ export interface TileLive {
   poolOpen: boolean;
   /** Participants of the open Global Pool round; null = unknown. */
   poolParticipants: number | null;
+  /**
+   * The open round / counts above are typed DEMO fixtures (the default mock data source), not a live read: the tile may still
+   * show the DEMO-labelled count but never the LIVE tag (fx25, web#17). Omitted = a real feed.
+   */
+  exampleData?: boolean;
 }
 
 export const NO_LIVE: TileLive = {
@@ -49,7 +55,7 @@ export function tileFacts(slug: string, live: TileLive = NO_LIVE): TileFacts {
     return {
       comingSoon,
       players: live.poolOpen ? live.poolParticipants : null,
-      tag: live.poolOpen ? 'live' : undefined,
+      tag: live.poolOpen && !live.exampleData ? 'live' : undefined,
       href,
     };
   }
@@ -57,7 +63,7 @@ export function tileFacts(slug: string, live: TileLive = NO_LIVE): TileFacts {
     return {
       comingSoon,
       players: live.orbitRushLive ? live.orbitRushBets : null,
-      tag: live.orbitRushLive ? 'live' : undefined,
+      tag: live.orbitRushLive && !live.exampleData ? 'live' : undefined,
       href,
     };
   }

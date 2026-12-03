@@ -19,10 +19,10 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
-import { type Page } from '@playwright/test';
+import { type APIRequestContext, type Page } from '@playwright/test';
 
 import { expect, test } from './helpers/test';
-import { admin, adminSignIn, createPlayer } from './integration/_journey';
+import { API, BASE, admin, adminSignIn, createPlayer } from './integration/_journey';
 
 const SHOTS = process.env.FX26_SHOTS ?? path.join(import.meta.dirname, '..', 'test-results', 'visual', 'fx26');
 mkdirSync(SHOTS, { recursive: true });
@@ -34,9 +34,49 @@ const WIDTHS = [
 
 const noPageOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
+/**
+ * The tournament leaderboard has rows only once somebody has a SETTLED Orbit Rush bet in the week, and a freshly seeded database has none
+ * (the earlier run of this spec only passed because other specs had played that game on the same database). So the spec plays one round
+ * itself, with a throw-away DEMO player in its OWN browser context (the page under test stays a guest): a default-stake bet with a 1.01 auto
+ * cash-out through the real play screen, then wait for the standings. Needs the API's crash loop (CRASH_LOOP_ENABLED=true): without it the
+ * message says so (a failure, not a skip).
+ */
+async function ensureStandings(page: Page, request: APIRequestContext) {
+  const rows = async () => ((await (await request.get(`${API}/promotions/tournament`)).json()) as { leaderboard: unknown[] }).leaderboard.length;
+  if ((await rows()) > 0) return;
+  const ctx = await page.context().browser()!.newContext({ baseURL: BASE, viewport: { width: 1440, height: 900 } });
+  try {
+    const player = await ctx.newPage();
+    await signedInPlayer(player, request);
+    await player.goto('/games/orbit-rush');
+    const game = player.getByTestId('crash-game');
+    await expect(game, 'Orbit Rush has no live round: start the API with CRASH_LOOP_ENABLED=true').toHaveAttribute('data-link', 'live', { timeout: 60_000 });
+    let placed = false;
+    for (let attempt = 0; attempt < 8 && !placed; attempt += 1) {
+      await expect(game).toHaveAttribute('data-phase', 'betting', { timeout: 90_000 });
+      const st = (await (await request.get(`${API}/games/orbit-rush/state`)).json()) as { round: { status: string; startedAt: string }; serverTime: string };
+      if (st.round.status !== 'betting' || Date.parse(st.round.startedAt) - Date.parse(st.serverTime) < 4_000) {
+        await expect(game).not.toHaveAttribute('data-phase', 'betting', { timeout: 30_000 });
+        continue;
+      }
+      await player.getByTestId('target-input').fill('1.01');
+      await player.getByTestId('target-input').blur();
+      await player.getByTestId('crash-cta').filter({ visible: true }).click();
+      await expect(player.getByTestId('my-live-bet')).toBeVisible({ timeout: 15_000 });
+      placed = true;
+    }
+    expect(placed, 'a betting window with at least 4 s left').toBe(true);
+    await expect.poll(rows, { message: 'the settled round puts the player on the tournament standings', timeout: 120_000, intervals: [2_000] }).toBeGreaterThan(0);
+  } finally {
+    await ctx.close();
+  }
+}
+
 test.describe('tournament leaderboard', () => {
+  test.describe.configure({ timeout: 360_000 });
   for (const [width, height] of WIDTHS) {
-    test(`${width}: every column of the leaderboard is reachable, the key column is pinned, and the page does not scroll sideways`, async ({ page }) => {
+    test(`${width}: every column of the leaderboard is reachable, the key column is pinned, and the page does not scroll sideways`, async ({ page, request }) => {
+      await ensureStandings(page, request);
       await page.setViewportSize({ width, height });
       await page.goto('/promotions/tournament');
       const wrap = page.locator('[data-slot="table-container"]', { has: page.getByRole('columnheader', { name: 'Prize' }) }).first();

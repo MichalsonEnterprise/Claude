@@ -45,6 +45,7 @@ import {
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useGameCatalogue, useOrbitRushLive, type CatalogueGame } from '@/lib/api/games';
+import { LIVE_DATA } from '@/lib/data/source';
 import { statePreviewEnabled } from '@/lib/home-preview';
 import { useFavourites } from '@/lib/api/rg-history';
 import { useAuth } from '@/lib/auth';
@@ -145,6 +146,7 @@ export function useLobbyTileLive(): TileLive {
     orbitRushLive: orbit.data?.live ?? false,
     poolOpen: r?.status === 'open',
     poolParticipants: r?.status === 'open' ? (r.participants ?? null) : null,
+    exampleData: !LIVE_DATA,
   };
 }
 

@@ -19,6 +19,9 @@ import { cn } from '@/lib/utils';
  * and the chart says it shows EXAMPLE data: no "Live ·" endpoint label, no "Open — live pool" tooltip line.
  */
 
+/** Approximate one-line width of the cancelled-round label at the chart's caption size (used to keep it inside the chart). */
+const LABEL_W = 300;
+
 const H = 260;
 const PAD = { top: 18, right: 18, bottom: 30, left: 46 };
 
@@ -90,9 +93,9 @@ export function PoolBalanceChart({
   useIsomorphicLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    setWidth(Math.max(280, Math.round(el.getBoundingClientRect().width)));
+    setWidth(Math.max(200, Math.round(el.getBoundingClientRect().width)));
     const ro = new ResizeObserver(
-      ([e]) => e && setWidth(Math.max(280, Math.round(e.contentRect.width))),
+      ([e]) => e && setWidth(Math.max(200, Math.round(e.contentRect.width))),
     );
     ro.observe(el);
     return () => ro.disconnect();
@@ -132,6 +135,9 @@ export function PoolBalanceChart({
     } else if (e.key === 'Escape') setHover(null);
   };
   const hp = hover !== null ? points[hover] : undefined;
+  // the cancelled-round label: one line is about LABEL_W px; narrower charts wrap it onto two lines inside the chart
+  const labelWraps = width - 8 < LABEL_W;
+  const labelHalf = Math.min(LABEL_W, width - 8) / 2;
 
   return (
     // overflow-x-clip: the server-rendered chart is 640 px wide until it is measured — it must never make a phone's page scroll
@@ -302,10 +308,14 @@ export function PoolBalanceChart({
       </div>
       {cancelledIdx >= 0 && (
         <span
-          className="pointer-events-none absolute inline-flex -translate-x-1/2 items-center gap-1.5 rounded-sm border border-border-default bg-surface-raised px-2 py-1 text-caption whitespace-nowrap text-text-secondary"
+          className="pointer-events-none absolute inline-flex -translate-x-1/2 items-center gap-1.5 rounded-sm border border-border-default bg-surface-raised px-2 py-1 text-caption text-text-secondary"
           style={{
-            left: Math.min(Math.max(x(cancelledIdx), 110), width - 110),
-            top: Math.min(y(values[cancelledIdx]!) + 14, baseY - 26),
+            // the label ("#1,245 cancelled · stakes refunded, fee kept") is about LABEL_W px on one line: centred on the dip but kept
+            // inside the chart, and wrapped (never clipped) when the chart is narrower than that — "fee kept" must stay readable at 320
+            left: Math.min(Math.max(x(cancelledIdx), labelHalf + 4), width - labelHalf - 4),
+            top: Math.min(y(values[cancelledIdx]!) + 14, baseY - (labelWraps ? 48 : 26)),
+            width: 'max-content',
+            maxWidth: width - 8,
           }}
         >
           <span

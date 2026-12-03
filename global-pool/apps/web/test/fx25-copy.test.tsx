@@ -19,6 +19,8 @@ import { PoolBalanceChart } from '@/components/home/pool-chart';
 import { legalDoc } from '@/components/legal/legal-docs';
 import { STORAGE_INVENTORY, isDocumented, storageOf } from '@/components/legal/storage-inventory';
 import { GUEST_HEADING_ROUTES, GuestPageHeading, guestHeadingFor } from '@/components/shell/guest-heading';
+import { NO_LIVE, tileFacts } from '@/components/games/kit/tile-facts';
+import { presenceOf } from '@/components/games/lobby/game-details';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ANTI_PHISHING_EMAIL_NOTE, EMAIL_DEMO_NOTE } from '@/lib/copy/email';
 import { LICENCE_DEMO_PARTICIPATE, LICENCE_DEMO_SHORT } from '@/lib/copy/licence';
@@ -290,5 +292,21 @@ describe('runner#7 — a gate that IS the whole page renders exactly one h1', ()
     expect(h1s(html(<GuestPageHeading pathname="/wallet/withdraw/WD-9" />))).toBe(1);
     expect(h1s(html(<GuestPageHeading pathname="/account/vip" />))).toBe(0);
     expect(GUEST_HEADING_ROUTES).toContain('/account/kyc/verify');
+  });
+});
+
+describe('web#17 — the Global Pool tile is never tagged LIVE on the mock data source', () => {
+  const open = { ...NO_LIVE, poolOpen: true, poolParticipants: 3166 };
+
+  it('tileFacts: a real feed still tags LIVE; the mock fixtures (exampleData) keep the DEMO count and drop the tag', () => {
+    expect(tileFacts('global-pool', open)).toMatchObject({ players: 3166, tag: 'live' });
+    expect(tileFacts('global-pool', { ...open, exampleData: true })).toMatchObject({ players: 3166, tag: undefined });
+    expect(tileFacts('orbit-rush', { ...NO_LIVE, orbitRushBets: 2, orbitRushLive: true, exampleData: true }).tag).toBeUndefined();
+    expect(tileFacts('orbit-rush', { ...NO_LIVE, orbitRushBets: 2, orbitRushLive: true }).tag).toBe('live');
+  });
+
+  it('the details-page pill has no green live dot for a DEMO round and is labelled as a sample', () => {
+    expect(presenceOf('global-pool', false, null, open)).toMatchObject({ live: true, sample: false });
+    expect(presenceOf('global-pool', false, null, { ...open, exampleData: true })).toMatchObject({ live: false, sample: true });
   });
 });

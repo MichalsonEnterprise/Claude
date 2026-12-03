@@ -31,6 +31,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useCatalogueGame, useOrbitRushLive, type CatalogueGame } from '@/lib/api/games';
 import { useFavourites, useToggleFavourite } from '@/lib/api/rg-history';
 import { useAuth } from '@/lib/auth';
+import { LIVE_DATA } from '@/lib/data/source';
 import { cn } from '@/lib/utils';
 
 import { contentFor } from './game-content';
@@ -131,7 +132,8 @@ export function presenceOf(
   const facts = tileFacts(slug, live);
   if (slug === 'global-pool')
     return facts.players !== null
-      ? { text: `${formatCount(facts.players)} participants in this round`, live: true, sample: false }
+      ? // the mock data source's round is a typed DEMO fixture: no green "live" dot, and the pill says so (fx25, web#17)
+        { text: `${formatCount(facts.players)} participants in this round`, live: !live.exampleData, sample: live.exampleData === true }
       : null;
   if (slug === 'orbit-rush')
     return facts.players !== null
@@ -183,6 +185,7 @@ export function GameDetails({ slug, fallback = false }: { slug: string; fallback
     orbitRushLive: orbit.data?.live ?? false,
     poolOpen: poolRound.data?.status === 'open',
     poolParticipants: poolRound.data?.status === 'open' ? (poolRound.data.participants ?? null) : null,
+    exampleData: !LIVE_DATA,
   });
 
   return (

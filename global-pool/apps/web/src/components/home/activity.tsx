@@ -115,7 +115,7 @@ function RecentWinsStrip() {
         <h2 id="activity-title" className="flex items-center gap-2.5 text-h5 text-text-primary">
           Recent wins
         </h2>
-        <Tabs value={filter} onValueChange={(v) => setFilter(v as WinsFilter)}>
+        <Tabs value={filter} onValueChange={(v) => setFilter(v as WinsFilter)} className="min-w-0 max-w-full">
           <TabsList variant="segmented" aria-label="Filter recent wins">
             <TabsTrigger value="all">All</TabsTrigger>
             <TabsTrigger value="pool">Global Pool</TabsTrigger>
@@ -240,7 +240,7 @@ function LiveBetsTable() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as LiveBetTab)}>
+        <Tabs value={tab} onValueChange={(v) => setTab(v as LiveBetTab)} className="min-w-0 max-w-full">
           <TabsList variant="segmented" aria-label="Activity view">
             <TabsTrigger value="latest">{REAL_FEEDS ? 'Latest wins' : 'Latest entries'}</TabsTrigger>
             <TabsTrigger value="big">Big wins</TabsTrigger>

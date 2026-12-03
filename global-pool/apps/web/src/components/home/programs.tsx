@@ -320,8 +320,8 @@ export function AffiliateSection() {
           </Button>
         }
       />
-      <div className="grid items-start gap-4 laptop:grid-cols-[minmax(0,536fr)_minmax(0,584fr)]">
-        <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-1 items-start gap-4 laptop:grid-cols-[minmax(0,536fr)_minmax(0,584fr)]">
+        <div className="flex min-w-0 flex-col gap-4">
           <PromoBlock
             tone="brand"
             art={
