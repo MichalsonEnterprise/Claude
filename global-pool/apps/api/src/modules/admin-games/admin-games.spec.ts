@@ -347,7 +347,7 @@ describe('catalogue helpers', () => {
     expect(titleState(pool, true, 'live')).toBe('managed_elsewhere');
     // fx8 (truth#13 / #14): Pool Dice truncates its multiplier → a RANGE (exact RTP 98.98–99.00 %), Twenty-One is an approximation,
     // and a catalogue-only title has NO edge and NO provider (null — the web shows a dash), never a made-up value
-    expect(edgeDisplay(dice)).toMatchObject({ kind: 'approx', display: '1.00–1.02%' });
+    expect(edgeDisplay(dice)).toMatchObject({ kind: 'approx', display: '1.00–1.01%' });
     expect(edgeDisplay(slot)).toEqual({ kind: 'none', display: null, detail: null });
     expect(edgeDisplay(toTitle({ ...rawOf('twenty-one', 'simulation'), category: 'table' }))).toMatchObject({
       kind: 'approx',

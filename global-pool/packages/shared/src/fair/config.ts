@@ -110,7 +110,7 @@ export function gameSettingsBounds(slug: string): GameSettingsBounds {
  * a tile or a rules page that says "1.00 % house edge, RTP 99.00 %" for them overstates the return. The ranges below are the exact
  * enumerations of `test/fair/rtp.test.ts` and `test/fx19-games.test.ts`, rounded OUTWARD (the lower RTP down, the upper RTP up):
  *
- *  · Pool Dice      RTP 98.98–99.00 %   (edge 1.00–1.02 %)
+ *  · Pool Dice      RTP 98.99–99.00 %   (edge 1.00–1.01 %; the exact minimum is 98.9903 %, at a 97.24 % win chance)
  *  · Vault Sweeper  RTP 98.28–99.00 %   (edge 1.00–1.72 %; the lowest is 1 mine after 4 gems)
  *  · High Card      RTP 98.46–99.00 % PER CALL (edge 1.00–1.54 %); a run of k calls returns at most 0.99^k (two calls can return 97.37 %)
  *  · Pool Keno      RTP 98.65–99.00 % per payout table (edge 1.00–1.35 %)
@@ -143,21 +143,21 @@ export interface PublishedEdge {
 
 const EXACT: Record<string, { minRtp: string; maxRtp: string; detail: string }> = {
   'pool-dice': {
-    minRtp: '98.98',
+    minRtp: '98.99',
     maxRtp: '99.00',
-    detail: 'Nominal 1.00 %; the exact RTP is 98.98–99.00 % because the multiplier is truncated to 4 decimals.',
+    detail: 'Nominal 1.00 %; the exact RTP is 98.99–99.00 % because the multiplier is truncated to 4 decimals (the lowest, 98.9903 %, is at a 97.24 % win chance).',
   },
   'vault-sweeper': {
     minRtp: '98.28',
     maxRtp: '99.00',
     detail:
-      'Nominal 1.00 %; the exact RTP of a cash-out is 98.28–99.00 % because the multiplier is truncated to 2 decimals (the lowest is 1 mine after 4 gems), so the house edge is up to 1.72 %.',
+      'Nominal 1.00 %; the exact RTP of a cash-out is 98.28–99.00 % because the multiplier is truncated to 2 decimals (the lowest is 1 mine after 4 gems), so the house edge is up to 1.72 %. The range is before the per-bet payout cap: a payout that would pass the cap is paid as the cap, so a very large stake on a high-reward board returns less.',
   },
   'high-card': {
     minRtp: '98.46',
     maxRtp: '99.00',
     detail:
-      'Nominal 1.00 % per call; one call returns 98.46–99.00 % (the run multiplier is truncated to 2 decimals), so the house edge is up to 1.54 % per call. A run of k calls returns at most 0.99^k (two calls can return as little as 97.37 %).',
+      'Nominal 1.00 % per call; one call returns 98.46–99.00 % (the run multiplier is truncated to 2 decimals), so the house edge is up to 1.54 % per call. A run of k calls returns at most 0.99^k (two calls can return as little as 97.37 %). The range is before the per-bet payout cap: a run that reaches the cap is cashed out at the cap.',
   },
   'pool-keno': {
     minRtp: '98.65',
@@ -236,7 +236,7 @@ export function publishedEdgeText(info: Pick<FairGameInfo, 'slug' | 'houseEdgePe
     case 'twenty-one':
       return `≈ ${info.houseEdgePercent}% / ≈ ${info.rtpPercent}% (with basic strategy; depends on the player's decisions)`;
     case 'pool-dice':
-      return `${base} nominal (exact RTP 98.98–99.00% after the multiplier is truncated to 4 decimals; house edge up to ${e.maxHouseEdgePercent}%)`;
+      return `${base} nominal (exact RTP 98.99–99.00% after the multiplier is truncated to 4 decimals; house edge up to ${e.maxHouseEdgePercent}%)`;
     case 'pinfall':
       return `${base} nominal (exact RTP 98.98–99.02% per board; the designed 16-row Medium board returns 99.016%)`;
     case 'pool-keno':

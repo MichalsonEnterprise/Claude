@@ -95,7 +95,7 @@ stream + mappings produce the expected distribution (measured RTP within 4.5 sta
 
 **The published edge is the exact range (verify5 games#3).** Several titles truncate a multiplier, so their exact return is NOT the flat
 nominal 1.00 % / 99.00 % that tiles and rules pages used to print. `publishedEdge()` in `@gp/shared/fair` is the ONE source for every
-surface: Pool Dice RTP 98.98–99.00 % (edge 1.00–1.02 %) · Vault Sweeper 98.28–99.00 % (edge up to 1.72 %: 1 mine after 4 gems) ·
+surface: Pool Dice RTP 98.99–99.00 % (edge 1.00–1.01 %) · Vault Sweeper 98.28–99.00 % (edge up to 1.72 %: 1 mine after 4 gems) ·
 High Card 98.46–99.00 % per call (edge up to 1.54 % per call) · Pool Keno 98.65–99.00 % per table (edge up to 1.35 %) · Pinfall
 98.98–99.02 % per board · Twenty-One ≈ 0.50 % with basic strategy (an approximation: it depends on the player's decisions) · every other
 title exactly its nominal figure. The ranges are the exact enumerations of `test/fair/rtp.test.ts` and `packages/shared/test/fx19-games.test.ts`,

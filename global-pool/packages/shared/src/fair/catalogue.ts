@@ -217,6 +217,7 @@ export const FAIR_GAMES = {
       'One crash point per round, fixed by a hash-chain seed committed before betting opens.',
       'About 1 in 100 rounds crashes instantly at 1.00×. Multipliers are capped at 1,000.00×; open bets cash out there.',
       'Auto cash-out (1.01×–1,000.00×) runs on the server, so it still works if your connection drops.',
+      'The 99.00 % return is the return of the crash distribution for a fixed target. A manual cash-out depends on when your request reaches the server, so a late request can miss the crash: manual play can return less than 99 %.',
     ],
   }),
 } as const satisfies Record<string, FairGameInfo>;

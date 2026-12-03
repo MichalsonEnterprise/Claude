@@ -212,7 +212,7 @@ describe('games#3: the published edge is the exact range where a multiplier is t
     expect(label('high-card')).toBe('1.00–1.54% house edge per call');
     expect(label('pool-keno')).toBe('1.00–1.35% house edge');
     expect(label('pinfall')).toBe('0.98–1.02% house edge');
-    expect(label('pool-dice')).toBe('1.00–1.02% house edge');
+    expect(label('pool-dice')).toBe('1.00–1.01% house edge');
     expect(label('skyline')).toBe('1.00% house edge'); // not truncated: the flat figure stands
     for (const slug of ['vault-sweeper', 'high-card', 'pool-keno', 'pinfall']) {
       const g = by.get(slug)!;

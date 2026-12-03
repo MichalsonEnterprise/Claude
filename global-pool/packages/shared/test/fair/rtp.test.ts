@@ -50,7 +50,7 @@ const E = 1n << 52n;
 const T = 60_000;
 
 describe('exact RTP of the published formulas and tables', () => {
-  it('Pool Dice: every target returns ≤ 99.00 % and ≥ 98.98 % (multiplier truncated to 4 dp)', () => {
+  it('Pool Dice: every target returns ≤ 99.00 % and ≥ 98.99 % (multiplier truncated to 4 dp; the exact minimum is 98.9903 %)', () => {
     for (let t = 1; t <= 9999; t++) {
       for (const condition of ['over', 'under'] as const) {
         const chance = condition === 'over' ? 10_000 - t : t; // in hundredths of a percent
@@ -58,7 +58,7 @@ describe('exact RTP of the published formulas and tables', () => {
         const target = dice.hundredths(t);
         const rtp = money(chance).div(10_000).times(dice.diceMultiplier({ target, condition }));
         expect(rtp.lte('0.99')).toBe(true);
-        expect(rtp.gte('0.9898')).toBe(true);
+        expect(rtp.gte('0.9899')).toBe(true);
       }
     }
   });

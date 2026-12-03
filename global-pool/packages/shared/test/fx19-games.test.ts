@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { FAIR_GAMES, FairError, hilo, keno, mines, plinko, publishedEdge, sha256Hex } from '../src/fair';
+import { dice, FAIR_GAMES, FairError, hilo, keno, mines, plinko, publishedEdge, sha256Hex } from '../src/fair';
 import { money } from '../src/money';
 
 /**
@@ -80,6 +80,23 @@ describe('games#0: the High Card card limit refuses SKIPS only, so a run can alw
 
 describe('games#3: the published edge is the exact range, rounded outward', () => {
   const pct = (m: ReturnType<typeof money>) => m.times(100);
+
+  it('Pool Dice: exact RTP 98.99–99.00 % (the lowest, 98.9903 %, is at a 97.24 % win chance); tight, not padded', () => {
+    let lo = money(1);
+    let hi = money(0);
+    for (let chance = 1; chance <= 9800; chance++) {
+      const rtp = money(chance).div(10_000).times(dice.diceMultiplier({ target: dice.hundredths(chance), condition: 'under' }));
+      if (rtp.lt(lo)) lo = rtp;
+      if (rtp.gt(hi)) hi = rtp;
+    }
+    const e = publishedEdge(FAIR_GAMES['pool-dice']);
+    expect(pct(lo).toFixed(4)).toBe('98.9903');
+    expect(pct(lo).gte(e.minRtpPercent)).toBe(true);
+    expect(pct(lo).minus(e.minRtpPercent).lt('0.01')).toBe(true); // rounded outward to the cent, never padded (re-verification games#3)
+    expect(pct(hi).lte(e.maxRtpPercent)).toBe(true);
+    expect(e.maxRtpPercent).toBe('99.00');
+    expect([e.minHouseEdgePercent, e.maxHouseEdgePercent]).toEqual(['1.00', '1.01']);
+  });
 
   it('Vault Sweeper: exact RTP 98.28–99.00 % (the lowest is 1 mine after 4 gems)', () => {
     let lo = money(1);

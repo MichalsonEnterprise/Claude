@@ -261,7 +261,7 @@ describe('published edge text (fx8: nothing is called "certified")', () => {
   it('Twenty-One is an approximation with basic strategy, Pool Dice / Pinfall / Keno carry their exact RTP range', () => {
     const edge = (slug: string) => fixedGameFacts(slug).find((f) => f.label === 'House edge / RTP')!.value;
     expect(edge('twenty-one')).toMatch(/^≈ 0\.50% \/ ≈ 99\.50% \(with basic strategy/);
-    expect(edge('pool-dice')).toMatch(/exact RTP 98\.98–99\.00%/);
+    expect(edge('pool-dice')).toMatch(/exact RTP 98\.99–99\.00%/);
     expect(edge('pinfall')).toMatch(/99\.016%/);
     expect(edge('pool-keno')).toMatch(/98\.65–99\.00%/);
     expect(edge('skyline')).toBe('1.00% / 99.00%');

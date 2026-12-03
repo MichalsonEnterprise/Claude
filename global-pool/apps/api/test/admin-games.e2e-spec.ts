@@ -242,7 +242,7 @@ describe('ADM-G1 games list', () => {
       engine: true,
       state: 'live',
       // fx8 (truth#13): Pool Dice's multiplier is truncated, so the engine publishes a range (RTP 98.98–99.00 %), not a flat 1.00 %
-      houseEdge: { kind: 'approx', display: '1.00–1.02%' },
+      houseEdge: { kind: 'approx', display: '1.00–1.01%' },
       limits: { minBet: '0.10', maxBet: '1000.00', tableMax: null },
     });
     expect(dicePage.config.label).toMatch(/Published rules|in force/);
