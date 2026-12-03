@@ -1,7 +1,7 @@
 'use client';
 
 import type { KycLevel, KycStatus } from '@gp/shared/enums';
-import { ADMIN_REASON_CATEGORIES } from '@gp/shared/schemas';
+import { ADMIN_REASON_CATEGORIES } from '@gp/shared/schemas-lite';
 import {
   ArrowLeft,
   BadgeCheck,

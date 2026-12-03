@@ -15,7 +15,7 @@ import type {
   NotificationChannel,
   NotificationPreferencesUpdate,
   ProfileUpdate,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import {
   keepPreviousData,
   useMutation,

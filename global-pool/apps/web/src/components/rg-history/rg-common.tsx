@@ -1,12 +1,13 @@
 'use client';
 
-import type { RgStateView } from '@gp/shared/schemas';
+import type { RgStateView } from '@gp/shared/schemas-lite';
 import { Hourglass, Info, ShieldCheck, TrendingDown } from 'lucide-react';
 import * as React from 'react';
 
 import { Card } from '@/components/ui/card';
 import { byWithdrawals, useWithdrawalsState } from '@/components/wallet/account-pause';
 import { useRgState } from '@/lib/api/rg-history';
+import { EMAIL_DEMO_NOTE } from '@/lib/copy/email';
 
 import { MemberOnly, PageShell, PageSkeleton, QueryError, type SubNavItem } from './page-shell';
 import { Bullet } from './ui';
@@ -90,7 +91,7 @@ export function LimitRulesCard() {
         icon={Hourglass}
         tone="pending"
         title="Raise or remove a limit — waits 24 hours"
-        body="We confirm by email when the cool-down starts and again when it ends. Cancel any time before it ends and your current limit stays."
+        body={`Cancel any time before it ends and your current limit stays. ${EMAIL_DEMO_NOTE}`}
       />
       <Bullet
         icon={ShieldCheck}

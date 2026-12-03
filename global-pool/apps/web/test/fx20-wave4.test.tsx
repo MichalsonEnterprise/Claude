@@ -442,10 +442,10 @@ describe('runner#1 ds#7 — cookie banner', () => {
     expect(BANNER_COPY.body).toMatch(/off until you switch them on/);
   });
 
-  it('keeps three equal buttons (same variant and size, nothing pre-set) in one row at ≤ 640 px', () => {
+  it('keeps three equal buttons (same variant and size, nothing pre-set) in one row below 1024 px (fx25 web#8: was ≤ 640 px)', () => {
     expect(src).toContain("variant=\"secondary\"");
-    expect(src).toContain('max-[640px]:flex-row');
-    expect(src).toContain('max-[640px]:flex-1');
+    expect(src).toContain('flex shrink-0 flex-row');
+    expect(src).toContain('max-lg:flex-1');
     expect(src.match(/<Button variant="secondary" size="l" className=\{CHOICE_COMPACT\}/g)).toHaveLength(3);
     for (const label of ['Accept all', 'Reject non-essential', 'Preferences']) expect(src).toContain(label);
     expect(src).not.toMatch(/defaultChecked|checked=\{true\}|useState\(true\)/);
@@ -674,7 +674,7 @@ describe('web#13 — signed-out visitors get a page heading', () => {
   });
 
   it('covers exactly the member-only routes that render no heading for a guest — never a route with its own <h1>', () => {
-    expect(GUEST_HEADING_ROUTES).toHaveLength(23);
+    expect(GUEST_HEADING_ROUTES).toHaveLength(24); // fx25: + /account/kyc/verify
     for (const own of ['/account/vip', '/account/vip/rewards', '/', '/games', '/history', '/wallet/deposit/x', null, undefined]) {
       expect(guestHeadingFor(own), String(own)).toBeNull();
     }

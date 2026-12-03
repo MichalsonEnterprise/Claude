@@ -147,7 +147,7 @@ function FaqList() {
           className={cn(card, 'group/faq overflow-hidden data-[state=open]:border-border-default')}
         >
           <Accordion.Header>
-            <Accordion.Trigger className="flex min-h-[72px] w-full items-center gap-3 px-6 text-left text-body-m text-text-primary outline-none hover:bg-surface-hover focus-visible:bg-surface-hover">
+            <Accordion.Trigger className="flex min-h-[72px] w-full items-center gap-3 px-6 text-left text-body-m text-text-primary hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus">
               <CircleHelp
                 aria-hidden
                 className="size-[18px] shrink-0 text-icon-muted group-data-[state=open]/faq:text-icon-brand"

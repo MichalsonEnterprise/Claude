@@ -5,7 +5,7 @@ import type {
   ExclusionRow,
   RgWeekBucket,
   ScreeningRow,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 
 import type { Tone } from '@/components/admin-b/primitives';
 

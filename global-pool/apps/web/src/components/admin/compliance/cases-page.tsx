@@ -5,7 +5,7 @@
  * A case adds append-only notes and the existing escalate / dismiss / close decision (reason + 2FA, audited). Nothing here
  * freezes an account, holds or moves funds, or tells the player: a restriction is the existing four-eyes flow.
  */
-import { caseNoteSchema, type CaseDetail, type CaseRow, type CaseView } from '@gp/shared/schemas';
+import { caseNoteSchema, type CaseDetail, type CaseRow, type CaseView } from '@gp/shared/schemas-lite';
 import { CircleHelp, EyeOff, Flag, Gauge, ShieldAlert, ShieldCheck, Wallet } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';

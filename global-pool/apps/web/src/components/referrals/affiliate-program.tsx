@@ -39,6 +39,7 @@ import {
   estimateCommission,
   parseCountInput,
 } from '@gp/shared/referrals';
+import { CANCELLED_NO_COMMISSION } from '@/lib/copy/rounds';
 import { cn } from '@/lib/utils';
 
 import { PAYOUT_KYC, fmt, fmtInt } from './format';
@@ -442,8 +443,8 @@ function Calculator() {
             ))}
           </div>
           <p className="text-caption text-text-tertiary">
-            An entry qualifies when its round settles and the player has finished KYC. Entries
-            refunded from cancelled rounds earn nothing.
+            An entry qualifies when its round settles and the player has finished KYC.{' '}
+            {CANCELLED_NO_COMMISSION}
             {capped
               ? ` The calculator caps inputs at ${fmtInt(CALCULATOR.max.players)} players and ${fmtInt(CALCULATOR.max.entriesPerPlayer)} entries.`
               : ''}
@@ -493,7 +494,7 @@ function Payouts() {
     {
       icon: Activity,
       title: 'Accrues round by round',
-      body: 'Added after each round draws and settles. Entries refunded from cancelled rounds earn nothing.',
+      body: `Added after each round draws and settles. ${CANCELLED_NO_COMMISSION}`,
       when: 'Per round',
     },
     {

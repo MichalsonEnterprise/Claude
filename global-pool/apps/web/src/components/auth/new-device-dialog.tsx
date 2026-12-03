@@ -9,6 +9,7 @@ import { ROUTES } from '@/components/shell/nav-config';
 import { Button } from '@/components/ui/button';
 import { authApi, authKeys, type NewDeviceAlert } from '@/lib/api/auth';
 import { useAuth } from '@/lib/auth/context';
+import { ANTI_PHISHING_EMAIL_NOTE, EMAIL_DEMO_NOTE } from '@/lib/copy/email';
 
 import {
   AuthModal,
@@ -148,10 +149,10 @@ export function NewDeviceDialog({
             }
           >
             {email && (
-              <Point icon={Mail} title={`We also email ${email} about new sign-ins`}>
+              <Point icon={Mail} title={`E-mail alerts to ${email} about new sign-ins`}>
                 {code
-                  ? `Real emails show your anti-phishing code ${code}. No code — it isn’t from us.`
-                  : 'Set an anti-phishing code in Security settings to spot fake emails.'}
+                  ? `Your anti-phishing code is ${code}. ${ANTI_PHISHING_EMAIL_NOTE}`
+                  : `Set an anti-phishing code in Security settings to spot fake e-mails. ${EMAIL_DEMO_NOTE}`}
               </Point>
             )}
             <Point icon={ShieldCheck} title="Answering is safe">

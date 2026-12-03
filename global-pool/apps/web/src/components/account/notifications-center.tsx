@@ -30,6 +30,7 @@ import {
   type NotificationView,
   type PreferencesView,
 } from '@/lib/api/account';
+import { ANTI_PHISHING_EMAIL_NOTE, EMAIL_DEMO_NOTE } from '@/lib/copy/email';
 import { cn } from '@/lib/utils';
 
 import { notificationVisual } from './dashboard/sections';
@@ -246,8 +247,8 @@ export function NotificationCenter() {
               </span>
             </div>
             <p className="text-body-s text-text-secondary">
-              Our emails always show this code. No code or a different one? Don’t click any links —
-              forward the email to our security team.
+              {ANTI_PHISHING_EMAIL_NOTE} An e-mail with no code or a different one isn’t from us: don’t
+              click any links in it.
             </p>
             {!me.data?.security.antiPhishingCode && (
               <Link
@@ -357,7 +358,7 @@ function DeliveryRail() {
       <div>
         <h2 className="text-h5">What we notify you about</h2>
         <p className="text-caption text-text-tertiary">
-          In-app always; email for the ones you keep on.
+          In-app always; e-mail is a per-category choice. {EMAIL_DEMO_NOTE}
         </p>
       </div>
       {!prefs.data && prefs.isError ? (

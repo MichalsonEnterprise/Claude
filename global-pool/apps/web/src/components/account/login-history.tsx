@@ -28,6 +28,7 @@ import {
   type LoginFilter,
   type LoginHistoryView,
 } from '@/lib/api/account';
+import { EMAIL_DEMO_NOTE } from '@/lib/copy/email';
 import { cn } from '@/lib/utils';
 
 import { deviceIcon } from './devices-sessions';
@@ -360,8 +361,8 @@ export function LoginHistoryPage() {
           </h2>
           <p className="text-body-s text-text-secondary">
             You sign in with a one-time email code, a social login or your wallet — there is no
-            password to guess. After 5 wrong 2FA codes we pause sensitive actions for 15 minutes and
-            email you.
+            password to guess. After 5 wrong 2FA codes we pause sensitive actions for 15 minutes.{' '}
+            {EMAIL_DEMO_NOTE}
           </p>
         </Card>
       </div>

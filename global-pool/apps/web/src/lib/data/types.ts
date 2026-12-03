@@ -52,6 +52,11 @@ export interface PoolHistory {
   points: PoolHistoryPoint[];
   minPool: string;
   isDemo: boolean;
+  /**
+   * True only when the series is read from the API. There is no daily pool-history endpoint yet, so the series is the typed mock
+   * in BOTH data sources: `false` — the chart then says "Example data" and never "Live" / a delta "vs round" (runner#0).
+   */
+  live: boolean;
 }
 
 export type FeedEntryView = FeedEntry & { isDemo?: boolean };

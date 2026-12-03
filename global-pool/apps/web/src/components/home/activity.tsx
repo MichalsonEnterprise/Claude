@@ -209,7 +209,7 @@ function ResultCell({ bet }: { bet: LiveBet }) {
     return (
       <span
         className={cn(
-          'inline-flex h-6 items-center gap-1 rounded-full px-2 text-[12px] font-medium',
+          'inline-flex h-6 items-center gap-1 rounded-full px-2 text-[12px] font-medium whitespace-nowrap',
           r.status === 'awaiting_draw' && 'bg-status-pending-tint text-status-pending',
           r.status === 'settled' && 'bg-status-success-tint text-text-success',
           r.status === 'cancelled' && 'bg-surface-pressed text-text-secondary',
@@ -396,7 +396,7 @@ function LiveBetsTable() {
               {!REAL_FEEDS
                 ? EXAMPLE_FEED_NOTE
                 : tab === 'rounds'
-                  ? 'The latest settled and cancelled Global Pool rounds · cancelled rounds are refunded to Owed.'
+                  ? 'The latest settled and cancelled Global Pool rounds · a cancelled round refunds the stakes to Owed and keeps the platform fee.'
                   : tab === 'big'
                     ? `The biggest Global Pool prizes of the last 30 days (test USDT, DEMO rounds). “Hidden player” = not named publicly.`
                     : `The latest ${data.length} settled wins of the last 7 days. “Hidden player” = not named publicly.`}

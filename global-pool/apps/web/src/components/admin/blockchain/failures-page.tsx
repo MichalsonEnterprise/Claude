@@ -7,7 +7,7 @@
  * it runs INLINE when the second admin approves (the API process signs and sends there; nothing is queued), with the same
  * amount to the same destination (neither can be edited). There is no "return to player" and no manual payout.
  */
-import type { ChainFailureRow, ChainFailuresResponse, ChainFailureView } from '@gp/shared/schemas';
+import type { ChainFailureRow, ChainFailuresResponse, ChainFailureView } from '@gp/shared/schemas-lite';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
 import * as React from 'react';
 

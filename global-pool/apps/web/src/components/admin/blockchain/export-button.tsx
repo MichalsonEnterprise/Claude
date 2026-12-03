@@ -6,7 +6,7 @@
  * spreadsheet-formula guard and ONE hash-chained audit row. Nothing is generated in the browser any more; the browser only
  * saves the file the API returned. Needs chain read access + `reports.export`.
  */
-import type { ChainExportDataset, ChainExportResult } from '@gp/shared/schemas';
+import type { ChainExportDataset, ChainExportResult } from '@gp/shared/schemas-lite';
 import { Download, Lock } from 'lucide-react';
 import * as React from 'react';
 

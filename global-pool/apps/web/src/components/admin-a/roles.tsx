@@ -8,7 +8,7 @@
  */
 import { PERMISSION_LABEL, type Permission } from '@gp/shared/enums';
 import { formatDateTimeUTC, formatDateUTC } from '@gp/shared/format';
-import { ADMIN_CONSOLE_REASON_CATEGORIES } from '@gp/shared/schemas';
+import { ADMIN_CONSOLE_REASON_CATEGORIES } from '@gp/shared/schemas-lite';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Ban,

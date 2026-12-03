@@ -5,7 +5,7 @@
  * cannot be edited, hidden or re-ordered here. They are the platform's own rows (round steps with their receipts,
  * fulfilled randomness requests, deposit / withdrawal transfers) mirrored from the chain, not a separate indexer.
  */
-import type { ChainEventCategory, ChainEventRow, ChainEventsResponse } from '@gp/shared/schemas';
+import type { ChainEventCategory, ChainEventRow, ChainEventsResponse } from '@gp/shared/schemas-lite';
 import { Eye, Radio } from 'lucide-react';
 import * as React from 'react';
 

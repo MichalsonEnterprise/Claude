@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { WELCOME_OFFER } from '@gp/shared/promotions';
-import { emailSchema } from '@gp/shared/schemas';
+import { emailSchema } from '@gp/shared/schemas-lite';
 import {
   ArrowLeft,
   CircleCheck,
@@ -378,7 +378,7 @@ function EmailView({
         {signUp ? 'Already have an account?' : 'New to GLOBAL POOL?'}{' '}
         <button
           type="button"
-          className="text-label-m text-text-brand hover:underline focus-visible:underline focus-visible:outline-none"
+          className="text-label-m text-text-brand hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
           onClick={() =>
             ui.dialog &&
             ui.openDialog({

@@ -98,7 +98,7 @@ export function BetHistory<B extends GameBetView>({
               aria-pressed={filter === f}
               onClick={() => setFilter(f)}
               className={cn(
-                'h-9 min-w-11 rounded-sm px-3 text-label-m capitalize text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus tablet:h-8',
+                'touch-target h-9 rounded-sm px-3 text-label-m capitalize text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus tablet:h-8 lg:min-w-11',
                 filter === f && 'bg-surface-raised text-text-primary shadow-elevation-1',
               )}
             >

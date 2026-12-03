@@ -175,7 +175,7 @@ export function denseAggregate(value: string, unit = 'USDT'): string {
   return `${body}${unit ? ` ${unit}` : ''}`;
 }
 
-/** Shares: integers in legends and donuts; one decimal when a part is under 10%. */
+/** One share on its own (no siblings to add up with): integers; one decimal when the part is under 10%. */
 export function sharePercent(part: string, total: string): string {
   const t = new MoneyDecimal(total);
   if (t.isZero()) return MISSING;
@@ -183,6 +183,30 @@ export function sharePercent(part: string, total: string): string {
   return pct.lt(10)
     ? `${pct.toDecimalPlaces(1, MoneyDecimal.ROUND_HALF_UP).toFixed(1)}%`
     : `${pct.toDecimalPlaces(0, MoneyDecimal.ROUND_HALF_UP).toFixed(0)}%`;
+}
+
+/**
+ * The share labels of ALL the parts of one chart, so they add up to exactly 100% (fx25, web#15: independent half-up rounding of
+ * 0.10 : 0.70 printed 13% + 88% = 101%). Largest-remainder (Hamilton) rounding, in decimal arithmetic only: each exact share is
+ * floored at the label precision, then the leftover units go to the parts with the biggest remainders (a tie goes to the earlier
+ * part). Integers; when any part is under 10% (it would need a decimal) EVERY label of the chart gets one decimal, because
+ * a mix of "45%" and "4.6%" cannot add up to 100 exactly. Zero total → "—" for every part.
+ */
+export function sharePercents(values: readonly string[]): string[] {
+  const total = values.reduce((s, v) => s.plus(v), new MoneyDecimal(0));
+  if (total.isZero()) return values.map(() => MISSING);
+  const exact = values.map((v) => new MoneyDecimal(v).div(total).times(100));
+  const decimals = exact.some((p) => p.gt(0) && p.lt(10)) ? 1 : 0;
+  const scale = 10 ** decimals;
+  const units = exact.map((p) => p.times(scale));
+  const floors = units.map((u) => u.floor());
+  const out = floors.map((f) => f.toNumber());
+  let left = 100 * scale - out.reduce((a, b) => a + b, 0);
+  const order = units
+    .map((u, i) => ({ i, rem: u.minus(floors[i]!) }))
+    .sort((a, b) => b.rem.comparedTo(a.rem) || a.i - b.i);
+  for (let k = 0; left > 0 && order.length > 0; k = (k + 1) % order.length, left -= 1) out[order[k]!.i]! += 1;
+  return out.map((u) => `${new MoneyDecimal(u).div(scale).toFixed(decimals)}%`);
 }
 
 /** Probabilities, odds and SLOs: exactly 2 decimals, never rounded up; "≈" when approximate. */

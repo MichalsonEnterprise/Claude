@@ -69,6 +69,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useWinners, useWinnersSummary, type WinnersFilters } from '@/lib/api/community';
 import { useAuth } from '@/lib/auth';
+import { CANCELLED_ROUND_LABEL } from '@/lib/copy/rounds';
 import { cn } from '@/lib/utils';
 
 import {
@@ -346,7 +347,7 @@ function StatsStrip({ summary }: { summary: WinnersSummaryView }) {
             <>
               Rounds {lr.numbers.map(roundLabel).join(', ')}
               {lr.cancelledNumbers.length > 0 &&
-                ` · ${lr.cancelledNumbers.map(roundLabel).join(', ')} ${lr.cancelledNumbers.length === 1 ? 'was' : 'were'} cancelled and refunded`}
+                ` · ${lr.cancelledNumbers.map(roundLabel).join(', ')} ${CANCELLED_ROUND_LABEL}`}
             </>
           ) : (
             'No round has been settled yet.'

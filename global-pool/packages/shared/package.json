@@ -99,6 +99,16 @@
         "default": "./dist/schemas.cjs"
       }
     },
+    "./schemas-lite": {
+      "import": {
+        "types": "./dist/schemas-lite.d.ts",
+        "default": "./dist/schemas-lite.js"
+      },
+      "require": {
+        "types": "./dist/schemas-lite.d.cts",
+        "default": "./dist/schemas-lite.cjs"
+      }
+    },
     "./types": {
       "import": {
         "types": "./dist/types.d.ts",
@@ -196,6 +206,9 @@
       ],
       "schemas": [
         "./dist/schemas.d.ts"
+      ],
+      "schemas-lite": [
+        "./dist/schemas-lite.d.ts"
       ],
       "types": [
         "./dist/types.d.ts"

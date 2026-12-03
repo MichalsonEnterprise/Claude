@@ -50,7 +50,7 @@ export function SearchInput({
   return (
     <InputGroup
       size={size}
-      className={cn('bg-surface-default max-tablet:h-11 max-tablet:min-h-11', groupClassName)}
+      className={cn('bg-surface-default', groupClassName)}
     >
       <Search
         aria-hidden

@@ -1,6 +1,6 @@
 'use client';
 
-import type { RgLimitView, RgSessionView } from '@gp/shared/schemas';
+import type { RgLimitView, RgSessionView } from '@gp/shared/schemas-lite';
 import { formatDuration } from '@gp/shared/format';
 import { PauseCircle, ShieldCheck, Timer } from 'lucide-react';
 import Link from 'next/link';

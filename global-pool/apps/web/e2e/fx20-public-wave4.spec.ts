@@ -310,7 +310,7 @@ test.describe('web#2 web#3 web#0 — the lobby claims only what the platform has
     await expect(page.getByRole('combobox', { name: 'Sort games' })).toContainText('Popular (DEMO)');
     const tile = page.getByRole('link', { name: /^Baccarat Lounge — .*Coming soon$/ }).first();
     await expect(tile).not.toHaveAttribute('aria-label', /players/);
-    await expect(page.getByText(/ playable now · \d+ coming soon/)).toBeVisible();
+    await expect(page.getByText(/ playable now \(incl\. Global Pool\) · \d+ coming soon/)).toBeVisible();
     await page.screenshot({ path: path.join(SHOTS, 'games-1440.png') });
   });
 

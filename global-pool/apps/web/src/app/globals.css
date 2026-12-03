@@ -23,6 +23,34 @@
   }
 }
 
+/* Touch targets (fx26, re-verify webSkeptic#4 / runner#6): below `lg` (1024px, the same break `Button` and `IconButton` use with
+ * `max-lg:min-h-11`) an interactive control has a hit area of at least 44 x 44 px. ONE utility, so the rule is stated once:
+ *   - `touch-target` on the control grows its box to 44 x 44 (header logo, balance chip, tab / chip / pill triggers, inputs, selects, footer
+ *     links). A text link also needs `inline-flex items-center` (a plain inline `<a>` ignores min-height, a block link keeps its text on top).
+ *   - `touch-target` + `data-hit="pad"` keeps the visual size and adds an invisible 44 x 44 hit area (an ::after) to a control that must stay
+ *     small to look right (checkbox, switch, copy icon). The control must not use its own ::after; layout is not moved.
+ *   - do NOT put it on a link inside a sentence: WCAG 2.5.8 exempts inline text links (the target is the sentence, not the word).
+ *   - desktop density is untouched (everything is inside the media query), so a control that is 32 px high at >= 1024 still is.
+ * Do not combine it with another `min-h-*` / `min-w-*` on the same element (two competing minimums); use `lg:min-h-*` for the desktop value.
+ * `test/fx26-touch-target.test.ts` compiles this file and pins both forms and the controls that use them. */
+@utility touch-target {
+  @media (width < 64rem) {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+    &[data-hit='pad'] {
+      min-height: 0;
+      min-width: 0;
+      position: relative;
+      &::after {
+        content: '';
+        position: absolute;
+        inset-block: min(0px, calc((100% - 2.75rem) / 2));
+        inset-inline: min(0px, calc((100% - 2.75rem) / 2));
+      }
+    }
+  }
+}
+
 @theme {
   --animate-shimmer: gp-shimmer 1.6s linear infinite;
   --animate-live-pulse: gp-live-pulse 1.8s ease-in-out infinite;
@@ -146,6 +174,14 @@ html[data-gp-cookie='open'] {
 
   [hidden] {
     display: none !important;
+  }
+
+  /* Breadcrumb trails are stand-alone links in a list (not inline in a sentence): below `lg` each crumb is a 44 px target (fx26). One rule
+   * for the ~19 hand-written trails instead of 19 edits; they are all `<nav aria-label="Breadcrumb">`. */
+  @media (width < 64rem) {
+    nav[aria-label='Breadcrumb'] a {
+      @apply touch-target inline-flex items-center;
+    }
   }
 }
 

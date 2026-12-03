@@ -16,7 +16,7 @@ import {
 } from '@gp/shared/enums';
 import { formatDateTimeUTC, formatHandle } from '@gp/shared/format';
 import { formatUSDT } from '@gp/shared/money';
-import { ADMIN_CONSOLE_REASON_CATEGORIES } from '@gp/shared/schemas';
+import { ADMIN_CONSOLE_REASON_CATEGORIES } from '@gp/shared/schemas-lite';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownToLine,

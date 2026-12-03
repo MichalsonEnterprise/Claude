@@ -1,6 +1,7 @@
 import { formatDateTimeUTC } from '@gp/shared/format';
 import * as React from 'react';
 
+import { ANTI_PHISHING_EMAIL_NOTE } from '@/lib/copy/email';
 import { cn } from '@/lib/utils';
 
 import { Alert, type AlertType } from './alert';
@@ -93,11 +94,11 @@ export function securityWarningCopy(
       return p.code
         ? {
             title: `Your anti-phishing code: ${p.code}`,
-            body: 'Every genuine GLOBAL POOL email shows this code. No code, or a different one? Don’t click anything — it isn’t from us.',
+            body: `${ANTI_PHISHING_EMAIL_NOTE} An e-mail with no code, or a different one? Don’t click anything — it isn’t from us.`,
           }
         : {
             title: 'Set an anti-phishing code',
-            body: 'Add a code that only you and GLOBAL POOL know. Every genuine email will show it, so fake ones are easy to spot.',
+            body: `Add a code that only you and GLOBAL POOL know, so fake messages are easy to spot. ${ANTI_PHISHING_EMAIL_NOTE}`,
           };
     case 'unverified-contract':
       return {

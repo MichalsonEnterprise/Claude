@@ -24,7 +24,10 @@ import { ErrorState } from '@/components/ui/error-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { isHiddenPlayer, publicPlayerInitials, publicPlayerLabel } from '@/components/pool/public-player';
 import { ROUTES } from '@/components/shell/nav-config';
+import { LICENCE_DEMO_SHORT } from '@/lib/copy/licence';
+import { CANCELLED_AT_CLOSE } from '@/lib/copy/rounds';
 import { useEntriesFeed, usePoolHistory } from '@/lib/data/hooks';
+import { LIVE_DATA } from '@/lib/data/source';
 import type { FeedEntryView, RoundView } from '@/lib/data/types';
 import { cn } from '@/lib/utils';
 
@@ -38,14 +41,21 @@ const card = 'rounded-xl border border-border-subtle bg-surface-default';
 
 // ── chart card ──────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The chart card. Its series is only "live" when the API serves one (`history.live`, and only in the API data source): today there
+ * is no daily pool-history endpoint, so the card says EXAMPLE data — no LIVE badge, no "vs round" delta (a delta between two example
+ * rounds is not a statement about the current pool), no "Live ·" in the chart — and it can no longer contradict the real hero
+ * POOL BALANCE printed above it (runner#0, wave-4 re-verification).
+ */
 function PoolBalanceCard() {
   const { scenario, snapshot } = useHomeView();
   const history = usePoolHistory(scenario);
   const points = history.data?.points ?? [];
+  const live = LIVE_DATA && history.data?.live === true;
   const last = points.at(-1);
   const prev = points.at(-2);
   const delta =
-    last && prev && Number(prev.pool) > 0
+    live && last && prev && Number(prev.pool) > 0
       ? money(last.pool).minus(prev.pool).div(prev.pool).times(100).toDecimalPlaces(1, 4)
       : null;
   return (
@@ -61,7 +71,17 @@ function PoolBalanceCard() {
             · USDT
           </p>
         </div>
-        {history.data?.isDemo && <DemoBadge size="s" />}
+        <span className="flex shrink-0 items-center gap-1.5">
+          {!live && (
+            <span
+              data-testid="example-data-chip"
+              className="inline-flex h-5 items-center rounded-full border border-border-default bg-surface-raised px-2 text-[11px] font-medium text-text-secondary"
+            >
+              Example data
+            </span>
+          )}
+          {history.data?.isDemo && <DemoBadge size="s" />}
+        </span>
       </header>
       {last ? (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -93,13 +113,18 @@ function PoolBalanceCard() {
               </span>
             </span>
           )}
-          {snapshot.current && <StatusBadge status="live" uppercase />}
+          {live && snapshot.current && <StatusBadge status="live" uppercase />}
         </p>
       ) : (
         <Skeleton className="h-8 w-60" />
       )}
       {history.data ? (
-        <PoolBalanceChart points={points} minPool={history.data.minPool} className="-ml-1" />
+        <PoolBalanceChart
+          points={points}
+          minPool={history.data.minPool}
+          live={live}
+          className="-ml-1"
+        />
       ) : (
         <Skeleton className="h-[260px] w-full" />
       )}
@@ -183,7 +208,7 @@ function LatestEntriesCard() {
         <h3 className="text-label-l text-text-primary">
           {round ? 'Latest entries' : `Round ${formatRoundNumber(snapshot.last.number)} winners`}
         </h3>
-        {round && <StatusBadge status="live" uppercase />}
+        {LIVE_DATA && round && <StatusBadge status="live" uppercase />}
         {snapshot.isDemo && <DemoBadge size="s" className="ml-auto" />}
       </header>
       {round && !feed.data && feed.isError ? (
@@ -379,7 +404,7 @@ function ThresholdCard() {
         {open
           ? both
             ? `Both minimums are met, so this round will draw at ${formatTimeUTC(round.closesAt, { seconds: true })}.`
-            : 'If either minimum is not met at close, the round is cancelled and every entry is refunded to Owed.'
+            : `If either minimum is not met at close, ${CANCELLED_AT_CLOSE}.`
           : `Round ${formatRoundNumber(round.number)} met both minimums and was drawn from stored randomness.`}
       </p>
     </article>
@@ -552,8 +577,8 @@ function ParticipatePanel() {
       </div>
       <p className="text-caption text-text-tertiary">
         18+ · You can lose your stake · Your chance of winning is shown before you confirm (e.g. 35
-        entries ≈ 2.44% chance of any prize) · Licensed operator, permitted jurisdictions only ·
-        Terms apply
+        entries ≈ 2.44% chance of any prize) · {LICENCE_DEMO_SHORT}; in production only where a licence
+        permits it · Terms apply
       </p>
     </article>
   );
@@ -568,8 +593,14 @@ export function PoolLiveSection() {
     <HomeSection id="pool-live">
       <SectionHeader
         id="pool-live-title"
-        title={snapshot.current ? 'Global Pool live' : 'Global Pool — between rounds'}
-        live={Boolean(snapshot.current)}
+        title={
+          snapshot.current
+            ? LIVE_DATA
+              ? 'Global Pool live'
+              : 'Global Pool · open round'
+            : 'Global Pool — between rounds'
+        }
+        live={LIVE_DATA && Boolean(snapshot.current)}
         action={
           <Button variant="secondary" size="s" asChild>
             <Link href={ROUTES.pool}>Round details</Link>

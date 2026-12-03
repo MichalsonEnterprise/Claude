@@ -361,7 +361,7 @@ export function GameDetails({ slug, fallback = false }: { slug: string; fallback
                 ? [
                     'One round per day: opens 08:00 UTC, closes 20:00 UTC. No entries are accepted after the close.',
                     'Each entry costs 10.00 USDT. The 0.05 USDT platform fee per qualifying entry is charged separately and is never part of the pool.',
-                    'A round draws only with at least 500 participants and a 50,000.00 USDT pool; otherwise every entry is refunded.',
+                    'A round draws only with at least 500 participants and a 50,000.00 USDT pool; otherwise every stake is refunded and the platform fee is kept.',
                     'Winners are drawn from one random number by a published algorithm (Chainlink VRF by design; a DEV mock provider in this testnet build). Nobody — including GLOBAL POOL staff — can choose winners or change a result.',
                   ]
                 : c.rules

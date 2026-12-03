@@ -120,7 +120,8 @@ export const poolSnapshotQuery = (scenario: HomeScenario) =>
     refetchInterval: 30_000,
   });
 
-// api: not yet (no daily pool-history endpoint) — mock only.
+// api: not yet (no daily pool-history endpoint) — mock only, in BOTH data sources. `live: false` (set by mockPoolHistory) makes the home
+// chart say "Example data" and hide every "Live" / "vs round" claim, so it can never contradict the real hero POOL BALANCE (runner#0).
 export const poolHistoryQuery = (scenario: HomeScenario) =>
   queryOptions({
     queryKey: queryKeys.poolHistory(scenario),

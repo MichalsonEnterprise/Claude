@@ -13,6 +13,7 @@ const GUEST_HEADINGS: Readonly<Record<string, string>> = {
   '/account/devices': 'your devices',
   '/account/documents': 'your documents',
   '/account/kyc': 'your identity verification',
+  '/account/kyc/verify': 'your identity verification',
   '/account/login-history': 'your sign-in history',
   '/account/notifications': 'your notification settings',
   '/account/referrals': 'your referrals',
@@ -32,11 +33,17 @@ const GUEST_HEADINGS: Readonly<Record<string, string>> = {
   '/wallet/withdraw': 'withdrawals',
 };
 
+/**
+ * Dynamic member-only routes (fx25, runner#7): a guest on `/wallet/withdraw/<reference>` (the withdrawal tracker) gets only
+ * MemberGate's sign-in panel — no heading of its own. Anchored, one segment, so `/wallet/withdraw` itself stays the table's row.
+ */
+const GUEST_HEADING_PATTERNS: readonly (readonly [RegExp, string])[] = [[/^\/wallet\/withdraw\/[^/]+$/, 'your withdrawal']];
+
 /** The sr-only heading text for a guest on `pathname`, or null when the route has its own heading / is not member-only. */
 export function guestHeadingFor(pathname: string | null | undefined): string | null {
   if (!pathname) return null;
   const clean = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
-  const what = GUEST_HEADINGS[clean];
+  const what = GUEST_HEADINGS[clean] ?? GUEST_HEADING_PATTERNS.find(([re]) => re.test(clean))?.[1];
   return what ? `Sign in to view ${what}` : null;
 }
 

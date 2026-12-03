@@ -7,7 +7,7 @@ import type {
   GameActivityView,
   MyRoundEntriesView,
   WinningItemView,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   CircleDollarSign,

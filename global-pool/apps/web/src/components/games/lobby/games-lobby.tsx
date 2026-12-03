@@ -196,7 +196,10 @@ function LobbyBanner({ count, playable }: { count: number; playable: number }) {
   return (
     <section className="relative overflow-hidden rounded-xl border border-border-subtle bg-surface-raised">
       <div className="relative z-10 flex max-w-[620px] flex-col gap-3 p-5 tablet:p-8">
-        <p className="text-overline uppercase text-text-brand">{playable} playable now · {count - playable} coming soon · results you can verify</p>
+        <p className="text-overline uppercase text-text-brand">
+          {/* fx25 runner#13: this count includes the Global Pool (its own pages); the admin “playable” counts game-engine titles only */}
+          {playable} playable now (incl. Global Pool) · {count - playable} coming soon · results you can verify
+        </p>
         <h1 className="text-h2 text-text-primary tablet:text-h1">Games lobby</h1>
         <p className="text-body-m text-text-secondary">
           Instant originals and table games you can play now, plus GP Studios slots, illustrated live tables and scheduled draws that
@@ -627,9 +630,11 @@ export function GamesLobby({ previewRestricted = false }: { previewRestricted?: 
           <span>{GAME_COPY.licence}</span>
         </p>
         <p>
-          Player counts are illustrative (DEMO). House edge or RTP is on every tile and in each game’s rules; results come from
-          provably-fair seeds or Chainlink VRF and can be verified after every round. Titles marked “Soon” are not playable in
-          this build.
+          {/* fx25 web#16: a tile prints a count only from a live round (see tile-facts.ts); the one thing that IS a sample figure
+              is the “Popular (DEMO)” order, so that is the only thing this line says it about, and only while it is in use */}
+          {f.sort === 'popular' ? 'The “Popular (DEMO)” order uses a sample figure, not measured play. ' : ''}House edge or RTP is on
+          every tile and in each game’s rules; results come from provably-fair seeds or Chainlink VRF and can be verified after
+          every round. Titles marked “Soon” are not playable in this build.
         </p>
       </section>
     </div>

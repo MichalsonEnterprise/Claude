@@ -21,6 +21,7 @@ import {
 } from '@/components/design-system/charts/chart-data';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { StatusBadge } from '@/components/ui/badge';
+import { CANCELLED_ROUND_LABEL } from '@/lib/copy/rounds';
 import { cn } from '@/lib/utils';
 
 import { regionAttrs } from '@/components/design-system/scroll-box';
@@ -100,7 +101,7 @@ const ANATOMY: [string, string][] = [
   ['Series line', '2px chart/series-1, round caps, monotone curve (never overshoots the data).'],
   ['Area wash', 'Gradient from the series hue at 24 % to 0 — a wash, never a saturated block.'],
   ['End dot + direct label', '8px dot with a 2px surface ring; the latest value is labelled, nothing else.'],
-  ['Annotation', 'Outliers are explained in place with icon + text (round #1,245 cancelled · refunded).'],
+  ['Annotation', `Outliers are explained in place with icon + text (round #1,245 ${CANCELLED_ROUND_LABEL}).`],
   ['X axis', 'Caption ticks every 2 days; the plot frame includes the axis band (no clipped labels, no nested scroll).'],
 ];
 
@@ -122,7 +123,7 @@ const FORMAT_ROWS: [string, string, string, string][] = [
   ['Axis ticks ≥ 10,000', 'Compact K / M, clean steps, one format per axis.', [0, 50_000, 100_000, 200_000].map(axisTick).join(' · '), 'Caption'],
   ['Axis ticks < 10,000', 'Full value with comma thousands.', [0, 250, 500, 1000].map(axisTick).join(' · '), 'Caption'],
   ['Dense aggregates', 'One decimal + K / M + unit in stacked totals and multi-series tooltips; full value in the table view.', denseAggregate('469400'), 'Label/M'],
-  ['Shares', 'Integers in legends and donuts; one decimal when a part is under 10%.', [sharePercent('50', '100'), sharePercent('20', '100'), sharePercent('46', '1000')].join(' · '), 'Label/S'],
+  ['Shares', 'Integers in legends and donuts, rounded by largest remainder so the labels of one chart add up to 100%. A chart with a part under 10% prints every label with one decimal. One share on its own: one decimal under 10%.', [sharePercent('50', '100'), sharePercent('20', '100'), sharePercent('46', '1000')].join(' · '), 'Label/S'],
   ['Probabilities, odds, SLOs', 'Exactly 2 decimals, never rounded up; odds shown with “≈” when approximate.', `${chartProbability('49.5')} · ${chartProbability('2.449', true)} · ${chartProbability('99.97')}`, 'Number/S · Number/L'],
   ['Deltas', 'Signed with + or a true minus (U+2212), 1 decimal, a NAMED comparison period, icon + colour.', `${chartDelta('7.8', '#1,247').text} · ${chartDelta('-2.4', '30 d').text}`, 'Label/S'],
   ['Multipliers', '2 decimals followed by × (U+00D7), no space.', `${chartMultiplier('2.47')} · ${chartMultiplier('1000')}`, 'Number/XL · Label/S'],
@@ -130,7 +131,7 @@ const FORMAT_ROWS: [string, string, string, string][] = [
   ['Dates & times', 'Axis “14 Nov”; tooltip “23 Nov 2026 · Round #1,244”; full “27 Nov 2026, 18:42 UTC”. Always UTC, 24 h.', `${axisDate('2026-11-14T08:00:00Z')} · 20:00:04 UTC`, 'Caption'],
   ['Durations', 'Game ticks in seconds with 1 decimal; round countdowns hh : mm : ss derived from the real close time.', `${chartSeconds(8.1)} · 03:17:42`, 'Number/S'],
   ['Hashes & IDs', 'Monospace, first 6 + last 4 with an ellipsis, copy action + explorer link.', '0x9f2c…e71a', 'Mono/S'],
-  ['Missing / n/a', 'Em dash in text/tertiary — never 0, never blank. Cancelled ≠ zero: label it (“Refunded”).', MISSING, 'Caption'],
+  ['Missing / n/a', 'Em dash in text/tertiary — never 0, never blank. Cancelled ≠ zero: label it (“Stakes refunded · fee kept”).', MISSING, 'Caption'],
 ];
 
 const A11Y: { title: string; body: string }[] = [

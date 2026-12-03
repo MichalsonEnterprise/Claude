@@ -3,7 +3,7 @@
  * All calls go through the shared `apiRequest()` client — never fork it.
  */
 import type { StepUpPurpose } from '@gp/shared/enums';
-import type { OnboardingInput } from '@gp/shared/schemas';
+import type { OnboardingInput } from '@gp/shared/schemas-lite';
 
 import { ApiRequestError, apiRequest } from './client';
 

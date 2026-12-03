@@ -158,7 +158,7 @@ export function InputsSection() {
         <Field label="Handle" error="This handle is taken. Try another one.">
           <Input defaultValue="nova.k" leadingIcon={<User />} />
         </Field>
-        <Field label="Anti-phishing code" success="Saved — shown on every email we send.">
+        <Field label="Anti-phishing code" success="Saved — shown on every 2FA prompt.">
           <Input defaultValue="AURORA-27" state="success" />
         </Field>
         <Field label="Disabled" disabled>

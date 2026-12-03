@@ -38,6 +38,7 @@ import {
 import { CheckboxField } from '@/components/ui/checkbox';
 import { toast } from '@/components/ui/sonner';
 import { accountApi, accountKeys, useSecurity, useTwoFactor } from '@/lib/api/account';
+import { EMAIL_DEMO_NOTE } from '@/lib/copy/email';
 import { cn } from '@/lib/utils';
 
 import { ACCOUNT_ROUTES } from './nav';
@@ -464,7 +465,7 @@ function TurnOffDialog({
           </CheckLine>
           <CheckLine ok="warn">Your backup codes stop working.</CheckLine>
           <CheckLine ok="info">
-            We email you to confirm the change, with your anti-phishing code.
+            E-mail confirmation of the change. {EMAIL_DEMO_NOTE}
           </CheckLine>
           <CheckboxField
             checked={ack}

@@ -58,13 +58,17 @@ export const BANNER_COPY = {
   title: 'Cookies on GLOBAL POOL',
   body:
     'We use essential storage to keep you signed in and secure and to check your region and age. Preference, analytics and marketing categories are off until you switch them on — and this build loads no analytics or marketing code at all, whatever you choose.',
-  /** One line for the compact (≤ 640 px) bar: the same facts, shorter; the full text is in the preferences panel and the policy. */
+  /** One line for the compact (< 1024 px) bar: the same facts, shorter; the full text is in the preferences panel and the policy. */
   short: 'Essential storage only until you choose. No analytics or marketing code loads.',
 } as const;
 
-/** The three choices share one class: at ≤ 640 px they sit in one row, equal width, wrapping their label instead of clipping it. */
+/**
+ * The three choices share one class: below `lg` (1024 px) they sit in one row, equal width, wrapping their label instead of
+ * clipping it. (fx25, web#8: the compact bar used to stop at 640 px, so a landscape phone / small tablet — 641–1023 px wide,
+ * 375–414 px tall — got the full text and three stacked or wide buttons and the banner covered 51–78 % of the viewport.)
+ */
 const CHOICE_COMPACT =
-  'max-[640px]:h-auto max-[640px]:min-h-11 max-[640px]:flex-1 max-[640px]:px-1.5 max-[640px]:py-1 max-[640px]:text-label-s max-[640px]:leading-4 max-[640px]:whitespace-normal';
+  'max-lg:h-auto max-lg:min-h-11 max-lg:flex-1 max-lg:px-1.5 max-lg:py-1 max-lg:text-label-s max-lg:leading-4 max-lg:whitespace-normal';
 
 /** CSS variable the banner publishes while it is shown: its height + breathing room, in px (0 / unset when hidden). */
 export const COOKIE_BANNER_VAR = '--gp-cookie-h';
@@ -171,17 +175,17 @@ export function CookieConsent() {
             ref={setBannerEl}
             aria-label="Cookie consent"
             data-testid="cookie-banner"
-            className="fixed inset-x-3 bottom-[calc(var(--gp-tabbar-base)+12px)] z-[45] mx-auto flex max-w-[960px] flex-col gap-4 rounded-xl border border-border-default bg-surface-overlay p-4 shadow-elevation-4 max-[640px]:inset-x-2 max-[640px]:gap-2 max-[640px]:p-3 tablet:inset-x-6 tablet:bottom-6 tablet:p-5 lg:flex-row lg:items-center"
+            className="fixed inset-x-2 bottom-[calc(var(--gp-tabbar-base)+12px)] z-[45] mx-auto flex max-h-[40vh] max-w-[960px] flex-col gap-2 overflow-y-auto rounded-xl border border-border-default bg-surface-overlay p-3 shadow-elevation-4 tablet:inset-x-6 tablet:bottom-6 lg:flex-row lg:items-center lg:gap-4 lg:p-5"
           >
             <span aria-hidden className="hidden size-10 shrink-0 items-center justify-center rounded-md bg-brand-tint text-icon-brand lg:flex">
               <Cookie className="size-5" />
             </span>
-            <div className="flex min-w-0 flex-1 flex-col gap-1 max-[640px]:gap-0">
+            <div className="flex min-w-0 flex-1 flex-col gap-0 lg:gap-1">
               {/* the title stays in the accessibility tree on the compact bar */}
-              <h2 className="text-label-l text-text-primary max-[640px]:sr-only">{BANNER_COPY.title}</h2>
-              <p className="text-body-s text-text-secondary max-[640px]:text-caption">
-                <span className="max-[640px]:hidden">{BANNER_COPY.body}</span>
-                <span className="hidden max-[640px]:inline" data-testid="cookie-banner-short">
+              <h2 className="sr-only text-label-l text-text-primary lg:not-sr-only">{BANNER_COPY.title}</h2>
+              <p className="text-caption text-text-secondary lg:text-body-s">
+                <span className="hidden lg:inline">{BANNER_COPY.body}</span>
+                <span className="lg:hidden" data-testid="cookie-banner-short">
                   {BANNER_COPY.short}
                 </span>{' '}
                 <Link href="/legal/cookies" className="text-text-brand hover:underline">
@@ -189,8 +193,8 @@ export function CookieConsent() {
                 </Link>
               </p>
             </div>
-            {/* Equal prominence: the same variant and size for all three choices — one row at every width ≤ 640 px. */}
-            <div className="flex shrink-0 flex-col gap-2 tablet:flex-row max-[640px]:flex-row max-[640px]:gap-1.5">
+            {/* Equal prominence: the same variant and size for all three choices — one row at every width. */}
+            <div className="flex shrink-0 flex-row gap-1.5 lg:gap-2">
               <Button variant="secondary" size="l" className={CHOICE_COMPACT} onClick={() => decide(acceptAll())}>
                 Accept all
               </Button>

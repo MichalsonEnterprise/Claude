@@ -8,7 +8,7 @@
 import { KYC_LEVEL_LABEL, RESTRICTION_LABEL, type KycLevel } from '@gp/shared/enums';
 import { formatCount, formatDateUTC, formatHandle } from '@gp/shared/format';
 import { formatUSDT } from '@gp/shared/money';
-import type { AdminUsersQuery } from '@gp/shared/schemas';
+import type { AdminUsersQuery } from '@gp/shared/schemas-lite';
 import { Lock, ShieldAlert, UserCheck, Users, UserX } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';

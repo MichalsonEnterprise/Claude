@@ -1,7 +1,7 @@
 'use client';
 
 import { formatDuration, formatTimeUTC, formatWeekdayDateUTC } from '@gp/shared/format';
-import type { RgLimitView, RgStateView } from '@gp/shared/schemas';
+import type { RgLimitView, RgStateView } from '@gp/shared/schemas-lite';
 import {
   ArrowDownToLine,
   ArrowRight,

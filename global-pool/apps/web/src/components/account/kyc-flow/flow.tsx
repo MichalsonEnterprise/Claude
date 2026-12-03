@@ -1,7 +1,7 @@
 'use client';
 
 import { formatUSDT } from '@gp/shared/money';
-import type { KycCheck, KycDetailsInput, KycDocumentSide } from '@gp/shared/schemas';
+import type { KycCheck, KycDetailsInput, KycDocumentSide } from '@gp/shared/schemas-lite';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -45,6 +45,7 @@ import {
 } from '@/lib/api/account';
 import { ApiRequestError } from '@/lib/api/client';
 import { useAuth } from '@/lib/auth/context';
+import { EMAIL_DEMO_NOTE } from '@/lib/copy/email';
 import { publicEnv } from '@/lib/env';
 import { cn } from '@/lib/utils';
 
@@ -739,10 +740,10 @@ const PANEL: Record<
           : 'Higher limits in about 5 minutes',
     body: (l) =>
       l === 'level_1'
-        ? 'Our licence requires basic details before any real-money activity. No documents needed for Level 1.'
+        ? 'An applicable licence would require basic details before any real-money activity. No documents needed for Level 1.'
         : l === 'level_3'
           ? 'Proof of address, reviewed by compliance within 3 business days.'
-          : 'Our licence requires an ID check before daily limits go above 2,000.00 USDT. One document and one short selfie video.',
+          : 'An applicable licence would require an ID check before daily limits go above 2,000.00 USDT. One document and one short selfie video.',
   },
   details: {
     art: 'documents',
@@ -1039,7 +1040,7 @@ function Pending({ app, k }: { app: KycApplicationView; k: KycView }) {
       'done',
     ],
     [Clock, 'Compliance review — in progress', 'A specialist confirms the result', 'now'],
-    [Hourglass, 'Decision', 'By email and in-app notification', 'next'],
+    [Hourglass, 'Decision', `In-app notification. ${EMAIL_DEMO_NOTE}`, 'next'],
   ];
   return (
     <div className="flex flex-col gap-5">

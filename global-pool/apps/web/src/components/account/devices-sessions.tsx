@@ -23,6 +23,7 @@ import { CheckboxField } from '@/components/ui/checkbox';
 import { toast } from '@/components/ui/sonner';
 import { accountApi, accountKeys, useDevices, type DeviceView } from '@/lib/api/account';
 import { IDLE_TIMEOUT_MINUTES } from '@/lib/auth';
+import { ANTI_PHISHING_EMAIL_NOTE } from '@/lib/copy/email';
 import { cn } from '@/lib/utils';
 
 import { ConfirmSurface } from './confirm';
@@ -332,8 +333,8 @@ export function DevicesPage() {
               <h2 className="text-h5">Device trust</h2>
               <p className="mt-1 text-body-s text-text-secondary">
                 A device is recognised after it signs in with your email code. Withdrawals,
-                whitelist changes and security settings always need 2FA, on every device. We email
-                you about every new device, with your anti-phishing code.
+                whitelist changes and security settings always need 2FA, on every device. Every new
+                device is listed here. {ANTI_PHISHING_EMAIL_NOTE}
               </p>
             </div>
           </Card>
@@ -693,9 +694,7 @@ export function SessionsPage() {
               <IconTile icon={ShieldCheck} tone="success" size={36} />
               <div>
                 <p className="text-body-s-strong">Email when a new session starts</p>
-                <p className="text-body-s text-text-secondary">
-                  Always on — includes your anti-phishing code.
-                </p>
+                <p className="text-body-s text-text-secondary">{ANTI_PHISHING_EMAIL_NOTE}</p>
               </div>
             </div>
           </Card>

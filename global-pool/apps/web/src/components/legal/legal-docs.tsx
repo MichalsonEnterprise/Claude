@@ -652,7 +652,13 @@ const DOCS: Record<LegalDocKey, LegalDoc> = {
             <p>
               Only in development and staff builds (a normal player session never writes these):
             </p>
-            <StorageList items={storageOf('essential').filter((i) => i.scope)} />
+            <StorageList items={storageOf('essential').filter((i) => i.scope === 'dev-only' || i.scope === 'staff-only')} />
+            <p>
+              Only when Privy sign-in is enabled (not in the DEMO build, which uses a mock sign-in and loads no Privy code). Privy’s
+              own sign-in code writes these, not ours; they are strictly necessary for that sign-in, apart from the analytics id
+              (<code className="font-mono text-mono-s">privy:caid</code>), which is Privy’s and is described as such:
+            </p>
+            <StorageList items={storageOf('essential').filter((i) => i.scope === 'privy-only')} />
           </>
         ),
       },

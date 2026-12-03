@@ -12,7 +12,7 @@ import {
   type CountryRow,
   type GeoResponse,
   type GeoView,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import { CircleCheck, Ban, Globe2, MapPin, Plus, Users } from 'lucide-react';
 import * as React from 'react';
 

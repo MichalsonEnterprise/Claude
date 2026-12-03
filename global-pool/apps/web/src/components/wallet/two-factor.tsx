@@ -51,7 +51,7 @@ export function stepUpError(err: unknown): StepUpErrorInfo | null {
   return null;
 }
 
-/** Anti-phishing code block: genuine GLOBAL POOL emails and security prompts always show it. */
+/** Anti-phishing code block: GLOBAL POOL security prompts show it (e-mails will too once e-mail is on; the DEMO build sends none). */
 export function AntiPhishingCode({ className }: { className?: string }) {
   const me = useMe();
   const code = me.data?.security.antiPhishingCode;

@@ -22,6 +22,7 @@ import { ErrorState } from '@/components/ui/error-state';
 import { ApiOnly } from '@/components/states/api-only';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePublicStatus, type PublicStatus } from '@/lib/api/public-status';
+import { ANTI_PHISHING_EMAIL_NOTE } from '@/lib/copy/email';
 
 import { FACTS } from './facts';
 import { BuildNote, BulletList, FactCard, PageSection, PublicPage } from './page-chrome';
@@ -158,8 +159,9 @@ export function SecurityCenterPage() {
           </FactCard>
           <FactCard icon={<Lock />} title="The chain is the authority for chain balances">
             <p>
-              The backend is never the authority for on-chain balances: chain state is read from the RPC and reconciled,
-              not edited. Round commitments, the random number and settlement are recorded by the pool contract when it
+              The backend is never the authority for on-chain balances: chain state is read from the RPC, not edited.
+              Finance runs a ledger reconciliation on demand; no scheduled reconciliation job runs in this DEMO build.
+              Round commitments, the random number and settlement are recorded by the pool contract when it
               is deployed.
             </p>
           </FactCard>
@@ -213,9 +215,8 @@ export function SecurityCenterPage() {
             steal them. Five wrong codes lock the check for {FACTS.stepUpLockMinutes} minutes.
           </Protection>
           <Protection icon={<MailCheck />} title="Anti-phishing code" href="/account/anti-phishing" cta="Choose your code">
-            A word you choose will appear in every email we send, so a fake is easy to spot. This DEMO build sends no emails
-            yet — choose your code now and it applies once email is switched on. Your code is private: this site never shows
-            anyone’s real code.
+            A word you choose, so a fake is easy to spot. {ANTI_PHISHING_EMAIL_NOTE} Choose your code now and it applies
+            once e-mail is switched on. Your code is private: this site never shows anyone’s real code.
           </Protection>
           <Protection icon={<Fingerprint />} title="Withdrawal address whitelist" href="/wallet/whitelist" cta="Manage addresses">
             Withdraw only to saved addresses. A new address waits {FACTS.addressCooldownHours} hours before its first use.
@@ -233,8 +234,8 @@ export function SecurityCenterPage() {
         <Card padding="l" className="gap-4">
           <BulletList items={[...NEVER_ASK]} marker={<X className="text-text-danger" />} className="text-body-m" />
           <p className="text-body-s text-text-secondary">
-            Players have no passwords. Once email is switched on, real emails from us will show the anti-phishing code you
-            chose — no code, or the wrong one, will mean do not click anything. (This DEMO build sends no emails yet.) The only official channels are listed on{' '}
+            Players have no passwords. {ANTI_PHISHING_EMAIL_NOTE} An e-mail with no code, or the wrong one, means do not
+            click anything. The only official channels are listed on{' '}
             <Link href="/official-channels" className="text-text-brand hover:underline">Official channels</Link>.
           </p>
         </Card>

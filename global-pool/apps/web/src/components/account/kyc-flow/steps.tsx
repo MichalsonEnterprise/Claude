@@ -9,7 +9,7 @@ import {
   type KycDetailsInput,
   type KycDocumentSide,
   type KycDocumentType,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import {
   Camera,
   CircleAlert,

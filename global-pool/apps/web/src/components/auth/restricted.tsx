@@ -45,6 +45,7 @@ import {
   type WalletBalances,
 } from '@/lib/api/auth';
 import { useAuth } from '@/lib/auth/context';
+import { ANTI_PHISHING_EMAIL_NOTE } from '@/lib/copy/email';
 import { cn } from '@/lib/utils';
 
 import { Callout, LicenceChip, Note, NumStep, Overline, type Tone } from './auth-ui';
@@ -283,7 +284,7 @@ export function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCo
             body: 'This page and your account status update when the restriction is lifted or changed.',
           },
         ],
-        stepsNote: { icon: Mail, text: 'Real emails from us always show your anti-phishing code.' },
+        stepsNote: { icon: Mail, text: ANTI_PHISHING_EMAIL_NOTE },
         // With withdrawals on hold, support is the way forward (the withdraw button shows as unavailable).
         ...(s.paused.withdrawals
           ? {
@@ -435,8 +436,8 @@ export function copyFor(variant: RestrictedVariant, s: AccountStatus): VariantCo
         body: (
           <>
             {home && !home.permitted
-              ? `Your country of residence (${home.name ?? home.code}) isn’t covered by our licence.`
-              : `You’re signing in from ${here}. Our licence doesn’t cover it, so play, entries, deposits and promotions are paused while you’re there.`}{' '}
+              ? `Your country of residence (${home.name ?? home.code}) isn’t a region this service is offered in.`
+              : `You’re signing in from ${here}. This service isn’t offered there, so play, entries, deposits and promotions are paused while you’re there.`}{' '}
             {held
               ? 'Your balance stays in your account, but withdrawals are on hold — see below.'
               : 'Your account and funds are not affected.'}

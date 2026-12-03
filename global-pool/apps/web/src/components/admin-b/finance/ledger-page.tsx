@@ -4,7 +4,7 @@ import {
   LEDGER_POSTING_KINDS,
   LEDGER_POSTING_KIND_LABEL,
   type LedgerPostingKindValue,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import { ChevronRight, CircleCheck, Link2, Lock, ShieldCheck, TriangleAlert } from 'lucide-react';
 import * as React from 'react';
 

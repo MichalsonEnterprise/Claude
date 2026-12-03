@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import type { RgPeriod } from '@gp/shared/enums';
 import { formatCountdown } from '@gp/shared/format';
 import { eq, gt, money, USDT_DECIMALS } from '@gp/shared/money';
-import { positiveUsdtAmountSchema, type RgLimitView } from '@gp/shared/schemas';
+import { positiveUsdtAmountSchema, type RgLimitView } from '@gp/shared/schemas-lite';
 import {
   ArrowDownToLine,
   Clock,

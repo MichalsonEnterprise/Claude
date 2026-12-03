@@ -6,7 +6,7 @@
  * by a real provider. A potential match is dismissed (reason + 2FA) or confirmed through a four-eyes request; confirming
  * records the decision and never freezes an account.
  */
-import type { SanctionsView, ScreeningRow } from '@gp/shared/schemas';
+import type { SanctionsView, ScreeningRow } from '@gp/shared/schemas-lite';
 import { Database, Lock, Play, Scale, ShieldAlert, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';

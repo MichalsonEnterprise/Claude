@@ -1,6 +1,6 @@
 'use client';
 
-import { backupCodeSchema } from '@gp/shared/schemas';
+import { backupCodeSchema } from '@gp/shared/schemas-lite';
 import type { StepUpPurpose } from '@gp/shared/enums';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -27,6 +27,7 @@ import { ApiRequestError } from '@/lib/api/client';
 import { describeError } from '@/lib/api/errors';
 import { authApi, authKeys, type StepUpToken } from '@/lib/api/auth';
 import { useAuth } from '@/lib/auth/context';
+import { ANTI_PHISHING_EMAIL_NOTE } from '@/lib/copy/email';
 import { cn } from '@/lib/utils';
 
 import { AuthModal, Callout, ModalHeading, Note, PaneHeader } from './auth-ui';
@@ -319,7 +320,7 @@ export function StepUpBody({
           ? 'Only GLOBAL POOL shows this code. If it’s missing or different, close this window and contact support.'
           : profileUnknown
             ? 'If you set a code, it appears here once your profile loads. Only continue if you opened this page on GLOBAL POOL yourself.'
-            : 'Set one in Security settings — we show it in every email and here, so fakes are easy to spot.'}
+            : `Set one in Security settings — we show it here so fakes are easy to spot. ${ANTI_PHISHING_EMAIL_NOTE}`}
       </p>
     </div>
   );

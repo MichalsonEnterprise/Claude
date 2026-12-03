@@ -509,7 +509,7 @@ export function StatusPageView() {
               <Panel
                 title="Catalogue health"
                 demo
-                description={`${d.health.titles} titles · ${d.health.playable} playable · checked ${clockUtc(d.generatedAt)}, refreshed every 15 s while this page is open`}
+                description={`${d.health.titles} titles · ${d.health.playable} playable on the game engine (the public lobby also counts the Global Pool, which has its own console) · checked ${clockUtc(d.generatedAt)}, refreshed every 15 s while this page is open`}
               >
                 <div className="flex flex-col gap-4">
                   <div

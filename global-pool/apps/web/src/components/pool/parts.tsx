@@ -24,6 +24,7 @@ import { DemoBadge } from '@/components/ui/demo-badge';
 import { ErrorState } from '@/components/ui/error-state';
 import { ApiRequestError } from '@/lib/api/client';
 import { describeError } from '@/lib/api/errors';
+import { CANCELLED_AT_CLOSE } from '@/lib/copy/rounds';
 import { cn } from '@/lib/utils';
 
 export const POOL_ROUTES = {
@@ -596,9 +597,9 @@ export function ThresholdCard({
         {open
           ? both
             ? `Both minimums are met, so this round will draw at ${formatTimeUTC(round.closesAt, { seconds: true })}.`
-            : 'If either minimum is not met at close, the round is cancelled and every stake is refunded to Owed.'
+            : `If either minimum is not met at close, ${CANCELLED_AT_CLOSE}.`
           : round.status === 'cancelled'
-            ? 'The minimums were not met at close, so the round was cancelled and stakes went to Owed.'
+            ? 'The minimums were not met at close, so the round was cancelled and stakes went to Owed; the platform fee is kept.'
             : `Round ${formatRoundNumber(round.number)} met both minimums and was drawn with verifiable randomness.`}
       </p>
     </article>

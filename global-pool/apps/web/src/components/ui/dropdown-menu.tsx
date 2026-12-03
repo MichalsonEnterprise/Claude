@@ -35,7 +35,7 @@ export function DropdownMenuContent({
 }
 
 const item =
-  'relative flex min-h-10 cursor-pointer select-none items-center gap-2.5 rounded-sm px-3 text-body-s outline-none data-[highlighted]:bg-surface-hover data-[disabled]:pointer-events-none data-[disabled]:text-text-disabled [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-icon-muted';
+  'relative flex min-h-10 cursor-pointer select-none items-center gap-2.5 rounded-sm px-3 text-body-s focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus data-[highlighted]:bg-surface-hover data-[disabled]:pointer-events-none data-[disabled]:text-text-disabled [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-icon-muted';
 
 export function DropdownMenuItem({
   className,

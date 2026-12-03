@@ -12,7 +12,7 @@ import {
   SELF_EXCLUSION_CODE_PATTERN,
   selfExclusionConfirmFormSchema,
   type RgStateView,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import {
   ArrowLeft,
   ArrowUpFromLine,
@@ -73,6 +73,7 @@ import {
   useWalletBalances,
   type WalletBalancesView,
 } from '@/lib/api/rg-history';
+import { EMAIL_DEMO_NOTE } from '@/lib/copy/email';
 import { MQ, useMediaQuery } from '@/lib/hooks/use-media-query';
 import { cn } from '@/lib/utils';
 
@@ -537,8 +538,8 @@ function CoolingBody({ state }: { state: RgStateView }) {
               <DialogBody className="flex flex-col gap-4">
                 {summary}
                 <NoteBox icon={Mail} tone="info">
-                  We will email you when the break starts and when it ends. Your limits stay exactly
-                  as they are.
+                  When the break starts and when it ends: {EMAIL_DEMO_NOTE} Your limits stay exactly as
+                  they are.
                 </NoteBox>
               </DialogBody>
               <DialogFooter>{confirmButtons}</DialogFooter>
@@ -556,7 +557,7 @@ function CoolingBody({ state }: { state: RgStateView }) {
               <SheetBody className="flex flex-col gap-4">
                 {summary}
                 <NoteBox icon={Mail} tone="info">
-                  We will email you when it starts and ends.
+                  When it starts and ends: {EMAIL_DEMO_NOTE}
                 </NoteBox>
               </SheetBody>
               <SheetFooter className="flex flex-col-reverse gap-2">{confirmButtons}</SheetFooter>
@@ -1255,8 +1256,8 @@ function ActiveSelfExclusion({
           <h2 className="text-h5">What happens next</h2>
           <Bullet
             icon={Mail}
-            title="Confirmation sent to your email"
-            body={`With your end date and how to reach support.${e.startsAt ? ` Sent ${dateTime(e.startsAt)}.` : ''}`}
+            title="Confirmation by e-mail"
+            body={`${EMAIL_DEMO_NOTE} It carries your end date and how to reach support.${e.startsAt ? ` Started ${dateTime(e.startsAt)}.` : ''}`}
           />
           <Bullet
             icon={CalendarDays}

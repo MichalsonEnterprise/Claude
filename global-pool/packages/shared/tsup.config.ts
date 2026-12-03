@@ -7,6 +7,8 @@ export default defineConfig({
   entry: {
     index: 'src/index.ts',
     schemas: 'src/schemas/index.ts',
+    // the schemas WITHOUT the admin marketing public-text scanner (fx26): what player-side code imports
+    'schemas-lite': 'src/schemas/lite.ts',
     demo: 'src/demo/index.ts',
     fair: 'src/fair/index.ts',
     promotions: 'src/promotions/index.ts',

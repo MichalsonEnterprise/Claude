@@ -29,7 +29,7 @@ import type {
   ChainNetworksResponse,
   ChainTransactionsResponse,
   ChainTxDetail,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 
 import { apiRequest } from './client';
 

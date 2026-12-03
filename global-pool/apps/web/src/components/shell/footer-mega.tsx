@@ -179,7 +179,7 @@ export function FooterMega({ className }: { className?: string }) {
             </p>
             <p className="flex items-center gap-2 text-body-s text-text-secondary">
               <Mail aria-hidden className="size-4 text-icon-muted" />
-              <Link href="/contact" className="text-text-brand hover:underline">
+              <Link href="/contact" className="touch-target inline-flex items-center text-text-brand hover:underline">
                 Contact form
               </Link>
             </p>
@@ -221,7 +221,7 @@ export function FooterMega({ className }: { className?: string }) {
                   href={o.href}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border-default px-3 text-caption text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+                  className="touch-target inline-flex items-center gap-2 rounded-md border border-border-default px-3 text-caption text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary lg:min-h-10"
                 >
                   {o.label}
                   <ExternalLink aria-hidden className="size-3.5" />
@@ -246,7 +246,7 @@ export function FooterMega({ className }: { className?: string }) {
                       href={c.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex min-h-10 items-center rounded-md border border-border-default bg-surface-default px-3 text-caption text-text-secondary hover:border-border-strong hover:text-text-primary"
+                      className="touch-target inline-flex items-center rounded-md border border-border-default bg-surface-default px-3 text-caption text-text-secondary hover:border-border-strong hover:text-text-primary lg:min-h-10"
                     >
                       {c.platform}
                       <span className="sr-only"> (opens in a new tab)</span>

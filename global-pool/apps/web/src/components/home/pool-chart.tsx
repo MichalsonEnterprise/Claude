@@ -4,6 +4,7 @@ import { formatDateUTC, formatRoundNumber } from '@gp/shared/format';
 import { formatUSDT } from '@gp/shared/money';
 import * as React from 'react';
 
+import { CANCELLED_ROUND_LABEL, CANCELLED_ROUND_LABEL_CAP } from '@/lib/copy/rounds';
 import type { PoolHistoryPoint } from '@/lib/data/types';
 import { cn } from '@/lib/utils';
 
@@ -12,6 +13,10 @@ import { cn } from '@/lib/utils';
  * area), recessive grid, dashed min-pool threshold, cancelled-round annotation, live endpoint label.
  * Hover / arrow keys move a crosshair + tooltip; a visually hidden table carries the same data.
  * Numbers are converted to JS numbers for geometry only — every label is formatted from the decimal string.
+ *
+ * `live` (fx25, wave-4 re-verification, runner#0): "Live" is a claim that the numbers are read from the API right now. It is true
+ * only for a series the API serves; today there is no daily pool-history endpoint, so every caller passes `live={false}` (the default)
+ * and the chart says it shows EXAMPLE data: no "Live ·" endpoint label, no "Open — live pool" tooltip line.
  */
 
 const H = 260;
@@ -66,10 +71,13 @@ const shortDate = (iso: string) => formatDateUTC(iso).replace(/ \d{4}$/, '');
 export function PoolBalanceChart({
   points,
   minPool,
+  live = false,
   className,
 }: {
   points: PoolHistoryPoint[];
   minPool: string;
+  /** True only when the series is read from the API (a real-time pool). Default false = example data. */
+  live?: boolean;
   className?: string;
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
@@ -78,7 +86,7 @@ export function PoolBalanceChart({
   const titleId = React.useId();
 
   // Measured BEFORE the first paint: the initial 640 px would otherwise make the page scroll sideways for a frame on a phone
-  // (the SVG and the "cancelled · refunded" label are positioned from `width`).
+  // (the SVG and the cancelled-round label are positioned from `width`).
   useIsomorphicLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -147,9 +155,9 @@ export function PoolBalanceChart({
         className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
       >
         <span id={titleId} className="sr-only">
-          Closing pool per daily round, {points[0] ? shortDate(points[0].closesAt) : ''} to{' '}
-          {last ? formatDateUTC(last.closesAt) : ''}. Latest {last ? formatUSDT(last.pool) : ''}.
-          Use left and right arrow keys to read each round.
+          {live ? '' : 'Example data. '}Closing pool per daily round,{' '}
+          {points[0] ? shortDate(points[0].closesAt) : ''} to {last ? formatDateUTC(last.closesAt) : ''}.
+          Latest {last ? formatUSDT(last.pool) : ''}. Use left and right arrow keys to read each round.
         </span>
         <svg
           width={width}
@@ -253,7 +261,7 @@ export function PoolBalanceChart({
                 textAnchor="end"
                 className="fill-text-primary text-[12px] font-medium"
               >
-                {last.status === 'open' ? 'Live · ' : ''}
+                {live && last.status === 'open' ? 'Live · ' : ''}
                 {formatUSDT(last.pool, { symbol: false })}
               </text>
             </g>
@@ -306,7 +314,7 @@ export function PoolBalanceChart({
           >
             ×
           </span>
-          {formatRoundNumber(points[cancelledIdx]!.roundNumber)} cancelled · refunded
+          {formatRoundNumber(points[cancelledIdx]!.roundNumber)} {CANCELLED_ROUND_LABEL}
         </span>
       )}
       {hp && hover !== null && (
@@ -333,9 +341,11 @@ export function PoolBalanceChart({
             )}
           >
             {hp.status === 'cancelled'
-              ? 'Cancelled — threshold not met, refunded'
+              ? CANCELLED_ROUND_LABEL_CAP
               : hp.status === 'open'
-                ? 'Open — live pool'
+                ? live
+                  ? 'Open — live pool'
+                  : 'Open — example round'
                 : 'Settled'}
           </span>
         </div>

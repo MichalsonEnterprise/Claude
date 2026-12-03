@@ -10,7 +10,7 @@ import type {
   AdminRoleChange,
   AdminUsersQuery,
   Paginated,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import type {
   AdminRole,
   ApprovalStatus,

@@ -3,7 +3,7 @@
 import { CHAINS, ENABLED_CHAINS, type ChainKey } from '@gp/shared/chains';
 import { formatDateTimeUTC, formatDateUTC } from '@gp/shared/format';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { whitelistAddressSchema } from '@gp/shared/schemas';
+import { whitelistAddressSchema } from '@gp/shared/schemas-lite';
 import { useMutation } from '@tanstack/react-query';
 import { Clock, Plus, ShieldCheck, Star, Trash2, Wallet } from 'lucide-react';
 import Link from 'next/link';

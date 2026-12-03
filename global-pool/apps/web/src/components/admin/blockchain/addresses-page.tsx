@@ -5,7 +5,7 @@
  * four-eyes request (reason + 2FA + a second admin of a different role); the address only changes through the normal
  * configuration path. Signer entries show the PUBLIC address derived from the deployed key slot — keys are never shown.
  */
-import type { ChainAddressEntry, ChainAddressesResponse } from '@gp/shared/schemas';
+import type { ChainAddressEntry, ChainAddressesResponse } from '@gp/shared/schemas-lite';
 import { KeyRound, Lock, Plus } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import * as React from 'react';

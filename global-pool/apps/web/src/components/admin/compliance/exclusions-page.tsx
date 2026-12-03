@@ -5,7 +5,7 @@
  * no endpoint for it); an excluded account reopens only through the player's own flow after the lock period. Records here
  * come from the player's own requests — this build has no national register import and says so.
  */
-import type { ExclusionRow, ExclusionView } from '@gp/shared/schemas';
+import type { ExclusionRow, ExclusionView } from '@gp/shared/schemas-lite';
 import { Ban, CircleCheck, Download, HeartHandshake, Hourglass, ShieldOff, TimerReset } from 'lucide-react';
 import * as React from 'react';
 

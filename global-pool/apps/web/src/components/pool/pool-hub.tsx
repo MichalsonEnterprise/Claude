@@ -1370,7 +1370,7 @@ export function RoundCard({ round }: { round: PoolRoundView }) {
           </p>
           <p>
             {formatCount(round.participants)} / {formatCount(round.thresholds.minParticipants)}{' '}
-            participants · stakes were refunded to Owed balances.
+            participants · stakes were refunded to Owed balances; the platform fee is kept.
           </p>
           <Link
             href={POOL_ROUTES.round(round.number)}

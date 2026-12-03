@@ -25,7 +25,7 @@ import type {
   RgStateView,
   SelfExclusion,
   WinningsView,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import type { TxStatus, TxType } from '@gp/shared/enums';
 import {
   keepPreviousData,

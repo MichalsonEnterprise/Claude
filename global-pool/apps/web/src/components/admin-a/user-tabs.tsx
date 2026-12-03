@@ -8,7 +8,7 @@ import {
   ADMIN_CONSOLE_REASON_CATEGORIES,
   ADMIN_PII_FIELD_LABEL,
   type AdminPiiField,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import { KYC_LEVEL_LABEL, TX_TYPE_LABEL, TX_TYPES, type TxType } from '@gp/shared/enums';
 import { formatDateTimeUTC, formatDateUTC, formatTimeUTC } from '@gp/shared/format';
 import { formatUSDT, money } from '@gp/shared/money';

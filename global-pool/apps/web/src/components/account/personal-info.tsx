@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { formatCount, formatDateUTC } from '@gp/shared/format';
-import { profileUpdateSchema, type ProfileUpdate } from '@gp/shared/schemas';
+import { profileUpdateSchema, type ProfileUpdate } from '@gp/shared/schemas-lite';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   AtSign,

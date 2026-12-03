@@ -52,7 +52,7 @@ export function MobileTopbar({
       <Link
         href="/"
         aria-label="GLOBAL POOL — lobby"
-        className="flex shrink-0 items-center rounded-sm p-1"
+        className="touch-target flex shrink-0 items-center justify-center rounded-sm p-1"
       >
         <Logo variant="mark" height={26} title="" />
       </Link>

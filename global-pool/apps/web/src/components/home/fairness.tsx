@@ -208,7 +208,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
           window.setTimeout(() => setCopied(false), 1500);
         });
       }}
-      className="inline-flex size-7 items-center justify-center rounded-sm text-icon-muted hover:bg-surface-hover hover:text-icon-default"
+      className="touch-target inline-flex size-7 items-center justify-center rounded-sm text-icon-muted hover:bg-surface-hover hover:text-icon-default"
     >
       {copied ? (
         <Check aria-hidden className="size-3.5 text-icon-brand" />
@@ -295,7 +295,7 @@ function Verifier({ sample }: { sample: VerifierSample }) {
           <input
             readOnly
             value={sample.roundId}
-            className="h-10 rounded-md border border-border-default bg-surface-raised px-3 font-mono text-[12px] text-text-primary outline-none focus-visible:border-border-focus"
+            className="touch-target h-10 rounded-md border border-border-default bg-surface-raised px-3 font-mono text-[12px] text-text-primary outline-none focus-visible:border-border-focus"
           />
         </label>
       </div>

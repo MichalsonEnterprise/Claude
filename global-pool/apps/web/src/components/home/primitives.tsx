@@ -93,7 +93,7 @@ export function ArrowLink({
     <Link
       href={href}
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-xs text-label-m hover:underline hover:underline-offset-4',
+        'touch-target inline-flex items-center gap-1.5 rounded-xs text-label-m hover:underline hover:underline-offset-4',
         tone === 'brand' ? 'text-text-brand' : 'text-text-primary',
         className,
       )}

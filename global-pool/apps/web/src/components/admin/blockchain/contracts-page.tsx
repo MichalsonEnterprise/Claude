@@ -6,7 +6,7 @@ import type {
   ChainContractsResponse,
   ChainFunctionRow,
   ChainVrfSetting,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import { CircleCheck, FileCode2, PauseCircle, ShieldAlert, Waves } from 'lucide-react';
 import Link from 'next/link';
 

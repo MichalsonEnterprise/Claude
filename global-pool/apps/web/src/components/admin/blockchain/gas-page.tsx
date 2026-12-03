@@ -6,7 +6,7 @@
  * The price actually paid per gas is not stored, so native-token costs are shown as an UPPER BOUND (gas used × the signed
  * fee cap); nothing is converted to USDT because there is no price feed.
  */
-import type { ChainGasPurposeRow, ChainGasResponse } from '@gp/shared/schemas';
+import type { ChainGasPurposeRow, ChainGasResponse } from '@gp/shared/schemas-lite';
 import { BarChart3, Info } from 'lucide-react';
 import * as React from 'react';
 

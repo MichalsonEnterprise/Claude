@@ -33,6 +33,7 @@ import {
 import { toast } from '@/components/ui/sonner';
 import { failedQueries } from '@/lib/api/errors';
 import { useReferralEarnings, type EarningsView } from '@/lib/api/referrals';
+import { CANCELLED_NO_COMMISSION } from '@/lib/copy/rounds';
 import { REFERRAL_PROGRAM, type RoundEarning } from '@gp/shared/referrals';
 
 import {
@@ -249,7 +250,7 @@ function EarningsBody({
           </p>
           <p className="flex gap-2 text-caption text-text-secondary">
             <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-text-warning" />
-            Cancelled rounds refund their fees, so they earn no commission.
+            {CANCELLED_NO_COMMISSION}
           </p>
         </Card>
       </div>

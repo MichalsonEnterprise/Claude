@@ -6,7 +6,7 @@
  * hold, edit or reverse a transfer. Values are MIRRORED from the chain by the watchers/signer; DEMO simulations are
  * listed (labelled) but have no chain transaction and are not counted in the KPIs.
  */
-import type { ChainTxRow, ChainTransactionsResponse } from '@gp/shared/schemas';
+import type { ChainTxRow, ChainTransactionsResponse } from '@gp/shared/schemas-lite';
 import { ArrowDownLeft, ArrowUpRight, CircleDot, Eye, Link2 } from 'lucide-react';
 import * as React from 'react';
 

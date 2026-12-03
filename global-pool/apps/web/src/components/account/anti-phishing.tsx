@@ -1,7 +1,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { antiPhishingCodeSchema } from '@gp/shared/schemas';
+import { antiPhishingCodeSchema } from '@gp/shared/schemas-lite';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, Lock, Mail, ShieldCheck, XCircle } from 'lucide-react';
 import Link from 'next/link';
@@ -17,6 +17,7 @@ import { Field, Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/sonner';
 import { accountApi, accountKeys, useMe, useTwoFactor } from '@/lib/api/account';
 import { failedQueries } from '@/lib/api/errors';
+import { ANTI_PHISHING_EMAIL_NOTE, EMAIL_DEMO_NOTE } from '@/lib/copy/email';
 
 import { ACCOUNT_ROUTES } from './nav';
 import { DashboardPage } from './page-shell';
@@ -44,7 +45,7 @@ export function AntiPhishingPage() {
       toast({
         type: 'success',
         title: 'Anti-phishing code saved',
-        description: `Emails sent from now on show ${r.antiPhishingCode}.`,
+        description: `Your 2FA prompts now show ${r.antiPhishingCode}.`,
       });
     },
     onError: (e) => toast({ type: 'error', title: 'Not saved', description: e.message }),
@@ -74,7 +75,7 @@ export function AntiPhishingPage() {
         { label: 'Anti-phishing code' },
       ]}
       title="Anti-phishing code"
-      description="A private word we put in every email and every 2FA prompt. If a message claims to be from GLOBAL POOL without it, it isn’t from us."
+      description={`A private word we show on every 2FA prompt. If a message claims to be from GLOBAL POOL without it, it isn’t from us. ${ANTI_PHISHING_EMAIL_NOTE}`}
       // A failed profile load must never read as "Not set" (ERR-02): show the error with Try again instead.
       failure={{ ...failedQueries(me, tfa), what: 'your anti-phishing code' }}
     >
@@ -100,7 +101,7 @@ export function AntiPhishingPage() {
           </p>
           <p className="text-label-l">Where you’ll see it</p>
           {[
-            'The header of every email we send',
+            ANTI_PHISHING_EMAIL_NOTE,
             'Every 2FA prompt, including withdrawals',
             'In-app security notifications',
           ].map((t) => (
@@ -112,7 +113,7 @@ export function AntiPhishingPage() {
 
         <Card padding="l" className="gap-3">
           <div className="flex items-center gap-2">
-            <h2 className="text-h5">What a real email looks like</h2>
+            <h2 className="text-h5">What a production e-mail will look like</h2>
             <Demo className="ml-auto" />
           </div>
           <div className="overflow-hidden rounded-lg border border-border-default bg-bg-secondary">
@@ -143,7 +144,8 @@ export function AntiPhishingPage() {
         <div>
           <h2 className="text-h5">{code ? 'Change your code' : 'Set your code'}</h2>
           <p className="text-body-s text-text-secondary">
-            The new code appears in emails sent after you save. Changing it asks for your 2FA code.
+            The new code shows on your 2FA prompts as soon as you save. {EMAIL_DEMO_NOTE} Changing it
+            asks for your 2FA code.
           </p>
         </div>
         {tfa.data && !tfa.data.enabled ? (

@@ -144,8 +144,8 @@ export function regulatoryCopy(kind: RegulatoryKind, ctx: RegulatoryContext = {}
         // "paused", P5-COPY-a / P6-GEO).
         body: `${
           where
-            ? `Online gambling needs a licence for each country, and ours doesn’t cover ${where}. Games, Global Pool entries, deposits and promotions are paused while you’re there.`
-            : 'We couldn’t confirm that you’re in a country our licence covers, so games, Global Pool entries, deposits and promotions are paused.'
+            ? `Online gambling needs a licence for each country, and this DEMO build holds none for ${where}. Games, Global Pool entries, deposits and promotions are paused while you’re there.`
+            : 'We couldn’t confirm that you’re in a country where this service is offered, so games, Global Pool entries, deposits and promotions are paused.'
         } ${
           withdrawalsNoClaim(ctx)
             ? 'Your balance stays in your account.'

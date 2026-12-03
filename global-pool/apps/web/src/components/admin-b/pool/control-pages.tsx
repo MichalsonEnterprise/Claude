@@ -1,6 +1,6 @@
 'use client';
 
-import { ADMIN_REASON_CATEGORIES } from '@gp/shared/schemas';
+import { ADMIN_REASON_CATEGORIES } from '@gp/shared/schemas-lite';
 import {
   CircleCheck,
   Cpu,

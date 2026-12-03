@@ -4,7 +4,7 @@
  * Building blocks shared by the admin Compliance (C3…C7) and System (S4…S6) screens: the four-eyes request card (one
  * look for every kind of request), the CSV export dialog and a few small layout helpers. Token classes only.
  */
-import type { ChangeRequestRow, RgExportResult } from '@gp/shared/schemas';
+import type { ChangeRequestRow, RgExportResult } from '@gp/shared/schemas-lite';
 import { CircleCheck, Clock, Download, Undo2, Users, X } from 'lucide-react';
 import * as React from 'react';
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReferralCampaignContent } from '@gp/shared/schemas';
+import type { ReferralCampaignContent } from '@gp/shared/schemas';
 import Link from 'next/link';
 import * as React from 'react';
 

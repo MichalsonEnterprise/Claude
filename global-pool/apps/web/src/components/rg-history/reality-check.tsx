@@ -1,6 +1,6 @@
 'use client';
 
-import type { RealityCheckAction, RgSessionView } from '@gp/shared/schemas';
+import type { RealityCheckAction, RgSessionView } from '@gp/shared/schemas-lite';
 import { REALITY_CHECK_INTERVALS } from '@gp/shared/limits';
 import { formatTimeUTC } from '@gp/shared/format';
 import { useQueryClient } from '@tanstack/react-query';

@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { toast } from '@/components/ui/sonner';
 import { accountApi, accountKeys, useSecurity, type SecurityView } from '@/lib/api/account';
+import { ANTI_PHISHING_EMAIL_NOTE } from '@/lib/copy/email';
 import { cn } from '@/lib/utils';
 
 import { ACCOUNT_ROUTES } from './nav';
@@ -187,7 +188,7 @@ export function SecurityOverview() {
                   </h2>
                   <p className="font-mono text-mono-m">{s.antiPhishingCode ?? 'Not set'}</p>
                   <p className="text-body-s text-text-secondary">
-                    Shown in every email and 2FA dialog we send.
+                    Shown in every 2FA dialog. {ANTI_PHISHING_EMAIL_NOTE}
                   </p>
                   <ArrowLinkText href={ACCOUNT_ROUTES.antiPhishing}>
                     {s.antiPhishingCode ? 'Change code' : 'Set a code'}
@@ -270,10 +271,10 @@ export function SecurityOverview() {
                   <SettingRow
                     icon={Mail}
                     title="Email alerts for new devices"
-                    detail={`We email ${s.email.masked ?? 'you'} with your anti-phishing code whenever a new device signs in.`}
+                    detail={`New-device sign-ins are listed under Devices & sessions. ${ANTI_PHISHING_EMAIL_NOTE}`}
                   >
-                    <ToneChip tone="success" icon={CircleCheck}>
-                      Always on
+                    <ToneChip tone="neutral" icon={Mail}>
+                      Not sent in DEMO
                     </ToneChip>
                   </SettingRow>
                 </Card>

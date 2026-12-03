@@ -2,7 +2,7 @@
 
 /** ADM-B1 Supported networks — what is configured, what is live, and the RPC state of the live one. */
 import type { ChainKey } from '@gp/shared/chains';
-import type { ChainNetworksResponse, ChainNetworkRow } from '@gp/shared/schemas';
+import type { ChainNetworksResponse, ChainNetworkRow } from '@gp/shared/schemas-lite';
 import { AlertTriangle, History, Info, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 

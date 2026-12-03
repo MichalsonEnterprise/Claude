@@ -157,8 +157,9 @@ export function StatusBody({
             ))}
           </dl>
           <p className="text-caption text-text-tertiary">
-            The backend is never the authority for on-chain balances: chain state is read from the RPC and
-            reconciled, never edited.
+            The backend is never the authority for on-chain balances: chain state is read from the RPC,
+            never edited. Finance runs a ledger reconciliation on demand; no scheduled reconciliation job runs in this
+            DEMO build.
           </p>
         </Card>
         <Card padding="l" className="gap-3" data-testid="contract-card">

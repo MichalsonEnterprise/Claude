@@ -28,7 +28,7 @@ export function SelectTrigger({
       aria-invalid={field?.invalid || undefined}
       aria-describedby={field?.describedBy}
       className={cn(
-        'flex w-full min-w-0 items-center justify-between gap-2 rounded-md border border-border-default bg-surface-default px-3 text-left text-text-primary transition-colors duration-150 ease-standard',
+        'touch-target flex w-full min-w-0 items-center justify-between gap-2 rounded-md border border-border-default bg-surface-default px-3 text-left text-text-primary transition-colors duration-150 ease-standard',
         'hover:border-border-strong focus-visible:border-border-focus focus-visible:outline-none data-[state=open]:border-border-focus',
         'aria-invalid:border-border-danger data-[placeholder]:text-text-tertiary disabled:pointer-events-none disabled:bg-bg-secondary disabled:text-text-disabled',
         '[&>span]:flex [&>span]:min-w-0 [&>span]:items-center [&>span]:gap-2 [&>span]:truncate',
@@ -107,7 +107,7 @@ export function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        'relative flex min-h-10 w-full cursor-pointer select-none items-center gap-3 rounded-sm py-2 pr-9 pl-3 text-body-s text-text-primary outline-none',
+        'relative flex min-h-10 w-full cursor-pointer select-none items-center gap-3 rounded-sm py-2 pr-9 pl-3 text-body-s text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus',
         'data-[highlighted]:bg-surface-hover data-[state=checked]:bg-surface-selected data-[disabled]:cursor-not-allowed data-[disabled]:opacity-55',
         className,
       )}

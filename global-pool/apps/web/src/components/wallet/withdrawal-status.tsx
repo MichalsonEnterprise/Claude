@@ -32,6 +32,7 @@ import { Card } from '@/components/ui/card';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/sonner';
+import { ANTI_PHISHING_EMAIL_NOTE } from '@/lib/copy/email';
 import { publicEnv } from '@/lib/env';
 import {
   useAccountGate,
@@ -397,8 +398,7 @@ export function WithdrawalOutcome({
       )}
       {done && (
         <p className="text-caption text-text-tertiary">
-          A receipt is kept in your transaction history. Genuine GLOBAL POOL emails always show your
-          anti-phishing code.
+          A receipt is kept in your transaction history. {ANTI_PHISHING_EMAIL_NOTE}
         </p>
       )}
 

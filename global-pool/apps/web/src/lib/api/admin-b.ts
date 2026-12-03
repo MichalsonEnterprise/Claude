@@ -19,7 +19,7 @@ import type {
   CircuitBreakerRequest,
   KycDecision,
   Paginated,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 
 import { apiRequest } from './client';
 

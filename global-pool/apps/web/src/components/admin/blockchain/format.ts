@@ -11,7 +11,7 @@ import type {
   ChainHealthStatus,
   ChainMode,
   ChainTxRow,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 
 import type { Tone } from '@/components/admin-b/primitives';
 

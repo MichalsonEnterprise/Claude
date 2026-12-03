@@ -80,7 +80,7 @@ export function TableScrollAffordance({ label }: { label?: string }) {
             tabIndex={-1}
             onClick={scrollMore}
             aria-label="Show more columns"
-            className="pointer-events-auto absolute top-0.5 right-1 flex size-9 items-center justify-center rounded-full border border-border-strong bg-surface-raised text-icon-muted shadow-elevation-2 transition-colors hover:bg-ink-600 hover:text-text-primary max-tablet:hidden"
+            className="touch-target pointer-events-auto absolute top-0.5 right-1 flex size-9 items-center justify-center rounded-full border border-border-strong bg-surface-raised text-icon-muted shadow-elevation-2 transition-colors hover:bg-ink-600 hover:text-text-primary max-tablet:hidden"
           >
             <ChevronRight aria-hidden className="size-4" />
           </button>

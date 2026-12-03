@@ -4,7 +4,7 @@
  * Building blocks of the Blockchain admin section (ADM-B1…B8). Token classes only. Everything chain-derived says where
  * it was read from (RPC block + age) or that it is MIRRORED from the platform's own records.
  */
-import type { ChainRpcState } from '@gp/shared/schemas';
+import type { ChainRpcState } from '@gp/shared/schemas-lite';
 import {
   Activity,
   AlertTriangle,

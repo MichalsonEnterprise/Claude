@@ -36,6 +36,7 @@ import { Button } from '@/components/ui/button';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { toast } from '@/components/ui/sonner';
 import { ROUTES } from '@/components/shell/nav-config';
+import { LIVE_DATA } from '@/lib/data/source';
 import type { RoundView } from '@/lib/data/types';
 import { cn } from '@/lib/utils';
 
@@ -301,7 +302,7 @@ export function lastRoundCaption(last: Pick<RoundView, 'status' | 'winners' | 'd
       return `Paid to ${last.winners.length} winners${settledAt ? ` · settled ${formatTimeUTC(settledAt)}` : ''}`;
     }
     case 'cancelled':
-      return 'Round cancelled — every entry refunded to Owed';
+      return 'Round cancelled — stakes refunded to Owed, platform fee kept';
     case 'drawing':
       return 'Drawing winners from verifiable randomness';
     case 'closed':
@@ -811,7 +812,12 @@ function DrawCard() {
         </p>
       </div>
       {round ? (
-        <StatusBadge status="live" uppercase size="m" />
+        // LIVE only where the figures come from the API: the mock-data build shows DEMO fixtures, which are not live (web#17).
+        LIVE_DATA ? (
+          <StatusBadge status="live" uppercase size="m" />
+        ) : (
+          <StatusBadge status="neutral" label="Open" size="m" />
+        )
       ) : (
         <StatusBadge status="pending" label="Opens soon" size="m" />
       )}
@@ -940,12 +946,14 @@ function DrawCard() {
           )}
         </div>
       ) : (
-        <p className="flex items-center gap-x-4 gap-y-2 text-caption whitespace-nowrap text-text-secondary">
-          <span className="flex items-center gap-1.5">
+        // flex-wrap (web#13, wave-4 re-verification): the row used to be `whitespace-nowrap` and pushed the whole page 18 px wider than a
+        // 360 px screen (scrollWidth 378); each item stays on one line, the row wraps instead (the DEMO badge drops to the next line).
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-caption text-text-secondary">
+          <span className="flex items-center gap-1.5 whitespace-nowrap">
             <Users aria-hidden className="size-4 text-icon-muted" />
             {formatCount(round.participants ?? 0)} participants
           </span>
-          <span className="flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5 whitespace-nowrap">
             <TicketGlyph className="size-4 text-icon-muted" />
             {formatCount(round.entries ?? 0)} entries
           </span>

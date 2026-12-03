@@ -57,7 +57,7 @@ export function TabsTrigger({
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap text-label-m transition-colors duration-150 ease-standard disabled:pointer-events-none disabled:text-text-disabled [&_svg]:size-4',
+        'touch-target inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap text-label-m transition-colors duration-150 ease-standard disabled:pointer-events-none disabled:text-text-disabled [&_svg]:size-4',
         variant === 'underline' &&
           'relative -mb-px h-11 border-b-2 border-transparent px-0.5 text-text-secondary hover:text-text-primary data-[state=active]:border-brand data-[state=active]:text-text-primary',
         variant === 'pill' &&
@@ -85,7 +85,7 @@ export function TabsContent({
   return (
     <TabsPrimitive.Content
       data-slot="tabs-content"
-      className={cn('outline-none', className)}
+      className={cn('focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus', className)}
       {...props}
     />
   );

@@ -16,8 +16,9 @@ export function Checkbox({
   return (
     <CheckboxPrimitive.Root
       data-slot="checkbox"
+      data-hit="pad"
       className={cn(
-        'peer inline-flex size-5 shrink-0 items-center justify-center rounded-xs border-2 border-border-strong bg-surface-default text-text-on-primary transition-colors',
+        'touch-target peer inline-flex size-5 shrink-0 items-center justify-center rounded-xs border-2 border-border-strong bg-surface-default text-text-on-primary transition-colors',
         'hover:border-text-tertiary data-[state=checked]:border-brand data-[state=checked]:bg-brand data-[state=indeterminate]:border-brand data-[state=indeterminate]:bg-brand',
         'aria-invalid:border-border-danger disabled:cursor-not-allowed disabled:opacity-50',
         className,

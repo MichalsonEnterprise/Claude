@@ -12,7 +12,7 @@ import {
   ADMIN_REASON_CATEGORIES,
   adminReasonSchema,
   type AdminExportDataset,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import { CircleCheck, Download, FileSpreadsheet, ScrollText, TriangleAlert } from 'lucide-react';
 import * as React from 'react';
 import { Controller, useForm } from 'react-hook-form';

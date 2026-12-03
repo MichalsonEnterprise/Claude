@@ -726,6 +726,22 @@ export function errorText(error: unknown): {
 }
 
 /**
+ * Exactly one <h1> per page (fx25, runner#7): a failed-load card that replaces the whole page (the header lived inside the
+ * query that failed) is the page's heading; one rendered under a page header that is already on screen is not. Decided after
+ * the commit, on the real DOM — the error state is never server-rendered, so there is nothing to mismatch.
+ */
+export function useSolePageHeading(): 'h1' | 'p' {
+  const [other, setOther] = React.useState(false);
+  // No dependency list on purpose: re-read the DOM after every commit of this card (a page header can mount later than the
+  // card). setOther with an unchanged value bails out, so this cannot loop.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  React.useLayoutEffect(() => {
+    setOther(document.querySelector('h1:not([data-gp-page-heading])') !== null);
+  });
+  return other ? 'p' : 'h1';
+}
+
+/**
  * Failed query panel: admin-specific copy for 401 / 403 (`errorText`), everything else through the shared
  * `<ErrorState>` (offline, timeout, 429 countdown, maintenance, 5xx — never raw transport text).
  */
@@ -740,11 +756,17 @@ export function QueryError({ error, onRetry }: { error: unknown; onRetry?: () =>
   }
   // 401 / 403: retrying the same request cannot succeed (the role lacks the permission, or the session ended — the
   // admin session handles that), so there is no "Try again" here (Q08).
+  return <AuthFailurePanel error={error} status={status} />;
+}
+
+function AuthFailurePanel({ error, status }: { error: unknown; status: number }) {
   const e = errorText(error);
+  const titleAs = useSolePageHeading();
   return (
     <div className="rounded-lg border border-border-subtle bg-surface-default p-6">
       <EmptyState
         type="error"
+        titleAs={titleAs}
         title={e.title}
         description={e.description}
         reference={e.reference}

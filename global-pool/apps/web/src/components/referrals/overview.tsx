@@ -41,6 +41,7 @@ import {
 import { AddressQr } from '@/components/wallet/qr-code';
 import { failedQueries } from '@/lib/api/errors';
 import { useReferralOverview, type OverviewView } from '@/lib/api/referrals';
+import { CANCELLED_NO_COMMISSION } from '@/lib/copy/rounds';
 import { currentOrigin, resolveInviteLink } from '@/lib/referrals/invite-link';
 import { REFERRAL_PROGRAM } from '@gp/shared/referrals';
 
@@ -513,8 +514,7 @@ function HowItWorks() {
         <Demo size="xs" />
       </div>
       <p className="text-caption text-text-tertiary">
-        Cancelled rounds refund their fees, so they earn no commission. Commission accrues per round
-        after the draw settles.
+        {CANCELLED_NO_COMMISSION} Commission accrues per round after the draw settles.
       </p>
     </Card>
   );

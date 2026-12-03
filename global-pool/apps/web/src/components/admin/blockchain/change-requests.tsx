@@ -10,7 +10,7 @@ import {
   CHAIN_CHANGE_REASON_CATEGORIES,
   type ChainAddressEntry,
   type ChainChangeRow,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import { ArrowRight, CircleCheck, Clock, Undo2, Users, X } from 'lucide-react';
 import * as React from 'react';
 

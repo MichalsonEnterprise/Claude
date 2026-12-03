@@ -1,7 +1,7 @@
 'use client';
 
 import type { ChainKey } from '@gp/shared/chains';
-import { ADMIN_REASON_CATEGORIES } from '@gp/shared/schemas';
+import { ADMIN_REASON_CATEGORIES } from '@gp/shared/schemas-lite';
 import {
   ArrowRight,
   CircleCheck,

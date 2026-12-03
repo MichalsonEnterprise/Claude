@@ -1,6 +1,6 @@
 'use client';
 
-import type { NotificationCategory, NotificationChannel } from '@gp/shared/schemas';
+import type { NotificationCategory, NotificationChannel } from '@gp/shared/schemas-lite';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Lock, RotateCcw, Save } from 'lucide-react';
 import * as React from 'react';
@@ -16,6 +16,7 @@ import {
   usePreferences,
   type PreferencesView,
 } from '@/lib/api/account';
+import { EMAIL_DEMO_NOTE } from '@/lib/copy/email';
 import { cn } from '@/lib/utils';
 
 import { PublicBoardsSetting } from '@/components/community/privacy-setting';
@@ -80,7 +81,7 @@ const GROUPS: {
   {
     id: 'security',
     title: 'Security & account',
-    sub: 'Always sent by email and in-app, each with your anti-phishing code.',
+    sub: `Always on and shown in-app, each with your anti-phishing code. ${EMAIL_DEMO_NOTE}`,
   },
   { id: 'wallet', title: 'Wallet' },
   {

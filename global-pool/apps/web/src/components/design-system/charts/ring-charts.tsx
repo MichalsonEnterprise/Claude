@@ -17,7 +17,7 @@ import {
   moveFocusIndex,
   pocketColour,
   ringDash,
-  sharePercent,
+  sharePercents,
   spinShares,
   sumMoney,
   type PocketColour,
@@ -60,8 +60,11 @@ export function DonutChart({
   // the centre total and every share come from the EXACT decimal sum (0.10 + 0.70 = 0.80, never 0.7999…)
   const sum = sumMoney(parts.map((p) => p.value));
   const angles = donutAngles(parts.map((p) => p.value));
+  // the labels of one chart add up to 100% (largest remainder), never 13% + 88%
+  const shares = sharePercents(parts.map((p) => p.value));
   const gap = 1.6; // degrees per side ≈ 2 px at r = 88
   const view = active === null ? null : parts[active];
+  const viewShare = active === null ? '' : shares[active]!;
 
   return (
     <div className={cn('flex flex-col gap-4 tablet:flex-row tablet:items-center tablet:gap-8', className)} data-slot="donut-chart">
@@ -89,7 +92,7 @@ export function DonutChart({
             {chartMoney(view ? view.value : sum, '').trim()}
           </p>
           <p className="max-w-[120px] text-caption text-text-tertiary">
-            {view ? `${view.label} · ${sharePercent(view.value, sum)}` : `${unit} ${centreCaption}`}
+            {view ? `${view.label} · ${viewShare}` : `${unit} ${centreCaption}`}
           </p>
         </div>
       </div>
@@ -97,9 +100,9 @@ export function DonutChart({
         <ChartLegend
           layout="vertical"
           label={totalLabel}
-          items={parts.map((p) => ({
+          items={parts.map((p, i) => ({
             key: p.key,
-            label: `${p.label} · ${sharePercent(p.value, sum)}`,
+            label: `${p.label} · ${shares[i]!}`,
             token: p.token,
             value: chartMoney(p.value, '').trim(),
           }))}

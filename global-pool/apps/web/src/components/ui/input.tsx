@@ -111,7 +111,7 @@ export function Field({
 
 export const inputGroupVariants = cva(
   [
-    'group/input flex w-full min-w-0 items-center gap-2 rounded-md border bg-surface-default px-3 text-text-primary',
+    'touch-target group/input flex w-full min-w-0 items-center gap-2 rounded-md border bg-surface-default px-3 text-text-primary',
     'transition-[border-color,box-shadow,background-color] duration-150 ease-standard',
     'border-border-default hover:border-border-strong',
     'has-[input:focus-visible]:border-border-focus has-[input:focus-visible]:shadow-[0_0_0_3px_rgba(91,232,156,0.18)]',

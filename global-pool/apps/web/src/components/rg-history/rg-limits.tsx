@@ -2,7 +2,7 @@
 
 import { formatDateTimeUTC, formatWeekdayDateUTC } from '@gp/shared/format';
 import { sum, toUSDTString } from '@gp/shared/money';
-import type { RgLimitView, RgStateView } from '@gp/shared/schemas';
+import type { RgLimitView, RgStateView } from '@gp/shared/schemas-lite';
 import {
   Bell,
   CircleCheck,
@@ -34,6 +34,7 @@ import {
   useRgHistory,
   useRgMutation,
 } from '@/lib/api/rg-history';
+import { EMAIL_DEMO_NOTE } from '@/lib/copy/email';
 
 import { countdownWords, LimitSetter } from './limit-setter';
 import { dateTime, minutesLabel, num, PERIOD_WORD, ratio, signed, toneOf } from './format';
@@ -230,7 +231,7 @@ function DepositBody({ state }: { state: RgStateView }) {
               icon={Hourglass}
               tone="pending"
               title="Raise or remove it: waits 24 hours"
-              body="You can cancel during the cool-down. We email you when it starts and when it ends."
+              body={`You can cancel during the cool-down. ${EMAIL_DEMO_NOTE}`}
             />
             <Bullet
               icon={Layers}

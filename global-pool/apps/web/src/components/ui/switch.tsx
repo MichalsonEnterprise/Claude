@@ -10,8 +10,9 @@ export function Switch({ className, ...props }: React.ComponentProps<typeof Swit
   return (
     <SwitchPrimitive.Root
       data-slot="switch"
+      data-hit="pad"
       className={cn(
-        'peer inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-border-strong bg-surface-raised p-0.5 transition-colors',
+        'touch-target peer inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-border-strong bg-surface-raised p-0.5 transition-colors',
         'data-[state=checked]:border-brand data-[state=checked]:bg-brand disabled:cursor-not-allowed disabled:opacity-50',
         className,
       )}

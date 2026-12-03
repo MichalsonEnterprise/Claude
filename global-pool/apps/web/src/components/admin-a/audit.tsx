@@ -169,14 +169,14 @@ function IntegrityBanner() {
 }
 
 function TargetCell({ r }: { r: AuditRow }) {
-  if (!r.targetType) return <span className="text-text-tertiary">—</span>;
+  if (!r.targetType) return <span className="col-span-2 text-text-tertiary tablet:col-span-1">—</span>;
   const short = r.targetId
     ? r.targetId.length > 14
       ? `${r.targetId.slice(0, 8)}…`
       : r.targetId
     : '';
   return (
-    <span className="flex flex-col">
+    <span className="col-span-2 flex min-w-0 flex-col tablet:col-span-1">
       <span className="text-body-s text-text-primary">{r.targetType.replace(/_/g, ' ')}</span>
       {r.targetId &&
         (r.targetType === 'user' ? (
@@ -206,21 +206,23 @@ export function AuditEntry({ r, defaultOpen = false }: { r: AuditRow; defaultOpe
         failed && 'bg-status-danger-tint/40',
       )}
     >
-      <div className="grid grid-cols-[88px_minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1fr)_32px] items-start gap-3 px-4 py-2.5 laptop:grid-cols-[96px_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,0.9fr)_minmax(0,1.6fr)_110px_minmax(0,0.9fr)_32px]">
-        <span className="flex flex-col">
+      {/* Below 768 an entry STACKS (time + toggle, then actor, action, target, one per line, each with the full width): five columns at 390 px
+          cut the actor and the action to about eight characters until the row was expanded (fx26, runner#8). From 768 it is the table row. */}
+      <div className="grid grid-cols-[minmax(0,1fr)_32px] items-start gap-x-3 gap-y-2 px-4 py-2.5 tablet:grid-cols-[88px_minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1fr)_32px] tablet:gap-y-0 tablet:gap-3 laptop:grid-cols-[96px_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,0.9fr)_minmax(0,1.6fr)_110px_minmax(0,0.9fr)_32px]" data-testid="audit-entry-row">
+        <span className="col-start-1 row-start-1 flex flex-col tablet:col-auto tablet:row-auto">
           <span className="font-mono text-mono-s text-text-primary">
             {formatTimeUTC(r.createdAt, { seconds: true }).replace(' UTC', '')}
           </span>
           <span className="text-caption text-text-tertiary">{formatDateUTC(r.createdAt)}</span>
         </span>
-        <span className="flex min-w-0 flex-col">
-          <span className="truncate text-body-s text-text-primary">
+        <span className="col-span-2 flex min-w-0 flex-col tablet:col-span-1">
+          <span className="text-body-s [overflow-wrap:anywhere] text-text-primary tablet:truncate">
             {r.actorLabel ?? (r.actorType === 'system' ? 'System' : <Dash what="Actor" />)}
           </span>
           <span className="text-caption capitalize text-text-tertiary">{r.actorType}</span>
         </span>
-        <span className="flex min-w-0 flex-col">
-          <span className="truncate font-mono text-mono-s text-text-primary">{r.action}</span>
+        <span className="col-span-2 flex min-w-0 flex-col tablet:col-span-1">
+          <span className="font-mono text-mono-s break-all text-text-primary tablet:truncate tablet:break-normal">{r.action}</span>
           {failed && (
             <span className="text-caption text-text-danger">{r.outcome.replace(/_/g, ' ')}</span>
           )}
@@ -248,7 +250,8 @@ export function AuditEntry({ r, defaultOpen = false }: { r: AuditRow; defaultOpe
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           aria-label={`${open ? 'Hide' : 'Show'} details of entry ${r.seq}`}
-          className="flex size-8 items-center justify-center rounded-md text-icon-muted hover:bg-surface-hover"
+          data-hit="pad"
+          className="touch-target col-start-2 row-start-1 flex size-8 items-center justify-center rounded-md text-icon-muted hover:bg-surface-hover tablet:col-auto tablet:row-auto"
         >
           <ChevronDown
             aria-hidden

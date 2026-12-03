@@ -17,6 +17,13 @@ export type DataSource = 'mock' | 'api';
 export const DATA_SOURCE: DataSource =
   process.env.NEXT_PUBLIC_DATA_SOURCE === 'api' ? 'api' : 'mock';
 
+/**
+ * True when the figures on a page are read from the API (fx25, wave-4 re-verification, web#17). A "LIVE" badge, a "Live ·" label
+ * or a "live" section title may appear only next to numbers that come from there: in the default mock-data build every number is a
+ * typed DEMO fixture and nothing is live, so those markers are hidden and the page says "DEMO" / "Example data" instead.
+ */
+export const LIVE_DATA: boolean = DATA_SOURCE === 'api';
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,

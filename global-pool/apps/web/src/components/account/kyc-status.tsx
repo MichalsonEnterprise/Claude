@@ -235,8 +235,8 @@ export function KycStatusPage() {
                 <div>
                   <h2 className="text-h5">How we handle your documents</h2>
                   <p className="mt-1 text-body-s text-text-secondary">
-                    Checks run through our licensed verification partner (name is a DEMO
-                    placeholder; the mock provider is used in this build). Files are encrypted,
+                    In this DEMO build checks run through a mock provider; a real-money
+                    launch would use a licensed verification partner. Files are encrypted,
                     never shown to other players, and kept 5 years after account closure as AML law
                     requires.
                   </p>

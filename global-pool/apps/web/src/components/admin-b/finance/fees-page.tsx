@@ -173,7 +173,7 @@ export function FeesPage() {
                   <p className="text-caption text-text-tertiary">{data.rule.cancelledRounds}</p>
                   {data.totals.cancelledRoundFees !== '0.00' ? (
                     <p className="text-caption text-text-secondary">
-                      Cancelled rounds: {usd(data.totals.cancelledRoundFees)} USDT in fees (stakes
+                      Cancelled rounds: {usd(data.totals.cancelledRoundFees)} USDT in fees kept (stakes
                       fully refunded).
                     </p>
                   ) : null}

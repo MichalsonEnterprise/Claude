@@ -3,7 +3,7 @@
 import { CHAIN_DISPLAY_ORDER, CHAINS, type ChainKey } from '@gp/shared/chains';
 import { formatDateTimeUTC, formatTimeUTC } from '@gp/shared/format';
 import { formatUSDT, gt, isUSDTAmount, isZero, lt, money } from '@gp/shared/money';
-import { isSolanaAddress, isValidAddressForChain } from '@gp/shared/schemas';
+import { isSolanaAddress, isValidAddressForChain } from '@gp/shared/schemas-lite';
 import type { PrecheckCheck } from '@gp/shared/types';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
@@ -1698,7 +1698,7 @@ function WithdrawSide({
             [
               'Anti-phishing code',
               me.data?.security.antiPhishingCode
-                ? `${me.data.security.antiPhishingCode} — in every genuine email`
+                ? `${me.data.security.antiPhishingCode} — shown on every 2FA prompt`
                 : 'Not set',
               Boolean(me.data?.security.antiPhishingCode),
             ],

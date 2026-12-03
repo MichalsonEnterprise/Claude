@@ -13,6 +13,7 @@ import type { WinRowView } from '@gp/shared/community';
 import { formatCount, formatRoundNumber } from '@gp/shared/format';
 
 import type { PoolRoundView } from '@/lib/api/pool';
+import { CANCELLED_ROUND_LABEL_CAP } from '@/lib/copy/rounds';
 
 import type { LiveBet, RecentWin } from './types';
 
@@ -71,7 +72,7 @@ export function winnerToLiveBet(r: WinRowView): LiveBet {
   };
 }
 
-/** A settled / cancelled round of the public history → a "Round history" row (first prize, or "Cancelled · refunded"). */
+/** A settled / cancelled round of the public history → a "Round history" row (first prize, or the cancelled-round label: stakes refunded, fee kept). */
 export function roundToLiveBet(r: PoolRoundView): LiveBet {
   const cancelled = r.status === 'cancelled';
   const first = r.winners.find((w) => w.place === 1) ?? r.winners[0];
@@ -87,7 +88,7 @@ export function roundToLiveBet(r: PoolRoundView): LiveBet {
     amount: r.poolBalance,
     detail: `Round ${formatRoundNumber(r.number)} · ${formatCount(r.entries)} entries`,
     result: cancelled
-      ? { type: 'status', status: 'cancelled', label: 'Cancelled · refunded' }
+      ? { type: 'status', status: 'cancelled', label: CANCELLED_ROUND_LABEL_CAP }
       : { type: 'payout', amount: first?.amount ?? '0.00', win: true },
     unit: 'USDT',
     isDemo: r.isDemo,

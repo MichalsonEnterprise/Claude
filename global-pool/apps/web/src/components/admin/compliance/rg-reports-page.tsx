@@ -5,7 +5,7 @@
  * only (no player identities); never used to target players with marketing. Indicators this build does not measure are
  * listed as such, not invented.
  */
-import type { RgReportResponse, RgWeekBucket } from '@gp/shared/schemas';
+import type { RgReportResponse, RgWeekBucket } from '@gp/shared/schemas-lite';
 import { BarChart3, Download, Gauge, HeartPulse, Hourglass, ShieldCheck } from 'lucide-react';
 import * as React from 'react';
 

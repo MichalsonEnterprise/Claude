@@ -7,7 +7,7 @@
  * Dialog on ≥ 768, bottom sheet on phones. Validation uses the shared zod schemas (@gp/shared/schemas).
  */
 import { zodResolver } from '@hookform/resolvers/zod';
-import { adminReasonSchema, totpCodeSchema } from '@gp/shared/schemas';
+import { adminReasonSchema, totpCodeSchema } from '@gp/shared/schemas-lite';
 import { Info, ScrollText, Users } from 'lucide-react';
 import * as React from 'react';
 import { Controller, useForm, type Resolver } from 'react-hook-form';

@@ -1,6 +1,6 @@
 'use client';
 
-import type { AdminApprovalView, AdminUsersQuery } from '@gp/shared/schemas';
+import type { AdminApprovalView, AdminUsersQuery } from '@gp/shared/schemas-lite';
 import type { TxType } from '@gp/shared/enums';
 import { useQuery, type UseQueryOptions } from '@tanstack/react-query';
 

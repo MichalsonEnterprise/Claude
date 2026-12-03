@@ -171,8 +171,10 @@ describe('ds#2 DonutChart sums money exactly (decimal.js), never with Number()',
     const out = html(<DonutChart parts={[part('a', '0.10'), part('b', '0.70')]} totalLabel="Split" centreCaption="pool" ariaLabel="x" />);
     expect(centre(out)).toBe('0.80');
     expect(out).not.toContain('0.79');
-    expect(out).toContain('13%'); // 0.10 / 0.80 = 12.5 % rounds half up
-    expect(out).toContain('88%');
+    // 0.10 / 0.80 = 12.5 % and 87.5 %: half-up on each gave 13 % + 88 % = 101 %; largest remainder keeps the labels at 100 %
+    expect(out).toContain('13%');
+    expect(out).toContain('87%');
+    expect(out).not.toContain('88%');
   });
 
   it('seven-digit amounts: 1,234,567.89 + 7,654,321.01 = 8,888,888.90 and 0.1 + 0.2 + 0.3 = 0.60', () => {

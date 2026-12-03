@@ -26,7 +26,7 @@ import {
   ADMIN_CONSOLE_REASON_CATEGORIES,
   adminReasonSchema,
   totpCodeSchema,
-} from '@gp/shared/schemas';
+} from '@gp/shared/schemas-lite';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Ban,

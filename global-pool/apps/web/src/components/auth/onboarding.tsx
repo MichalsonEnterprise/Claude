@@ -3,8 +3,8 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { MIN_AGE } from '@gp/shared/limits';
 import { normalizeReferralCode } from '@gp/shared/referrals';
-import { dateOfBirthSchema, handleSchema } from '@gp/shared/schemas';
-import { countryCodeSchema } from '@gp/shared/schemas';
+import { dateOfBirthSchema, handleSchema } from '@gp/shared/schemas-lite';
+import { countryCodeSchema } from '@gp/shared/schemas-lite';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AtSign,
@@ -346,7 +346,7 @@ function OnboardingFormView({ next, onDone }: { next?: string; onDone: () => voi
               icon={Globe2}
               title={`GLOBAL POOL isn’t available in ${region.data.countryName ?? countryName(detected)}`}
             >
-              Our licence doesn’t cover your current location, so we can’t open an account here.
+              This service isn’t offered at your current location, so we can’t open an account here.
             </Callout>
           )
         ) : (

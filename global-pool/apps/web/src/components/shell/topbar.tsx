@@ -79,7 +79,7 @@ export function Topbar({
       <Link
         href="/"
         aria-label="GLOBAL POOL — lobby"
-        className="flex shrink-0 items-center rounded-sm"
+        className="touch-target flex shrink-0 items-center rounded-sm"
       >
         <Logo height={34} title="" />
       </Link>

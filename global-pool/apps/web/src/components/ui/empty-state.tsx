@@ -12,6 +12,12 @@ const ICONS: Record<'no-data' | 'no-results' | 'error', LucideIcon> = {
 export interface EmptyStateProps {
   type?: 'no-data' | 'no-results' | 'error';
   title: string;
+  /**
+   * The element the title is rendered as (default `p`). A card that IS the whole page (a sign-in gate, "your role can't open this
+   * page") passes `h1` so the page has exactly one heading (fx25, runner#7); `h1` is marked `data-gp-page-heading` so another
+   * gate can tell its own heading from the page's.
+   */
+  titleAs?: 'p' | 'h1' | 'h2';
   description?: React.ReactNode;
   /** Primary + secondary actions (Buttons). */
   actions?: React.ReactNode;
@@ -25,6 +31,7 @@ export interface EmptyStateProps {
 export function EmptyState({
   type = 'no-data',
   title,
+  titleAs = 'p',
   description,
   actions,
   icon,
@@ -32,6 +39,7 @@ export function EmptyState({
   className,
 }: EmptyStateProps) {
   const Icon = ICONS[type];
+  const Title = titleAs;
   return (
     <div
       role={type === 'error' ? 'alert' : undefined}
@@ -51,7 +59,9 @@ export function EmptyState({
         {icon ?? <Icon aria-hidden />}
       </span>
       <div className="flex max-w-md flex-col gap-1">
-        <p className="text-h5">{title}</p>
+        <Title className="text-h5" {...(titleAs === 'h1' ? { 'data-gp-page-heading': '' } : {})}>
+          {title}
+        </Title>
         {description && <p className="text-body-s text-text-secondary">{description}</p>}
         {reference && <p className="font-mono text-mono-s text-text-tertiary">Ref {reference}</p>}
       </div>

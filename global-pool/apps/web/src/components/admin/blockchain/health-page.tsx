@@ -6,7 +6,7 @@
  * live in this build; the other networks are listed as "not enabled" and show no measurements.
  */
 import type { ChainKey } from '@gp/shared/chains';
-import type { ChainHealthResponse, ChainHealthRow } from '@gp/shared/schemas';
+import type { ChainHealthResponse, ChainHealthRow } from '@gp/shared/schemas-lite';
 import { Activity, ExternalLink, KeyRound, Megaphone, Siren } from 'lucide-react';
 import Link from 'next/link';
 

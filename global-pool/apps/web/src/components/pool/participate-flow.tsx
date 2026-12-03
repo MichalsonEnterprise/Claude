@@ -9,7 +9,7 @@ import {
   formatTimeUTC,
 } from '@gp/shared/format';
 import { formatUSDT, money } from '@gp/shared/money';
-import { enterRoundSchema } from '@gp/shared/schemas';
+import { enterRoundSchema } from '@gp/shared/schemas-lite';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,

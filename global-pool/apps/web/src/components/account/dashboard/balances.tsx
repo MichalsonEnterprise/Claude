@@ -196,7 +196,7 @@ function TotalCard({
         {formatUSDT(balances.owed, { symbol: false })}
       </p>
       <div className="mt-auto flex items-center justify-between border-t border-border-subtle pt-3 text-caption text-text-tertiary">
-        <span>Reconciled with the ledger</span>
+        <span>Computed from the ledger</span>
         {updated && <span>{updated}</span>}
       </div>
     </Card>

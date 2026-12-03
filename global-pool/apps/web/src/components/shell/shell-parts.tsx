@@ -72,13 +72,13 @@ export function BalancePill({
   return (
     <div
       className={cn(
-        'flex h-10 items-center rounded-md border border-border-default bg-bg-secondary',
+        'touch-target flex h-10 items-center rounded-md border border-border-default bg-bg-secondary',
         className,
       )}
     >
       <Link
         href={ROUTES.wallet}
-        className="flex h-full items-center gap-2 rounded-l-md pr-2.5 pl-3 transition-colors hover:bg-surface-hover"
+        className="flex items-center gap-2 self-stretch rounded-l-md pr-2.5 pl-3 transition-colors hover:bg-surface-hover"
         aria-label={
           member.available === null
             ? 'Available balance loading — open wallet'
@@ -140,7 +140,7 @@ export function NotificationsButton({ count, className }: { count: number; class
       href={ROUTES.notifications}
       aria-label={count > 0 ? `Notifications, ${count} unread` : 'Notifications'}
       className={cn(
-        'relative inline-flex size-10 items-center justify-center rounded-md text-icon-default transition-colors hover:bg-surface-hover',
+        'touch-target relative inline-flex size-10 items-center justify-center rounded-md text-icon-default transition-colors hover:bg-surface-hover',
         className,
       )}
     >
@@ -177,7 +177,7 @@ export function UserMenu({ member, onSignOut }: { member: ShellMember; onSignOut
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        className="flex h-10 items-center gap-1 rounded-full pr-1 transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover"
+        className="touch-target flex h-10 items-center justify-center gap-1 rounded-full pr-1 transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover"
         aria-label={`Account menu for ${member.handle}`}
       >
         <Avatar initials={member.initials} size="l" tone="brand" />
@@ -269,7 +269,7 @@ export function LanguageMenu({
       <DropdownMenuTrigger
         aria-label={`Language and region: ${lang}, Portugal`}
         className={cn(
-          'inline-flex items-center gap-2 rounded-md text-body-s-strong text-text-primary transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover',
+          'touch-target inline-flex items-center gap-2 rounded-md text-body-s-strong text-text-primary transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover',
           variant === 'full'
             ? 'h-10 w-full border border-border-default px-3'
             : 'size-10 justify-center text-icon-default',

@@ -5,7 +5,7 @@
  * request (can decide / requested by you / role only). Opening a request shows ADM-X1 (review, self-approval blocked
  * or the decision trail). Desktop = dense table; < 768 = cards with full-width actions.
  */
-import { ADMIN_APPROVAL_VIEWS, type AdminApprovalView } from '@gp/shared/schemas';
+import { ADMIN_APPROVAL_VIEWS, type AdminApprovalView } from '@gp/shared/schemas-lite';
 import { PERMISSION_LABEL } from '@gp/shared/enums';
 import { formatTimeUTC } from '@gp/shared/format';
 import {

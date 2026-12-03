@@ -22,6 +22,8 @@ import { formatCount, formatRoundNumber } from '@gp/shared/format';
 import { PRIZES_PER_ROUND, ROUND_THRESHOLDS } from '@gp/shared/pool';
 import type { Round } from '@gp/shared/types';
 
+import { CANCELLED_ROUND_LABEL_CAP } from '@/lib/copy/rounds';
+
 import { demoBetweenRoundsShiftDays, demoShiftDays, shiftIso } from './demo-clock';
 
 import type {
@@ -151,6 +153,8 @@ export function mockPoolHistory(scenario: HomeScenario, nowMs: number = Date.now
     points: points.map((p) => ({ ...p, closesAt: shiftIso(p.closesAt, days) })),
     minPool: ROUND_THRESHOLDS.minPool,
     isDemo: true,
+    // example series (no API endpoint behind it): never labelled live
+    live: false,
   };
 }
 
@@ -243,7 +247,7 @@ export function mockLiveBets(tab: LiveBetTab, scenario: HomeScenario): LiveBet[]
         r.poolBalance ?? '0.00',
         `Round ${formatRoundNumber(n)} · ${formatCount(r.entries ?? 0)} entries`,
         r.status === 'cancelled'
-          ? { type: 'status', status: 'cancelled', label: 'Cancelled · refunded' }
+          ? { type: 'status', status: 'cancelled', label: CANCELLED_ROUND_LABEL_CAP }
           : payout(first?.amount ?? '0.00', true),
       );
     });

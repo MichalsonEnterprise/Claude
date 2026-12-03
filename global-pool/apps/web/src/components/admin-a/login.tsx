@@ -8,7 +8,7 @@
  */
 import { zodResolver } from '@hookform/resolvers/zod';
 import { formatDateTimeUTC, formatTimeUTC } from '@gp/shared/format';
-import { adminLoginSchema } from '@gp/shared/schemas';
+import { adminLoginSchema } from '@gp/shared/schemas-lite';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,

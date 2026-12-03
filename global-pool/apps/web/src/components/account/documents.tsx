@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { useKyc, useKycDocuments, type KycDocumentsView } from '@/lib/api/account';
+import { EMAIL_DEMO_NOTE } from '@/lib/copy/email';
 
 import { DOC_LABEL } from './kyc-status';
 import { ACCOUNT_ROUTES } from './nav';
@@ -194,8 +195,8 @@ export function DocumentsPage() {
                 <div>
                   <h2 className="text-body-m-strong">Nothing requested right now</h2>
                   <p className="mt-1 text-body-s text-text-secondary">
-                    If we ever need more — for example source of funds for Level 3 — it appears here
-                    and by email, with the reason and a deadline. We never ask for documents by
+                    If we ever need more — for example source of funds for Level 3 — it appears here,
+                    with the reason and a deadline. {EMAIL_DEMO_NOTE} We never ask for documents by
                     chat, phone or social media.
                   </p>
                 </div>
