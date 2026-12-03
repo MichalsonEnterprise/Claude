@@ -115,7 +115,9 @@ describe('G04 · games kit notices use the shared ERR-05 regulatory states', () 
     );
     expect(html).toContain('data-regulatory-state="region"');
     expect(html).toContain('GLOBAL POOL isn’t available in your region');
-    expect(html).toContain('ours doesn’t cover United States');
+    // fx25 web#6: no licence is claimed — a DEMO build holds none for the country
+    expect(html).toContain('this DEMO build holds none for United States');
+    expect(html).not.toContain('ours doesn’t cover');
     expect(html.indexOf('Withdraw funds')).toBeLessThan(html.indexOf('Restricted countries'));
     expect(html).not.toMatch(/use a VPN to|try a VPN|change your location/i);
   });

@@ -163,7 +163,7 @@ describe('the mappers keep the public-identity contract', () => {
     expect(feed.roundToLiveBet(hiddenFirst)).toMatchObject({ handle: null, hidden: true, noPlayer: false });
     expect(feed.roundToLiveBet(round({ status: 'cancelled', winners: [] }))).toMatchObject({
       noPlayer: true,
-      result: { type: 'status', status: 'cancelled', label: 'Cancelled · refunded' },
+      result: { type: 'status', status: 'cancelled', label: 'Cancelled · stakes refunded, fee kept' },
     });
   });
 });

@@ -3,8 +3,9 @@
  * psql imports) so it is unit-tested in test/closeout-pass4-web.test.ts.
  *
  * A helper may only touch a local DEMO / test database: the database name must be a known dev / test one
- * (`globalpool`, `globalpool_test`, or a per-agent scratch copy `globalpool_<key>`), the host must be this machine,
- * and `REAL_MONEY_ENABLED` must not be `true` in the runner's environment.
+ * (`globalpool`, `globalpool_test`, or a per-agent scratch copy `globalpool_<key>`), the host must be this machine, the URL carries no
+ * query string except Prisma's `schema=public` (libpq lets ?host= / ?dbname= override the parts checked here), and `REAL_MONEY_ENABLED`
+ * must not be `true` in the runner's environment.
  */
 const KNOWN_DATABASE = /^globalpool(?:_(?!.*prod)[a-z0-9]{2,24})?$/;
 const LOCAL_HOSTS = new Set(['', 'localhost', '127.0.0.1', '::1', '[::1]']);
@@ -23,6 +24,15 @@ export function assertDemoDatabase(
   }
   if (!/^postgres(?:ql)?:$/.test(url.protocol))
     throw new Error('e2e database helper refused: E2E_DATABASE_URL is not a postgresql:// URL');
+  // libpq honours ?host= / ?hostaddr= / ?port= / ?dbname= / ?service= OVER the authority and the path of the URL, so a URL that passes the
+  // host and database-name checks below could still land psql on another machine or database (fx26, re-verify webSkeptic#9). The
+  // only query a URL may carry is Prisma's own `schema=public` (copied from the API's DATABASE_URL; psql itself refuses it).
+  for (const [key, value] of url.searchParams) {
+    if (key.toLowerCase() === 'schema' && value.toLowerCase() === 'public') continue;
+    throw new Error(
+      `e2e database helper refused: E2E_DATABASE_URL carries the query parameter "${key}" — libpq lets it override the host or database this guard checks (only schema=public is accepted)`,
+    );
+  }
   const database = decodeURIComponent(url.pathname.replace(/^\//, ''));
   if (!KNOWN_DATABASE.test(database))
     throw new Error(

@@ -623,7 +623,8 @@ describe('USR-R1 overview', () => {
       'Request payout',
       'Payout execution is disabled in this DEMO build',
       'Keep it fair',
-      'Cancelled rounds refund their fees',
+      // fx25 web#1: a cancelled round refunds the STAKES and keeps the platform fee, so no commission accrues
+      'Cancelled rounds earn no commission: stakes are refunded and the platform fee is kept.',
       'DEMO credits',
     ]) {
       expect(html, t).toContain(t);

@@ -97,12 +97,12 @@ function LinkColumn({ col }: { col: FooterColumn }) {
       {/* ≥768: open column */}
       <div className="hidden flex-col gap-3 tablet:flex">
         <h2 className="text-label-m text-text-primary">{col.title}</h2>
-        <ul className="flex flex-col gap-3">
+        <ul className="flex flex-col max-lg:gap-0 lg:gap-3">
           {col.links.map((l) => (
             <li key={l.label}>
               <Link
                 href={l.href}
-                className="text-body-s text-text-secondary hover:text-text-primary"
+                className="touch-target inline-flex items-center text-body-s text-text-secondary hover:text-text-primary"
               >
                 {l.label}
               </Link>

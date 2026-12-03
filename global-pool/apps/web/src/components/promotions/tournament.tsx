@@ -420,14 +420,17 @@ function Leaderboard({
           }
         />
       ) : (
-        <TableContainer className="rounded-none border-x-0 border-b-0">
+        /* At 390 px this is a real table, not cards: it FITS the card (tight cell padding, a 48 px rank column, a player name that truncates
+            at 9.5 rem) and, should a long number still push it wider, the rank column is pinned (`pinFirstColumn="mobile"`) with a
+            "more columns" cue — it used to be 14 px wider than its card with the Prize column cut off and nothing pinned (fx26, runner#8). */
+        <TableContainer className="rounded-none border-x-0 border-b-0" pinFirstColumn="mobile" scrollLabel="Leaderboard">
           <Table density="compact" data-testid="leaderboard">
             <TableHeader>
               <TableRow>
-                <TableHead className="w-16">Rank</TableHead>
-                <TableHead>Player</TableHead>
-                <TableHead className="text-right">Points</TableHead>
-                <TableHead className="text-right">Prize</TableHead>
+                <TableHead className="w-16 max-tablet:w-12 max-tablet:px-2!">Rank</TableHead>
+                <TableHead className="max-tablet:px-2!">Player</TableHead>
+                <TableHead className="text-right max-tablet:px-2!">Points</TableHead>
+                <TableHead className="text-right max-tablet:px-2!">Prize</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -440,7 +443,7 @@ function Leaderboard({
                     data-testid={`lb-row-${r.rank}`}
                     aria-current={you ? 'true' : undefined}
                   >
-                    <TableCell>
+                    <TableCell className="max-tablet:px-2!">
                       <span
                         className={cn(
                           'inline-flex size-7 items-center justify-center rounded-full text-label-m tabular-nums',
@@ -456,20 +459,22 @@ function Leaderboard({
                         {r.rank}
                       </span>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="max-tablet:px-2!">
                       {/* names come from the ONE public-boards opt-in (`player`); never the raw handle */}
-                      <RowName
-                        name={you ? (myHandle ? `@${myHandle}` : 'You') : r.player.name}
-                        hidden={!you && r.player.hidden}
-                        you={you}
-                        demo={r.isDemo}
-                      />
+                      <div className="max-w-[9.5rem] tablet:max-w-none">
+                        <RowName
+                          name={you ? (myHandle ? `@${myHandle}` : 'You') : r.player.name}
+                          hidden={!you && r.player.hidden}
+                          you={you}
+                          demo={r.isDemo}
+                        />
+                      </div>
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">
+                    <TableCell className="text-right tabular-nums max-tablet:px-2!">
                       {formatCount(r.points)}
                     </TableCell>
                     <TableCell
-                      className={cn('text-right tabular-nums', r.rank <= 3 && 'text-text-gold')}
+                      className={cn('text-right tabular-nums max-tablet:px-2!', r.rank <= 3 && 'text-text-gold')}
                     >
                       {fmt(r.prize)}
                     </TableCell>
@@ -478,16 +483,18 @@ function Leaderboard({
               })}
               {me && myRank !== null && !inTop && (
                 <TableRow className="bg-brand-tint" data-testid="lb-row-you">
-                  <TableCell>
+                  <TableCell className="max-tablet:px-2!">
                     <span className="text-label-m tabular-nums">{fmtRank(myRank)}</span>
                   </TableCell>
-                  <TableCell>
-                    <RowName name={myHandle ? `@${myHandle}` : 'You'} hidden={false} you />
+                  <TableCell className="max-tablet:px-2!">
+                    <div className="max-w-[9.5rem] tablet:max-w-none">
+                      <RowName name={myHandle ? `@${myHandle}` : 'You'} hidden={false} you />
+                    </div>
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">
+                  <TableCell className="text-right tabular-nums max-tablet:px-2!">
                     {formatCount(me.points)}
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">{fmt(me.prizeNow)}</TableCell>
+                  <TableCell className="text-right tabular-nums max-tablet:px-2!">{fmt(me.prizeNow)}</TableCell>
                 </TableRow>
               )}
             </TableBody>

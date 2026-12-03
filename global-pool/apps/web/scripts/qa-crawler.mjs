@@ -36,6 +36,7 @@
 //                    MOB-12 sheet (no persistent sidebar, no bottom tab bar, burger ≥ 44 px, 64 px top bar). Tables that scroll
 //                    sideways inside their card are fine; unpinned key columns / unreachable scrollers are listed as advisories.
 //   SKELETON_MS (10000) · SETTLE_MS (1200) · SHOTS=false to skip screenshots · SHELL=false to skip shell checks
+//   GAME_SLUGS_PER_ROUTE (3) how many catalogue titles /games/[slug] and /games/[slug]/details are crawled with (ALL_GAME_SLUGS=1: every one)
 //   DRY=1 only resolves ids and prints the URL list
 //   E2E_ADMINS_FILE  the demo-admins.json of the database under test (same variable as e2e/integration/_journey.ts);
 //                    default apps/api/.dev/demo-admins.json. A private scratch database seeded with
@@ -97,6 +98,7 @@ const CONCURRENCY = Number(process.env.CONCURRENCY ?? 3);
 const SKELETON_MS = Number(process.env.SKELETON_MS ?? 10_000);
 const SETTLE_MS = Number(process.env.SETTLE_MS ?? 1200);
 const SHOTS = process.env.SHOTS !== 'false';
+const GAME_SLUGS_PER_ROUTE = process.env.ALL_GAME_SLUGS === '1' ? Infinity : Number(process.env.GAME_SLUGS_PER_ROUTE ?? 3);
 const SHELL = process.env.SHELL !== 'false';
 const PREVIEW_ENABLED = parsePreviewFlag();
 const NOVA_DID = 'did:privy:demo-nova-k';
@@ -241,7 +243,26 @@ async function resolveIds() {
   const wdItems = Array.isArray(wds) ? wds : (wds.items ?? []);
   ids.withdrawalRef = wdItems[0]?.reference ?? null;
   ids.withdrawalId = wdItems[0]?.id ?? null;
+  // fx26 (re-verify runner#11): the five dynamic routes the crawler could not resolve before
+  const games = await api('/games').catch(() => []);
+  ids.gameSlugs = (Array.isArray(games) ? games : (games.items ?? [])).map((g) => g.slug).filter(Boolean);
+  ids.legalDocs = readFileSync(path.join(WEB_ROOT, 'src', 'components', 'legal', 'legal-docs.tsx'), 'utf8')
+    .match(/LEGAL_DOC_KEYS = \[([^\]]+)\]/)[1]
+    .match(/'([^']+)'/g)
+    .map((s) => s.replaceAll("'", ''));
+  const referrals = await api('/referrals/me', { token: novaToken }).catch(() => null);
+  ids.referralCode = referrals?.code?.code ?? null;
   const sa = await adminLogin('super_admin');
+  const kinds = readFileSync(path.join(WEB_ROOT, '..', '..', 'packages', 'shared', 'src', 'schemas', 'marketing.ts'), 'utf8')
+    .match(/MARKETING_KINDS = \[([^\]]+)\]/)[1]
+    .match(/'([^']+)'/g)
+    .map((s) => s.replaceAll("'", ''));
+  ids.marketingItemIds = [];
+  for (const kind of kinds) {
+    const list = await api(`/admin/marketing/items?kind=${kind}`, { token: sa.accessToken }).catch(() => null);
+    const first = (Array.isArray(list) ? list : (list?.items ?? []))[0]?.id;
+    if (first) ids.marketingItemIds.push(first); // one item of each kind that has any
+  }
   const kyc = await api('/admin/compliance/kyc', { token: sa.accessToken });
   ids.kycCaseId = kyc.items?.[0]?.id ?? null;
   const fw = await api('/admin/finance/withdrawals', { token: sa.accessToken }).catch(() => null);
@@ -281,6 +302,19 @@ function instancesFor(route, ids) {
     return ids.kycCaseId ? [p.replace('[id]', ids.kycCaseId)] : [];
   if (p === '/admin/finance/withdrawals/[id]')
     return ids.adminWithdrawalId ? [p.replace('[id]', ids.adminWithdrawalId)] : [];
+  if (p === '/games/[slug]' || p === '/games/[slug]/details') {
+    // titles with a page of their own (/games/pool-dice …) are crawled as static routes; the rest are served by [slug]
+    const own = new Set(
+      ROUTES.filter((r) => !r.dynamic && /^\/games\/[^/]+$/.test(r.pattern)).map((r) => r.pattern.slice('/games/'.length)),
+    );
+    return ids.gameSlugs
+      .filter((s) => !own.has(s))
+      .slice(0, GAME_SLUGS_PER_ROUTE)
+      .map((s) => p.replace('[slug]', s));
+  }
+  if (p === '/legal/[doc]') return ids.legalDocs.map((d) => `/legal/${d}`);
+  if (p === '/r/[code]') return ids.referralCode ? [`/r/${encodeURIComponent(ids.referralCode)}`] : [];
+  if (p === '/admin/marketing/items/[id]') return ids.marketingItemIds.map((id) => `/admin/marketing/items/${id}`);
   if (p === '/admin/[...slug]') return ['/admin/games']; // a nav group without a page → "module not built"
   return [];
 }

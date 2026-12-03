@@ -1,6 +1,8 @@
 /**
  * fx20 — wave-4 fix round (public web) in a real browser, against a running web (API data source) + API. Nothing here writes to the
- * database except two fresh DEV MOCK players (High Card test). Finding ids refer to docs/reports-p1-interfaces-verify-all.json.
+ * database except two fresh DEV MOCK players (High Card test) and, for web#4, the pool round that `ensureOpenRound()` makes enterable
+ * (needs E2E_DATABASE_URL, the caller's own DEMO database; fx26 runner#10: that test used to SKIP itself when no round was open).
+ * Finding ids refer to docs/reports-p1-interfaces-verify-all.json.
  *
  *   E2E_BASE_URL=http://localhost:3302 E2E_API_URL=http://localhost:4402 \
  *     pnpm --filter @gp/web exec playwright test e2e/fx20-public-wave4.spec.ts --output /tmp/gp-fx20/pw-out
@@ -11,6 +13,8 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+
+import { ensureOpenRound, releaseEnsuredRounds } from './helpers/open-round';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:4000';
 const SHOTS = path.join(import.meta.dirname, '..', 'test-results', 'visual', 'fx20');
@@ -336,6 +340,11 @@ test.describe('web#2 web#3 web#0 — the lobby claims only what the platform has
 
 // ── web#4: the server clock ────────────────────────────────────────────────────────────────────────────────────────
 test.describe('web#4 — the hero countdown ignores a wrong device clock', () => {
+  // a proving test must not skip itself when the database has no open round (fx26, runner#10 / webSkeptic#18): make one enterable
+  test.beforeAll(async () => {
+    await ensureOpenRound();
+  });
+  test.afterAll(() => releaseEnsuredRounds());
   for (const skewMin of [10, 8 * 60]) {
     test(`a device clock ${skewMin} min fast still counts down to the API's close time`, async ({ page, request }) => {
       await guest(page);
@@ -359,7 +368,7 @@ test.describe('web#4 — the hero countdown ignores a wrong device clock', () =>
         request.get(`${API}/pool/rounds/current`).then((r) => r.json() as Promise<{ status: string; closesAt: string }>),
         request.get(`${API}/health`).then((r) => r.json() as Promise<{ time: string }>),
       ]);
-      test.skip(current.status !== 'open', 'no open round to count down to');
+      expect(current.status, 'ensureOpenRound() left no open round for the hero countdown to count down to').toBe('open');
       await page.goto('/');
       const timer = page.getByRole('timer').first();
       await expect(timer).toBeVisible();

@@ -9,6 +9,7 @@ import { AgeBadge, CountBadge, StatusBadge } from '@/components/ui/badge';
 import { DemoBadge } from '@/components/ui/demo-badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { LIVE_DATA } from '@/lib/data/source';
 import { MQ, useMediaQuery } from '@/lib/hooks/use-media-query';
 import { cn } from '@/lib/utils';
 
@@ -118,7 +119,8 @@ function NavLink({
         )}
         <ItemIcon icon={item.icon} />
         <span className="truncate rail:sr-only">{item.label}</span>
-        {item.live && <StatusBadge status="live" uppercase className="ml-auto rail:hidden" />}
+        {/* LIVE only where the data is read from the API; the mock-data build has nothing live (fx25, web#17) */}
+        {item.live && LIVE_DATA && <StatusBadge status="live" uppercase className="ml-auto rail:hidden" />}
         {count !== undefined && count > 0 && (
           <CountBadge
             count={count}

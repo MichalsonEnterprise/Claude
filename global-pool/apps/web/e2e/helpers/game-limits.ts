@@ -4,13 +4,17 @@
  * staked more than that — vip.spec (600.00), games-pass4 "Max stake" — answered 400 BET_ABOVE_MAX on the same database. Nothing is
  * edited in the database: the restore is a NEW version through the audited API, a change request proposed by one admin and approved by a
  * DIFFERENT admin with their own reason and fresh code — the same four-eyes flow the console uses (an admin cannot choose a limit alone).
+ * Nothing here runs SQL (fx26, re-verify webSkeptic#14: a pending request used to be cancelled with an UPDATE of `admin_approvals`, which
+ * skipped the audit row and the rule that only the requester may withdraw). A pending request of the proposer or the approver is
+ * WITHDRAWN through `POST /admin/games/requests/:id/withdraw` (their own reason, audited); one proposed by anybody else cannot be
+ * withdrawn by these two admins, so the restore stops with a message that names it instead of reaching around the rule.
  *
  * `rememberMaxBet(slug)` before the spec changes anything; `restoreMaxBets(...)` in `afterAll` / `finally`. It does nothing — and spends
  * no TOTP step — when the title is already at the remembered limit, and it never throws away a failure of the spec itself.
  */
 import { expect, type APIRequestContext } from '@playwright/test';
 
-import { API, adminCode, adminToken, psqlWrite, type DemoAdmin } from '../integration/_journey';
+import { API, adminCode, adminToken, type DemoAdmin } from '../integration/_journey';
 
 /** The public maximum bet of a title right now (what a player is held to). */
 export async function publicMaxBet(request: APIRequestContext, slug: string): Promise<string> {
@@ -29,6 +33,24 @@ async function call(request: APIRequestContext, token: string, method: 'GET' | '
   return { status: res.status(), body: (text ? JSON.parse(text) : {}) as Record<string, unknown> };
 }
 
+interface PendingRequest {
+  approvalId: string;
+  approvalRef: string;
+  kind: 'config' | 'status';
+  status: string;
+  game: { slug: string };
+  requestedBy: { name: string };
+  /** requester | can_decide | not_eligible | decided — as the admin whose token asked sees it */
+  yourRole: string;
+}
+
+/** Pending configuration requests on the given titles, among the 50 newest requests the Games console lists (`GET /admin/games/requests`). */
+async function pendingConfigRequests(request: APIRequestContext, token: string, slugs: string[]): Promise<PendingRequest[]> {
+  const listed = await call(request, token, 'GET', '/admin/games/requests');
+  expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+  return (listed.body as unknown as PendingRequest[]).filter((r) => r.kind === 'config' && r.status === 'pending' && slugs.includes(r.game.slug));
+}
+
 /** The limits a spec started from: `{ slug: maxBet }`, read from the public game endpoint. */
 export async function rememberMaxBets(request: APIRequestContext, slugs: string[]): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
@@ -38,7 +60,8 @@ export async function rememberMaxBets(request: APIRequestContext, slugs: string[
 
 /**
  * Puts every title in `originals` back at its remembered maximum bet. Returns what it did per title. A request left pending by the
- * spec is cancelled first (it would hold the title's single open slot).
+ * spec is withdrawn first, through the API by its requester (it would hold the title's single open slot); it throws, naming the
+ * request, when the pending one belongs to some other admin.
  */
 export async function restoreMaxBets(
   request: APIRequestContext,
@@ -54,9 +77,26 @@ export async function restoreMaxBets(
   const todo = pending.filter(([slug, max]) => current[slug] !== max);
   for (const [slug] of pending) if (!todo.some(([s]) => s === slug)) done[slug] = 'unchanged';
   if (todo.length === 0) return done;
-  psqlWrite(`update admin_approvals set status = 'cancelled' where target_type = 'game_config' and status = 'pending' and target_id in (${todo.map(([s]) => `'${s.replace(/[^a-z0-9-]/g, '')}'`).join(',')})`);
   const ta = await adminToken(request, proposer);
   const tb = await adminToken(request, approver);
+  const slugs = todo.map(([slug]) => slug);
+  for (const token of [ta, tb]) {
+    for (const r of await pendingConfigRequests(request, token, slugs)) {
+      if (r.yourRole !== 'requester') continue; // somebody else's: it is reported below, never touched
+      const withdrawn = await call(request, token, 'POST', `/admin/games/requests/${r.approvalId}/withdraw`, {
+        reason: `E2E ${tag}: withdrawn so the maximum bet of ${r.game.slug} can be put back`,
+      });
+      expect(withdrawn.status, `withdraw of ${r.approvalRef}: ${JSON.stringify(withdrawn.body)}`).toBe(200);
+    }
+  }
+  const stuck = await pendingConfigRequests(request, ta, slugs);
+  if (stuck.length > 0) {
+    throw new Error(
+      `restoreMaxBets: ${stuck.map((r) => `${r.approvalRef} on ${r.game.slug} (proposed by ${r.requestedBy.name})`).join(', ')} is still pending and was ` +
+        `proposed by an admin other than the two this spec uses. Only its requester can withdraw it (and this helper never edits the database): ` +
+        `withdraw or decide it in the admin console (Games > requests), then run the spec again.`,
+    );
+  }
   for (const [slug, max] of todo) {
     const cfg = await call(request, ta, 'GET', `/admin/games/config/${slug}`);
     expect(cfg.status, JSON.stringify(cfg.body)).toBe(200);

@@ -29,12 +29,16 @@ Repository: `/home/user/Claude` (branch `claude/keen-wozniak-q8eb3p`). The platf
   next `scheduled` one is opened; with neither, a new DEMO round is opened with the rules copied from the latest round
   (rules are immutable per round). It never creates results, winners, entries, randomness or ledger rows (the round's POOL
   ledger account appears with the first purchase, as for every round) and there is **no HTTP endpoint** for it.
-- **Safety:** it writes only through `E2E_DATABASE_URL` (default `postgresql://postgres@127.0.0.1:5432/globalpool`, the
-  connection `integration/_journey.ts` already uses) and only after `assertDemoDatabase()` (`e2e/helpers/db-guard.ts`,
-  unit-tested): a local host, a database named `globalpool`, `globalpool_test` or `globalpool_<key>` (a name containing
-  `prod` is refused), and `REAL_MONEY_ENABLED` not `true` in the runner's environment. A round the helper created is removed
+- **Safety:** it writes only through `E2E_DATABASE_URL`, which MUST be set — a helper that WRITES has no default database
+  any more (fx22, ds#11: the shared dev database used to be the silent default) — and only after `requireExplicitDatabase()` →
+  `assertDemoDatabase()` (`e2e/helpers/db-guard.ts`, unit-tested): a local host, a database named `globalpool`, `globalpool_test`
+  or `globalpool_<key>` (a name containing `prod` is refused), a URL with **no query string except Prisma's `schema=public`**
+  (libpq lets `?host=` / `?hostaddr=` / `?port=` / `?dbname=` / `?service=` override the host and database the guard checked; fx26, re-verify
+  webSkeptic#9) and `REAL_MONEY_ENABLED` not `true` in the runner's environment. A round the helper created is removed
   again by `releaseEnsuredRounds()` while nobody entered it (entered rounds stay: ledger rows are append-only); the shared
-  seed round is only ever extended, never deleted.
+  seed round is only ever extended, never deleted. A spec that needs a round to count down to (the home hero of
+  `fx20-public-wave4.spec.ts`, web#4) calls it in `beforeAll` and ASSERTS `status === 'open'` — it does not `test.skip` (fx26, re-verify
+  webSkeptic#18 / runner#10); a test that skips itself on an empty database guards nothing.
 - **Two API e2e suites on one Redis must not share a queue prefix (fx8, runner#16).** `test/setup-env.ts` defaults `BULLMQ_PREFIX` to `gp-test` but
   honours the environment: run each suite with its own `BULLMQ_PREFIX=gp-<key>` (and `REDIS_URL=redis://127.0.0.1:6379/<db>` — the env loader never
   overrides a variable that is already set). Use a separate `DATABASE_URL_TEST` too (the `_test` suffix is mandatory) and RECREATE that database before a
@@ -56,6 +60,31 @@ Repository: `/home/user/Claude` (branch `claude/keen-wozniak-q8eb3p`). The platf
   inside ONE transaction). Production code never does that.
 - **The pre-wave-3 RBAC matrix of `test/rbac-catchup.e2e-spec.ts` is a checked-in fixture** (`test/fixtures/role-permissions-662b583.json`,
   generated from `git show 662b583:global-pool/packages/shared/src/enums.ts`), not "today's matrix minus what the migration restores".
+- **E2E hygiene rules of fx22 (and what is still SQL, fx26 re-verify webSkeptic#12 / #14).**
+  - *One `test`.* Every spec imports `test` / `expect` from `e2e/helpers/test.ts` (directly or through `integration/_journey`): each page and each
+    `browser.newContext()` starts as a returning visitor (cookie banner answered "Reject non-essential", 18+ confirmed). A spec that tests the banner or
+    the gate opts out with `test.use({ firstVisit: true })`. Only `ds-tablet` and the `fx20-*` / `fx21-*` specs (other owners, their own consent / gate state)
+    are exempt (`OWN_STATE` in `test/fx22-e2e-helpers.test.ts`); that test fails for any other spec that imports `@playwright/test` directly, `fx26-*` included.
+  - *Database names.* A helper that WRITES calls `requireExplicitDatabase(process.env.E2E_DATABASE_URL)` (no default database; local host; `globalpool`,
+    `globalpool_test` or `globalpool_<key>`; no `prod`; no query string except `schema=public`, because libpq lets `?host=` / `?dbname=` override what
+    the guard read; `REAL_MONEY_ENABLED` not `true`). A spec that flips PLATFORM-WIDE state or writes fixtures calls `ownScratchDatabase()` /
+    `requireScratchDatabase()`: only `globalpool_<key>`, never `globalpool`, `globalpool_test` or any `*_test`. Pure functions, unit-tested
+    (`test/closeout-pass4-web.test.ts`, `test/fx26-db-guard.test.ts`).
+  - *Scratch fixtures remove themselves.* `e2e/helpers/scratch-fixtures.ts` writes the one huge settled DEMO win `community.spec.ts` needs, for a FRESH
+    player, and deletes exactly its own rows again inside ONE transaction that switches the append-only guard off and on (the shape of the `tamper*`
+    helpers of the API tests); a crash is cleaned up by the next run.
+  - *Limits are put back through the audited API, not SQL (fx26).* `restoreMaxBets` (`e2e/helpers/game-limits.ts`) WITHDRAWS a pending request of its own
+    proposer (`POST /admin/games/requests/:id/withdraw`, the requester only, with a reason, audit action `games.request.withdrawn`), then restores the limit by
+    a new request that a second admin approves with a fresh TOTP code. A pending request of ANY OTHER admin stops it with a message that names the game and the
+    requester ("never edits the database"). Proven by `e2e/fx26-restore-max-bets.spec.ts` (needs the caller's scratch database, about 4 minutes) and
+    pinned by `test/fx26-restore-max-bets.test.ts`.
+  - *What is still SQL (honest list; none of it writes an outcome, a result, a balance, a bet, a ledger row or randomness).* `psqlWrite()` remains for:
+    cancelling pending four-eyes requests a spec or an earlier run left (`ensureGameLive` in `helpers/game-status.ts`, `helpers/games-switch.ts`, the
+    `beforeAll` of `admin-games.spec.ts`, `admin-compliance.spec.ts`, `fx15-admin-ui.spec.ts`, `fx22-admin-roles.spec.ts` — they cancel any approver's
+    request of a kind, which the withdraw endpoint cannot do for requests of other admins); deleting the test's own geo rule or maintenance setting; disabling and
+    re-enabling a DEMO admin or clearing a TOTP lock; DEMO fixture rows (`aml_alerts`, `deposits`, `withdrawals`, referral rows with `is_demo`) and one
+    tampered marketing version that proves the delivery scanner. They need `E2E_DATABASE_URL` of the API under test and the guard above. Replacing the
+    approval cancellations with the withdraw endpoint where the requester is one of the spec's own admins is open work, not done.
 - Anything else that must be proven against a specific state (a low pool, a slow `/auth/account-status`, a withdrawals
   freeze) is stubbed in the browser (`page.route`, `page.clock`) — never by adding a back door to the API.
 - Per-agent scratch database: `createdb globalpool_<key>`, `DATABASE_URL=… pnpm --filter @gp/api db:migrate:deploy`, then the

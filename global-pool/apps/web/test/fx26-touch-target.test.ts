@@ -184,6 +184,14 @@ describe('fx26 the controls named by the finding carry touch-target', () => {
     });
   }
 
+  it('the footer link columns of the tablet / laptop layout are 44 px rows below lg (the < 768 accordion rows already are: min-h-11)', () => {
+    const footer = read('components/shell/footer-mega.tsx');
+    // the list closes its gap below lg (a 44 px row needs none) and keeps gap-3 from lg up
+    expect(footer).toContain('<ul className="flex flex-col max-lg:gap-0 lg:gap-3">');
+    expect(footer).toContain('className="touch-target inline-flex items-center text-body-s text-text-secondary hover:text-text-primary"');
+    expect(footer).toContain('className="flex min-h-11 items-center text-body-s text-text-secondary hover:text-text-primary"');
+  });
+
   it('the checkbox and the switch use the hit-pad form (the visual box stays 20 / 24 px high)', () => {
     for (const rel of ['components/ui/checkbox.tsx', 'components/ui/switch.tsx']) {
       expect(read(rel), rel).toContain('data-hit="pad"');

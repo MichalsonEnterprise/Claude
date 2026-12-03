@@ -3,6 +3,8 @@
 import { ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
+import { cn } from '@/lib/utils';
+
 import { scrollState } from './table-pin';
 
 const setFlag = (el: HTMLElement, name: string, on: boolean) => {
@@ -15,7 +17,7 @@ const setFlag = (el: HTMLElement, name: string, on: boolean) => {
  * `data-overflow` / `data-scrolled` on it, makes the scroller a named, focusable region while it really overflows (WCAG 2.1.1,
  * unless the box already has its own tab stop) and shows the "more columns" chevron while there is more to the right.
  */
-export function TableScrollAffordance({ label }: { label?: string }) {
+export function TableScrollAffordance({ label, cueOnMobile = false }: { label?: string; cueOnMobile?: boolean }) {
   const marker = React.useRef<HTMLSpanElement>(null);
   const [more, setMore] = React.useState(false);
 
@@ -80,7 +82,10 @@ export function TableScrollAffordance({ label }: { label?: string }) {
             tabIndex={-1}
             onClick={scrollMore}
             aria-label="Show more columns"
-            className="touch-target pointer-events-auto absolute top-0.5 right-1 flex size-9 items-center justify-center rounded-full border border-border-strong bg-surface-raised text-icon-muted shadow-elevation-2 transition-colors hover:bg-ink-600 hover:text-text-primary max-tablet:hidden"
+            className={cn(
+              'touch-target pointer-events-auto absolute top-0.5 right-1 flex size-9 items-center justify-center rounded-full border border-border-strong bg-surface-raised text-icon-muted shadow-elevation-2 transition-colors hover:bg-ink-600 hover:text-text-primary',
+              !cueOnMobile && 'max-tablet:hidden',
+            )}
           >
             <ChevronRight aria-hidden className="size-4" />
           </button>

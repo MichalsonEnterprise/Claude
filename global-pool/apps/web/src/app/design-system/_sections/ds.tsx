@@ -18,7 +18,7 @@ export function DsSection({
     <section
       id={id}
       aria-labelledby={`${id}-title`}
-      className="scroll-mt-24 border-t border-border-subtle pt-10"
+      className="scroll-mt-16 border-t border-border-subtle pt-10"
     >
       <div className="mb-6 flex flex-col gap-1">
         <h2 id={`${id}-title`} className="text-h3">

@@ -1015,7 +1015,9 @@ describe('C5 restricted countries', () => {
     expect(buttons(html)).toEqual(expect.arrayContaining(['Propose permit']));
     // verify2 truth#4: the panel renders the PLAYER APP'S OWN copy (regulatoryCopy('region')), not the API's summary
     expect(t).toMatch(/GLOBAL POOL isn’t available in your region/);
-    expect(t).toMatch(/ours doesn’t cover United Kingdom/);
+    // fx25 web#6: no licence is claimed — a DEMO build holds none for the country
+    expect(t).toMatch(/this DEMO build holds none for United Kingdom/);
+    expect(t).not.toMatch(/ours doesn’t cover/);
     expect(t).toMatch(/Withdraw your Available balance/);
     expect(t).toMatch(/unless local law prevents it where you are/);
     expect(t).toMatch(/Deposits and promotions/);

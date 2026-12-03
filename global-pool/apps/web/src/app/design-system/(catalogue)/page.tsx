@@ -7,6 +7,7 @@ import {
 } from '../_sections/interactive-sections';
 import { DataVizSection } from '../_sections/dataviz-section';
 import { DeferredSection } from '../_sections/deferred-section';
+import { HashAnchorPin } from '../_sections/hash-anchor-pin';
 import { ShellSection } from '../_sections/shell-section';
 import { TabletSection } from '../_sections/tablet-section';
 import {
@@ -24,6 +25,8 @@ import {
 export default function DesignSystemPage() {
   return (
     <>
+      {/* keeps `#section` anchors (rail, URL) at the top of the viewport while the lazy sections above them load */}
+      <HashAnchorPin />
       <div className="flex flex-col gap-2">
         <h1 className="text-h2 laptop:text-h1">GLOBAL POOL design system</h1>
         <p className="max-w-3xl text-body-m text-text-secondary">

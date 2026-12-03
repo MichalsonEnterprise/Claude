@@ -122,7 +122,13 @@ describe('ds#6 the pinned classes compile to real CSS (a class string Tailwind c
     expect(trans).toBeGreaterThan(def);
     expect(opaque).toBeGreaterThan(def);
     expect(out).toContain('--pin-head-bg');
-    expect(out).toContain('position: sticky');
+    // fx26 (webSkeptic#11): `toContain('position: sticky')` alone was vacuous (the plain `.sticky` utility of other components is in this output too).
+    // The rule of the first cell of EVERY row (header, body, footer) must be there, with its declaration; test/fx26-pinned-table-css.test.tsx
+    // compiles hermetically and checks the whole contract, including that four mutations of table-pin.ts are reported.
+    const pinSelector = '.tablet\\:max-laptop\\:\\[\\&_tr\\>\\:first-child\\:not\\(\\[colspan\\]\\)\\]\\:sticky tr > :first-child:not([colspan]) {';
+    const pinAt = out.indexOf(pinSelector);
+    expect(pinAt, 'the sticky rule of the first cell of every row').toBeGreaterThan(-1);
+    expect(out.slice(pinAt, pinAt + pinSelector.length + 60)).toMatch(/\{\s*position: sticky;/);
   }, 60_000);
 });
 
@@ -130,7 +136,8 @@ describe('ds#8 two tables on a page never share one accessible name', () => {
   it('TableContainer takes a scrollLabel (the affordance names the scroller "<label> (scrolls sideways)" once it overflows)', () => {
     const table = read('components/ui/table.tsx');
     expect(table).toContain('scrollLabel');
-    expect(table).toContain('<TableScrollAffordance label={scrollLabel} />');
+    // fx26: the affordance also gets `cueOnMobile` (the opt-in pinFirstColumn="mobile" shows its chevron below 768 too); the label wiring is unchanged
+    expect(table).toContain('<TableScrollAffordance label={scrollLabel} cueOnMobile={pinFirstColumn === \'mobile\'} />');
     expect(read('components/ui/table-scroll.tsx')).toContain("`${label ?? caption ?? 'Table'} (scrolls sideways)`");
   });
 

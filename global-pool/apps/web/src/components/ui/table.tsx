@@ -3,7 +3,7 @@ import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
-import { PINNED_FIRST_COLUMN, SCROLLER_FOCUS } from './table-pin';
+import { PINNED_FIRST_COLUMN, PINNED_FIRST_COLUMN_FROM_MOBILE, SCROLLER_FOCUS } from './table-pin';
 import { TableScrollAffordance } from './table-scroll';
 
 /**
@@ -20,8 +20,10 @@ export function TableContainer({
   /**
    * 768 – 1279 (MOB-12): a table wider than its card scrolls sideways inside the card with the key (first) column pinned,
    * a "more columns" chevron and a keyboard-reachable scroller. Turn off for a table whose first column is not the key.
+   * `'mobile'` (opt-in, fx26): the same, from the narrowest phone up to 1279 — for a table that stays a table at 390 px instead of
+   * turning into cards (the tournament leaderboard); the chevron then shows below 768 too.
    */
-  pinFirstColumn?: boolean;
+  pinFirstColumn?: boolean | 'mobile';
   /**
    * Accessible name of the scroller once it overflows (`"<scrollLabel> (scrolls sideways)"`). Falls back to the table's
    * <caption>, then to "Table": two tables on one page MUST NOT both end up as "Table (scrolls sideways)" — pass a label
@@ -34,13 +36,13 @@ export function TableContainer({
       data-slot="table-container"
       className={cn(
         'relative w-full overflow-x-auto rounded-lg border border-border-subtle bg-surface-default',
-        pinFirstColumn && PINNED_FIRST_COLUMN,
+        pinFirstColumn === 'mobile' ? PINNED_FIRST_COLUMN_FROM_MOBILE : pinFirstColumn && PINNED_FIRST_COLUMN,
         SCROLLER_FOCUS,
         className,
       )}
       {...props}
     >
-      <TableScrollAffordance label={scrollLabel} />
+      <TableScrollAffordance label={scrollLabel} cueOnMobile={pinFirstColumn === 'mobile'} />
       {children}
     </div>
   );

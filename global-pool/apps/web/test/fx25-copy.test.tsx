@@ -153,7 +153,7 @@ describe('web#15 — the share labels of one chart add up to exactly 100', () =>
   });
 
   it('a single label on its own (no siblings) keeps the old behaviour', () => {
-    expect(sharePercent('0.10', '0.80')).toBe('12.5%'.replace('12.5%', '13%'));
+    expect(sharePercent('0.10', '0.80')).toBe('13%'); // 12.5 → 13, half up
     expect(sharePercent('5', '100')).toBe('5.0%');
   });
 

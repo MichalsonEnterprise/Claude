@@ -725,7 +725,8 @@ describe('WinnersPage', () => {
     expect(html).toContain('n****k');
     expect(html).toContain('Paid by the last 3 settled rounds');
     expect(html).toContain('522,400.00');
-    expect(html).toContain('#1,245 was cancelled and refunded');
+    // fx25 web#1: stakes refunded, platform fee kept (one label constant)
+    expect(html).toContain('#1,245 cancelled · stakes refunded, fee kept');
     expect(html).toContain('90,515.00');
     expect(html).toContain('13');
     expect(html).toContain('1st 50%');

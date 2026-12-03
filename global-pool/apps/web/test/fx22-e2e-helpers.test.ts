@@ -196,8 +196,10 @@ describe('runner#2 — a spec that changes a game limit puts it back through the
     expect(helper).toMatch(/\/admin\/games\/config\/\$\{slug\}\/changes/);
     expect(helper).toMatch(/\/admin\/games\/requests\/\$\{String\(proposed\.body\.approvalId\)\}\/decision/);
     expect(helper).toMatch(/adminToken\(request, proposer\)[\s\S]*adminToken\(request, approver\)/);
-    // the only SQL in it cancels a pending request; no UPDATE of a configuration or a setting
-    expect([...helper.matchAll(/psqlWrite\(`([^`]*)`/g)].map((m) => m[1]!.split(' ').slice(0, 3).join(' '))).toEqual(['update admin_approvals set']);
+    // fx26 (webSkeptic#14): no SQL at all any more. A request the spec left pending is WITHDRAWN through the API by its requester
+    // (it used to be cancelled with `update admin_approvals`, which skipped the audit row); test/fx26-restore-max-bets.test.ts pins the rest.
+    expect(helper).not.toMatch(/psqlWrite|psql\(/);
+    expect(helper).toMatch(/\/admin\/games\/requests\/\$\{r\.approvalId\}\/withdraw/);
   });
 
   it('fx9 proposes an ordinary limit (never the narrowest bound) and fails loudly when its clean-up does not work', () => {
