@@ -14,11 +14,12 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { maskEmail } from '../users/users.service';
 import { WithdrawalsService } from '../withdrawals/withdrawals.service';
 import { AdminSecurityService } from './admin-security.service';
-import { approvalViewPermission, FourEyesService } from './four-eyes.service';
+import { approvalViewPermission, canReadRequestText, FourEyesService, PAYLOAD_FREE_TEXT_KEYS } from './four-eyes.service';
 import {
   RESTRICTION_TEXT_PERMISSIONS,
   USER_PII_PERMISSION,
   canReadAmlData,
+  canReadKycRecords,
   canReadRestrictionText,
   canSearchUserEmail,
   looksLikeEmail,
@@ -60,7 +61,7 @@ const FREE_TEXT_RULES: readonly { re: RegExp; anyOf: readonly string[] }[] = [
 ];
 /** The four-eyes rows (`approval.requested|approved|rejected|withdrawn`) about a person carry the requester's / decider's reason: the restriction family. */
 const APPROVAL_ACTION = /^approval\./u;
-const FREE_TEXT_METADATA_KEYS = ['reason', 'note', 'notes', 'requestReason', 'decisionReason', 'rejectionReason', 'comment', 'comments', 'message', 'text', 'explanation', 'details', 'context', 'narrative', 'summary'];
+const FREE_TEXT_METADATA_KEYS = ['reason', 'reasonCategory', 'note', 'notes', 'requestReason', 'decisionReason', 'rejectionReason', 'comment', 'comments', 'message', 'text', 'explanation', 'details', 'context', 'narrative', 'summary'];
 const DISPATCH_COUNT_KEYS = ['delivered', 'batch'];
 
 function withoutKeys(metadata: unknown, keys: readonly string[]): unknown {
@@ -267,6 +268,7 @@ export class AdminService {
     ]);
     const showAml = canReadAmlData(admin);
     const showRestrictionText = canReadRestrictionText(admin);
+    const showKyc = canReadKycRecords(admin);
     return {
       id: user.id,
       publicId: user.publicId,
@@ -289,13 +291,17 @@ export class AdminService {
         liftedAt: r.liftedAt?.toISOString() ?? null,
         liftReason: showRestrictionText ? r.liftReason : null,
       })),
-      kyc: user.kycRecords.map((k) => ({
-        id: k.id,
-        level: k.level,
-        status: k.status,
-        provider: k.provider,
-        createdAt: k.createdAt.toISOString(),
-      })),
+      // the per-record identity-check history (status, provider) is the KYC screen's data: `kyc.read` or `kyc.review`; the level above stays
+      // with `users.read`. `null` = not yours to see, `[]` = no record (re-verification api#minor)
+      kyc: showKyc
+        ? user.kycRecords.map((k) => ({
+            id: k.id,
+            level: k.level,
+            status: k.status,
+            provider: k.provider,
+            createdAt: k.createdAt.toISOString(),
+          }))
+        : null,
       // `null` without `aml.read` (the AML routes answer 403 to those roles); `[]` means "no alerts"
       amlAlerts: showAml
         ? user.amlAlerts.map((a) => ({
@@ -530,20 +536,30 @@ export class AdminService {
       include: { requestedBy: { select: { name: true } }, decidedBy: { select: { name: true } } },
     });
     const visible = rows.filter((a) => admin.permissions.includes(approvalViewPermission(a)));
-    return visible.map((a) => ({
-      id: a.id,
-      action: a.action,
-      targetType: a.targetType,
-      targetId: a.targetId,
-      status: a.status,
-      requestedBy: a.requestedBy.name,
-      requestReason: a.requestReason,
-      decidedBy: a.decidedBy?.name ?? null,
-      decisionReason: a.decisionReason,
-      payload: a.payload,
-      createdAt: a.createdAt.toISOString(),
-      decidedAt: a.decidedAt?.toISOString() ?? null,
-    }));
+    return visible.map((a) => {
+      // a request about a player: the sentence an agent wrote is read by the personal-data or a restriction-family right only (the rule of
+      // the audit feed and of the inbox; re-verification api#major). `null` = not yours to see, `textHidden` says so.
+      const textHidden = !canReadRequestText(admin, a);
+      const payload =
+        textHidden && a.payload && typeof a.payload === 'object' && !Array.isArray(a.payload)
+          ? Object.fromEntries(Object.entries(a.payload).filter(([k]) => !PAYLOAD_FREE_TEXT_KEYS.includes(k)))
+          : a.payload;
+      return {
+        id: a.id,
+        action: a.action,
+        targetType: a.targetType,
+        targetId: a.targetId,
+        status: a.status,
+        requestedBy: a.requestedBy.name,
+        requestReason: textHidden ? null : a.requestReason,
+        decidedBy: a.decidedBy?.name ?? null,
+        decisionReason: textHidden ? null : a.decisionReason,
+        textHidden,
+        payload,
+        createdAt: a.createdAt.toISOString(),
+        decidedAt: a.decidedAt?.toISOString() ?? null,
+      };
+    });
   }
 
   async auditLogs(

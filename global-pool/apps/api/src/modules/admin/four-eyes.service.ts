@@ -31,6 +31,7 @@ import {
   type RequesterRequirement,
   type RequesterState,
 } from './four-eyes-support';
+import { canReadPersonRequestText } from './user-visibility';
 
 export { approvalRef };
 
@@ -125,6 +126,16 @@ export function approvalViewPermission(a: { action: string; targetType: string }
 }
 const canView = (admin: AuthAdmin, a: { action: string; targetType: string }) =>
   admin.permissions.includes(approvalViewPermission(a));
+
+/**
+ * The free text of a request ABOUT A PERSON (`targetType` 'user': the reason an agent wrote for a restriction, the sentence of the
+ * decision, the category field) is read by the personal-data right or the own read right of the restriction family only — the rule of
+ * the audit feed (`redactAuditRow`). `users.read` opens the request, not the sentence about the player (re-verification api#major).
+ */
+export const canReadRequestText = (admin: Pick<AuthAdmin, 'permissions'>, a: { targetType: string }) =>
+  a.targetType !== 'user' || canReadPersonRequestText(admin);
+/** Payload keys that hold text an agent typed (the category is a free field of up to 80 characters). */
+export const PAYLOAD_FREE_TEXT_KEYS = ['reasonCategory', 'reason', 'note', 'notes', 'comment', 'message'];
 
 const startOfUtcDay = (d: Date) =>
   new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -402,7 +413,7 @@ export class FourEyesService {
         seq: r.seq.toString(),
         action: r.action,
         actor: r.actorLabel,
-        reason: r.reason,
+        reason: canReadRequestText(admin, a) ? r.reason : null,
         hash: r.hash,
         createdAt: r.createdAt.toISOString(),
       })),
@@ -824,6 +835,7 @@ export class FourEyesService {
     const p = payloadOf(a);
     const permission = this.permissionFor(a.action);
     const expiresAt = expiresAtOf(a);
+    const textHidden = !canReadRequestText(admin, a);
     const isRequester = a.requestedByAdminId === admin.id;
     const canDecide = !isRequester && permission !== null && admin.permissions.includes(permission);
     const decideAt = !isOwnAction(a.action) && typeof p.decideAt === 'string' ? p.decideAt : null;
@@ -851,13 +863,17 @@ export class FourEyesService {
         title: a.requestedBy.title,
         roles: a.requestedBy.roles.map((r) => r.role.key),
       },
-      requestReason: a.requestReason,
-      requestCategory: typeof p.reasonCategory === 'string' ? p.reasonCategory : null,
+      // `null` (never '') where the text is not this admin's to read: "no reason" and "not yours to see" must differ; `textHidden` says which
+      requestReason: textHidden ? null : a.requestReason,
+      requestCategory: !textHidden && typeof p.reasonCategory === 'string' ? p.reasonCategory : null,
       decidedBy: a.decidedBy
         ? { id: a.decidedBy.id, name: a.decidedBy.name, title: a.decidedBy.title }
         : null,
-      decisionReason: a.decisionReason,
-      payload: Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'dedupeKey')),
+      decisionReason: textHidden ? null : a.decisionReason,
+      textHidden,
+      payload: Object.fromEntries(
+        Object.entries(p).filter(([k]) => k !== 'dedupeKey' && !(textHidden && PAYLOAD_FREE_TEXT_KEYS.includes(k))),
+      ),
       createdAt: a.createdAt.toISOString(),
       expiresAt: expiresAt?.toISOString() ?? null,
       decidedAt: a.decidedAt?.toISOString() ?? null,

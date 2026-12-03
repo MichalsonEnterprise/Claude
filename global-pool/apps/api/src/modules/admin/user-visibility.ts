@@ -24,7 +24,17 @@ const anyOf = (admin: HasPermissions, list: readonly string[]) => list.some((p) 
 
 export const canReadAmlData = (admin: HasPermissions) => anyOf(admin, AML_DATA_PERMISSIONS);
 export const canReadRestrictionText = (admin: HasPermissions) => anyOf(admin, RESTRICTION_TEXT_PERMISSIONS);
+/** Any ONE of these unlocks the per-record identity-check history of a person (the KYC screen's own rights). */
+export const KYC_RECORD_PERMISSIONS: readonly Permission[] = ['kyc.read', 'kyc.review'];
+export const canReadKycRecords = (admin: HasPermissions) => anyOf(admin, KYC_RECORD_PERMISSIONS);
 export const canSearchUserEmail = (admin: HasPermissions) => anyOf(admin, [USER_PII_PERMISSION]);
+/**
+ * May this admin read the FREE TEXT that another admin wrote about a named player on a four-eyes request (the reason of a restriction /
+ * hold, a decision sentence, the category)? The same rule as the audit feed for a row whose target is a person (`redactAuditRow`):
+ * the personal-data right OR the own read right of the restriction family. `users.read` alone opens the request (that THERE is one, its
+ * type, who asked) but not the sentence about the person (re-verification api#major: the inbox and the request detail still returned it).
+ */
+export const canReadPersonRequestText = (admin: HasPermissions) => canSearchUserEmail(admin) || canReadRestrictionText(admin);
 
 /**
  * The shape of a search term. An e-mail address always contains an `@` (a handle never does: handles are `[a-z0-9_.]`), so only a term

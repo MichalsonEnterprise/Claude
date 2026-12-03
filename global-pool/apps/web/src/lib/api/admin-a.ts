@@ -215,10 +215,13 @@ export interface ApprovalItem {
   status: ApprovalStatus;
   requiredPermission: Permission | null;
   requestedBy: { id: string; name: string; title: string | null; roles: AdminRole[] };
-  requestReason: string;
+  /** `null` when the request is about a player and this role may not read the free text about a person (`textHidden`). */
+  requestReason: string | null;
   requestCategory: string | null;
   decidedBy: { id: string; name: string; title: string | null } | null;
   decisionReason: string | null;
+  /** The reason / category / decision sentence were left out for this admin (a request about a player needs the personal-data or a restriction-family right to read them). */
+  textHidden?: boolean;
   payload: Record<string, unknown>;
   createdAt: string;
   expiresAt: string | null;
@@ -364,7 +367,8 @@ export interface AdminUserDetail {
   balances: UserBalances;
   activeSessions: number;
   restrictions: UserRestriction[];
-  kyc: { id: string; level: KycLevel; status: string; provider: string; createdAt: string }[];
+  /** `null` without kyc.read / kyc.review (the level stays with users.read). */
+  kyc: { id: string; level: KycLevel; status: string; provider: string; createdAt: string }[] | null;
   /** `null` without `aml.read` ("not yours to see"); `[]` means "no alerts" (fx19, verify5 security#0). */
   amlAlerts: { id: string; riskLevel: string; rule: string; status: string; createdAt: string }[] | null;
   recentTransactions: {

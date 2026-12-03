@@ -130,7 +130,7 @@ function Header({ u }: { u: AdminUserDetail }) {
                   onboarded: Boolean(u.onboardedAt),
                 }}
               />
-              <KycChip level={u.kycLevel} status={u.kyc[0]?.status} />
+              <KycChip level={u.kycLevel} status={u.kyc?.[0]?.status} />
               <VipBadge
                 tier={u.vip.tier}
                 label={`${u.vip.tier[0]!.toUpperCase()}${u.vip.tier.slice(1)} ${u.vip.level}`}
@@ -341,7 +341,7 @@ export function UserSummaryTab() {
   const openAml = (u.amlAlerts ?? []).filter((a) =>
     ['open', 'under_review', 'escalated'].includes(a.status),
   );
-  const pendingKyc = u.kyc.filter((k) => ['pending', 'in_review'].includes(k.status));
+  const pendingKyc = (u.kyc ?? []).filter((k) => ['pending', 'in_review'].includes(k.status));
 
   return (
     <div className="grid gap-4 laptop:grid-cols-[minmax(0,1fr)_380px]" data-testid="user-summary">
@@ -500,7 +500,7 @@ export function UserSummaryTab() {
             <KeyValue
               first
               label="KYC"
-              value={<KycChip level={u.kycLevel} status={u.kyc[0]?.status} />}
+              value={<KycChip level={u.kycLevel} status={u.kyc?.[0]?.status} />}
             />
             <KeyValue label="Two-factor" value={u.twoFactorEnabled ? 'On' : 'Off'} />
             <KeyValue

@@ -734,7 +734,11 @@ function RequestCard({ a }: { a: ApprovalItem }) {
           Reason (required){a.requestCategory ? ` · ${a.requestCategory}` : ''}
         </figcaption>
         <blockquote className="rounded-md bg-surface-raised px-3 py-2.5 text-body-s text-text-primary">
-          {a.requestReason}
+          {a.requestReason ?? (
+            <span className="text-text-tertiary">
+              The reason is recorded. Your role does not include the right to read what an agent wrote about a player.
+            </span>
+          )}
         </blockquote>
       </figure>
       <div className="flex items-start gap-3">
