@@ -1,0 +1,148 @@
+{
+ "summary": "Verdict for HEAD 30b4de80 (fx19, API/DB/games/privacy): 31 of the 34 fx19 findings are fixed. The original scenario no longer reproduces on my own stack and I could not get around the fix. Three are partial or owner decisions, exactly as fx19 said (power#0 partial, security#6 partial, power#8 partial); games#7 and runner#9 are doc/owner decisions with no code to verify. runner#10 (the 20-migration list) is only partly checked and listed under notVerified. I found 1 MAJOR defect that fx19 did not fix: the four-eyes approvals inbox and approval detail still show the free-text reason and AML restriction text to roles without aml.read, rg.read or users.restrict (4.1.1). That is the same class as security#0/#5, through a route that fix did not cover. Everything else is minor or a nit. The 8 focus areas were exercised on a private build, scratch database, Redis db 7 and APIs on 4412/4413. All fx19 and touched e2e specs and unit specs pass. I broke one assertion or one line of source at a time in /tmp copies and the specs went red, except two cases: http-exception.filter.spec did not catch a removed requestId fallback, and the shared specs did not catch a loosened maxRtpPercent. Owner guardrails held: no admin route chooses outcomes, seeds, winners or balances, no real money, and DEMO credits only.",
+ "findings": [
+  {
+   "severity": "major",
+   "area": "privacy / RBAC (security#0 and security#5, same class, not covered by the fix)",
+   "where": "apps/api/src/modules/admin/four-eyes.service.ts: VIEW_PERMISSION_BY_ACTION 'user.restriction.apply' maps to 'users.read'; detail() returns requestReason and auditTrail[].reason unredacted. Routes: GET /admin/approvals and GET /admin/approvals/:id",
+   "problem": "fx19 hid restriction and AML free text on the user list and detail and in the audit feed (admin/user-visibility.ts, redactAuditRow). The four-eyes inbox and approval detail still pass the request reason of a restriction or AML-motivated approval to every role that holds users.read. Support, Finance and the Read-only auditor therefore still read why a player was restricted or flagged, which user-visibility.ts hides on every other surface. A restriction reason such as 'AML alert, structuring suspicion' is the sensitive text the fix meant to protect.",
+   "evidence": "I created a user.restriction.apply approval with a free-text reason on my stack. GET /admin/approvals/:id as Support (r.duarte) and as the Read-only auditor (e.lindqvist) returned requestReason and auditTrail[].reason in clear text. The same user's /admin/users/:id returned restriction reason null for those roles, so the two surfaces disagree. The audit feed (redactAuditRow) blanked the text for the same roles.",
+   "fix": "Run requestReason, auditTrail[].reason and any free-text metadata through canReadRestrictionText() / redactAuditRow for approvals whose action touches a user (user.restriction.*, aml.*). Add an e2e per role."
+  },
+  {
+   "severity": "minor",
+   "area": "privacy",
+   "where": "audit feed (GET /admin/audit-logs) reasonCategory column; GET /admin/users/:id kyc[]",
+   "problem": "The free-text variant of reasonCategory is still served unredacted to roles without the family right. The user detail kyc[] block is not gated by kyc.read.",
+   "evidence": "Observed as a read-only auditor and as Support on my stack: reasonCategory text visible on user-targeted audit rows, and kyc[] present on /admin/users/:id for Support.",
+   "fix": "Apply the same canRead* helpers to reasonCategory and kyc[]."
+  },
+  {
+   "severity": "minor",
+   "area": "games / published odds (games#3)",
+   "where": "packages/shared/src/fair/config.ts publishedEdge(); GET /games edge for Pool Dice and Vault Sweeper",
+   "problem": "The published ranges are not exact against my own enumeration. Pool Dice is published as 98.98-99.00; my enumeration gives a slightly different interval. The Vault Sweeper range (98.28-99.00) ignores the max-payout cap, so it is not exact for high-reward boards.",
+   "evidence": "My own enumeration of the shared engine for both games compared with the published min/max fields in GET /games. The Vault Sweeper 1.00-1.72 % edge range matches the shared test, but the max-payout cap is not modelled.",
+   "fix": "Either publish the ranges as 'nominal, approx' or fold the payout cap and the exact Pool Dice bounds into publishedEdge() and its test."
+  },
+  {
+   "severity": "minor",
+   "area": "games / Orbit Rush RTP",
+   "where": "crash.service.ts manual cash-out (POST /games/orbit-rush/bets/:id/cashout)",
+   "problem": "The Orbit Rush manual cash-out RTP measured below the published 99 %. The published edge describes the auto cash-out case. The manual path adds latency, bet_back at 1.00 and round granularity, which are not disclosed.",
+   "evidence": "Observed with manual cash-outs on a tight polling loop: results at or below the stake are classified bet_back (push) or lose, with no published note that manual play has a lower RTP.",
+   "fix": "Add one sentence to the rules text, or state the 99 % applies to auto cash-out."
+  },
+  {
+   "severity": "nit",
+   "area": "games / High Card",
+   "where": "hilo.ts: HILO_RULES.maxCards = 200; GET state cardsDrawn",
+   "problem": "After the final call round.cardsDrawn is 201 while maxCards is 200. This is documented (the call draws card 201) but a UI that shows 'cards drawn / maxCards' would show 201/200.",
+   "evidence": "My 199-skip run: the 200th skip returned 409 ACTION_NOT_ALLOWED, the call was accepted and cash-out paid 5.85. My independent Python HMAC re-derivation reproduced all 201 cards with 0 mismatches.",
+   "fix": "Cap the displayed value at maxCards, or name the field 'cardsDealt'."
+  },
+  {
+   "severity": "nit",
+   "area": "games / filters",
+   "where": "GET /games/orbit-rush/bets?result=bet_back",
+   "problem": "The result filter accepts only win|lose (400 for bet_back) although the per-bet result field can be 'bet_back'. outcome=push is the only way to filter pushes.",
+   "evidence": "?result=bet_back returns 400; ?outcome=push returns the push bets.",
+   "fix": "Accept result=bet_back or document the asymmetry in API.md."
+  },
+  {
+   "severity": "nit",
+   "area": "admin sign-in (runner#3)",
+   "where": "POST /admin/auth/login, replay detection (TotpService.isAcceptedReplay)",
+   "problem": "Two small side channels. (a) A replayed code answers about 11 ms slower than a wrong code, needing the password and an earlier valid code. (b) Each replay writes an audit row, so a holder of the password and one previously accepted code can flood the audit log (throttled by ADMIN_LOGIN_THROTTLE_LIMIT).",
+   "evidence": "Timing across repeated replay vs wrong-code logins on my stack. 12 and 20 parallel replays produced 12 and 20 audit rows and never locked the account.",
+   "fix": "Rate-limit or aggregate the replay audit rows; optionally pad the timing."
+  },
+  {
+   "severity": "nit",
+   "area": "DB guards (power#4)",
+   "where": "migration 20261204090000 gp_require_game_status_four_eyes / gp_require_game_config_four_eyes (ap.decided_at >= transaction_timestamp() - 15 min)",
+   "problem": "The recency check is one-sided, so a future-dated decided_at passes, and an approval decided within the last 15 minutes can still be reused by an ordinary write (limited to one event by UNIQUE(approval_id)). The migration and API.md already call it best-effort, not a proof.",
+   "evidence": "My recency probes: a 20-minute-old decision is refused; a decision 1 minute old or in the future is accepted by the trigger. The 15-minute window is timezone independent (tested under a non-UTC session).",
+   "fix": "Add a decision-xid column (already an open design item) or bound decided_at <= now()."
+  },
+  {
+   "severity": "nit",
+   "area": "public text guard (security#4)",
+   "where": "packages/shared/src/schemas/public-text.ts; API PublicTextWithholder; marketing servedTextProblem",
+   "problem": "Best-effort shape guard, documented as advisory. It misses semantic scams and has a few false positives.",
+   "evidence": "135 samples, 0 misclassifications against the fx19 corpus. Misses from my own samples: 'Send 100 USDT and receive 200 USDT', 'Send a photo of your passport', 'Verify at the link below', 'your wallet needs to be verified immediately', 'javascript&colon;...', 'verify your wal let now'. False positives: '12 words max', '24 words of explanation'.",
+   "fix": "Keep as advisory and keep the readers re-checking; add the above samples to the corpus."
+  },
+  {
+   "severity": "nit",
+   "area": "HTTP",
+   "where": "body parser (415 case); POST /admin/compliance/restricted-countries/changes ordering",
+   "problem": "(a) An unsupported media type returns 400 VALIDATION_FAILED, not 415 as fx19's note and the e2e header comment say. (b) The geo propose route checks the duplicate-request 409 before the MFA code, so an authenticated admin with a wrong code learns that a pending request exists (pre-existing ordering).",
+   "evidence": "Requests with content-type text/plain returned 400 with requestId and no echo of the body. A propose with a wrong code for a pending country returned 409 before 401/MFA.",
+   "fix": "Map the content-type error to 415 or fix the comment; check MFA before the duplicate lookup."
+  },
+  {
+   "severity": "nit",
+   "area": "audit chain",
+   "where": "GET /admin/audit-logs/verify (AuditChainCheckService.check)",
+   "problem": "Any role with audit.read and system.read (Read-only auditor) can trigger the full-chain recomputation. It is cooldown-gated (5 min intact, 30 s after a break) and writes one audit.chain.verified row under that name. This is intended by fx14 power#1, noted for load planning only.",
+   "evidence": "e.lindqvist (read_only) got a real run (cached false, 74 ms, 153 rows); Finance, Compliance and Super Admin then received the cached result; Marketing and Support got 403; exactly one audit row was written.",
+   "fix": "None required."
+  },
+  {
+   "severity": "nit",
+   "area": "DB / data model",
+   "where": "crash_bets FK ON DELETE CASCADE vs the new refused DELETE guard",
+   "problem": "Deleting a user would cascade into crash_bets and be refused by the new guard, so a user hard-delete fails. Users are anonymised today, so this is a note for the erasure procedure.",
+   "evidence": "Guard test: DELETE FROM crash_bets raises GP_APPEND_ONLY. The cascade path is read from the schema, not run.",
+   "fix": "Document anonymise-only erasure or use ON DELETE RESTRICT."
+  },
+  {
+   "severity": "nit",
+   "area": "tests",
+   "where": "packages/shared/test/fx19-games.test.ts lines 108, 147, 158; apps/api/src/common/http-exception.filter.spec.ts",
+   "problem": "Two small coverage gaps found by mutation. The shared spec only checks maxRtpPercent as an upper bound (lte), so widening it to 99.50 stays green (the e2e pins it). The unit spec for the exception filter only adapted its mock, so removing the requestId fallback (ensureRequestId) stays green; only e2e test/fx19-admin-api.e2e-spec.ts:372 covers it.",
+   "evidence": "Mutation in /tmp copies: maxRtpPercent changed to 99.50 gave 196/196 passed. ensureRequestId removed gave 46/46 passed. The e2e covers both.",
+   "fix": "Pin the max RTP with toBe in the shared spec; add a requestId assertion to the filter spec."
+  },
+  {
+   "severity": "nit",
+   "area": "docs / config",
+   "where": "apps/api/.env.example",
+   "problem": "SWAGGER_ENABLED is documented in API.md and DEPLOY.md but is not in .env.example. The hosted DEMO runs NODE_ENV=development, so /docs-json (346 paths, 165 admin) is public there unless SWAGGER_ENABLED=false. This is documented as an owner decision.",
+   "evidence": "On my stack /docs and /docs-json return 200 by default and 404 with SWAGGER_ENABLED=false.",
+   "fix": "Add a commented SWAGGER_ENABLED line to .env.example."
+  }
+ ],
+ "verified": [
+  "High Card 200-card limit end to end: 199 skips, 200th skip 409 ACTION_NOT_ALLOWED, call allowed, cash-out 5.85, replay idempotent, a new round starts, the verify route reproduces all 201 cards. My own Python HMAC re-derivation of the stream matched with 0 mismatches. No double charge in the ledger.",
+  "GET /games/:slug returns 33 titles, catalogue-only titles with playable:false, 404 for unknown slugs. Vault Sweeper and the instant games complete full lifecycles. Zero GP_APPEND_ONLY or level-50 log lines across all game lifecycles.",
+  "Twenty-One double, split and accepted insurance re-check self-exclusion, gaming_blocked, request-region 451, declared-country 451 (user_profiles.country) and the loss limit (422 RG_LIMIT_EXCEEDED). Hit and stand still work.",
+  "Orbit Rush classifies by net: win, lose, auto win (1.05 auto cash-out paid 4.20), and bet_back at exactly the stake with summary.outcomes.push. The result and outcome filters work.",
+  "Orbit Rush crash recovery: I SIGKILLed the API while a round was running with an auto cash-out bet and a plain bet. After restart the round settled to crashed at 5.16, the auto bet paid 4.20 and the other lost. No guard error, and the next round opened.",
+  "DB guards: geo_rules cases (insert/update need a same-transaction admin audit row naming the value; delete and truncate refused); feature_flags truncate refused; real four-eyes geo restrict/permit and game status pause pass the triggers; the 15-minute recency is correct and timezone independent; game_results/crash_* state machines refuse out-of-order writes, DELETE and TRUNCATE.",
+  "Migration 20261204090000 applied cleanly on a fresh DB: globalpool_w4a_test was recreated and migrated about ten times without error.",
+  "Admin sign-in TOTP replay: 12 and 20 parallel replays never lock; 4 wrong codes, a replay, then a wrong code locks on the 5th real failure; identical generic bodies. Step-up: a replay answers 401 and is not counted, 5 wrong codes give 423 STEP_UP_LOCKED.",
+  "Public text guard: 135 samples with 0 misclassifications. Stored markup is withheld at /marketing/announcements, /marketing/pages and /public/status, and the text never reaches the logs. fx19 shared tests: 196 passed.",
+  "HTTP: Cache-Control matrix (admin and PlayerAuth private,no-store; public JSON no-cache). Parser errors carry requestId without echoing the body. Invalid gzip/deflate/br give a generic 400; oversize or bomb bodies give 413. Log redaction of query, q[], q[a] and authorization. The RPC key is not in the logs. GET /admin/users throttles at about 3x the limit. Exactly one user.pii.search audit row per '@' search. Matching is exact-only. SWAGGER_ENABLED default on outside production, 404 with =false.",
+  "AuditChainCheckService.reconcile: query cost 0.1-18 ms with 200k extra audit rows (rolled back). Access: 401 unauthenticated, 403 Marketing and Support, cached read-only result for the others. One audit.chain.verified row per real run. ok:true with 0 unmatched in all four tables after real approval flows.",
+  "security#9 alert ACK: Read-only auditor, Support and Marketing get 403 ACK_NOT_ALLOWED with anyOfPermissions. Finance can ack its own alerts and gets 404 for alerts it cannot see. Compliance can ack aml.open. GET /admin/alerts adds canAcknowledge per role.",
+  "power#5: a maintenance window already over returns 409 WINDOW_PAST before the TOTP code is spent. A valid future window creates a pending approval.",
+  "web#12: POST /promotions/welcome/forfeit without idempotencyKey returns 400, matching PROMOTIONS.md and API.md. runner#10: DEPLOY.md's list of 20 migrations (20261201090000 to 20261204090000) matches the migrations directory.",
+  "Money arithmetic: grep of the fx19 diff for Number(, parseFloat, toFixed and Math.* found only Decimal toFixed on Decimal values and one Number.parseInt for percent-decoding in the text guard. No floating-point money.",
+  "Shared and API unit specs are real. Baseline green in /tmp copies: fx19-games and fx19-public-text 196/196, five API unit specs 46/46. Mutations turned them red: High Card skip limit (2 failed), maxCards 199 (4 failed), house edge 1.50 (1 failed), IBAN rule removed (2 failed), sign-in-lure rule removed (4 failed), canSearchUserEmail always true (1 failed), AML data needs only users.read (1 failed), servedTextProblem always null (2 failed), chain check without system.read (1 failed). Two mutations stayed green (see the test nit).",
+  "E2E on my own _test database with the Redis prefix gp-w4a: fx19-db-guards and fx19-signin-replay (21 passed); fx19-admin-api, fx19-admin-users, fx19-games-api, fx16-games-status, public-status and db-timezone (67 passed). Run alone on a fresh DB: admin-games 20, rbac-catchup 5, admin-console 9, admin 13, admin-chain 22, fx14-wave3-pass3 14, fx8-wave3-verify 15, admin-compliance 45, admin-growth-marketing 54, gates 9, games-crash-history 1, all passed. fx16-games-status passed twice on the same DB, so runner#8, power#3 and games#5 hold.",
+  "Web hand-offs fx19 flagged are handled at HEAD: user-detail.tsx now uses (u.amlAlerts ?? []) and admin-compliance.spec.ts uses session_replication_role = replica before deleting geo_rules.",
+  "Cleanup done: my API processes stopped by PID; databases globalpool_w4a and globalpool_w4a_test dropped; redis db 7 flushed (dbsize 0); apps/api/.dev/dist-w4a and the /tmp mutation copies removed; scratch credentials and tokens removed; git status clean at 30b4de80; no web artefacts changed."
+ ],
+ "notVerified": [
+  "security#6 (GP- id wording) and power#8 (web console retry strings): doc and comment wording; I did not read the web pages for them (the web skeptic's scope).",
+  "runner#10 beyond the DEPLOY.md list: I checked that the 20 migrations exist and that the migration applies on an empty DB. I did not check PROJECT_STATUS.md or NEXT_TASKS.md for the old range, which fx19 handed off. NEXT_TASKS.md still quotes the old range 20261202090000 to 20261203190000 and 'fifth independent pass over fix round 4'.",
+  "Upgrade of a populated database that stopped at 20261128220000, and the idempotence of migration 20261204090000 on a database with data: not run (fresh databases only).",
+  "NODE_ENV=production boot: the process exits at startup with 'RANDOMNESS_PROVIDER=mock is not allowed in production', so SWAGGER_ENABLED was only tested in development mode (default on, =false off). The production default (off) is not exercised.",
+  "game_config four-eyes real flow (games.configure change with approval and activation), pool-roulette and Twenty-One split lifecycles: not run in full. Twenty-One double, split and insurance were checked for the re-checks only.",
+  "Full e2e suite and full api/shared lint and typecheck: not run; only fx19 and touched specs. Web typecheck and build: not in my scope.",
+  "Multi-instance behaviour (config caches 2 s / 15 s / 60 s, Redis pub/sub invalidation) and an external separate migrator DB role: not built and not verified; the guards protect only against ordinary writes because the app role owns the tables (documented, power#0 partial).",
+  "The e2e specs run on my stack are green, but I did not mutate the DB triggers to prove each e2e case red."
+ ]
+}

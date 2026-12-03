@@ -1,0 +1,100 @@
+{
+ "key": "ds-tablet",
+ "report": "ds-tablet (DS-07, DS-08, CMP-11, CMP-15, CMP-16, CMP-17, MOB-12, PRO-06..PRO-10) is done on my own stack (web 3151, API 4251, scratch DB). Figma MCP was available and used for DS-07, DS-08, MOB-12, CMP-11, CMP-15 and CMP-16/17.\n\nWHAT SHIPPED\n- /design-system gained 7 additive sections: Motion (DS-07), Data-viz style guide (DS-08), Charts (CMP-11), Game components (CMP-15), User components (CMP-16), Admin components (CMP-17), Tablet 768 sheet (MOB-12). They are documented in docs/WEB_COMPONENTS.md (appended section \"Design-system catalogue ... (key ds-tablet)\").\n- 13 chart/* semantic tokens were added additively to packages/tokens/tokens.json.\n- MOB-12 fixes made from the 768 crawl:\n  - TableContainer pins the first column at 768-1279, with an edge, a shadow after scrolling, a \"more columns\" chevron and a keyboard-reachable scroller (ui/table.tsx, ui/table-pin.ts, ui/table-scroll.tsx).\n  - Admin ScrollX and the admin-b DataTable were converted to the same pattern.\n  - /networks and /pool/history tables no longer clip, and /pool/prizes and /vip comparison use the pinned container.\n  - The shell burger went from 40 to 44 px and the cookie banner stacks below 1024.\n  - Home live-bets and the admin permissions matrix are now keyboard-scrollable regions.\n- The crawler (scripts/qa-crawler.mjs plus scripts/lib/tablet-checks.mjs/.d.mts) now defaults to widths 1440,768,390 and runs a tablet layout and nav probe at 768. The probe flags clipped content, tables wider than their card, off-screen controls, a persistent sidebar or tab bar, a missing burger, a burger under 44 px, and a header outside 56-72 px.\n- New e2e: e2e/ds-tablet.spec.ts (15 tests) and e2e/integration/j7-admin-pool-monitoring.spec.ts (PRO-10).\n- New unit tests: test/ds-tablet-logic.test.ts (30), test/ds-tablet-sections.test.tsx (42), test/ds-tablet-mob12.test.tsx (17).\n\nBUGS FOUND BY SCREENSHOT REVIEW AND FIXED\n- Chart series 2+ were invisible, because Tailwind v4 only emits a --color-* theme variable when a utility uses it. Charts now use the always-emitted --gp-* variables, with a unit-test guard.\n- A cancelled round showed a bogus fee bar; it now has no bar and is labelled \"Refunded\".\n- The pool tick-up storyboard overflowed the page by 28 px at 390.\n- Server components read class constants from a client module as client references, so no pinned class was emitted. The constants moved to ui/table-pin.ts, with a boundary-guard test.\n\nGUARDRAILS\n- DEMO only. No admin control edits results, winners, odds, ledger or balances; an e2e asserts the admin specimens expose none.\n- All amounts are decimal strings (MoneyDecimal).\n- No raw hex in charts.\n- J7 uses only the existing breaker API and restores the switch in finally.\n\nNOT DONE / CAVEATS\n- docs/dev-ledger.json was NOT edited (race hazard); the ledger statuses are in `implemented` for the orchestrator.\n- No git commit was made.\n- Pixel parity with Figma was compared visually, not asserted. Differences are listed under decisions.\n\nLEARNED, WORTH SAVING TO MEMORY\n- The Figma design file key is QHF8iRUMFgGMcEn3bD25jl (found in the earlier transcript and the tokens header).\n- The dataviz skill's validate_palette.js reproduces the DS-08 numbers exactly (slots 1-3 PASS with CVD dE 19.6 and normal-vision floor 21.3; mint vs mint-400 6.0; mint vs gold 2.1 protan; success vs secondary 11.8).\n- Admin TOTP economy: only about 2 admin codes are available per 30 s per admin, so journeys should read state with psql and reuse signed-in contexts.\n- Breaker approval references look like AR-8590 (4 digits), not AR-XXXXXX.",
+ "implemented": [
+  {
+   "id": "DS-07",
+   "status": "IMPLEMENTED",
+   "note": "Motion section: 13 duration rows and 6 easing curves plotted from the stored cubic-béziers, 8 storyboards (Replay plus 4 keyframes from one pure function of time) and a reduced-motion preview (OS setting or switch). Verified by unit tests, e2e reduced-motion and Replay tests, and screenshots at 1440/768/390 compared with Figma DS-07. Deviation: the crash storyboard uses the game's real m(t)=e^(0.1117 t), not the 0.1 in the Figma caption."
+  },
+  {
+   "id": "DS-08",
+   "status": "IMPLEMENTED",
+   "note": "Data-viz style guide: palette in validated order, ordinal/sequential/diverging/status/structure roles, anatomy, mark specs, Do/Don't, number-formatting table produced by the real formatters, accessibility, DEMO rule. The 'Validator results' numbers were re-run with the dataviz skill's validate_palette.js and reproduced; the prize-ramp deltas (0.084-0.095) and the 4.33:1 lowest contrast were computed too. Compared with Figma DS-08 screenshots."
+  },
+  {
+   "id": "CMP-11",
+   "status": "IMPLEMENTED",
+   "note": "Line-Area (real PoolBalanceChart, 5 states), Bar vertical+stacked (legend toggles, patterns, table view), Donut, Sparkline, Multiplier Curve (game's own m(t)), Heat Strip, Histogram, Gauge, Progress Ring, Timeline, Tooltip, Legend. Keyboard and tooltip e2e passed; screenshots compared with Figma CMP-11 after fixing invisible series colours. Chart datasets are DEMO values, so headline figures differ from the frame (fees 11,004.05 vs 10,984.65)."
+  },
+  {
+   "id": "CMP-15",
+   "status": "PARTIAL",
+   "note": "All sets are built (chip, bet slip, odds display, result banner, history strip, seed display, provably-fair verifier with live SHA-256 and dice maths, card, die, coin, wheel, roulette cell, multiplier readout, crash curve), reusing the real BetSlip, RouletteWheel and CrashCurve. Gaps against the Figma frame: USDT shown as DEMO credits by design; the verifier specimen lacks the Figma game select, round-ID rows and 'How verification works' link; the crash 'Betting' state has no 'Round starts in 4.2 s' overlay card. The verifier and crash curve are not pixel-compared."
+  },
+  {
+   "id": "CMP-16",
+   "status": "IMPLEMENTED",
+   "note": "KYC chip (5 statuses x L1-L3), 2FA status (3 states), device row, session row, notification item. The state matrix matches Figma and is covered by rendered-state unit tests; pixel parity at element level was not asserted."
+  },
+  {
+   "id": "CMP-17",
+   "status": "IMPLEMENTED",
+   "note": "KPI tile, queue card, risk meter, role chip (real RoleChip), permission cell, audit row (immutable, chain-alert), reconciliation row, approval request card, contract card, event stream, filter bar, confirm-with-reason (disabled until category+reason+code), compliance callout. An e2e asserts no edit/delete/override/winner/adjust/payout control exists. The state matrix matches Figma; element-level pixel parity was not asserted."
+  },
+  {
+   "id": "MOB-12",
+   "status": "IMPLEMENTED",
+   "note": "Sheet section plus the code behaviour at 768. Crawl of every route x 7 identities at 768 (736 visits): 0 visits with problems, 0 tablet layout problems, tablet nav probe 0 violations on 21 shell pages. A targeted crawl of the touched routes at 1440/768/390 after the last three edits (426 visits) also had 0 problems. Real findings fixed: /networks, /pool/history, burger 40 px, cookie banner. Advisories remain (not clipped): the home live-bets table and permissions matrix have no pinned key column, and /design-system's own scrollers. The Figma wireframe thumbnails of the sheet are not reproduced (text cards only). Deviations: 1024-1279 uses the 72 px rail instead of a drawer, and some modules show stacked cards at 768."
+  },
+  {
+   "id": "PRO-06",
+   "status": "N/A",
+   "note": "Prototype flow, no new UI. Covered by e2e/games-kit.spec.ts (lobby -> Pool Dice -> roll -> verify) plus the games-instant, games-crash, games-roulette and gates specs."
+  },
+  {
+   "id": "PRO-07",
+   "status": "N/A",
+   "note": "Prototype flow, no new UI. Covered by e2e/account.spec.ts (KYC L1 validation, L2 upload/retake, reject -> resubmit -> approve) and integration/j1-new-player.spec.ts."
+  },
+  {
+   "id": "PRO-08",
+   "status": "N/A",
+   "note": "Prototype flow, no new UI. Covered by integration/j4-admin-restriction.spec.ts (apply, four-eyes, self-approval blocked, player effect, audit chain). The restriction lift step is covered only for exclusions in admin-compliance.spec.ts; no journey for a lift of a four-eyes restriction was added."
+  },
+  {
+   "id": "PRO-09",
+   "status": "N/A",
+   "note": "Prototype flow, no new UI. Covered by integration/j3-withdrawal-four-eyes.spec.ts and admin-b.spec.ts."
+  },
+  {
+   "id": "PRO-10",
+   "status": "IMPLEMENTED",
+   "note": "No journey existed, so I added e2e/integration/j7-admin-pool-monitoring.spec.ts. It walks the read-only pool monitoring pages (no edit control), then runs pause request -> pending 1 of 2 -> no self-approval -> second approver -> NEW entries refused with 503 and the non-dismissible public banner -> resume through the other admin -> audit rows plus hash chain. It passed once (1.5 min) on my own DB after three fix iterations, and it restores the breaker in finally."
+  }
+ ],
+ "verified": [
+  "pnpm --filter @gp/web typecheck -> exit 0",
+  "pnpm --filter @gp/web lint (eslint . over the whole web package) -> exit 0",
+  "pnpm --filter @gp/web test -> 62 files, 2177 tests passed (89 of them are ds-tablet: logic 30, sections 42, mob12 17)",
+  "pnpm --filter @gp/tokens test -> 95 passed (tokens rebuilt with flock /tmp/gp-shared-build.lock)",
+  "Production build with API data source: flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-ds-tablet NEXT_PUBLIC_DATA_SOURCE=api NEXT_PUBLIC_API_URL=http://localhost:4251 NEXT_PUBLIC_WS_URL=ws://localhost:4251 pnpm --filter @gp/web build -> exit 0 (build #6, the final sources)",
+  "Production build, default data source: flock /tmp/gp-web-build.lock env NEXT_DIST_DIR=.next-ds-tablet pnpm --filter @gp/web build -> exit 0 (compiled in 88 s), run last, after the e2e and crawls",
+  "E2E_BASE_URL=http://localhost:3151 E2E_API_URL=http://localhost:4251 pnpm exec playwright test e2e/ds-tablet.spec.ts -> 15 passed on build #6 (an earlier run failed 2: a 28 px overflow at 390 and a sticky-cell assertion; fixed, not loosened)",
+  "J7: E2E_BASE_URL=http://localhost:3151 E2E_API_URL=http://localhost:4251 E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/globalpool_ds_tablet E2E_ADMINS_FILE=/tmp/gp-ds-tablet/creds/demo-admins.json pnpm exec playwright test e2e/integration/j7-admin-pool-monitoring.spec.ts -> 1 passed (1.5 min); the switch was restored (entries enabled, 0 pending)",
+  "Full crawl: WIDTHS=768 SHOTS=false CONCURRENCY=3 node scripts/qa-crawler.mjs against 3151/4251 -> 736 visits, 0 visits with page-specific problems, 0 unexpected API failures (63 expected-for-role, not counted), 0 page errors, 0 console errors, 0 dead links, tablet navigation 21 shell pages with 0 violations. Run on build #5; summary copied to apps/web/test-results/visual/ds-tablet/crawl-768-full-summary.txt",
+  "Targeted crawl of the routes touched after build #5 (/, /admin/games, /admin/permissions, /admin/finance*, /admin/blockchain*, /networks, /pool/history, /pool/prizes, /vip, /account/vip, /design-system) at 1440/768/390 on build #6 -> 426 visits, 0 problems; summary in test-results/visual/ds-tablet/crawl-touched-1440-768-390-summary.txt",
+  "Playwright screenshots at 1440, 768 and 390 of every new catalogue section plus the 768 tablet shell, drawer, cookie banner, centred modal and 4 tables are in apps/web/test-results/visual/ds-tablet/ (32 files); Figma reference images are in its figma/ subfolder. Compared visually with Figma DS-07, DS-08, CMP-11, CMP-15, CMP-16/17 and MOB-12",
+  "Cleanup done: own API (pid 5321) and web servers stopped; .next-ds-tablet and apps/api/.dev/dist-ds-tablet removed; scratch DB globalpool_ds_tablet dropped (no _test DB existed); tsconfig.json and next-env.d.ts restored with git checkout (scripts/lib/**/*.d.mts include kept as in HEAD); no leftover processes on 3151/4251; no seed was run on the shared DB and the two shared credential files were not touched"
+ ],
+ "failing": [],
+ "decisions": [
+  "Shell between 1024 and 1279: the sheet says drawer, the code keeps the 72 px rail (decision #19 / DS-05). Left as is and documented as a deviation; owner to confirm or ask for a drawer.",
+  "Some modules (wallet history, rg-history, community, promotions) show stacked cards at 768 where the sheet asks for a table. Nothing clips; a per-module product decision, not changed.",
+  "Remaining unpinned-key-column advisories (not clipped, not counted): home live-bets table, admin permissions matrix and the /design-system pages' own scrollers. Pinning the first two changes the zebra or group-row fills, so I made them keyboard-scrollable only. Decide whether to pin them.",
+  "Game specimens show DEMO credits where Figma CMP-15 shows USDT (games have no cash value); Global Pool specimens keep USDT. Confirm.",
+  "Crash curve uses the real growth constant 0.1117 per second, whereas the Figma DS-07 caption says 0.1. The Figma text and frame values (1.84x, 3.27x, 3.12x / 10.2 s) should be corrected; the page shows computed values (4.12x crashes at 12.7 s).",
+  "A cancelled round is drawn with no fee bar and labelled 'Refunded' (no fee is collected when every entry is refunded). Confirm this matches the finance rule; Figma shows a small bar.",
+  "CMP-15 verifier specimen and the crash 'Betting' overlay are simpler than the Figma frame, and the MOB-12 sheet has no wireframe thumbnails. Decide whether to spend effort on pixel parity.",
+  "The ds-tablet pass adds the 13 chart/* semantic tokens to tokens.json (shared file, additive). Inline chart colours must use var(--gp-...), never var(--color-...) (Tailwind v4 tree-shakes unused theme variables); enforced by a unit test.",
+  "J7 flips the platform-wide pool circuit breaker, so run it only against a per-agent database. Admin TOTP economy matters: it reads breaker state through psql and reuses signed-in contexts to stay within about 2 codes per 30 s per admin.",
+  "The Figma design file has no Shell/Topbar 768 component variant and no modal max-height variant; the 768 shell is built from the desktop components."
+ ],
+ "next": [
+  "Orchestrator: review and commit the working tree (nothing was committed by me); the new test and spec files are untracked.",
+  "docs/dev-ledger.json: record DS-07, DS-08, CMP-11, CMP-16, CMP-17, MOB-12, PRO-10 as implemented; CMP-15 as partial; PRO-06..09 as N/A with the covering specs named in docs/WEB_COMPONENTS.md.",
+  "Run the full 1440/768/390 crawl on the merged tree to confirm no layout problems (my full run was 768 only; the targeted run covered the touched routes at all three widths).",
+  "Add a PRO-08 'lift restriction' journey if the owner wants the full prototype flow covered (j4 covers apply and approve only).",
+  "Optional polish: pin the key column of the home live-bets table and the permissions matrix, convert the /design-system catalogue scrollers, add the MOB-12 wireframe thumbnails, and add the verifier game select / round ID and the crash betting overlay to CMP-15."
+ ]
+}
