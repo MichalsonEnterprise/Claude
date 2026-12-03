@@ -27,7 +27,8 @@ interface Candidate {
 }
 
 /**
- * Commission accrual. Only SETTLED rounds earn commission (cancelled rounds refund their fees, open rounds are pending),
+ * Commission accrual. Only SETTLED rounds earn commission (a cancelled round refunds the stakes but KEEPS its platform fee, which is what
+ * the commission is a share of, so it earns nothing; open rounds are pending),
  * only for ACTIVE referrals whose invitee completed KYC (fee rows from before that do not count) and only inside the
  * invitee's 12-month window. One append-only `referral_commissions` row per referral + round (unique), so running this
  * twice, in parallel or from a job and a page read is a no-op the second time. The fee ledger is only READ. A referrer who

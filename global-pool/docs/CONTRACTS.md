@@ -84,8 +84,8 @@ at the boundary with `@gp/shared/money` (decimal.js); ledger columns are `Decima
    5. Publish the manifest (leaf list).
    6. Call `commitEntries` with `poolAmount = N × entryPrice`.
 3. **Thresholds** come from the `EntriesCommitted.thresholdsMet` event or the `thresholdsMet(roundId)` view.
-   - If false: call `cancelRound(roundId, CancelReason.ThresholdsNotMet)`, then refund entries in the ledger
-     (Owed → Available, e.g. round #1,245).
+   - If false: call `cancelRound(roundId, CancelReason.ThresholdsNotMet)`, then refund the entry STAKES in the ledger
+     (Owed → Available, e.g. round #1,245); the 0.05 USDT platform fee per entry is kept (it never entered the pool).
    - If true: call `requestDraw(roundId)` from a keeper account with no role.
 4. **Fulfilment.**
    1. Watch `DrawFulfilled` with confirmations (Arbitrum Sepolia: 20 per the demo table).

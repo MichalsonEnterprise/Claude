@@ -11,6 +11,12 @@ Object.assign(process.env, {
   REAL_MONEY_ENABLED: 'false',
   PRIVY_MOCK: 'true',
   JOBS_ENABLED: 'false',
+  // fx24 (re-verification runner#2): the Orbit Rush loop follows JOBS_ENABLED unless CRASH_LOOP_ENABLED says otherwise, and a value
+  // exported in the caller's shell (a QA / game instance runs with `CRASH_LOOP_ENABLED=true`) used to leak into the e2e run: a live loop
+  // then writes crash rounds at virtual times while `games-crash-history` pins the clock, and takes locks while other files run DDL
+  // (one `40P01` deadlock in the leaked-loop run). No spec depends on the loop: every crash spec drives `CrashEngineService.tick(at)`
+  // with a pinned `GameClock`. Assigned (not defaulted) so the shell cannot switch it on.
+  CRASH_LOOP_ENABLED: 'false',
   ROUND_AUTO_SCHEDULE: 'false',
   // runner#16: two suites on one Redis must not share a queue prefix — `BULLMQ_PREFIX=gp-<key>` (and `REDIS_URL`, which the env
   // loader never overrides) win over this default; docs/DEV_CONVENTIONS.md

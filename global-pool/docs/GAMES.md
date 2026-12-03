@@ -374,6 +374,13 @@ trigger and a TRUNCATE guard (the `gp.allow_truncate` opt-in of every sibling ta
 | `crash_bets` | `active → cashed_out | lost`, once | a change to stake or target, a payout on an open bet, a lost bet that pays, any UPDATE of a final bet, DELETE, TRUNCATE |
 | `crash_chains` | `next_index` grows; `active` goes `true → false` | a change to commitment, salt, sealed seed or length, going back, reactivating, DELETE, TRUNCATE |
 
+**Why `stake` may change while a `game_results` row is `active` (fx24, wave-4 re-verification, runner#15).** The engine needs it: a Twenty-One double, split or accepted
+insurance adds stake to the OPEN round (`StatefulGamesService.step`: the extra stake is debited from the credits and the new total is written to `stake` in the same
+transaction, after the loss-limit and restriction checks). The guard therefore allows an UPDATE of `state` / `stake` on an `active` row, and it is the one statement that a stray
+`UPDATE` as the application role can still run against these tables (DEMO credits only; the payout, multiplier, outcome and `settled_at` of an open row, and every change to a
+settled row, are refused). Freezing the stake after the first state change would break double / split; the open owner decision (docs/API.md, fx24) is whether to leave it, or to
+allow the stake only to grow together with a matching credits debit.
+
 **What this is, and is not.** It guards against ordinary writes: the API, a script or a stray `UPDATE` / `DELETE` now fails loudly
 (`GP_APPEND_ONLY`, SQLSTATE 23514). It is NOT a defence against the table owner (the application role owns the tables and can disable a
 trigger, see docs/API.md "what is and is not enforced"). The DEMO seed that replaces its own legacy rows (`prisma/seed-history-flips.ts`) and the

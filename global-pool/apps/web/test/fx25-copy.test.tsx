@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 
 import { sharePercents, sharePercent } from '@/components/design-system/charts/chart-data';
 import { DonutChart } from '@/components/design-system/charts/ring-charts';
-import { PoolBalanceChart } from '@/components/home/pool-chart';
+import { axisLabelStep, PoolBalanceChart } from '@/components/home/pool-chart';
 import { legalDoc } from '@/components/legal/legal-docs';
 import { STORAGE_INVENTORY, isDocumented, storageOf } from '@/components/legal/storage-inventory';
 import { GUEST_HEADING_ROUTES, GuestPageHeading, guestHeadingFor } from '@/components/shell/guest-heading';
@@ -308,5 +308,18 @@ describe('web#17 — the Global Pool tile is never tagged LIVE on the mock data 
   it('the details-page pill has no green live dot for a DEMO round and is labelled as a sample', () => {
     expect(presenceOf('global-pool', false, null, open)).toMatchObject({ live: true, sample: false });
     expect(presenceOf('global-pool', false, null, { ...open, exampleData: true })).toMatchObject({ live: false, sample: true });
+  });
+});
+
+describe('web#13 - the chart x-axis dates fit a narrow chart', () => {
+  it('uses fewer dates the narrower the chart is, and never fewer than the step that fits ~40 px dates in a 14-point series', () => {
+    const widths = [200, 245, 299, 300, 310, 439, 440, 559, 560, 900, 1200];
+    const steps = widths.map(axisLabelStep);
+    // monotone: a wider chart never shows fewer dates
+    for (let i = 1; i < steps.length; i++) expect(steps[i]!).toBeLessThanOrEqual(steps[i - 1]!);
+    // a 320 px phone gives the chart ~245 px (plot ~190 px for 13 gaps): 4 points apart put the dates 6 px into each other
+    expect(axisLabelStep(245)).toBeGreaterThanOrEqual(6);
+    expect(axisLabelStep(310)).toBe(4);
+    expect(axisLabelStep(1200)).toBe(2);
   });
 });

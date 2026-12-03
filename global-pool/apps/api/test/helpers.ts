@@ -22,6 +22,7 @@ import { PrismaService } from '../src/infra/prisma/prisma.service';
 import { hashAdminPassword } from '../src/modules/admin/admin-auth.service';
 import { PrivyService } from '../src/modules/auth/privy.service';
 import { RoundsService } from '../src/modules/pool/rounds.service';
+import { totpWaitMs } from './totp-window';
 
 export interface TestApp {
   app: INestApplication;
@@ -46,13 +47,17 @@ export async function createTestApp(): Promise<TestApp> {
 export const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 export const uid = () => randomUUID().replace(/-/g, '').slice(0, 10);
 
-/** TOTP code `offsetSteps` periods from now (0 = current, 1 = next) — lets a test use two codes in one window. */
+/**
+ * TOTP code `offsetSteps` periods from now (0 = current, 1 = next, −1 = the previous one) — lets a test use two codes in one window.
+ * The server accepts each code ONCE per admin / factor (replay protection keyed by step): a spec that logs an admin in with −1 and then
+ * performs a sensitive action with a fresh code uses 0 for the action (or +1 for a third), never the same step twice.
+ */
 export async function totp(secret: string, offsetSteps = 0): Promise<string> {
-  // never generate a code in the last second of a step: the request then reaches the server in the NEXT step and a code that was meant to
-  // be "the current one" is the previous one (the window edge, and the replay bookkeeping keyed by step) — the intermittent e2e failures
-  // seen only under load (re-verification, runner). At most ~1 s of waiting, once in thirty calls.
-  const intoStep = Date.now() % 30_000;
-  if (intoStep > 29_000) await new Promise((resolve) => setTimeout(resolve, 30_000 - intoStep + 50));
+  // never generate a code in the last second of a step (the request then reaches the server in the NEXT step and a code that was meant
+  // to be "the current one" is the previous one), and for the PREVIOUS step's code (−1, valid only to the end of the current step) wait
+  // for the next step when fewer than 5 s remain: at most 5 s, once in six calls with a negative offset, never for 0 / +1 beyond ~1 s.
+  const wait = totpWaitMs(Date.now(), offsetSteps);
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
   return generate({ secret, epoch: Math.floor(Date.now() / 1000) + offsetSteps * 30 });
 }
 

@@ -146,3 +146,34 @@ describe('fx23 (re-verification api#12): a request that never reached the logger
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
   });
 });
+
+describe('fx24 (re-verification runner#12): an error envelope is never cached', () => {
+  it('a refusal that set no Cache-Control (a guard that threw, an unknown path) answers no-store', () => {
+    spies();
+    for (const err of [new AppError('UNAUTHENTICATED', 'Sign in to continue'), new AppError('NOT_FOUND', 'Nope'), new Error('boom')]) {
+      const { res, host } = harness();
+      new AllExceptionsFilter().catch(err, host);
+      expect(res.headers['Cache-Control']).toBe('no-store');
+    }
+  });
+
+  it('a header that already forbids storage stays (private, no-store on /admin and on player routes)', () => {
+    spies();
+    for (const ok of ['private, no-store', 'no-store', 'No-Store, private']) {
+      const { res, host } = harness();
+      res.setHeader('Cache-Control', ok);
+      new AllExceptionsFilter().catch(new AppError('FORBIDDEN', 'No'), host);
+      expect(res.headers['Cache-Control'], ok).toBe(ok);
+    }
+  });
+
+  it('red: the error of a route whose policy is no-cache (the table value, set before the handler ran) is no-store, not "revalidate"', () => {
+    spies();
+    for (const weak of ['no-cache', 'public, no-cache', 'private, no-cache', 'public, max-age=60']) {
+      const { res, host } = harness();
+      res.setHeader('Cache-Control', weak);
+      new AllExceptionsFilter().catch(new AppError('BAD_REQUEST', 'Nope'), host);
+      expect(res.headers['Cache-Control'], weak).toBe('no-store');
+    }
+  });
+});

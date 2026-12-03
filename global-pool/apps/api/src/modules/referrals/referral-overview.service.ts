@@ -29,7 +29,7 @@ import { ReferralAttributionService } from './referral-attribution.service';
 import { ReferralCodesService } from './referral-codes.service';
 import { ReferralEligibilityService } from './referral-eligibility.service';
 import { ReferralLedgerService } from './referral-ledger.service';
-import { amountOf, baseView, buildRequirements } from './referrals-common';
+import { amountOf, baseView, buildRequirements, cancelledRoundStatsNote } from './referrals-common';
 
 const DAY_MS = 86_400_000;
 
@@ -233,7 +233,7 @@ export class ReferralOverviewService {
         notes.push({
           date: dayKey(at),
           kind: 'cancelled',
-          text: `Round #${c.roundNumber} was cancelled — fees refunded, so no commission`,
+          text: cancelledRoundStatsNote(c.roundNumber),
         });
       }
     }

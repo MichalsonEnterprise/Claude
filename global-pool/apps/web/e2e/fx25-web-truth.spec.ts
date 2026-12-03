@@ -176,6 +176,18 @@ test.describe(`runner#0 web#17 web#1 — the home pool chart and the LIVE badges
       expect(box.l, 'left edge inside the chart').toBeGreaterThanOrEqual(box.cl - 0.5);
       expect(box.r, 'right edge inside the chart').toBeLessThanOrEqual(box.cr + 0.5);
       expect(box.b, 'bottom edge inside the chart').toBeLessThanOrEqual(box.cb + 0.5);
+      // the x-axis dates must not run into each other ("20 Nov24 Nov" at 320 px)
+      const ticks = await page.locator('#pool-live svg text').evaluateAll((els) =>
+        els
+          .filter((e) => /^\d{1,2} [A-Za-z]{3}$/.test((e.textContent ?? '').trim()))
+          .map((e) => ({ t: (e.textContent ?? '').trim(), l: e.getBoundingClientRect().left, r: e.getBoundingClientRect().right }))
+          .sort((a, b) => a.l - b.l),
+      );
+      measure(`X-TICKS ${TAG} ${w}: ${ticks.map((k) => `${k.t} ${Math.round(k.l)}..${Math.round(k.r)}`).join(' | ')}`);
+      expect(ticks.length, 'at least two dates on the x axis').toBeGreaterThanOrEqual(2);
+      for (let i = 1; i < ticks.length; i++) {
+        expect(ticks[i]!.l, `${ticks[i - 1]!.t} and ${ticks[i]!.t} do not overlap`).toBeGreaterThanOrEqual(ticks[i - 1]!.r + 2);
+      }
       if (w === 320 || w === 390) await page.screenshot({ path: path.join(SHOTS, `pool-chart-label-${TAG}-${w}.png`) });
     });
   }

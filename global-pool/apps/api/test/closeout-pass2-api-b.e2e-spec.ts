@@ -247,7 +247,9 @@ describe('R18b GET /admin/approvals follows the module read permission per reque
       createAdmin(t, 'super_admin'),
       createAdmin(t, 'finance'),
     ]);
-    const [t1, fToken] = await Promise.all([adminLogin(t, s1, -1), adminLogin(t, finance)]);
+    // fx24 (re-verification runner#3): the sign-in takes the CURRENT step (valid 30 s past its end) and the role-change request below the
+    // NEXT one (`totp(s1.secret, 1)`, valid from now on): the previous step's code (-1) is valid only to the end of the current step
+    const [t1, fToken] = await Promise.all([adminLogin(t, s1), adminLogin(t, finance)]);
     const key = `qa_${uid().replace(/[^a-z]/g, 'x')}`;
     const role = await t.prisma.adminRole.create({ data: { key, name: 'QA pass-2 role' } });
     let approvalId: string | null = null;
@@ -259,7 +261,7 @@ describe('R18b GET /admin/approvals follows the module read permission per reque
         .send({
           grant: ['kyc.read'],
           reason: 'R18b confidential reason text',
-          mfaCode: await totp(s1.secret, 0),
+          mfaCode: await totp(s1.secret, 1),
         })
         .expect(202);
       approvalId = req.body.approval.id as string;

@@ -404,15 +404,17 @@ describe('security#11: error envelopes, cache policy and the API docs', () => {
       const res = await t.http().get(path).set(bearer(p.token));
       expect(res.headers['cache-control'], `${path} (${res.status})`).toBe('private, no-store');
     }
-    for (const path of ['/public/status', '/public/restricted-countries', '/games', '/games/pool-dice', '/vip/programme', '/config', '/auth/config', '/compliance/geo']) {
+    for (const path of ['/public/status', '/public/restricted-countries', '/games', '/games/pool-dice', '/vip/programme', '/config', '/auth/config']) {
       const res = await t.http().get(path);
       expect(res.headers['cache-control'], `${path} (${res.status})`).toBe('no-cache');
     }
+    // fx24 (re-verification runner#12): the geo decision depends on the caller's country: `no-store` (it was `no-cache`)
+    expect((await t.http().get('/compliance/geo')).headers['cache-control']).toBe('no-store');
     // a route that already says something keeps it: the community boards and the player preferences
     expect((await t.http().get('/community/winners')).headers['cache-control']).toBe(COMMUNITY_CACHE_CONTROL);
     expect((await t.http().get('/community/preferences').set(bearer(p.token))).headers['cache-control']).toBe('private, no-store');
-    // a route outside every list keeps no header
-    expect((await t.http().get('/health')).headers['cache-control']).toBeUndefined();
+    // a route outside the lists has an explicit policy too (fx24, runner#12): it used to keep NO header; `/health` is `no-store` now
+    expect((await t.http().get('/health')).headers['cache-control']).toBe('no-store');
   });
 
   it('Swagger UI and /docs-json follow SWAGGER_ENABLED: on outside production by default, off in production, an explicit value wins', async () => {

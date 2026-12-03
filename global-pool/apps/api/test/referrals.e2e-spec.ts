@@ -693,7 +693,7 @@ describe('commission accrues from REAL fee-ledger rows, once, and only where the
       commission: '0.03',
     });
 
-    // a CANCELLED round (threshold not met) refunds its fees and earns nothing
+    // a CANCELLED round (threshold not met) refunds the stakes, KEEPS the platform fee and earns no commission
     const cancelled = await openRound(t);
     await enter(A, cancelled.id, 3);
     const pend = (await get(R, '/referrals/me')).body.earnings.pending;
@@ -711,7 +711,18 @@ describe('commission accrues from REAL fee-ledger rows, once, and only where the
       state: 'cancelled',
       commission: '0.00',
       entries: 3,
+      fees: '0.15',
+      // fx24 (re-verification runner#1): the ledger refunds the STAKES of a cancelled round and KEEPS the 0.05 USDT platform fee per
+      // entry; the note says exactly that (it used to say "its 0.15 fees were refunded")
+      note: 'No commission — the round was cancelled: stakes were refunded and its platform fees (0.15) were kept',
     });
+    const cancelNotes = (await get(R, '/referrals/stats?range=30d').expect(200)).body.notes.filter(
+      (n: { kind: string }) => n.kind === 'cancelled',
+    );
+    expect(cancelNotes.map((n: { text: string }) => n.text)).toContain(
+      `Round #${cancelled.number} was cancelled — stakes refunded, platform fee kept, so no commission`,
+    );
+    for (const n of cancelNotes as { text: string }[]) expect(n.text).not.toMatch(/fees? (was |were )?refunded/i);
     expect(await commissions(R.userId)).toHaveLength(1);
 
     // the referrer is on a break when the next round settles → nothing accrues for it (a skipped row says why)

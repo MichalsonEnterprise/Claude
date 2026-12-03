@@ -68,6 +68,14 @@ export function niceCeil(v: number): number {
   return Math.ceil(v / mag) * mag;
 }
 
+/**
+ * How many points apart the x-axis date labels sit. A label is about 40 px wide and the series has ~14 points, so a narrow
+ * chart (a 320 px phone: ~245 px) can only fit three or four of them without the dates running into each other.
+ */
+export function axisLabelStep(width: number): number {
+  return width < 300 ? 6 : width < 440 ? 4 : width < 560 ? 3 : 2;
+}
+
 const kLabel = (v: number) => (v === 0 ? '0' : `${v / 1000}K`);
 const shortDate = (iso: string) => formatDateUTC(iso).replace(/ \d{4}$/, '');
 
@@ -117,7 +125,7 @@ export function PoolBalanceChart({
   const lastIdx = points.length - 1;
   const last = points[lastIdx];
   const cancelledIdx = points.findIndex((p) => p.status === 'cancelled');
-  const labelStep = width < 440 ? 4 : width < 560 ? 3 : 2;
+  const labelStep = axisLabelStep(width);
   const showLabel = (i: number) =>
     i === lastIdx || (i % labelStep === 0 && lastIdx - i >= Math.max(2, labelStep));
   const gradId = `${titleId}-area`;

@@ -30,6 +30,19 @@ export const amountOf = (
 
 export const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 
+/**
+ * What a CANCELLED round does to a referral commission, in ONE place (fx24, wave-4 re-verification, runner#1). The ledger rule
+ * (docs/API.md, posting `round_refund`; owner question (b) in NEXT_TASKS.md, unchanged): the STAKES of a cancelled round are refunded
+ * to the players' Owed balance and the 0.05 USDT platform fee per entry is KEPT. The commission is a share of the platform fee of
+ * SETTLED rounds, so a cancelled round earns none. No string may promise the player a fee back
+ * (`src/common/fx24-fee-wording.spec.ts` scans apps/api, packages/shared and the docs).
+ */
+export const CANCELLED_ROUND_NO_COMMISSION_NOTE = (fees: string): string =>
+  `No commission — the round was cancelled: stakes were refunded and its platform fees (${fees}) were kept`;
+/** The one-line note of the stats chart for a cancelled round. */
+export const cancelledRoundStatsNote = (roundNumber: number): string =>
+  `Round #${roundNumber} was cancelled — stakes refunded, platform fee kept, so no commission`;
+
 /** The part every referral view shares (DEMO labelling, server time, terms version). */
 export function baseView(now: Date, eligibility: ReferralEligibility): ReferralBase {
   return {

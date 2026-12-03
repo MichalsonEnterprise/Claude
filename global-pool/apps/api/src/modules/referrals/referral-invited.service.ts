@@ -23,7 +23,13 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { ReferralAccrualService } from './referral-accrual.service';
 import { ReferralEligibilityService } from './referral-eligibility.service';
 import { ReferralLedgerService } from './referral-ledger.service';
-import { amountOf, baseView, iso, matchesMasked } from './referrals-common';
+import {
+  CANCELLED_ROUND_NO_COMMISSION_NOTE,
+  amountOf,
+  baseView,
+  iso,
+  matchesMasked,
+} from './referrals-common';
 
 interface InvitedSql {
   referral_id: string;
@@ -228,7 +234,7 @@ export class ReferralInvitedService {
           r.state === 'pending'
             ? 'Pending — settles after the draw'
             : r.state === 'cancelled'
-              ? `No commission — the round was cancelled and its ${fees} fees were refunded`
+              ? CANCELLED_ROUND_NO_COMMISSION_NOTE(fees)
               : r.state === 'skipped'
                 ? 'No commission — you were on a break or self-excluded when the round settled'
                 : `Available${r.settledAt ? ` · ${r.settledAt.slice(0, 10)}` : ''}`;

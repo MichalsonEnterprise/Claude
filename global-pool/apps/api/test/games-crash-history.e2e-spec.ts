@@ -118,12 +118,20 @@ describe('Orbit Rush rounds / stats / my-bets summary (CR-05)', () => {
     expect(none.body.total).toBe(0);
     await t.http().get('/games/orbit-rush/rounds?search=DROP%20TABLE').expect(400);
 
-    // statistics: counts agree with the table, buckets add up, expectations are the published 0.99 ÷ m
+    // statistics: counts agree with the table, buckets add up, expectations are the published 0.99 ÷ m.
+    // fx24 (re-verification runner#2): the server counts from ITS clock, which this spec has pinned (`clock.set(crashAt + 1)`), so `since`
+    // comes from the same pinned clock (it used to be `Date.now()`: far from the pinned time whenever earlier files had pushed the virtual
+    // clock ahead, and the two sides then counted different sets of rounds). Both sides are one window, `crashed_at >= since`, read
+    // before and after the request (the crash loop is off in tests: CRASH_LOOP_ENABLED is pinned to 'false' in setup-env.ts).
+    const since = new Date(clock.now().getTime() - 24 * 3_600_000);
+    const countRounds = () => t.prisma.crashRound.count({ where: { status: 'crashed', crashedAt: { gte: since } } });
+    const before = await countRounds();
     const stats = await t.http().get('/games/orbit-rush/stats?period=24h').expect(200);
-    const since = new Date(Date.now() - 24 * 3_600_000);
-    const count = await t.prisma.crashRound.count({ where: { status: 'crashed', crashedAt: { gte: since } } });
+    const after = await countRounds();
+    expect(stats.body.from).toBe(since.toISOString());
     expect(stats.body.rounds).toBeGreaterThanOrEqual(1);
-    expect(Math.abs(stats.body.rounds - count)).toBeLessThanOrEqual(1);
+    expect(stats.body.rounds).toBeGreaterThanOrEqual(before);
+    expect(stats.body.rounds).toBeLessThanOrEqual(after);
     expect(stats.body.buckets.reduce((s: number, x: { count: number }) => s + x.count, 0)).toBe(stats.body.rounds);
     expect(stats.body.buckets.map((x: { expected: string }) => x.expected)).toEqual(['34.00', '16.50', '29.70', '9.90', '8.91', '0.99']);
     expect(

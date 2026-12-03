@@ -63,7 +63,7 @@ pnpm --filter @gp/api start:dev                     # http://localhost:4000 · /
 - **Idempotency:** every financial write takes an `idempotencyKey` in the body. The first response is stored and
   replayed (`"replayed": true`). The same key with a different body returns `409 IDEMPOTENCY_CONFLICT`.
 - **Request ids:** `X-Request-Id` is accepted and echoed. It is also in every error envelope (the parser-level `400` / `413` / `415` ones too) and log line.
-- **Caching:** `/admin` and every signed-in player route answer `Cache-Control: private, no-store`; the public JSON routes `no-cache`; a route's own header wins (fx19, security#11 — see "Wave-4 verification hardening"). `/docs` and `/docs-json` follow `SWAGGER_ENABLED` (default: off in production).
+- **Caching:** EVERY response carries an explicit `Cache-Control`, and there is no `max-age` anywhere. `/admin` and every signed-in player route (a floor: a weaker header of its own is replaced) answer `private, no-store`; a public route answers the value of the table "Cache-Control table (public routes)" (`no-cache` or `no-store`; a public route that is not in the table gets `no-store`); an error envelope is `no-store`; the country-dependent routes also say `Vary` on the CDN country header (fx24, runner#12; fx19, security#11 — see "Wave-4 re-verification, fix round 2 (fx24)"). `/docs` and `/docs-json` follow `SWAGGER_ENABLED` (default: off in production).
 - **Rate limits:** `THROTTLE_LIMIT` per `THROTTLE_TTL_SECONDS` per IP; admin login `ADMIN_LOGIN_THROTTLE_LIMIT` per minute.
 - **Auth headers:** player `Authorization: Bearer <Privy access token>` (or the `privy-token` cookie); admin
   `Authorization: Bearer <admin access token>`; step-up `X-Step-Up-Token: <token>`, or `totpCode` in the body.
@@ -1549,8 +1549,8 @@ row whose target is a person (`targetType 'user'`, `user.pii.revealed`, the `app
 
 **Envelopes, cache policy and the API docs (security#11, web#9, runner#11).**
 - **Request id on every envelope.** The `400` / `413` / `415` answers of a body the parser rejected (invalid JSON, a gzip bomb, a wrong content type) carry `error.requestId` in the body AND `X-Request-Id` (a middleware that answers before the logger now creates it too), and never echo the body bytes: an invalid JSON body answers the generic `Malformed JSON body` (the parser message quoted a slice of the body: the verifier's red state).
-- **`Cache-Control` policy** (`common/cache-control.ts`; a route's own header always wins): every `/admin` response, answered or refused, and every `PlayerAuth` route: `private, no-store`; the public JSON routes that sent no header (`GET /public/status`, `/public/restricted-countries`, `/games`, `/games/{slug}`, `/vip/programme`, `/referrals/code/{code}`, `/config`, `/auth/config`, `/compliance/geo`): `no-cache` (a cache may keep the body
-  but must revalidate before use); the community boards and marketing banners keep their own `public, no-cache` + ETag. Nothing else changes.
+- **`Cache-Control` policy** (`common/cache-control.ts`; first written by fx19, REPLACED by the fx24 policy below: see "Cache-Control table (public routes)"): every `/admin` response, answered or refused, and every `PlayerAuth` route: `private, no-store`; the public JSON routes that sent no header: `no-cache` or `no-store` per the table (a cache may keep a `no-cache` body
+  but must revalidate before use); the community boards and the viewer-aware reads keep their own `public, no-cache` / `private, no-cache` + ETag. (fx19 listed `/compliance/geo` as `no-cache`: it depends on the caller's country, so it is `no-store` + `Vary` since fx24.)
 - **`SWAGGER_ENABLED`** (env, optional boolean): the Swagger UI (`/docs`) and `/docs-json` list every operation, admin ones included. Default: **on outside production, off in production**; an explicit value wins. The hosted DEMO runs `NODE_ENV=development`, so it keeps the docs unless `SWAGGER_ENABLED=false` is set there (owner decision, see DEPLOY.md).
 
 **Admin sign-in replay (runner#3, power#7).** The fx16 design (reserve an attempt, give it back on a replay) was exact only up to five simultaneous requests: the sixth and later replays of an accepted code met the temporary lock and answered `403` although the counter ended at 0, and a mixed burst could leave the lock on with the counter refunded below five. `AdminAuthService.login` now recognises the replay BEFORE it reserves an
@@ -1569,6 +1569,68 @@ what happens (the web strings are listed as a handoff).
 
 **Open owner decisions of this round (listed, not decided; the stricter reading is in force):** DEMO helper routes on the hosted preview (above) · whether Support and the Read-only auditor may see restriction reasons (they do: the permission list is followed literally) and the exclusion state · a reviewer override of the M6 public-text guard (none) · whether Support may find a player by e-mail (no: `users.pii.read` only) ·
 a separate migrator database role (so the application role cannot own, disable or replica-bypass the guards) · High Card "bet back at the card limit" (calls stay open) · Swagger on the hosted preview · Twenty-One double / split vs `maxBet` · whether the S6 maintenance mode should enforce server-side pauses (it informs; a per-title pause or maintenance window is enforced on new bets).
+
+## Wave-4 re-verification, fix round 2 (fx24)
+
+Source: `docs/reports-p1-interfaces-verify-all-reverify.json`, `runner.findings` #1, #2, #3, #4, #12 (fixed) and #9, #10, #15 (documented; owner decisions at the end). Each claim was reproduced first; the red state is in the test next to the fix.
+
+### Cancelled round: stakes refunded, platform fee kept (runner#1)
+
+The ledger rule did not change and is not changed here: a CANCELLED round (threshold not met, VRF timeout) posts `round_refund` for every entry STAKE (Owed), and the 0.05 USDT platform fee per entry is KEPT (it is in `fee_ledger` and never entered the pool). The referral commission is a share of the platform fee of SETTLED rounds, so a cancelled round earns none. Only words were wrong: three strings and one comment promised the player a fee back.
+
+- `GET /referrals/invited` (a cancelled round's row): `No commission — the round was cancelled: stakes were refunded and its platform fees (<amount>) were kept` (`CANCELLED_ROUND_NO_COMMISSION_NOTE` in `modules/referrals/referrals-common.ts`).
+- `GET /referrals/stats` (`notes`, kind `cancelled`): `Round #<n> was cancelled — stakes refunded, platform fee kept, so no commission` (`cancelledRoundStatsNote`).
+- The accrual comment, `docs/REFERRALS.md`, `docs/CONTRACTS.md` and the `RoundStatus.CANCELLED` comment in `@gp/shared` say the same. The web strings that show these notes are the web agents' (the API text is what the player sees in the referral tables).
+- Pinned by `src/common/fx24-fee-wording.spec.ts` (exact strings, plus a scan of `apps/api/{src,test,prisma,scripts}`, `packages/shared/{src,test}` and `docs/*.md` for any sentence that promises a fee back on a cancelled round, with a positive and a negative control so the scan itself cannot go blind) and by `test/referrals.e2e-spec.ts` (a real cancelled round: `fees: '0.15'`, both notes, and the old stats phrase is absent from `/referrals/stats`).
+
+### Cache-Control table (public routes)
+
+EVERY response has an explicit `Cache-Control` (`common/cache-control.ts`, one global interceptor, one exception filter, one `/admin` middleware). There is no `max-age` anywhere: nothing may be reused without asking the server.
+
+- **Player routes** (behind `PlayerAuth` / `PlayerPolicy`, read from the route metadata, so a new route gets it without a second list): `private, no-store`, as a FLOOR. A header of its own that already says both `private` and `no-store` stays; a weaker one (`no-store` alone, `no-cache`, `public …`) is replaced. The verifier found one of 73 player GET routes that differed: `GET /history/transactions/export` said `no-store` alone (its own `@Header` is gone; the CSV is `private, no-store` and still `text/csv` + `attachment`).
+- **Admin routes** (`/admin/**`): `private, no-store`, answered or refused (middleware).
+- **Public routes**: the table below. A public route that is NOT in the table gets `no-store`: a new public route is never cached by accident, and listing it is a conscious, reviewed step. A route that sets its own header on a public route (the community boards `public, no-cache` + ETag, the viewer-aware reads `private, no-cache` + `Vary: Authorization, Cookie`) keeps it.
+- **Errors**: an error envelope (4xx / 5xx, including a 404 of an unknown path, a 401 of a refused player route and the 400 / 404 of a `no-cache` route) is `no-store`; a header that already forbids storage (`private, no-store`) stays. Only a success of a `no-cache` route is revalidated.
+- **`Vary`**: a route whose answer depends on the caller's country adds the configured CDN country header (`GEO_COUNTRY_HEADER`, default `cf-ipcountry`) to `Vary`; the CORS `Vary: Origin` is kept. `no-cache` means "keep the body, revalidate before every use" (the ETag answers `304`); `no-store` means nothing may keep a copy.
+
+| Route | Cache-Control | Vary | Why |
+| --- | --- | --- | --- |
+| `/public/status` | `no-cache` | – | service status page data; changes with incidents, so every use is revalidated |
+| `/public/restricted-countries` | `no-cache` | – | the list changes with a legal decision; revalidated on every use |
+| `/games` | `no-cache` | – | the catalogue (status per title changes with an approved pause); revalidated on every use |
+| `/games/:slug` | `no-cache` | – | one title of the catalogue; revalidated on every use |
+| `/vip/programme` | `no-cache` | – | published programme terms; revalidated on every use |
+| `/referrals/code/:code` | `no-cache` | – | does a code exist: a code can be disabled at any time; revalidated on every use |
+| `/config` | `no-cache` | – | public platform configuration; revalidated on every use |
+| `/config/chains` | `no-cache` | – | chain list and enabled flags (a chain is switched on by an approved change); revalidated on every use (ETag, `304`) |
+| `/auth/config` | `no-cache` | – | sign-in configuration; revalidated on every use |
+| `/marketing/pages` | `no-cache` | – | the approved CMS page in force (legal text versions go live at an exact time); revalidated on every use |
+| `/compliance/geo` | `no-store` | `Vary: GEO_COUNTRY_HEADER` | the geo decision for THIS request: another country gets another body (fx19 had `no-cache`) |
+| `/compliance/region` | `no-store` | `Vary: GEO_COUNTRY_HEADER` | is the platform available from THIS location: another country gets another body |
+| `/health` | `no-store` | – | liveness / readiness: a stored "ok" is a lie |
+| `/marketing/announcements` | `no-store` | – | service and regulatory notices in force now: a withdrawn or newly started notice must show on the next request |
+| `/games/orbit-rush/rounds` | `no-store` | – | a new crashed round every few seconds |
+| `/games/orbit-rush/rounds/:number` | `no-store` | – | a round that is not crashed yet answers 404 and must not be remembered as such |
+| `/games/orbit-rush/rounds/:number/verify` | `no-store` | – | same as the round itself: the seed is revealed only when the round has crashed |
+| `/games/orbit-rush/stats` | `no-store` | – | aggregates over the last 24 h / 7 d / 30 d, moved by every round |
+| `/pool/quote` | `no-store` | – | the price and the platform fee of an entry: must be exact when a player decides |
+| `/pool/rounds/:number/chain` | `no-store` | – | on-chain state of the round (VRF request, fulfilment): changes within seconds around the draw |
+| `/pool/rounds/:number/manifest` | `no-store` | – | published after the draw; 404 before it must not be remembered |
+| `/pool/rounds/:number/payouts` | `no-store` | – | published after settlement; 404 before it must not be remembered |
+
+Tests: `src/common/cache-control.spec.ts` (the interceptor as a unit: floor, table, default, own header, Vary), `src/common/http-exception.filter.spec.ts` (errors), `test/fx24-cache-control.e2e-spec.ts` (walks EVERY controller route of the booted app from the Nest metadata: all player GET routes answer exactly `private, no-store`, all public GET routes the table value or a revalidating header of their own, all admin routes `private, no-store`; every key of the table is a real route; this table is checked row by row against the code). `test/fx19-admin-api.e2e-spec.ts` was updated (not loosened): `/compliance/geo` now expects `no-store`, `/health` now expects `no-store` (it had `undefined`). The web must not rely on caching `/compliance/geo` or `/compliance/region`.
+
+### Test infrastructure (runner#2, #3, #4)
+
+- **Crash loop in e2e (runner#2).** `games-crash-history.e2e-spec.ts` was order- and environment-dependent for two reasons: its stats window (`since`) came from the real clock while the server uses the pinned `GameClock`, and `CRASH_LOOP_ENABLED` / `JOBS_ENABLED` leaked in from the shell, so a live crash loop could run next to the pinned-clock specs. `test/setup-env.ts` now ASSIGNS `CRASH_LOOP_ENABLED=false` (no spec depends on the loop: every crash spec calls `CrashEngineService.tick(at)` with a pinned clock), and the spec computes `since` from the pinned clock and brackets the round count it asserts (before and after the request).
+- **TOTP margin (runner#3).** The server accepts a code of the current step ±1 (30 s tolerance) and each step once. A code made with offset −1 is valid only until the END of the current step, and the old helper guard left 1 s, which an argon2 verify plus the DB round trips of an admin sign-in can eat (the `closeout-pass2-api-b` role-change test, `-1` then `0`). `totp()` in `test/helpers.ts` now waits for the next step when under 5 s of the step remain for a negative offset (the old 1 s guard stays for offsets ≥ 0); the pure rule is `test/totp-window.ts` and is checked against the server's own rule (otplib `verify`, `epochTolerance: 30`) in `src/modules/security/fx24-totp-window.spec.ts`. The `closeout-pass2-api-b` sign-in now uses the current step (login) and the NEXT step (the confirming code, `totp(secret, 1)`), which the server accepts at once and which has 60 s of grace. No test may ask for a code two steps back (it is never valid): a unit test scans `test/*.ts`.
+- **File order of the e2e run (runner#4).** Vitest's default sequencer orders files from a results cache under `node_modules/.vite` (unknown files first, failed files first, slowest first), so the order of two runs on the same checkout differed after any failure. `vitest.e2e.config.mts` now sets `sequence.sequencer` to `E2ePathSequencer` (`test/e2e-sequencer.mts`): files run in code-unit order of their path relative to the API root, ignoring the cache. `vitest.config.mts` (the unit config) is untouched. Pinned by `src/common/fx24-e2e-sequencer.spec.ts` (a shuffled input with a poisoned cache sorts identically; the stock sequencer does not).
+
+### Open owner decisions (listed, not decided; the stricter reading is in force)
+
+- **Which admin roles may read AML / risk data and restriction reasons (runner#9).** The orchestrator's stated contract was that Read-only and Support see neither. The shipped matrix is the documented one (`ROLE_PERMISSIONS` in `@gp/shared`, gates in `modules/admin/user-visibility.ts`): AML alerts and the risk level of a person need `aml.read` (Super Admin, Compliance, **Read-only auditor**); the restriction reason text needs one of `users.restrict`, `aml.read`, `rg.read` (Super Admin, Compliance, **Support** via `rg.read`, **Read-only auditor**); Finance and Marketing see neither. Not a code defect (the permission list is followed literally); if the contract wins, `aml.read` leaves the Read-only auditor and the restriction text leaves Support and Read-only: the matrix, `user-visibility.ts`, the two open-decision lines of this document and the tests change together. Nothing was changed here.
+- **The stake of an OPEN game round can be updated by the database role (runner#15).** Stray SQL as the application role was refused in 29 of 30 statements; the one allowed is an UPDATE of `game_results.stake` while the round is `active`, which `game_results_guard` allows on purpose because the engine needs it: a Twenty-One double, split or accepted insurance adds stake to the open round (`StatefulGamesService`, the same transaction debits the credits and re-checks the player's controls). A settled row, the payout, the multiplier and the outcome of an open row are refused. DEMO credits only; no USDT, wallet, pool or fee-ledger table is touched by it. The optional hardening (the trigger freezes the stake after the first state change) would break double / split, so it needs a decision: accept as is, or allow the stake only to grow and only together with a matching credits debit. Nothing was changed here.
+- **Browser-driven round lifecycle (runner#10, web e2e coverage).** The close, draw and settle step of a pool round is not driven in a browser spec (the DEMO routes `POST /dev/pool/rounds/{number}/close|draw|settle` exist and are covered by API tests), and a few web specs skip when no round is open (time-of-day dependent). A "dev-only lifecycle helper" would be one more route that closes, draws or settles a round by hand: that is an owner decision (and never an admin route: no admin route may settle a round or choose an outcome). Nothing was added.
 
 ## Admin back-office: Affiliates and Marketing (`admin-growth`, key adm-growth)
 

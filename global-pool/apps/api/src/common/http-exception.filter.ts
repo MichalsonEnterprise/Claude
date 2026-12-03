@@ -21,6 +21,7 @@ import type { Request, Response } from 'express';
 import { ZodValidationException } from 'nestjs-zod';
 import { ZodError } from 'zod';
 
+import { ERROR_CACHE_CONTROL, forbidsStorage } from './cache-control';
 import { AppError } from './errors';
 import { ensureRequestId, pathOnly } from '../infra/logging';
 import { requestIdOf } from './request';
@@ -110,7 +111,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
         );
       }
     }
-    if (!res.headersSent) res.status(envelope.error.statusCode).json(envelope);
+    if (!res.headersSent) {
+      // an error envelope is never cached (fx24, runner#12): a refusal that never reached the route's own policy (a guard that threw, an
+      // unknown path) says so, and so does the error of a route whose policy is `no-cache` / `public, no-cache` (a 400 from a pipe, a 404 of
+      // an unknown title: a cache must not keep it, not merely revalidate it). A header that already forbids storage — `private, no-store`
+      // on /admin and player routes — stays as it is.
+      if (!forbidsStorage(res.getHeader('Cache-Control'))) res.setHeader('Cache-Control', ERROR_CACHE_CONTROL);
+      res.status(envelope.error.statusCode).json(envelope);
+    }
   }
 
   private toEnvelope(exception: unknown, req: Request): ErrorEnvelope {

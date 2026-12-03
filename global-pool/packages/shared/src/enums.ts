@@ -121,7 +121,7 @@ export const RoundStatus = {
   /** VRF requested, awaiting fulfilment. */
   DRAWING: 'drawing',
   SETTLED: 'settled',
-  /** Threshold not met or VRF timeout → entries refunded to Owed. */
+  /** Threshold not met or VRF timeout → the entry STAKES are refunded to Owed; the platform fee is kept. */
   CANCELLED: 'cancelled',
 } as const;
 export type RoundStatus = ValuesOf<typeof RoundStatus>;

@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, Header, Param, Put, Query, Res } from '@nestjs/common';
+import { Controller, Delete, Get, Param, Put, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
 import {
   favouriteSlugSchema,
@@ -52,7 +52,7 @@ export class HistoryController {
 
   @Get('transactions/export')
   @ApiProduces('text/csv')
-  @Header('Cache-Control', 'no-store')
+  // no `@Header('Cache-Control')` here (fx24, runner#12): every PlayerAuth route answers `private, no-store` by policy (common/cache-control.ts)
   @ApiOperation({
     summary: 'CSV export of the filtered transaction history (logged in the audit trail)',
   })
