@@ -100,7 +100,7 @@ test.describe('tournament leaderboard', () => {
           rowMax: Math.max(...rows),
         };
       });
-      console.log(`tournament ${width}: client ${m.clientWidth}, scroll ${m.scrollWidth}, Prize header right ${m.prizeRight} (card edge ${m.cardRight}), first cell ${m.bodyPos}/${m.headPos}, rows ${m.rowMin}-${m.rowMax} px`);
+      console.info(`tournament ${width}: client ${m.clientWidth}, scroll ${m.scrollWidth}, Prize header right ${m.prizeRight} (card edge ${m.cardRight}), first cell ${m.bodyPos}/${m.headPos}, rows ${m.rowMin}-${m.rowMax} px`);
       // every column fits (or, when it cannot, the key column is pinned and the cue is announced)
       const fits = m.scrollWidth <= m.clientWidth + 1;
       if (fits) expect(m.prizeRight, 'the Prize header ends inside the card').toBeLessThanOrEqual(m.cardRight + 0.5);
@@ -173,7 +173,7 @@ test.describe('High Card "This run" strip', () => {
       // 1. a short run: start card + one skip + the "?" placeholder
       await skip(1);
       const shortRun = await measure();
-      console.log(`high-card ${width} short run: ${JSON.stringify(shortRun)}`);
+      console.info(`high-card ${width} short run: ${JSON.stringify(shortRun)}`);
       expect(shortRun.scrollWidth, 'a short run fits the strip').toBeLessThanOrEqual(shortRun.clientWidth + 1);
       expect(shortRun.scrollLeft).toBe(0);
       expect(shortRun.firstCut, 'the first card is fully inside the strip').toBe(false);
@@ -185,7 +185,7 @@ test.describe('High Card "This run" strip', () => {
       // 2. a long run: it overflows at 390 (88 px items); at 768 the items are rows, so a few more cards are needed
       await skip(width < 768 ? 3 : 7);
       const longRun = await measure();
-      console.log(`high-card ${width} long run: ${JSON.stringify(longRun)}`);
+      console.info(`high-card ${width} long run: ${JSON.stringify(longRun)}`);
       expect(longRun.scrollWidth, 'a long run overflows the strip').toBeGreaterThan(longRun.clientWidth + 1);
       expect(longRun.overflow).toBe(true);
       expect(longRun.tabindex).toBe('0');
@@ -229,21 +229,23 @@ test.describe('admin audit table', () => {
           const toggle = row.querySelector<HTMLElement>('button[aria-expanded]')!;
           const hit = getComputedStyle(toggle, '::after');
           const cut = (el: HTMLElement) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow === 'ellipsis';
+          // pixel lengths from computed style ("20px"): a layout measurement, not money
+          const px = (v: string) => Number(v.replace(/px$/, ''));
           return {
             action: action.textContent ?? '',
             actionW: Math.round(action.getBoundingClientRect().width),
             actionCut: cut(action),
             actorCut: cut(actor),
-            actorLines: Math.round(actor.getBoundingClientRect().height / parseFloat(getComputedStyle(actor).lineHeight)),
+            actorLines: Math.round(actor.getBoundingClientRect().height / px(getComputedStyle(actor).lineHeight)),
             rowOverflow: row.scrollWidth - row.clientWidth,
             inside: [action, actor].every((e) => e.getBoundingClientRect().right <= box.right + 0.5),
-            hitW: Math.round(parseFloat(hit.width) || 0),
-            hitH: Math.round(parseFloat(hit.height) || 0),
+            hitW: Math.round(px(hit.width) || 0),
+            hitH: Math.round(px(hit.height) || 0),
             toggleW: Math.round(toggle.getBoundingClientRect().width),
           };
         }),
       );
-      console.log(`audit ${width}: ${m.length} rows; action widths ${[...new Set(m.map((r) => r.actionW))].join('/')} px; ellipsis on action: ${m.filter((r) => r.actionCut).length}, on actor: ${m.filter((r) => r.actorCut).length}`);
+      console.info(`audit ${width}: ${m.length} rows; action widths ${[...new Set(m.map((r) => r.actionW))].join('/')} px; ellipsis on action: ${m.filter((r) => r.actionCut).length}, on actor: ${m.filter((r) => r.actorCut).length}`);
       expect(m.length).toBeGreaterThan(0);
       for (const r of m) {
         expect(r.rowOverflow, `row of ${r.action} overflows`).toBeLessThanOrEqual(0);

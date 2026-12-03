@@ -1343,6 +1343,17 @@ Modules fixed from the 768 crawl (small, local): `/networks` and `/pool/history`
   Now `scroll-mt-16` (64 = the sticky header → the heading at **105 px**) and `HashAnchorPin` (`app/design-system/_sections/hash-anchor-pin.tsx`, mounted once in `(catalogue)/page.tsx`): for the `#id` of the URL, on `hashchange` and on a click of an in-page `a[href^="#"]`, it calls `scrollIntoView({ block: 'start', behavior: 'instant' })` again on every resize of `<main>`
   until the reader's first wheel / touch / key / pointer input or `PIN_MAX_MS` (10 s) — a reader who scrolls is never pulled back. `e2e/fx26-ds-anchors.spec.ts`: on the OLD build 5 of 7 tests failed (136.6 – 137.5 px everywhere, 5,175.7 / −7.3 px on a fresh page); on the new build all 21 headings by rail (one page), by deep link at 1280 and at 390, and the five lazy ones from a fresh page are at 104.7 – 105.5 px.
   In a 12,000 px window the last sections cannot reach the top because the document ends first (the old code gave the same 543.7 / 2,624.7 px): the spec accepts that only at the document's end; at 7,000 px the strict 64..120 range holds. Unit tests: `test/fx26-ds-anchors.test.ts` (geometry pins, the pin with an injected fake environment).
+- **Crawler dynamic routes and the layouts spec on a fresh database (runner#11, runner#8).** `qa-crawler.mjs` now resolves the dynamic route families
+  from the API it crawls (rounds, a user, a withdrawal, game slugs, legal documents, a referral code, restricted variants; `/admin/marketing/items/[id]` and
+  `/admin/compliance/kyc/[id]` only when a marketing item or a KYC case exists) and prints `unresolved dynamic routes` instead of silently dropping a family.
+  **Run on the seeded scratch database `globalpool_f26` (crash loop on, `WIDTHS=1440,768,390`, all seven personas): 2,343 visits, 0 unexpected API-failure kinds (63 expected-for-role 403s not counted), 0 page-error
+  kinds, 0 console-error kinds, 0 dead links, 21 visits with by-design findings (not counted); 3 visits with "skeletons still visible after 10 s" (`/games/pool-keno/fairness` as a signed-in player at 1440,
+  `/admin/marketing/banners` as support at 390, `/admin/system/api-settings` as compliance at 390) that did NOT reproduce when each was visited alone
+  (0 problems) — the machine reported a memory-pressure kill while the full run was going (not shown to be this process), so they are reported as unconfirmed load noise, not as fixed; 2 families
+  unresolved (the seed has no marketing item and no KYC case in review), so those two route patterns were not crawled.**
+  `e2e/fx26-layouts.spec.ts` first failed 2 of 6 on this fresh database (the tournament table is only drawn once somebody has a settled Orbit Rush bet; the
+  earlier pass relied on other specs having played that game); it now plays one round itself with a throw-away DEMO player in its own browser context
+  (`ensureStandings`) and fails with a message naming `CRASH_LOOP_ENABLED=true` when the game has no live round (a failure, not a skip) — 6 of 6 pass.
 
 ### Crawler: tablet layout probe
 

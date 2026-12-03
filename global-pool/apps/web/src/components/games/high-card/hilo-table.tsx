@@ -150,6 +150,7 @@ export function RunStrip({ round, open, className }: { round: Pick<HiloRoundView
           <ol
             ref={list}
             onScroll={measure}
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1); only while it overflows
             tabIndex={edge.overflow ? 0 : undefined}
             className="no-scrollbar flex min-w-0 items-start gap-1.5 overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus tablet:items-center tablet:gap-3"
             aria-label={edge.overflow ? 'Cards of this run, oldest first (scrolls sideways)' : 'Cards of this run, oldest first'}

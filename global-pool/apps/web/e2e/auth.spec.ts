@@ -97,7 +97,7 @@ test.describe('AUTH — Privy flow (DEV MOCK) → onboarding → 2FA → step-up
 
     // AUTH-08: step-up challenge (next TOTP step — the confirm step's code can't be replayed).
     await page.goto('/2fa/challenge?purpose=security_settings');
-    await expect(page.getByText('Your anti-phishing code')).toBeVisible();
+    await expect(page.getByText('Your anti-phishing code', { exact: true })).toBeVisible();
     await page.getByLabel('Authenticator code').fill('000000');
     await expect(page.getByText(/Incorrect or expired code/)).toBeVisible();
     await page.getByLabel('Authenticator code').fill(totp(key, 1));

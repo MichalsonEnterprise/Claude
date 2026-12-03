@@ -310,8 +310,8 @@ export function PoolBalanceChart({
         <span
           className="pointer-events-none absolute inline-flex -translate-x-1/2 items-center gap-1.5 rounded-sm border border-border-default bg-surface-raised px-2 py-1 text-caption text-text-secondary"
           style={{
-            // the label ("#1,245 cancelled · stakes refunded, fee kept") is about LABEL_W px on one line: centred on the dip but kept
-            // inside the chart, and wrapped (never clipped) when the chart is narrower than that — "fee kept" must stay readable at 320
+            // the label (round number + CANCELLED_ROUND_LABEL) is about LABEL_W px on one line: centred on the dip but kept inside the
+            // chart, and wrapped (never clipped) when the chart is narrower than that — its "fee kept" must stay readable at 320
             left: Math.min(Math.max(x(cancelledIdx), labelHalf + 4), width - labelHalf - 4),
             top: Math.min(y(values[cancelledIdx]!) + 14, baseY - (labelWraps ? 48 : 26)),
             width: 'max-content',

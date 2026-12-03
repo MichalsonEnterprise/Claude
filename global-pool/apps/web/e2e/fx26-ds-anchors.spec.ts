@@ -65,7 +65,7 @@ function record(kind: string, id: string, top: number, atDocumentEnd = false) {
   rows.push(`${kind.padEnd(26)} ${id.padEnd(17)} top=${String(top).padStart(8)}  ${verdict}`);
 }
 test.afterAll(() => {
-  if (rows.length) console.log(`\nfx26 DS anchors (heading top, px; want ${HEADER}..${LIMIT})\n${rows.join('\n')}`);
+  if (rows.length) console.info(`\nfx26 DS anchors (heading top, px; want ${HEADER}..${LIMIT})\n${rows.join('\n')}`);
 });
 
 test.describe('design-system anchors', () => {

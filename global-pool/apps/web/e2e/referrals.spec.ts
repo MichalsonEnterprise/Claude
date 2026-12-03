@@ -478,7 +478,7 @@ test.describe('Referrals — DEMO credits only (PUB-11 · USR-R1…R5)', () => {
 
     // 2FA step-up (single use), then the request is filed
     await cont.click();
-    await expect(page.getByText('Your anti-phishing code')).toBeVisible();
+    await expect(page.getByText('Your anti-phishing code', { exact: true })).toBeVisible();
     await page.getByLabel('Authenticator code').fill(totp(secret, 1));
     const success = page.getByTestId('payout-success');
     await expect(success).toBeVisible();

@@ -289,7 +289,10 @@ describe('truth#22 CopyHash and SearchInput', () => {
 
   it('SearchInput is 44 px below 768 px, and so is its clear button', () => {
     const filled = html(<SearchInput value="abc" onChange={() => undefined} onClear={() => undefined} />);
-    expect(filled).toContain('max-tablet:h-11');
+    // fx26: the field's own 44 px rule is the shared `touch-target` utility now (44 x 44 minimum below 1024 px, which includes < 768);
+    // it replaced `max-tablet:h-11`. The clear button keeps its own `max-tablet:size-11`.
+    expect(filled).toContain('class="touch-target group/input');
+    expect(filled).not.toContain('max-tablet:h-11');
     expect(filled).toContain('max-tablet:size-11');
     expect(filled).toContain('aria-label="Clear search"');
   });

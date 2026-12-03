@@ -14,10 +14,10 @@ if (!file) {
 }
 const table = parseBuildTable(readFileSync(file, 'utf8'));
 const { problems, maxima } = checkBudget(table);
-console.log(`${table.routes.length} routes; shared by all ${table.shared ?? '?'} kB`);
-for (const [group, m] of Object.entries(maxima)) console.log(`  ${group.padEnd(13)} largest ${String(m.firstLoadKb).padStart(6)} kB (budget ${BUDGET_KB[group]})  ${m.route}`);
+console.info(`${table.routes.length} routes; shared by all ${table.shared ?? '?'} kB`);
+for (const [group, m] of Object.entries(maxima)) console.info(`  ${group.padEnd(13)} largest ${String(m.firstLoadKb).padStart(6)} kB (budget ${BUDGET_KB[group]})  ${m.route}`);
 if (problems.length > 0) {
   console.error(`\n${problems.length} problem(s):\n${problems.map((p) => `  - ${p}`).join('\n')}`);
   process.exit(1);
 }
-console.log('first-load budget: ok');
+console.info('first-load budget: ok');
